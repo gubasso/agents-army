@@ -49,11 +49,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::needs_are_few_an
 
 Before the program starts the command of an agent, it MUST create the folder of the socket and the scratch folder of that session, and set the variables that name them.
 
+Both folders stay the same folders until the session ends, also when the service ends and starts again. A tool that opened them at the start then shows the new socket too.
+
 #### Scenario: A tool that refuses a missing folder
 
 - GIVEN a sandbox that stops when a folder to open does not exist
 - WHEN a new worker opens
 - THEN the sandbox starts, because both folders are there
+
+#### Scenario: The service starts again
+
+- GIVEN a running worker inside a sandbox that opened the folder of its socket at the start
+- WHEN the service ends and starts again
+- THEN the worker runs `agents-army whoami` with no new start
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::folders_exist_before_the_start)'`
 
