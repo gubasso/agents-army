@@ -103,6 +103,14 @@ text = '''
 
 The words in braces are `{name}`, `{rules}`, `{message}`, `{conversation}`, `{dir}`, and `{reason}`. Each one stands for its value inside one argument, and `{rules}` for the whole text of the rules, not for a file. In `message.answers` and `tools.deny`, the program puts the value in as the content of a JSON string, escaped as JSON requires.
 
+The arguments of `quiet` and of `ranks.<rank>.args` stand where none of them can take the message as its value. In `start`, that is the first of these places that exists:
+
+1. directly in front of an argument that holds `{message}` and starts with `-`
+2. directly in front of a `--` that stands directly before `{message}`
+3. directly in front of the last argument of the form `--option=value` before `{message}`, and after each earlier `--`
+
+A command with no `{message}` gets them at its end. If `start` has none of these places, a profile with `quiet` is not valid, and an opening with `ranks.<rank>.args` ends with 78 and names the key and the agent.
+
 An agent with the way `event` has a table such as this one:
 
 ```toml
