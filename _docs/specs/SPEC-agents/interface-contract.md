@@ -133,7 +133,7 @@ An ability is a field of the profile or an event. `cannot` takes the same names.
 
 ### The profiles of claude-session and codex-session
 
-Each of these two programs starts another agent: claude-session starts Claude Code, and codex-session starts Codex. Its profile holds what the profile of that agent holds, with these differences:
+Each of these two programs starts another agent: claude-session starts Claude Code, and codex-session starts Codex. Its profile holds what the profile of that agent holds, with the differences below. This contract holds every fact of claude-session that the product needs, and every fact of codex-session that the product needs.
 
 | Subject                                     | `claude-session`                                                                                                                                                                                                                       | `codex-session`                                                                                                                                                                                                                          |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
