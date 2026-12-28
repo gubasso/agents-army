@@ -56,7 +56,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::message_never_a
 
 When a text of the program arrives for an idle session, and the profile of its agent names a way to wake it, the program MUST start a turn of that agent with this text.
 
-So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. The user sees no typed text, and the unsent text of the input line stays, except with the way `terminal`.
+So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. Where the agent ends the waiting command after a time, the shipped settings set this time to at least one day. A session whose waiting command does not run, such as after an interrupt, gets the text at its next event.
+
+The unsent text of the input line stays. The user sees no typed text, except with the way `terminal`, where the message also waits as `messages:message-never-answers-a-prompt` says.
 
 #### Scenario: The last worker reports
 

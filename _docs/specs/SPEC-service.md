@@ -143,7 +143,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::failure_loses_no
 
 When the user restarts the service for a new version, the program MUST start no other script, wait until the running scripts end, and then restart.
 
-A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`.
+A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`, except a `message wait` that started before the update, which goes on.
 
 #### Scenario: A long backup runs
 
@@ -156,6 +156,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::update_waits_for
 ### `service:missing-service-is-named` — A missing service is named at once
 
 If the service does not run and does not start, then the program MUST end each command with the cause and the next step.
+
+`agents-army message wait` is the exception: it tries again until its agent ends.
 
 #### Scenario: The unit is not installed
 

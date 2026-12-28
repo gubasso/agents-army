@@ -11,7 +11,9 @@ The public interface of `SPEC-messages.md`. Each entry serves the rule that its 
 | `agents-army message list`                                 | `--json`         | none                                               | off      | `messages:message-arrives-once`          |
 | `agents-army message wait`                                 | `--exit-code`    | the exit code when it prints a text, from 0 to 255 | 0        | `messages:idle-session-wakes-up`         |
 
-`agents-army message wait` is for an agent that wakes up when a command in the background ends. It waits until a text of the program is there for its own session and no turn runs. Then it prints each waiting text on stdout, in the form below, and these texts count as delivered. It prints nothing and ends with 0 when a turn starts, when the session ends or gets a new process, or when a newer `message wait` of the same session starts. It uses no processor time while it waits, and it goes on when the service starts again. While it cannot reach the service, it tries again.
+`agents-army message wait` is for an agent that wakes up when a command in the background ends. It waits until a text of the program is there for its own session and no turn runs. Then it prints each waiting text on stdout, in the form below, and these texts count as delivered. From then on, the session works until its next `turn_ended`, also when no event `prompt` arrives. It prints nothing while an accepted refresh, a restart, or a retirement with its report waits for the end of the turn or runs. A waiting text then goes to the new process. It prints nothing and ends with 0 when a turn starts, when the session ends or gets a new process, or when a newer `message wait` of the same session starts. It uses no processor time while it waits, and it goes on when the service starts again. While it cannot reach the service, it tries again.
+
+It counts only for the agent of the session itself, as an event does by `agents:event-counts-for-its-own-session`. In an agent inside that one, and in an agent that is no session, it prints nothing, ends with 0 at once, and ends no other `message wait`.
 
 ## File formats
 
