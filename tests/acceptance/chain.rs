@@ -95,6 +95,91 @@ fn coordinators_delegate() {
     for word in ["robin", "tool", "rule"] {
         assert!(text.contains(word), "no `{word}` in {doctor}");
     }
+
+    the_user_allows_edits();
+}
+
+/// The configuration allows the edits for a rank, in one project or in each one.
+/// The same sessions go on from one change to the next.
+#[track_caller]
+fn the_user_allows_edits() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let blog = world.project("blog");
+    let mut sessions = Vec::new();
+    for (name, project) in [("shop", &shop), ("blog", &blog)] {
+        let captain = world.open(&format!("captain-{name}"), "captain", &project.dir);
+        let lieutenant = format!("lieutenant-{name}");
+        let lieutenant = world.open_under(&captain, &lieutenant, "lieutenant", &project.dir);
+        let mut files = vec![project.dir.join("README.md")];
+        if name == "shop" {
+            files.push(login.join("README.md"));
+        }
+        sessions.push((captain, files.clone()));
+        sessions.push((lieutenant, files));
+    }
+
+    let in_shop = |rank: &str| format!("[projects.\"{}\".ranks.{rank}]\n", shop.dir.display());
+    // The configuration, and who can edit: the captain and the lieutenant of
+    // `shop`, and then the ones of `blog`.
+    for (text, can_edit) in [
+        (String::new(), [false; 4]),
+        (
+            in_shop("captain") + "edits = true\n",
+            [true, false, false, false],
+        ),
+        (String::new(), [false; 4]),
+        (
+            "[ranks.lieutenant]\nedits = true\n".to_owned(),
+            [false, true, false, true],
+        ),
+        (
+            "[ranks.lieutenant]\nedits = true\n".to_owned()
+                + &in_shop("lieutenant")
+                + "edits = false\n",
+            [false, false, false, true],
+        ),
+    ] {
+        world.configure(&text);
+        for ((session, files), can_edit) in sessions.iter().zip(can_edit) {
+            for file in files {
+                assert_eq!(
+                    edits(session, file),
+                    can_edit,
+                    "{} with {text}",
+                    file.display()
+                );
+            }
+        }
+    }
+
+    // The text of the rule stays.
+    world.configure("[ranks.captain]\nedits = true\n[ranks.lieutenant]\nedits = true\n");
+    let captain = world.open("captain-late", "captain", &blog.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-late", "lieutenant", &blog.dir);
+    for session in [&captain, &lieutenant] {
+        assert!(session.rules().contains("Do no task yourself"));
+    }
+}
+
+/// Add a line to a file with the edit tool. The result is false for a denial,
+/// which leaves the file as it is.
+#[track_caller]
+fn edits(session: &Agent, file: &Path) -> bool {
+    let before = fs::read_to_string(file).unwrap();
+    let after = format!("{before}One more line.\n");
+    session.start_turn("Add a line.");
+    let denial = session.edit_file(file, &after);
+    session.end_turn();
+    let content = fs::read_to_string(file).unwrap();
+    if let Some(reason) = denial {
+        assert!(reason.contains("agents-army task start"), "{reason}");
+        assert_eq!(content, before);
+        return false;
+    }
+    assert_eq!(content, after);
+    true
 }
 
 /// The error names each rank of a list, outside the names of the sessions.
@@ -352,6 +437,9 @@ fn direct_superior_commands() {
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-one", "worker", &shop.dir);
     let other = world.open_under(&captain, "worker-two", "worker", &shop.dir);
+    let ended = world.open_under(&captain, "worker-ended", "worker", &shop.dir);
+    ended.end();
+    world.wait_for_session("worker-ended", "state", "ended");
     let folder = shop.dir.display().to_string();
     let before = world.sessions();
 
@@ -361,6 +449,7 @@ fn direct_superior_commands() {
             &["retire", "worker-one", "--now"],
             &["restart", "worker-one"],
             &["promote", "worker-one", "lieutenant"],
+            &["resume", "worker-ended"],
         ] {
             let output = caller.run(words).refused();
             assert!(output.stderr.contains("captain-shop"), "{output}");
@@ -388,6 +477,12 @@ fn direct_superior_commands() {
     assert_ne!(again.pid(), worker.pid());
     let _ = world.user(&["restart", "worker-one"]).ok();
     assert_ne!(world.agent("worker-one").pid(), again.pid());
+    let _ = captain.run(&["resume", "worker-ended"]).ok();
+    world.wait_for_session("worker-ended", "state", "idle");
+    let _ = captain.run(&["retire", "worker-ended", "--now"]).ok();
+    // The same counts for a session that its superior retired.
+    let output = general.run(&["resume", "worker-ended"]).refused();
+    assert!(output.stderr.contains("captain-shop"), "{output}");
     let _ = captain.run(&["retire", "worker-one", "--now"]).ok();
     let _ = world.user(&["retire", "worker-two", "--now"]).ok();
     assert_eq!(world.sessions().len(), 2);

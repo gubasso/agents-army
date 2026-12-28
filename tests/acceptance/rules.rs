@@ -80,7 +80,7 @@ fn shipped_set_is_complete() {
     }
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let rules = shipped("captain");
-    assert!(rules.len() > 26, "the list of the contract: {rules:#?}");
+    assert!(rules.len() > 40, "the list of the contract: {rules:#?}");
     for (name, text) in rules {
         assert!(has(&captain, &text), "`{name}` in {}", captain.rules());
     }

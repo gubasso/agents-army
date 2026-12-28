@@ -1,6 +1,8 @@
 //! The dashboard in the hands of the user, for the tests of more than one area.
 //! Each key that several tests need stands here once.
 
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use crate::support::{Agent, Pty, World, wait_for};
@@ -53,6 +55,32 @@ pub fn is_open(inbox: &Pty) {
 pub fn open_item(world: &World, id: &str, title: &str) -> Pty {
     let inbox = open(world, &[id]);
     inbox.shows(title);
+    inbox
+}
+
+/// As [`open_item`], where a summary possibly covers the dashboard, at once or a
+/// moment later. Each key closes it, and `z` does nothing in the list. The boxes
+/// have to stay for a second, in which the program shows each change.
+#[track_caller]
+pub fn open_behind_a_summary(world: &World, id: &str, title: &str) -> Pty {
+    let inbox = begin(world, &[id, "--tab", "scripts"]);
+    let mut covered = String::new();
+    let mut open_since = None;
+    wait_for("dashboard with no summary over it", || {
+        let screen = inbox.screen();
+        if screen.contains(title) && BOXES.iter().all(|name| screen.contains(name)) {
+            let since = open_since.get_or_insert_with(Instant::now);
+            return (since.elapsed() >= Duration::from_secs(1)).then_some(());
+        }
+        open_since = None;
+        if !screen.trim().is_empty() && screen != covered {
+            inbox.keys("z");
+            covered = screen;
+        }
+        None
+    });
+    // A summary that leaves the boxes on the screen closes too.
+    inbox.keys("z");
     inbox
 }
 
@@ -158,15 +186,29 @@ pub fn filter(inbox: &Pty, text: &str) {
 }
 
 /// Move the focus to the live output of the selected script, which runs. The last
-/// line then says where the keys go.
+/// line says where the keys go, so it stays the same where the output has the
+/// focus already, and the Enter then reaches the script.
 #[track_caller]
 pub fn focus_the_output(inbox: &Pty) {
-    changes_with(inbox, "\r");
+    let of_the_list = last_line(inbox);
+    inbox.keys("\r");
+    inbox.wait_until("focus of the output", |_| last_line(inbox) != of_the_list);
 }
 
 /// Move the focus from the live output of a script to the list.
+#[track_caller]
 pub fn focus_the_list(inbox: &Pty) {
+    let of_the_output = last_line(inbox);
     inbox.keys("\x02l");
+    inbox.wait_until("focus of the list", |_| last_line(inbox) != of_the_output);
+}
+
+/// Wait until the last line of the screen names a key, such as `enter`.
+#[track_caller]
+pub fn last_line_names(inbox: &Pty, key: &str) {
+    inbox.wait_until(&format!("`{key}` in the last line"), |_| {
+        last_line(inbox).to_lowercase().contains(key)
+    });
 }
 
 /// The last line of the screen, which shows the main keys.

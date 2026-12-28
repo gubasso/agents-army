@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use crate::dashboard::{
     begin, changes_with, confirm, end, escape, focus_the_list, focus_the_output, go_to_box, id_of,
-    leave, new_part, open, open_item, script, script_item, wait_for_the_prompt,
-    wait_for_the_script,
+    last_line, last_line_names, leave, new_part, open, open_item, script, script_item,
+    wait_for_the_prompt, wait_for_the_script,
 };
-use crate::support::{Agent, Pty, World, never_within, wait_for};
+use crate::support::{Agent, CommandRun, Pty, World, never_within, wait_for};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -248,26 +248,289 @@ fn screen_never_moves_while_typing() {
         let screen = inbox.screen();
         (!screen.contains("Name the bird.") || screen.contains("Name the tree.")).then_some(screen)
     });
-    inbox.keys("on\r");
-    assert_eq!(world.running_command("deploy").argv()[1..], ["heron"]);
-
-    // Now the selected script needs nothing, so the other one takes its place.
-    inbox.shows("Name the tree.");
+    // It rings and names the other script at once, and only then.
     wait_for("title with the name of the script", || {
         inbox.title().contains("rotate-token").then_some(())
     });
     wait_for("bell", || (inbox.bells() > bells).then_some(()));
+    inbox.keys("on\r");
+    assert_eq!(world.running_command("deploy").argv()[1..], ["heron"]);
+    // The selected script needs nothing now, but its output has the focus.
+    never_within(A_MOMENT, "another script on the screen", || {
+        let screen = inbox.screen();
+        screen.contains("Name the tree.").then_some(screen)
+    });
+
+    // The list gets the focus, so the program selects the other one.
+    inbox.keys("\x02l");
+    inbox.shows("Name the tree.");
+    last_line_names(&inbox, "enter");
+    the_list_has_the_focus(&inbox);
     never_within(A_MOMENT, "a second bell", || {
         (inbox.bells() != bells + 1).then(|| inbox.bells())
     });
-    // The output of that one has the focus.
+    focus_the_output(&inbox);
     inbox.keys("oak\r");
     assert_eq!(world.running_command("rotate").argv()[1..], ["oak"]);
+
+    what_is_open_keeps_the_selection();
 }
 
-/// The cases in which the output of a script gets the focus with no `enter`.
+/// A script whose prompt comes when the test ends its first command.
+struct Asker<'a> {
+    world: &'a World,
+    slug: String,
+    prepare: CommandRun,
+}
+
+impl<'a> Asker<'a> {
+    /// Its prompt has the text `Name of <slug>.`
+    #[track_caller]
+    fn start(world: &'a World, worker: &Agent, slug: &str) -> Self {
+        let ask = format!("  - ask: {{ save: name, text: \"Name of {slug}.\" }}\n");
+        let steps = run(&format!("prepare {slug}")) + &ask + &run_with_the_name("take");
+        send(worker, slug, &steps, &[]);
+        start(world, &[slug]);
+        let prepare = wait_for(&format!("first command of {slug}"), || {
+            let mut starts = world.command_starts("prepare").into_iter();
+            starts.find(|start| start.argv()[1] == slug)
+        });
+        Self {
+            world,
+            slug: slug.to_owned(),
+            prepare,
+        }
+    }
+
+    fn prompt(&self) -> String {
+        format!("Name of {}.", self.slug)
+    }
+
+    #[track_caller]
+    fn asks(&self) {
+        self.prepare.end(0);
+        wait_for_the_prompt(self.world, &self.slug);
+    }
+
+    /// The program selected this one, and the user answers it.
+    #[track_caller]
+    fn is_selected_and_ends(&self, inbox: &Pty) {
+        inbox.shows(&self.prompt());
+        focus_the_output(inbox);
+        self.is_answered(inbox);
+    }
+
+    /// The user answers it in another dashboard.
+    #[track_caller]
+    fn is_answered_elsewhere(&self) {
+        let other = open_script(self.world, &self.slug);
+        self.is_selected_and_ends(&other);
+        end(&other);
+    }
+
+    /// The user types the slug as the answer.
+    #[track_caller]
+    fn is_answered(&self, terminal: &Pty) {
+        terminal.keys(&format!("{}\r", self.slug));
+        let take = wait_for(&format!("answer of {}", self.slug), || {
+            let mut starts = self.world.command_starts("take").into_iter();
+            starts.find(|start| start.argv()[1] == self.slug)
+        });
+        take.end(0);
+        wait_for_the_script(self.world, &self.slug, "ok");
+    }
+}
+
+/// While the user is busy in the list, or selected no script, a script that
+/// starts to need input waits for its turn on the screen.
 #[track_caller]
-fn the_output_gets_the_focus() {
+fn what_is_open_keeps_the_selection() {
+    let world = World::new();
+    world.configure("[run]\njobs = 9\n");
+    for command in ["hold", "prepare", "take"] {
+        world.install_command(command);
+    }
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    // This one keeps the queue busy, so no summary comes.
+    send(&worker, "hold-it", &run("hold"), &[]);
+    start(&world, &["hold-it"]);
+    world.running_command("hold").print("the wind blows\n");
+    send(&worker, "idle-it", &run("hold --idle"), &[]);
+    let stays = |inbox: &Pty, asker: &Asker, bells: usize| {
+        wait_for("bell", || (inbox.bells() > bells).then_some(()));
+        wait_for("title with the name of the script", || {
+            inbox.title().contains(&asker.slug).then_some(())
+        });
+        never_within(A_MOMENT, "another script on the screen", || {
+            let screen = inbox.screen();
+            screen.contains(&asker.prompt()).then_some(screen)
+        });
+        assert_eq!(inbox.bells(), bells + 1);
+    };
+
+    for (slug, opens, closes) in [
+        ("ask-help", "?", "\x1b"),
+        ("ask-filter", "/idle", "\x1b"),
+        ("ask-start", "R", "n"),
+        ("ask-leave", "q", "\x1b"),
+    ] {
+        let gone = Asker::start(&world, &worker, &slug.replace("ask", "gone"));
+        let asker = Asker::start(&world, &worker, slug);
+        let inbox = open_idle(&world);
+        changes_with(&inbox, opens);
+        let bells = inbox.bells();
+        gone.asks();
+        stays(&inbox, &gone, bells);
+        // It needs nothing any more when the user is ready, so nothing moves.
+        gone.is_answered_elsewhere();
+        inbox.keys(closes);
+        inbox.shows("--idle");
+        never_within(A_MOMENT, "another selection", || {
+            let screen = inbox.screen();
+            (!screen.contains("--idle")).then_some(screen)
+        });
+
+        changes_with(&inbox, opens);
+        let bells = inbox.bells();
+        asker.asks();
+        stays(&inbox, &asker, bells);
+        inbox.keys(closes);
+        asker.is_selected_and_ends(&inbox);
+        end(&inbox);
+    }
+
+    // The scroll stands over an output that has the focus.
+    let asker = Asker::start(&world, &worker, "ask-scroll");
+    let inbox = open_script(&world, "hold-it");
+    inbox.shows("the wind blows");
+    focus_the_output(&inbox);
+    inbox.keys("\x02[");
+    let bells = inbox.bells();
+    asker.asks();
+    stays(&inbox, &asker, bells);
+    inbox.keys("q");
+    inbox.keys("\x02l");
+    asker.is_selected_and_ends(&inbox);
+    end(&inbox);
+
+    // A decision is selected, and no script.
+    let question = worker.ask("Which way?");
+    let asker = Asker::start(&world, &worker, "ask-decision");
+    let inbox = open_item(&world, &question, "Which way?");
+    let bells = inbox.bells();
+    asker.asks();
+    stays(&inbox, &asker, bells);
+    inbox.shows("Which way?");
+    end(&inbox);
+    asker.is_answered_elsewhere();
+
+    the_first_that_asked_comes_first(&world, &worker);
+}
+
+/// The user opens the dashboard with `idle-it`. Only the selected item shows its
+/// commands.
+#[track_caller]
+fn open_idle(world: &World) -> Pty {
+    let id = script_item(world, "idle-it");
+    let inbox = open(world, &[id_of(&id), "--tab", "scripts"]);
+    inbox.shows("--idle");
+    inbox
+}
+
+#[track_caller]
+fn the_first_that_asked_comes_first(world: &World, worker: &Agent) {
+    // Of several scripts, the one that asked first comes first. One that needs
+    // nothing any more does not come at all.
+    let last = Asker::start(world, worker, "ask-last");
+    let first = Asker::start(world, worker, "ask-first");
+    let gone = Asker::start(world, worker, "ask-gone");
+    let inbox = open_idle(world);
+    changes_with(&inbox, "?");
+    let bells = inbox.bells();
+    for asker in [&gone, &first, &last] {
+        asker.asks();
+        wait_for("title with the name of the script", || {
+            inbox.title().contains(&asker.slug).then_some(())
+        });
+    }
+    assert_eq!(inbox.bells(), bells + 3);
+    gone.is_answered_elsewhere();
+    escape(&inbox);
+    let (first_prompt, other_prompts) = (first.prompt(), [gone.prompt(), last.prompt()]);
+    inbox.wait_until("the prompt that came first", |screen| {
+        let wrong = other_prompts.iter().find(|prompt| screen.contains(*prompt));
+        assert_eq!(wrong, None, "{screen}");
+        screen.contains(&first_prompt)
+    });
+    first.is_selected_and_ends(&inbox);
+    inbox.keys("\x02l");
+    last.is_selected_and_ends(&inbox);
+    end(&inbox);
+
+    the_selected_script_rings_too(world, worker);
+}
+
+/// The terminal rings for the selected script too, but not while its output has
+/// the focus.
+#[track_caller]
+fn the_selected_script_rings_too(world: &World, worker: &Agent) {
+    for (slug, has_the_focus) in [("ask-selected", false), ("ask-focused", true)] {
+        let asker = Asker::start(world, worker, slug);
+        let inbox = open_script(world, slug);
+        inbox.shows("running");
+        if has_the_focus {
+            focus_the_output(&inbox);
+        }
+        let bells = inbox.bells();
+        asker.asks();
+        inbox.shows(&asker.prompt());
+        if has_the_focus {
+            never_within(A_MOMENT, "a bell for the focused output", || {
+                (inbox.bells() != bells).then(|| inbox.bells())
+            });
+        } else {
+            wait_for("bell", || (inbox.bells() > bells).then_some(()));
+            wait_for("title with the name of the script", || {
+                inbox.title().contains(slug).then_some(())
+            });
+            never_within(A_MOMENT, "a second bell", || {
+                (inbox.bells() != bells + 1).then(|| inbox.bells())
+            });
+            focus_the_output(&inbox);
+        }
+        asker.is_answered(&inbox);
+        end(&inbox);
+    }
+}
+
+/// The help of the place where the keys go. `?` alone reaches it in the list, and
+/// after the prefix key in the output.
+#[track_caller]
+fn help_of(inbox: &Pty, keys: &str) -> String {
+    changes_with(inbox, keys);
+    let help = inbox.shows("leave").screen();
+    escape(inbox);
+    help
+}
+
+/// Only the help of the list names this action.
+#[track_caller]
+fn the_list_has_the_focus(inbox: &Pty) {
+    let help = help_of(inbox, "?");
+    assert!(help.contains("take-back"), "{help}");
+}
+
+#[track_caller]
+fn the_output_has_the_focus(inbox: &Pty) {
+    let help = help_of(inbox, "\x02?");
+    assert!(!help.contains("take-back"), "{help}");
+}
+
+/// The user starts a script, it starts to run after the queue, and it needs
+/// input. None of them moves the focus.
+#[track_caller]
+fn only_the_user_moves_the_focus() {
     let world = World::new();
     world.configure("[run]\njobs = 1\n");
     for command in ["first", "second", "paint", "dig"] {
@@ -275,11 +538,11 @@ fn the_output_gets_the_focus() {
     }
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
-    send(&worker, "first-it", &run("first"), &[]);
+    send(&worker, "first-it", &run("first --alpha"), &[]);
     let ask = "  - ask: { save: name, text: \"Name the lake.\" }\n";
     let more = "  - ask: { save: name, text: \"Name the hill.\" }\n";
     let steps = [
-        run("second").as_str(),
+        run("second --beta").as_str(),
         ask,
         &run_with_the_name("paint"),
         more,
@@ -287,50 +550,139 @@ fn the_output_gets_the_focus() {
     ]
     .concat();
     send(&worker, "second-it", &steps, &[]);
-    let help_of = |inbox: &Pty, keys: &str| {
-        changes_with(inbox, keys);
-        let help = inbox.shows("leave").screen();
-        escape(inbox);
-        help
-    };
 
-    // The user starts the selected script, and it runs at once.
+    // Only the selected item shows its commands.
+    send(&worker, "third-it", &run("first --gamma"), &[]);
+    send(&worker, "fourth-it", &run("first --delta"), &[]);
+
+    // A start that runs at once. The script leaves the box, so the list selects
+    // the next one, and then the last one.
     let inbox = open_script(&world, "first-it");
-    inbox.keys("r");
+    inbox.shows("--alpha").keys("r");
     let first = world.running_command("first");
-    first.print("the wind blows\n");
-    inbox.shows("the wind blows");
-    let help = help_of(&inbox, "\x02?");
-    assert!(!help.contains("take-back"), "{help}");
+    inbox.shows("--beta");
+    the_list_has_the_focus(&inbox);
+    end(&inbox);
+    let inbox = open_script(&world, "fourth-it");
+    inbox.shows("--delta").keys("r");
+    inbox.shows("--gamma");
+    end(&inbox);
+    let inbox = open_script(&world, "fourth-it");
+    inbox.shows("--delta").keys("u");
+    wait_for_the_script(&world, "fourth-it", "waiting");
     end(&inbox);
 
-    // A script that first waits in the queue gets no focus when it runs.
+    // A script that first waits in the queue.
     start(&world, &["second-it"]);
     let inbox = open_script(&world, "second-it");
+    inbox.shows("--beta");
+    the_list_has_the_focus(&inbox);
     first.end(0);
     let second = world.running_command("second");
     second.print("the rain falls\n");
     inbox.shows("the rain falls");
-    let help = help_of(&inbox, "?");
-    assert!(help.contains("take-back"), "{help}");
+    the_list_has_the_focus(&inbox);
 
-    // It is the selected one, and now it needs input.
+    // The selected script needs input.
     second.end(0);
     inbox.shows("Name the lake.");
     wait_for_the_prompt(&world, "second-it");
+    last_line_names(&inbox, "enter");
+    the_list_has_the_focus(&inbox);
+    inbox.keys("z");
+    focus_the_output(&inbox);
     inbox.keys("blue\r");
     let paint = world.running_command("paint");
     assert_eq!(paint.argv()[1..], ["blue"]);
 
-    // After `l`, the next prompt leaves the focus in the list.
+    // After `l`, the next prompt leaves the focus in the list too.
     focus_the_list(&inbox);
     paint.end(0);
     inbox.shows("Name the hill.");
     wait_for_the_prompt(&world, "second-it");
+    last_line_names(&inbox, "enter");
+    the_list_has_the_focus(&inbox);
     inbox.keys("z");
     focus_the_output(&inbox);
     inbox.keys("green\r");
     assert_eq!(world.running_command("dig").argv()[1..], ["green"]);
+}
+
+/// A key after the prefix key selects a script that waits in the queue, so the
+/// list gets the focus.
+#[track_caller]
+fn a_queued_script_gets_no_focus() {
+    let world = World::new();
+    world.configure("[run]\njobs = 1\n");
+    world.install_command("build");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    send(&worker, "build-it", &run("build"), &[]);
+    send(&worker, "later-it", &run("build --later"), &[]);
+    start(&world, &["build-it", "later-it"]);
+    let build = world.running_command("build");
+    build.print("the wall stands\n");
+    let inbox = open_script(&world, "build-it");
+    inbox.shows("the wall stands");
+    focus_the_output(&inbox);
+    inbox.keys("\x02j");
+    inbox.shows("--later");
+    the_list_has_the_focus(&inbox);
+    // `enter` moves the focus only to a script that runs.
+    inbox.keys("\r");
+    the_list_has_the_focus(&inbox);
+    assert!(build.runs());
+}
+
+/// The user clicks on `name-it` while the output of `build-it` has the focus.
+#[track_caller]
+fn a_click_goes_to_the_list(inbox: &Pty, name: &CommandRun, build: &CommandRun) {
+    // A click on an item gives the focus to the list. There, `ctrl-c` stops no
+    // script and closes nothing.
+    inbox.keys("\x02j");
+    inbox.shows("the wall stands");
+    the_output_has_the_focus(inbox);
+    let row = place(&inbox.lines(), "name-it") + 1;
+    inbox.keys(&format!("\x1b[<0;12;{row}M\x1b[<0;12;{row}m"));
+    inbox.shows("row 90.");
+    the_list_has_the_focus(inbox);
+    inbox.keys("\x03");
+    never_within(A_MOMENT, "the end of the dashboard", || inbox.end());
+    inbox.shows("row 90.");
+    assert!(name.runs() && build.runs());
+}
+
+/// The output of `build-it` has the focus when that script ends.
+#[track_caller]
+fn an_ended_script_keeps_the_keys(world: &World, inbox: &Pty, name: &CommandRun) {
+    // The script with the focus ends. Its output keeps the focus, and a key that
+    // the user typed for it reaches nothing else.
+    focus_the_output(inbox);
+    inbox.keys("\x02j");
+    inbox.shows("the wall stands");
+    let typed = name.ask("The moon? ", false);
+    inbox.keys("\x02x");
+    confirm(inbox);
+    wait_for_the_script(world, "build-it", "interrupted");
+    last_line_names(inbox, "ctrl-b l");
+    let line = last_line(inbox);
+    for key in ["\r", "k", "r", "u", "?", "z", "q", "\x03"] {
+        inbox.keys(key);
+    }
+    never_within(A_MOMENT, "an effect of a key", || {
+        let screen = inbox.screen();
+        let stays = screen.contains("the wall stands") && last_line(inbox) == line;
+        (!stays || inbox.end().is_some()).then_some(screen)
+    });
+    the_output_has_the_focus(inbox);
+    inbox.keys("\x02l");
+    // The script left the box `Queue`, so the list selects the other one.
+    inbox.shows("row 90.").hides("the wall stands");
+    the_list_has_the_focus(inbox);
+    focus_the_output(inbox);
+    inbox.keys("full\r");
+    assert_eq!(typed.wait(), "full");
+    assert!(name.runs());
 }
 
 // VERIFIES board:keys-reach-only-one-target
@@ -355,6 +707,9 @@ fn keys_reach_only_one_target() {
 
     let inbox = open_script(&world, "name-it");
     inbox.shows("Name the bird.");
+    // The dashboard opens with the focus in the list, also at a prompt.
+    last_line_names(&inbox, "enter");
+    the_list_has_the_focus(&inbox);
     focus_the_output(&inbox);
     inbox.keys("xjq?[/r\r");
     let name = world.running_command("name");
@@ -416,9 +771,7 @@ fn keys_reach_only_one_target() {
     // The list takes the keys after `l`, until Enter gives them back. A move in
     // the list and a script that needs input leave them there.
     focus_the_list(&inbox);
-    changes_with(&inbox, "?");
-    inbox.shows("take-back");
-    escape(&inbox);
+    the_list_has_the_focus(&inbox);
     inbox.keys("k");
     inbox.shows("row 90.");
     let typed = name.ask("The sea? ", false);
@@ -429,16 +782,8 @@ fn keys_reach_only_one_target() {
     assert_eq!(typed.wait(), "salt");
     assert!(name.runs());
 
-    // The list gets the focus when the script with the focus ends.
-    inbox.keys("\x02j");
-    inbox.shows("the wall stands");
-    inbox.keys("\x02x");
-    confirm(&inbox);
-    wait_for_the_script(&world, "build-it", "interrupted");
-    inbox.hides("the wall stands");
-    changes_with(&inbox, "?");
-    inbox.shows("take-back");
-    assert!(name.runs());
+    a_click_goes_to_the_list(&inbox, &name, &build);
+    an_ended_script_keeps_the_keys(&world, &inbox, &name);
     inbox.close();
 
     // Another prefix key.
@@ -453,7 +798,8 @@ fn keys_reach_only_one_target() {
     confirm(&inbox);
     wait_for_the_script(&world, "name-it", "interrupted");
 
-    the_output_gets_the_focus();
+    only_the_user_moves_the_focus();
+    a_queued_script_gets_no_focus();
 }
 
 // VERIFIES board:leaving-asks-about-running-scripts
@@ -536,7 +882,7 @@ fn leaving_asks_about_running_scripts() {
 #[test]
 fn summary_names_each_result() {
     let world = World::new();
-    world.configure("[run]\njobs = 5\n");
+    world.configure("[run]\njobs = 6\n");
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
     let slugs = ["one-it", "two-it", "three-it", "four-it", "five-it"];
@@ -546,7 +892,7 @@ fn summary_names_each_result() {
     }
     // The check of this one gets stricter after the script arrived.
     send(&worker, "push-it", &run("git push origin login"), &[]);
-    world.configure("[run]\njobs = 5\n\n[scripts.checks]\n\"scope/needs-check\" = \"error\"\n");
+    world.configure("[run]\njobs = 6\n\n[scripts.checks]\n\"scope/needs-check\" = \"error\"\n");
 
     let inbox = open(&world, &["--tab", "scripts"]);
     for slug in slugs {
@@ -607,4 +953,40 @@ fn summary_names_each_result() {
     assert!(!inbox.screen().contains("one-it"), "{}", inbox.screen());
     inbox.close();
     quiet("six-it");
+
+    the_summary_waits_for_the_list();
+}
+
+/// While an output has the focus, the summary shows only after the user goes
+/// back to the list.
+#[track_caller]
+fn the_summary_waits_for_the_list() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let slugs = ["push-it", "check-it"];
+    for slug in slugs {
+        world.install_command(slug);
+        worker.send_script(slug, &[slug]);
+    }
+    start(&world, &slugs);
+    let [push, check] = slugs.map(|slug| world.running_command(slug));
+    push.print("the heron flies\n");
+    let inbox = open_script(&world, "push-it");
+    inbox.shows("the heron flies");
+    focus_the_output(&inbox);
+    // Only the summary shows the last line of the script that is not selected.
+    check.print("The disk is full.\n");
+    check.end(1);
+    wait_for_the_script(&world, "check-it", "failed");
+    push.end(0);
+    wait_for_the_script(&world, "push-it", "ok");
+    never_within(A_MOMENT, "a summary over the output", || {
+        let screen = inbox.screen();
+        screen.contains("The disk is full.").then_some(screen)
+    });
+    inbox.keys("\x02l");
+    inbox.shows("The disk is full.");
+    changes_with(&inbox, "z");
+    inbox.hides("The disk is full.");
 }

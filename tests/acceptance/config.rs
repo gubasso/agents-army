@@ -462,6 +462,8 @@ fn options_show_what_exists() {
         "places.desktop",
         "places.first_tab",
         "places.terminal",
+        "ranks.captain.edits",
+        "ranks.lieutenant.edits",
         "refresh.notice_at",
         "run.command_timeout",
         "run.jobs",

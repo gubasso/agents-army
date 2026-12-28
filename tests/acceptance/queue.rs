@@ -530,6 +530,62 @@ fn needs_run_first() {
     assert_eq!(order, ["docs", "two", "three", "one"]);
 }
 
+/// Blocked scripts wait again, and none starts by itself.
+#[track_caller]
+fn waits_for_the_user(world: &World, slugs: &[&str]) {
+    for slug in slugs {
+        wait_for_state(world, slug, "waiting");
+    }
+    never_within(ONE_SECOND, "start with no user", || {
+        let mut slugs = slugs.iter();
+        slugs.find(|slug| state(world, slug) != "waiting" || started(world, slug).is_some())
+    });
+}
+
+#[track_caller]
+fn stays_blocked(world: &World, slug: &str) {
+    never_within(ONE_SECOND, "end of the block", || {
+        let state = state(world, slug);
+        (state != "blocked").then_some(state)
+    });
+}
+
+/// A new version of one failed need is not enough. A need that no longer exists
+/// blocks the script too.
+#[track_caller]
+fn two_failed_needs_block_a_script(world: &World, worker: &Agent) {
+    let needs = ["north", "south"];
+    for need in needs {
+        let _ = send(worker, need, "wait", &[]).ok();
+    }
+    let _ = send(worker, "meet", "tell", &needs).ok();
+    let _ = send(worker, "part", "tell", &["south"]).ok();
+    let run = start(world, &["north", "south", "meet", "part"]);
+    for need in needs {
+        wait_for_start(world, need).end(1);
+        wait_for_state(world, need, "failed");
+    }
+    let _ = run.wait().refused();
+    assert_eq!(state(world, "meet"), "blocked");
+
+    let _ = send(worker, "north", "tell", &[]).ok();
+    stays_blocked(world, "meet");
+    let _ = send(worker, "south", "tell", &[]).ok();
+    waits_for_the_user(world, &["meet", "part"]);
+    let _ = world.user(&["run", "north", "south", "meet", "--yes"]).ok();
+    assert_eq!(state(world, "meet"), "ok");
+    assert_eq!(state(world, "part"), "waiting");
+
+    let _ = send(worker, "east", "wait", &[]).ok();
+    let _ = send(worker, "after-east", "tell", &["east"]).ok();
+    let run = start(world, &["east"]);
+    wait_for_start(world, "east").end(1);
+    let _ = run.wait().refused();
+    wait_for_state(world, "after-east", "blocked");
+    let _ = worker.run(&["script", "done", "east"]).ok();
+    stays_blocked(world, "after-east");
+}
+
 // VERIFIES queue:failed-need-blocks-only-its-chain
 #[test]
 fn failed_need_blocks_only_its_chain() {
@@ -564,13 +620,17 @@ fn failed_need_blocks_only_its_chain() {
         });
     }
 
-    // After a new version of the need, the session sends its script again.
+    // A new version of the need waits, so both wait for the user again. Their
+    // sessions do nothing for that.
     let _ = send(&worker, "push", "tell", &[]).ok();
+    waits_for_the_user(&world, &["deploy", "announce"]);
     let _ = world.user(&["run", "push", "--yes"]).ok();
-    assert_eq!(state(&world, "deploy"), "blocked");
-    assert_eq!(messages_with(&other, "deploy"), 1);
-    let _ = send(&other, "deploy", "tell", &["worker-shop/push"]).ok();
-    let _ = world.user(&["run", "deploy", "--yes"]).ok();
+    waits_for_the_user(&world, &["deploy", "announce"]);
+    let _ = world.user(&["run", "deploy", "announce", "--yes"]).ok();
+    for slug in ["deploy", "announce"] {
+        assert_eq!(state(&world, slug), "ok");
+    }
+    two_failed_needs_block_a_script(&world, &worker);
 
     // A withdrawn need stops them too, and a held one does not.
     let _ = send(&worker, "gone", "tell", &[]).ok();
@@ -578,6 +638,12 @@ fn failed_need_blocks_only_its_chain() {
     let _ = worker.run(&["script", "withdraw", "gone"]).ok();
     wait_for_state(&world, "after-gone", "blocked");
     let _ = other.wait_for_message("after-gone");
+    stays_blocked(&world, "after-gone");
+    // A new script with the slug of the need takes its place.
+    let _ = send(&worker, "gone", "tell", &[]).ok();
+    waits_for_the_user(&world, &["after-gone"]);
+    let _ = world.user(&["run", "gone", "after-gone", "--yes"]).ok();
+    assert_eq!(state(&world, "after-gone"), "ok");
 
     let file = shop.dir.join("held.yaml");
     let text = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [tell, held]\n";
@@ -751,10 +817,14 @@ fn restart_empties_the_queue() {
     let _ = wait_for_start(&world, "four");
     drop(runs);
 
-    let runs = [start(&world, &["five"]), start(&world, &["six"])];
+    let _ = send(&worker, "after-four", "wait", &["four"]).ok();
+    let runs = ["five", "after-four", "six"].map(|slug| start(&world, &[slug]));
+    assert_eq!(state(&world, "after-four"), "queued");
     world.restart_the_host();
     drop(runs);
     assert_eq!(state(&world, "four"), "interrupted");
+    // A script behind an interrupted one is blocked, and the others wait.
+    wait_for_state(&world, "after-four", "blocked");
     never_within(ONE_SECOND, "start with no user", || {
         started(&world, "five")
             .or_else(|| started(&world, "six"))

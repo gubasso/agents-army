@@ -496,7 +496,7 @@ fn stopped_refresh_waits() {
     assert!(title.starts_with("failure: "), "{item}");
     assert!(title.contains("Please log in"), "{item}");
 
-    // A resume by another session needs no authorization.
+    // A resume by its superior needs no authorization.
     world.program_works("claude");
     let _ = general.run(&["resume", "captain-shop"]).ok();
     let last = next_of(&world, "captain-shop", &next);

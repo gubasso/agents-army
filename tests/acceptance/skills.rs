@@ -233,6 +233,8 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
     (
         "tasks",
         &[
+            &["domain"],
+            &["lieutenant"],
             &["agents-army task add"],
             &["agents-army track add"],
             &["--depends-on"],

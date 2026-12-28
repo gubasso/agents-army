@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::dashboard::{end, focus_the_output, last_line_names, open_behind_a_summary};
 use crate::support::{
     Agent, CommandRun, Pty, Size, World, never_within, processes, wait_for, wait_up_to,
 };
@@ -229,20 +230,22 @@ fn wait_for_mark(world: &World, slug: &str, wanted: Option<&str>) {
 fn dashboard(world: &World, slug: &str) -> Pty {
     let item = wait_for(&format!("item of `{slug}`"), || item(world, slug));
     let id = item["id"].as_str().unwrap();
-    let inbox = world.in_terminal(&["agents-army", "inbox", id, "--tab", "scripts"]);
-    inbox.shows(slug);
-    inbox
+    open_behind_a_summary(world, id, slug)
 }
 
-/// Move the focus from the list to the output of the selected script. The last
-/// line says where the keys go, so it stays the same where the output has the
-/// focus already, and the Enter is then an answer to the prompt.
+/// The user starts a script in the dashboard, goes to its output, and its first
+/// command ends. The script leaves the open box at its start, so the user opens
+/// it again.
 #[track_caller]
-fn go_to_the_output(inbox: &Pty) {
-    let last_line = || inbox.lines().pop().unwrap_or_default();
-    let of_the_list = last_line();
-    inbox.keys("\r");
-    inbox.wait_until("focus of the output", |_| last_line() != of_the_list);
+fn run_in_the_dashboard(world: &World, slug: &str) -> Pty {
+    let inbox = dashboard(world, slug);
+    inbox.keys("r");
+    let command = first_command(world, slug);
+    end(&inbox);
+    let inbox = dashboard(world, slug);
+    focus_the_output(&inbox);
+    command.end(0);
+    inbox
 }
 
 // VERIFIES prompts:secret-stays-hidden
@@ -712,9 +715,7 @@ fn each_kind_is_clear() {
     let mut steps = vec!["run: [work]"];
     steps.extend(EACH_KIND);
     send(&worker, "board", &steps);
-    let inbox = dashboard(&world, "board");
-    inbox.keys("r");
-    go_on(&world, "board");
+    let inbox = run_in_the_dashboard(&world, "board");
     let command = world.running_command("work");
     command.print("the output before\n");
     inbox.shows("the output before");
@@ -856,9 +857,7 @@ fn foreign_prompt_works() {
     // A command that hides its input, and one that reads for more than a second.
     for (slug, hidden) in [("hides", true), ("reads", false)] {
         send(&worker, slug, &["run: [work]"]);
-        let inbox = dashboard(&world, slug);
-        inbox.keys("r");
-        go_on(&world, slug);
+        let inbox = run_in_the_dashboard(&world, slug);
         let command = world.running_command("work");
         never_within(
             Duration::from_millis(1500),
@@ -968,9 +967,7 @@ fn stop_restores_the_terminal() {
         "run: [tell]",
     ];
     send(&worker, "board", &steps);
-    let inbox = dashboard(&world, "board");
-    inbox.keys("r");
-    go_on(&world, "board");
+    let inbox = run_in_the_dashboard(&world, "board");
     inbox.shows("The word of the board?");
     wait_for_mark(&world, "board", CERTAIN);
     inbox.keys("half\x03");
@@ -1019,7 +1016,8 @@ fn prompt_waits_for_the_dashboard() {
     waits("in-the-dashboard");
     let inbox = dashboard(&world, "in-the-dashboard");
     inbox.shows("A new forge token.");
-    go_to_the_output(&inbox);
+    last_line_names(&inbox, "enter");
+    focus_the_output(&inbox);
     type_hidden(&inbox, "heron");
     wait_for("end of the script", || {
         (state(&world, "in-the-dashboard") == "ok").then_some(())

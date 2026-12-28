@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::dashboard::open_behind_a_summary;
 use crate::support::{
     Agent, CommandRun, Output, Project, Pty, World, never_within, processes, wait_for, wait_up_to,
 };
@@ -120,7 +121,7 @@ fn item_of(world: &World, session: &str) -> String {
 /// Open the dashboard with this item.
 #[track_caller]
 fn dashboard(world: &World, item: &str) -> Pty {
-    world.in_terminal(&["agents-army", "inbox", item, "--tab", "scripts"])
+    open_behind_a_summary(world, item, "")
 }
 
 // VERIFIES scripts:runs-exactly-as-checked

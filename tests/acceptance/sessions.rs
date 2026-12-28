@@ -1,6 +1,7 @@
 //! The rules of `_docs/specs/SPEC-sessions.md`.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -108,6 +109,7 @@ fn fitting_session_is_reused() {
     let shop = world.project("shop");
     let login = shop.worktree("login");
     let cart = shop.worktree("cart");
+    let hill = shop.worktree("hill");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "idle-worker", "worker", &login);
     let folder = login.display().to_string();
@@ -128,7 +130,12 @@ fn fitting_session_is_reused() {
     let folder_of_cart = cart.display().to_string();
     let open_cart = ["open", "worker", &folder_of_cart, "--brief", "-"];
     let _ = opened(&world, || captain.run_with_stdin(&open_cart, BRIEF));
-    let of_the_user = opened(&world, || world.user_in(&login, &["open", "worker"]));
+    let of_the_user = opened(&world, || {
+        world.user_in(&hill, &["open", "worker", "--new"])
+    });
+    let folder_of_hill = hill.display().to_string();
+    let open_hill = ["open", "worker", &folder_of_hill, "--brief", "-"];
+    let _ = opened(&world, || captain.run_with_stdin(&open_hill, BRIEF));
     worker.start_turn("Look at one more thing.");
     world.wait_for_session("idle-worker", "state", "working");
     let _ = opened(&world, || captain.run_with_stdin(&open, BRIEF));
@@ -138,37 +145,12 @@ fn fitting_session_is_reused() {
     let mut new = open.to_vec();
     new.push("--new");
     let _ = opened(&world, || captain.run_with_stdin(&new, BRIEF));
-    world.desktop.focus_the_browser();
+    // With a superior, only the sessions of that one fit for the user.
+    let superior = ["open", "worker", "--superior", "user"];
     let before = chain(&world);
-    let _ = world
-        .user_in(&login, &["open", "worker"])
-        .ok()
-        .says(&of_the_user);
+    let _ = world.user_in(&hill, &superior).ok().says(&of_the_user);
     assert_eq!(chain(&world), before);
-    let front = world.terminal.front().expect("the terminal in front");
-    assert_eq!(front.session.as_deref(), Some(of_the_user.as_str()));
-
-    let _ = world
-        .command(&["open", "worker", "--brief", "-"])
-        .dir(&login)
-        .stdin(BRIEF)
-        .run()
-        .refused()
-        .error_says(&of_the_user);
-    assert_eq!(chain(&world), before);
-
-    // It fits for the user in a turn too, because the user asks for it.
-    let busy = world.agent(&of_the_user);
-    busy.start_turn("Look at the form.");
-    world.wait_for_session(&of_the_user, "state", "working");
-    world.desktop.focus_the_browser();
-    let _ = world
-        .user_in(&login, &["open", "worker"])
-        .says(&of_the_user);
-    assert_eq!(chain(&world), before);
-    let front = world.terminal.front().expect("the terminal in front");
-    assert_eq!(front.session, Some(of_the_user));
-    assert_eq!(busy.doing(), Doing::Working);
+    let _ = opened(&world, || world.user_in(&shop.dir, &superior));
 
     // An aide fits by its scope.
     let aide = ["open", "aide", "--scope", "login", "--brief", "-"];
@@ -185,6 +167,70 @@ fn fitting_session_is_reused() {
     add_task(&captain, "add-door");
     let of_the_task = opened(&world, || captain.run(&["task", "start", "add-door"]));
     assert_eq!(of_the_task, "worker-add-door");
+
+    any_worker_of_the_project_fits_for_the_user();
+}
+
+/// The user names no superior, so each worker and each lieutenant of the project
+/// fits. The folder comes first, then an idle one, and then the first start.
+#[track_caller]
+fn any_worker_of_the_project_fits_for_the_user() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let cart = shop.worktree("cart");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let shows = |rank: &str, dir: &Path, name: &str| {
+        world.desktop.focus_the_browser();
+        let before = chain(&world);
+        let _ = world.user_in(dir, &["open", rank]).ok().says(name);
+        assert_eq!(chain(&world), before);
+        let front = world.terminal.front().expect("the terminal in front");
+        assert_eq!(front.session.as_deref(), Some(name));
+    };
+    // No name tells the order of the starts.
+    let first = world.open_under(&captain, "worker-swan", "worker", &login);
+    for dir in [&login, &shop.dir, &cart] {
+        shows("worker", dir, "worker-swan");
+    }
+    let _ = world.open_under(&captain, "lieutenant-shop", "lieutenant", &login);
+    shows("lieutenant", &cart, "lieutenant-shop");
+    // It fits in a turn too, because the user asks for it.
+    first.start_turn("Look at the form.");
+    world.wait_for_session("worker-swan", "state", "working");
+    shows("worker", &shop.dir, "worker-swan");
+    assert_eq!(first.doing(), Doing::Working);
+    first.end_turn();
+    world.wait_for_session("worker-swan", "state", "idle");
+    // Nobody gets the brief of this call, so it ends as refused.
+    let before = chain(&world);
+    let _ = world
+        .command(&["open", "worker", "--brief", "-"])
+        .dir(&shop.dir)
+        .stdin(BRIEF)
+        .run()
+        .refused()
+        .error_says("worker-swan");
+    assert_eq!(chain(&world), before);
+
+    // Both are idle in another folder, so the first start counts.
+    let second = world.open("worker-heron", "worker", &cart);
+    shows("worker", &shop.dir, "worker-swan");
+    // An idle one comes before one that started earlier.
+    first.start_turn("Look at the button.");
+    world.wait_for_session("worker-swan", "state", "working");
+    shows("worker", &shop.dir, "worker-heron");
+    // The given folder comes before both.
+    shows("worker", &login, "worker-swan");
+    first.end_turn();
+    world.wait_for_session("worker-swan", "state", "idle");
+    second.start_turn("Look at the cart.");
+    world.wait_for_session("worker-heron", "state", "working");
+    shows("worker", &cart, "worker-heron");
+
+    // Another project has no such worker.
+    let blog = world.project("blog");
+    let _ = opened(&world, || world.user_in(&blog.dir, &["open", "worker"]));
 }
 
 // VERIFIES sessions:unknown-session-is-offered-first
@@ -406,6 +452,43 @@ fn brief_is_only_text() {
         assert!(!knows(&worker, "An old secret."));
     }
     assert!(!mark.exists());
+
+    // A session gives no other file, and the user gives each one.
+    let other = world.open_under(&captain, "worker-other", "worker", &shop.dir);
+    let of_the_other = scratch(&other).join("brief.md");
+    let of_the_project = shop.dir.join("brief.md");
+    let around = scratch(&captain).join("../worker-other/brief.md");
+    let link = scratch(&captain).join("link.md");
+    symlink(&of_the_other, &link).unwrap();
+    symlink(&shop.dir, scratch(&captain).join("linked")).unwrap();
+    let below_a_link = scratch(&captain).join("linked/brief.md");
+    let before = chain(&world);
+    for file in [
+        &of_the_other,
+        &of_the_project,
+        &around,
+        &link,
+        &below_a_link,
+    ] {
+        fs::write(file, BRIEF).unwrap();
+        let file = file.display().to_string();
+        let words = [
+            "open", "worker", &folder, "--new", "--name", "late", "--brief", &file,
+        ];
+        let _ = captain.run(&words).refused();
+        assert_eq!(chain(&world), before, "after {file}");
+    }
+    for (name, file) in [
+        ("first", &of_the_project),
+        ("second", &of_the_other),
+        ("third", &link),
+    ] {
+        let file = file.display().to_string();
+        let words = ["open", "worker", "--new", "--name", name, "--brief", &file];
+        let _ = world.user_in(&shop.dir, &words).ok();
+        let message = world.agent(name).first_message();
+        assert!(message.contains("Do the work."), "{message}");
+    }
 }
 
 // VERIFIES sessions:start-is-confirmed

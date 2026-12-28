@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::dashboard;
-use crate::support::{Agent, BRIEF, Doing, Output, World, never_within};
+use crate::support::{Agent, BRIEF, Doing, Output, World, never_within, wait_for};
 
 const A_MOMENT: Duration = Duration::from_millis(500);
 
@@ -469,10 +469,13 @@ fn asker_closes_its_question() {
 fn helper_takes_a_question() {
     let world = World::new();
     let shop = world.project("shop");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
     let aide = world.open_under(&captain, "aide-captain-shop-login", "aide", &shop.dir);
-    let whole_item = |title: &str| {
+    let of_the_general = world.open_under(&general, "aide-news", "aide", &shop.dir);
+    let whole_item = |aide: &Agent, title: &str| {
         let text = aide.wait_for_message(title);
         for part in ["Both ways work.", "the first way", "the second way"] {
             assert!(text.contains(part), "no `{part}` in {text}");
@@ -481,22 +484,47 @@ fn helper_takes_a_question() {
 
     let first = worker.ask("Which way to the shop?");
     let words = ["assign", &first, "aide-captain-shop-login"];
-    let _ = worker.run(&words).refused();
-    let _ = world.user(&["assign", &first, "worker-shop"]).refused();
+    // Only the user and the superior of the aide give it, and only to an aide.
+    for caller in [&worker, &general, &of_the_general] {
+        let _ = caller.run(&words).refused();
+    }
+    let _ = captain.run(&["assign", &first, "aide-news"]).refused();
+    for other in ["worker-shop", "lieutenant-shop", "captain-shop", "general"] {
+        let _ = world.user(&["assign", &first, other]).refused();
+    }
+    let _ = captain
+        .run(&["assign", &first, "lieutenant-shop"])
+        .refused();
+    never_within(A_MOMENT, "a question after a refusal", || {
+        let mut aides = [&aide, &of_the_general].into_iter();
+        aides
+            .find(|aide| count(aide, "Which way to the shop?") > 0)
+            .map(Agent::messages)
+    });
     let _ = world.user(&words).ok();
-    whole_item("Which way to the shop?");
+    whole_item(&aide, "Which way to the shop?");
     let second = worker.ask("Which way to the sea?");
     let words = ["assign", &second, "aide-captain-shop-login"];
     let _ = captain.run(&words).ok();
-    whole_item("Which way to the sea?");
+    whole_item(&aide, "Which way to the sea?");
+    // The superior of the aide is not the superior of the session that asked.
+    let third = worker.ask("Which way to the hill?");
+    let _ = general.run(&["assign", &third, "aide-news"]).ok();
+    whole_item(&of_the_general, "Which way to the hill?");
 
-    let of_the_aide = aide.messages().len();
+    let of_the_aides = [&aide, &of_the_general].map(|aide| aide.messages().len());
     let _ = world.user(&["answer", &first, "1"]).ok();
     let _ = worker.wait_for_message("the first way");
     let _ = world.user(&["answer", &second, "2"]).ok();
     let _ = worker.wait_for_message("the second way");
-    never_within(A_MOMENT, "an answer for the aide", || {
-        (aide.messages().len() != of_the_aide).then_some(())
+    let answers = count(&worker, "the first way");
+    let _ = world.user(&["answer", &third, "1"]).ok();
+    wait_for("answer to the last question", || {
+        (count(&worker, "the first way") > answers).then_some(())
+    });
+    never_within(A_MOMENT, "an answer for an aide", || {
+        let now = [&aide, &of_the_general].map(|aide| aide.messages().len());
+        (now != of_the_aides).then_some(())
     });
 }
 
