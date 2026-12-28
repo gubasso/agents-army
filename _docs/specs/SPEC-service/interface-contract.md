@@ -26,7 +26,7 @@ A session can use these commands, by `service:session-has-a-fixed-list`. The pro
 | Area                   | Commands                                                                                                                                                               |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | the chain              | `list`, `whoami`, `open`, `resume`, `adopt`, `promote`, `move`, `restart`, `retire`, `prune`, `focus`                                                                  |
-| the work               | each command of `task` and `track`                                                                                                                                     |
+| the work               | each command of `task`, `track`, and `domain`                                                                                                                          |
 | messages and questions | `message`, `ask`, `reply`, `close`, `assign`, `pending`                                                                                                                |
 | scripts                | each command of `script`                                                                                                                                               |
 | context                | `refresh`, each command of `handoff`, `recover --list`, `event`                                                                                                        |

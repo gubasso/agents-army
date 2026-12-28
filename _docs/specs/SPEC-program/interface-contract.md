@@ -56,19 +56,19 @@ The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `co
 - Format: one JSON object with `schema_version` and the member of the table
 - Rule: `program:machine-output-is-clean`
 
-| Command                                          | Member     | Fields of the value, or of each entry of the list                                 |
-| ------------------------------------------------ | ---------- | --------------------------------------------------------------------------------- |
-| `agents-army whoami`                             | `session`  | the fields of one entry of `agents-army list --json`                              |
-| `agents-army task list`                          | `tasks`    | the fields of `tasks.yaml`, with `ready` and `blocked_by`                         |
-| `agents-army task show`                          | `task`     | the fields of `tasks.yaml`, with `report` and `history`: `at`, `by`, `from`, `to` |
-| `agents-army task graph`                         | `tasks`    | `id`, `status`, `session`, `depends_on`                                           |
-| `agents-army task validate`                      | `problems` | `file`, `line`, `text`                                                            |
-| `agents-army message list`                       | `messages` | `id`, `from`, `to`, `at`, `state`, `first_line`, `delivered`                      |
-| `agents-army handoff list`                       | `handoffs` | `id`, `session`, `generation`, `for`, `state`, `at`                               |
-| `agents-army agent list`                         | `agents`   | `name`, `file`, `in_use`, `cannot`                                                |
-| `agents-army rules show`                         | `rules`    | `name`, `text`, `source`                                                          |
-| `agents-army skill list`                         | `skills`   | `name`, `summary`                                                                 |
-| `agents-army doctor <category>`, except `config` | `checks`   | the fields of `agents-army doctor --json`                                         |
+| Command                                          | Member     | Fields of the value, or of each entry of the list                                                                                                                                                                                             |
+| ------------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agents-army whoami`                             | `session`  | the fields of one entry of `agents-army list --json`                                                                                                                                                                                          |
+| `agents-army task list`                          | `tasks`    | the fields of `tasks.yaml`, with `ready` and `blocked_by`. `domain` is the one that counts: the one of the task, else the one of its track, else null. The object also holds `domains`: `id`, `summary`, `open`, the number of its open tasks |
+| `agents-army task show`                          | `task`     | the fields of `tasks.yaml`, with `report` and `history`: `at`, `by`, `from`, `to`. `domain` is the one that counts: the one of the task, else the one of its track, else null                                                                 |
+| `agents-army task graph`                         | `tasks`    | `id`, `status`, `session`, `depends_on`                                                                                                                                                                                                       |
+| `agents-army task validate`                      | `problems` | `file`, `line`, `text`                                                                                                                                                                                                                        |
+| `agents-army message list`                       | `messages` | `id`, `from`, `to`, `at`, `state`, `first_line`, `delivered`                                                                                                                                                                                  |
+| `agents-army handoff list`                       | `handoffs` | `id`, `session`, `generation`, `for`, `state`, `at`                                                                                                                                                                                           |
+| `agents-army agent list`                         | `agents`   | `name`, `file`, `in_use`, `cannot`                                                                                                                                                                                                            |
+| `agents-army rules show`                         | `rules`    | `name`, `text`, `source`                                                                                                                                                                                                                      |
+| `agents-army skill list`                         | `skills`   | `name`, `summary`                                                                                                                                                                                                                             |
+| `agents-army doctor <category>`, except `config` | `checks`   | the fields of `agents-army doctor --json`                                                                                                                                                                                                     |
 
 ## Outside programs
 

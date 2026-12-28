@@ -127,6 +127,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::one_captain_per_pr
 
 When a captain opens while a captain of its project runs in another chain, the program MUST open it and print a warning that names the other captain and its chain.
 
+Each session directly under the user is the top of a chain of its own, so two captains under the user stand in two chains.
+
 #### Scenario: A captain stands directly under the user
 
 - GIVEN a captain of `shop` under the user

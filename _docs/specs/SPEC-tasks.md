@@ -7,6 +7,7 @@
   - [`tasks:one-owner-per-file` — A task file has one owner](#tasksone-owner-per-file--a-task-file-has-one-owner)
   - [`tasks:readiness-is-computed` — Ready and blocked are computed](#tasksreadiness-is-computed--ready-and-blocked-are-computed)
   - [`tasks:track-is-optional` — A track is offered and never required](#taskstrack-is-optional--a-track-is-offered-and-never-required)
+  - [`tasks:domain-says-what-belongs` — A domain says which work belongs to it](#tasksdomain-says-what-belongs--a-domain-says-which-work-belongs-to-it)
   - [`tasks:worker-stays-in-its-track` — A worker keeps its track by default](#tasksworker-stays-in-its-track--a-worker-keeps-its-track-by-default)
   - [`tasks:ready-tasks-by-track` — The ready tasks show by track](#tasksready-tasks-by-track--the-ready-tasks-show-by-track)
   - [`tasks:list-shows-by-status` — The list shows the tasks by status](#taskslist-shows-by-status--the-list-shows-the-tasks-by-status)
@@ -69,7 +70,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::readiness_is_compu
 
 The program MUST accept a task with no track, a track with no branch, and two tracks in one worktree.
 
-A track groups the tasks of one unit of work, such as a feature, a plan, or a domain. The rules and the skills that the program ships advise one worktree, one branch, and one worker for each track. The agent decides what fits the work.
+A track groups the tasks of one unit of work, such as a feature or a plan. The rules and the skills that the program ships advise one worktree, one branch, and one worker for each track. The agent decides what fits the work.
 
 #### Scenario: A small fix needs no track
 
@@ -78,6 +79,20 @@ A track groups the tasks of one unit of work, such as a feature, a plan, or a do
 - THEN a worker runs in that folder, and `agents-army task validate` reports no problem
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::track_is_optional)'`
+
+### `tasks:domain-says-what-belongs` — A domain says which work belongs to it
+
+When the user or a session lists the tasks of a file, the program MUST print each domain of the file first, with its text and the number of its open tasks.
+
+A domain is a part of the project that can change on its own. Its text says what belongs to it, so that the owner can compare new work with it. A track or a task can name one domain. A task with no domain of its own has the one of its track. A file with no domain is valid, and so is a task with none. A domain that a track or a task names cannot be removed.
+
+#### Scenario: New work for a captain with one domain
+
+- GIVEN a captain whose task file has the domain `checkout` with the text `The cart, the payment, and the order mail.`, and two open tasks in it
+- WHEN the general runs `agents-army task list --owner captain-shop`
+- THEN the output starts with `checkout`, that text, and the number 2, so the general sees that a search page is a new domain
+
+Verify: `cargo nextest run --test acceptance -E 'test(=tasks::domain_says_what_belongs)'`
 
 ### `tasks:worker-stays-in-its-track` — A worker keeps its track by default
 
