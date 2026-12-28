@@ -33,7 +33,7 @@ use crate::config::Context;
 use crate::domain::session::SessionId;
 use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
 use by_hand::AllByHand;
-use open::Openings;
+use open::{OpeningOfTheGeneral, Openings};
 use sessions::Sessions;
 
 /// How long an answer can take to reach its caller after a stop.
@@ -58,6 +58,7 @@ struct Service {
     sessions: Sessions,
     by_hand: AllByHand,
     openings: Openings,
+    general: OpeningOfTheGeneral,
 }
 
 /// Run until a signal stops it.
@@ -136,6 +137,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         sessions: Sessions::new(state, runtime, sender),
         by_hand: AllByHand::default(),
         openings: Openings::default(),
+        general: OpeningOfTheGeneral::default(),
     });
     service.sessions.listen_for_each();
     tracing::info!("the service listens on {}", socket.display());
@@ -218,7 +220,7 @@ async fn handle(
             Ask::Get { key, all_levels } => config::get(folders, &context, &key, all_levels).await,
             Ask::Check => config::check(folders, &context).await,
         },
-        Request::Open(order) => open::open(service, caller, &order).await,
+        Request::Open(order) => open::open(service, caller, caller_pid, &order).await,
         Request::Focus { name } => focus::focus(service, caller, &name).await,
         Request::NotStarted { id } => open::not_started(service, caller, &id),
         Request::List { live, dir } => list::list(service, live, dir.as_deref()),

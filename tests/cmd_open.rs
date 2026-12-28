@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
-use support::{Agent, AgentProfile, BROWSER, Project, WIDE, World, wait_for};
+use support::{Agent, AgentProfile, BROWSER, Project, UserRun, WIDE, World, wait_for};
 
 const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
 
@@ -293,10 +293,8 @@ fn a_mistake_opens_no_general_where_none_runs() {
     world.wait_for_session("general", "state", "starting");
     world.configure("[places]\ndesktop = \"nest\"\n");
     world.desktop.focus_the_browser();
-    let _ = world.user(&[]).ends_with(78).error_says("places.desktop");
-    assert!(world.terminal.front().is_none());
-    world.configure("");
-    let _ = world.user(&[]).ok().says("general");
+    // Its opening ended, so it shows as each other one.
+    let _ = world.user(&[]).ok().error_says("places.desktop");
     assert!(world.terminal.front().is_some());
     world.configure(ROOST);
     world.write("~/.config/agents-army/desktops/roost.toml", "[broken\n");
@@ -1052,13 +1050,15 @@ fn an_empty_window_waits_for_the_next_session_of_its_project() {
 }
 
 /// A terminal `lark` that writes each action into `~/actions.log`. The opening of
-/// the session `one` waits until [`go_on`].
-fn hold_the_first_opening(world: &World) {
+/// one session waits until [`go_on`], and then fails once where `~/fails` exists.
+fn hold_the_first_opening(world: &World, session: &str) {
     let home = world.path("~").display().to_string();
     let text = format!(
         "input=$(cat)\necho \"$1\" >> '{home}/actions.log'\n\
-         case $1$input in\nopen*'\"session\":\"one\"'*)\n\
-         touch '{home}/waits'\nuntil [ -e '{home}/go-on' ]; do sleep 0.02; done;;\nesac\n\
+         case $1$input in\nopen*'\"session\":\"{session}\"'*)\n\
+         touch '{home}/waits'\nuntil [ -e '{home}/go-on' ]; do sleep 0.02; done\n\
+         if [ -e '{home}/fails' ]; then rm '{home}/fails'; echo 'it is stuck' >&2; exit 1; fi;;\n\
+         esac\n\
          printf %s \"$input\" | exec lark \"$1\"\n"
     );
     world.install_shell_program("slow-lark", &text);
@@ -1084,7 +1084,7 @@ fn two_openings_at_the_same_time_share_a_window() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     world.configure("[places]\nterminal = \"lark\"\nfirst_tab = []\n");
-    hold_the_first_opening(&world);
+    hold_the_first_opening(&world, "one");
     let log = world.path("~/logins.log").display().to_string();
     for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
         let text = world.read(file);
@@ -1120,12 +1120,172 @@ fn two_openings_at_the_same_time_share_a_window() {
     assert_eq!(world.terminal.windows().len(), 2);
 }
 
+/// How many calls of the user the service still answers. The kernel lists the end of
+/// the service for each of them under the path of the socket.
+fn callers_of_the_service(world: &World) -> usize {
+    let socket = text(&world.runtime_dir().join("user.sock"));
+    let all = fs::read_to_string("/proc/net/unix").unwrap();
+    let own = all.lines().filter(|line| line.ends_with(&socket)).count();
+    // One of them is the socket that takes new calls.
+    own - 1
+}
+
+/// The opening of the general that waits, and a command alone beside it.
+fn two_calls_for_the_general(world: &World) -> [UserRun; 2] {
+    hold_the_first_opening(world, "general");
+    let first = world.command(&["open", "general"]).start();
+    wait_for("opening that waits", || {
+        world.path("~/waits").exists().then_some(())
+    });
+    let second = world.command(&[]).start();
+    // The wait blocks no other caller. This whole opening starts later and has more
+    // steps than the command alone would need for its answer.
+    let shop = world.project("shop");
+    let _ = world.user_in(&shop.dir, &["open", "worker"]).ok();
+    [first, second]
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn the_command_alone_waits_for_the_opening_of_the_general() {
+    let world = World::new();
+    world.configure("[places]\nterminal = \"lark\"\nfirst_tab = []\n");
+    let [first, second] = two_calls_for_the_general(&world);
+    world.desktop.focus_the_browser();
+    // This mistake comes too late for the opening.
+    world.configure("[places]\nfirst_tab = []\n[run]\njobs = 0\n");
+    go_on(&world);
+    let _ = first.wait().ok();
+    let shown = second.wait().ok().says("general");
+    let _ = shown.error_says("run.jobs");
+    let front = world.terminal.front().unwrap();
+    assert_eq!(front.session.as_deref(), Some("general"));
+    assert_eq!(world.session_names(), ["general", "worker-shop"]);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn the_command_alone_tells_why_the_general_did_not_start() {
+    let world = World::new();
+    let [first, second] = two_calls_for_the_general(&world);
+    world.write("~/fails", "");
+    go_on(&world);
+    let _ = first.wait().refused().error_says("it is stuck");
+    let _ = second.wait().refused().error_says("it is stuck");
+    assert_eq!(world.session_names(), ["worker-shop"]);
+    // An old failure stops no later call.
+    let _ = world.user(&[]).ok().says("general");
+    assert_eq!(world.session_names(), ["worker-shop", "general"]);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn the_command_alone_waits_before_the_general_is_in_the_list() {
+    let world = World::new();
+    let home = world.path("~").display().to_string();
+    for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
+        let text = world.read(file);
+        let text = format!(
+            "{text}if [ ! -e '{home}/waits' ]; then : > '{home}/waits'\n\
+             until [ -e '{home}/go-on' ]; do sleep 0.02; done; fi\n"
+        );
+        world.write(file, &text);
+    }
+    let first = world.command(&["open", "general"]).start();
+    wait_for("login shell that waits", || {
+        world.path("~/waits").exists().then_some(())
+    });
+    let second = world.command(&[]).start();
+    let shop = world.project("shop");
+    let _ = world.user_in(&shop.dir, &["open", "worker"]).ok();
+    assert_eq!(world.session_names(), ["worker-shop"]);
+    world.configure("[run]\njobs = 0\n");
+    go_on(&world);
+    let _ = first.wait().ends_with(78).error_says("run.jobs");
+    // The mistake stopped the other call, and not this one.
+    let _ = second.wait().refused().error_says("run.jobs");
+    assert_eq!(world.session_names(), ["worker-shop"]);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn a_caller_that_is_gone_ends_no_opening() {
+    let world = World::new();
+    world.configure("[places]\nterminal = \"lark\"\nfirst_tab = []\n");
+    let [first, second] = two_calls_for_the_general(&world);
+    first.kill();
+    // The service looks for the end of each caller at the same pace. The look at this
+    // third caller starts after the end of the first one, so when the service leaves
+    // the third one, it also had the time to see that the first one is gone.
+    let third = world.command(&[]).start();
+    let tea = world.project("tea");
+    let _ = world.user_in(&tea.dir, &["open", "captain"]).ok();
+    let wait_for_callers = |most: usize| {
+        wait_for("caller that the service leaves", || {
+            (callers_of_the_service(&world) <= most).then_some(())
+        });
+    };
+    wait_for_callers(3);
+    assert!(!world.path("~/go-on").exists());
+    third.kill();
+    wait_for_callers(2);
+    go_on(&world);
+    let _ = second.wait().ok().says("general");
+    // The general, the worker, and the captain: no opening started again.
+    assert_eq!(count(&world, "~/actions.log", "open"), 3);
+    let front = world.terminal.front().unwrap();
+    assert_eq!(front.session.as_deref(), Some("general"));
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn a_general_that_comes_to_the_front_slowly_stops_no_other_call() {
+    let world = World::new();
+    let _ = world.user(&["open", "general"]).ok();
+    let home = world.path("~").display().to_string();
+    // Only the first `focus` waits.
+    let text = format!(
+        "if [ \"$1\" = focus ] && mkdir '{home}/waits' 2>/dev/null; then\n\
+         until [ -e '{home}/go-on' ]; do sleep 0.02; done; fi\nexec lark \"$1\"\n"
+    );
+    world.install_shell_program("slow-lark", &text);
+    let lines = ["list", "open", "focus"]
+        .map(|action| format!("{action} = [\"slow-lark\", \"{action}\"]\n"));
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    world.write(file, &format!("[actions]\n{}", lines.concat()));
+
+    let mut first = world.command(&["open", "general"]).start();
+    wait_for("focus that waits", || {
+        world.path("~/waits").exists().then_some(())
+    });
+    // Nothing opens the general now, so nobody waits.
+    let _ = world.user(&["open", "general"]).ok().says("general");
+    let _ = world.user(&[]).ok().says("general");
+    assert!(first.runs(), "the first call did not wait for its `focus`");
+    go_on(&world);
+    let _ = first.wait().ok().says("general");
+    assert_eq!(world.session_names(), ["general"]);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn nothing_moves_for_a_caller_that_is_gone() {
+    let world = World::new();
+    let [first, second] = two_calls_for_the_general(&world);
+    second.kill();
+    go_on(&world);
+    let _ = first.wait().ok();
+    let tea = world.project("tea");
+    let _ = world.user_in(&tea.dir, &["open", "captain"]).ok();
+    assert_eq!(count(&world, "~/actions.log", "focus"), 0);
+}
+
 // VERIFIES places:one-window-per-project
 #[test]
 fn a_window_that_closes_during_an_opening_is_no_mistake_of_the_terminal() {
     let world = World::new();
     let shop = world.project("shop");
-    hold_the_first_opening(&world);
+    hold_the_first_opening(&world, "one");
     let words = ["open", "worker", "--name", "one"];
     let one = world.command(&words).dir(&shop.dir).start();
     wait_for("opening that waits", || {

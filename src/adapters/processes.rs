@@ -111,6 +111,11 @@ fn parent_and_start(stat: &[u8]) -> Option<(u32, u64)> {
     Some((parent, fields.nth(17)?.parse().ok()?))
 }
 
+/// Whether a process still runs. One that ended has no command line.
+pub fn is_running(pid: u32) -> bool {
+    read(pid).is_some()
+}
+
 /// The folder where a process works.
 pub fn folder(pid: u32) -> Option<PathBuf> {
     let folder = fs::read_link(format!("/proc/{pid}/cwd")).ok()?;

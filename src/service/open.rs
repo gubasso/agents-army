@@ -6,12 +6,17 @@ mod place;
 mod plan;
 
 use std::path::Path;
+use std::time::Duration;
+
+use tokio::sync::Mutex;
+use tokio::time::sleep;
 
 use super::config::missing_profiles;
 use super::focus;
 use super::sessions::{Sessions, failed};
 use super::{Caller, Service};
 use crate::adapters::environment::{self, Variables};
+use crate::adapters::processes::is_running;
 use crate::adapters::{files, process};
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
@@ -35,37 +40,99 @@ fn refused(code: &str, why: impl Into<String>) -> Failure {
     Failure::new(Exit::Failed, code, NOT_OPENED, why)
 }
 
-/// Open a session, or name the one that can take the order.
-pub async fn open(service: &Service, caller: &Caller, order: &Order) -> Answer {
-    if order.is_bare
-        && *caller == Caller::User
-        && let Some(general) = general_that_runs(service)?
-    {
-        return show_the_general(service, &general).await;
-    }
+/// Only one call at a time opens the general. The value is the failure of the last
+/// opening.
+#[derive(Debug, Default)]
+pub struct OpeningOfTheGeneral(Mutex<Option<Failure>>);
+
+/// How often the service looks whether a caller that waits is still there.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// Open a session, or name the one that can take the order. For the general of the
+/// user, wait for another call that opens it.
+pub async fn open(
+    service: &Service,
+    caller: &Caller,
+    caller_pid: Option<u32>,
+    order: &Order,
+) -> Answer {
     let draft = Draft::check(service, caller, order)?;
-    let new = match plan::plan(service, &draft)? {
-        Plan::Fits(session) => return fits(service, &draft, &session).await,
+    if *caller != Caller::User || order.rank != Some(Rank::General) {
+        let ended = open_one(service, &draft).await?;
+        return answer(service, &draft, ended).await;
+    }
+    let is_gone = || caller_pid.is_some_and(|pid| !is_running(pid));
+    let general = &service.general.0;
+    let must_wait = general.try_lock().is_err();
+    let mut last = tokio::select! {
+        last = general.lock() => last,
+        () = until(is_gone) => return Ok(Reply::Nothing),
+    };
+    // Nobody would see what happens now.
+    if is_gone() {
+        return Ok(Reply::Nothing);
+    }
+    if order.is_bare {
+        if let Some(general) = general_that_runs(service)? {
+            drop(last);
+            return show_the_general(service, &general).await;
+        }
+        if must_wait && let Some(failure) = last.clone() {
+            return Err(Failure {
+                exit: Exit::Failed,
+                ..failure
+            });
+        }
+    }
+    let ended = open_one(service, &draft).await;
+    *last = ended.as_ref().err().cloned();
+    // The opening ended here. To show a session that fits can take long, and no other
+    // call waits for that.
+    drop(last);
+    answer(service, &draft, ended?).await
+}
+
+/// How an opening ended without a failure.
+enum Ended {
+    Opened(Opened),
+    /// This session can take the order, and nothing opened.
+    Fits(Box<Session>),
+}
+
+async fn answer(service: &Service, draft: &Draft<'_>, ended: Ended) -> Answer {
+    match ended {
+        Ended::Opened(opened) => Ok(Reply::Opened(opened)),
+        Ended::Fits(session) => fits(service, draft, &session).await,
+    }
+}
+
+async fn until(is_so: impl Fn() -> bool) {
+    while !is_so() {
+        sleep(LOOK).await;
+    }
+}
+
+async fn open_one(service: &Service, draft: &Draft<'_>) -> Result<Ended, Failure> {
+    let new = match plan::plan(service, draft)? {
+        Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
     };
     let variables = environment::of_a_login().await.map_err(|error| {
         refused("sessions/no-environment", error.to_string())
             .next("Start a login shell of your own, and correct what it reports.")
     })?;
-    if order.is_here {
-        open_here(service, &draft, variables).await
+    if draft.order.is_here {
+        open_here(service, draft, variables)
     } else {
-        open_in_a_tab(service, &draft, &new, variables).await
+        open_in_a_tab(service, draft, &new, variables).await
     }
 }
 
-/// One that still starts counts as an opening.
 fn general_that_runs(service: &Service) -> Result<Option<Session>, Failure> {
     let sessions = service.sessions.all();
     let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
-    let runs =
-        |one: &Session| one.rank == Rank::General && one.is_live() && one.state != State::Starting;
-    Ok(sessions.into_iter().find(runs))
+    let mut live = sessions.into_iter().filter(Session::is_live);
+    Ok(live.find(|session| session.rank == Rank::General))
 }
 
 /// Nothing opens, so only a mistake that hides the general stops this.
@@ -98,16 +165,20 @@ fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
 }
 
 /// Make the session, and let the caller become its agent.
-async fn open_here(service: &Service, draft: &Draft<'_>, mut variables: Variables) -> Answer {
+fn open_here(
+    service: &Service,
+    draft: &Draft<'_>,
+    mut variables: Variables,
+) -> Result<Ended, Failure> {
     // Other requests ran during the waits, and nothing waits from here to the
     // record of the session.
     let new = match plan::plan(service, draft)? {
-        Plan::Fits(session) => return fits(service, draft, &session).await,
+        Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
     };
     give_the_desktop(&mut variables, &new);
     let (session, start) = create(service, draft, &new, variables)?;
-    Ok(Reply::Opened(Opened {
+    Ok(Ended::Opened(Opened {
         start: Some(start),
         ..opened(&session, &new)
     }))
@@ -120,11 +191,11 @@ async fn open_in_a_tab(
     draft: &Draft<'_>,
     planned: &New,
     mut variables: Variables,
-) -> Answer {
+) -> Result<Ended, Failure> {
     let screen = Screen::look(service, draft, planned).await?;
     // As in a terminal, nothing waits from here to the record of the session.
     let new = match plan::plan(service, draft)? {
-        Plan::Fits(session) => return fits(service, draft, &session).await,
+        Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
     };
     let target = screen.target(service, draft, &new)?;
@@ -146,7 +217,7 @@ async fn open_in_a_tab(
         Ok(warnings) => {
             let mut opened = opened(&session, &new);
             opened.warnings.extend(warnings);
-            Ok(Reply::Opened(opened))
+            Ok(Ended::Opened(opened))
         }
         Err(failure) => {
             forget(service, &session);
@@ -181,9 +252,6 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
     if draft.caller.is_none()
         && let Err(failure) = focus::show(service, session).await
     {
-        if draft.order.is_bare {
-            return Err(failure);
-        }
         let why = failure.why;
         warnings.push(format!("`{name}` did not come to the front: {why}"));
     }
