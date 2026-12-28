@@ -208,6 +208,7 @@
 //! world.service.stop();
 //! world.start_service();
 //! world.restart_the_host();               // every process ends, and the boot id changes
+//! let calls = world.systemctl_calls();     // the words of each run, such as `--user enable`
 //! ```
 //!
 //! The notifications of the desktop. Start them before the service:

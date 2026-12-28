@@ -761,6 +761,17 @@ impl World {
             .collect()
     }
 
+    /// The words after `systemctl` of each run until now, from the first to the
+    /// last. A run that failed is in the list too.
+    #[must_use]
+    pub fn systemctl_calls(&self) -> Vec<Vec<String>> {
+        self.registry
+            .all(Role::Systemctl)
+            .into_iter()
+            .map(|fake| fake.hello.argv[1..].to_vec())
+            .collect()
+    }
+
     /// The words and the stdin of each action of `lark` or `roost` until now.
     #[must_use]
     pub fn actions_of(&self, name: &str) -> Vec<(String, Value)> {

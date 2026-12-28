@@ -71,6 +71,23 @@ fn the_supervisor_starts_a_killed_service_again() {
 }
 
 #[test]
+fn each_run_of_systemctl_leaves_its_words() {
+    let world = World::without_service();
+    assert!(world.systemctl_calls().is_empty());
+    assert_eq!(systemctl(&world, "daemon-reload").0, 0);
+    assert_eq!(systemctl(&world, "enable agents-army.service").0, 0);
+    assert_ne!(systemctl(&world, "sing").0, 0);
+    assert_eq!(
+        world.systemctl_calls(),
+        [
+            &["--user", "daemon-reload"][..],
+            &["--user", "enable", "agents-army.service"],
+            &["--user", "sing"],
+        ]
+    );
+}
+
+#[test]
 fn systemctl_knows_no_service_before_the_setup() {
     let world = World::before_setup();
     let (code, text) = systemctl(&world, "start agents-army.service");
