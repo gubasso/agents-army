@@ -1,0 +1,667 @@
+//! The acceptance tests of `SPEC-agents.md`.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
+};
+
+const PROFILE: &str = "~/.config/agents-army/agents/robin.toml";
+
+const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\n\
+    The cause is the cache.\n\n## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
+
+/// The words of a session that opens a worker with more options.
+fn open_words<'a>(dir: &'a str, name: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+    let words = [
+        "open", "worker", dir, "--new", "--name", name, "--brief", "-",
+    ];
+    [&words[..], more].concat()
+}
+
+/// A session opens a worker with more options, and the agent of it is idle.
+#[track_caller]
+fn open_with(world: &World, superior: &Agent, name: &str, dir: &Path, more: &[&str]) -> Agent {
+    let dir = dir.display().to_string();
+    let words = open_words(&dir, name, more);
+    let _ = superior.run_with_stdin(&words, BRIEF).ok();
+    let agent = world.agent(name);
+    let _ = agent.wait_until_idle();
+    agent
+}
+
+/// The entries of `agent list --json` by name.
+#[track_caller]
+fn listed(world: &World, name: &str) -> Option<Value> {
+    let list = world.user(&["agent", "list", "--json"]).ok().json();
+    let mut agents = list["agents"].as_array().unwrap().iter();
+    agents.find(|agent| agent["name"] == name).cloned()
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn profile_adds_an_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for shipped in ["claude", "claude-session", "codex", "codex-session", "pi"] {
+        assert!(
+            listed(&world, shipped).is_some(),
+            "no `{shipped}` in the list"
+        );
+    }
+    assert_eq!(listed(&world, "robin"), None);
+
+    // The service already runs, and nothing else changes.
+    let robin = AgentProfile::new("robin");
+    world.install_agent(&robin);
+    let entry = listed(&world, "robin").unwrap();
+    let file = world.path(PROFILE).display().to_string();
+    assert_eq!(entry["file"], file, "{entry}");
+    let worker = open_with(
+        &world,
+        &captain,
+        "worker-login",
+        &shop.dir,
+        &["--agent", "robin"],
+    );
+    assert_eq!(worker.program(), "robin");
+    let session = world.session("worker-login");
+    assert_eq!(session["agent"], "robin");
+    assert_eq!(session["superior"], "captain-shop");
+    assert!(worker.first_message().contains("Do the work."));
+    assert_eq!(listed(&world, "robin").unwrap()["in_use"], true);
+
+    // Another text of the same file replaces the profile.
+    let text = robin.toml().replacen(
+        "\"robin\", \"--name",
+        "\"robin\", \"--model=blue\", \"--name",
+        1,
+    );
+    world.write(PROFILE, &text);
+    let next = open_with(
+        &world,
+        &captain,
+        "worker-cart",
+        &shop.dir,
+        &["--agent", "robin"],
+    );
+    assert!(next.argv().iter().any(|word| word == "--model=blue"));
+
+    // The same for a profile of the program.
+    let claude = AgentProfile::new("claude").toml();
+    let text = claude.replacen(
+        "\"claude\", \"--name",
+        "\"claude\", \"--model=green\", \"--name",
+        1,
+    );
+    world.write("~/.config/agents-army/agents/claude.toml", &text);
+    let last = open_with(&world, &captain, "worker-form", &shop.dir, &[]);
+    assert!(last.argv().iter().any(|word| word == "--model=green"));
+}
+
+// VERIFIES agents:agents-mix-in-one-chain
+#[test]
+fn agents_mix_in_one_chain() {
+    let world = World::new();
+    for name in ["codex", "pi", "robin", "heron", "finch"] {
+        world.install_agent(&AgentProfile::new(name));
+    }
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let shop_part = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"codex\"\n";
+    world.configure(shop_part);
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    assert_eq!(captain.program(), "claude");
+    let add = |id: &str, more: &[&str]| {
+        let words = [
+            "task",
+            "add",
+            id,
+            "--summary",
+            "A part.",
+            "--order",
+            "Do it.",
+            "--done-when",
+            "It works.",
+        ];
+        let _ = captain.run(&[&words[..], more].concat()).ok();
+    };
+    let start = |id: &str, more: &[&str]| -> String {
+        let words = ["task", "start", id, "--new-worker"];
+        let _ = captain.run(&[&words[..], more].concat()).ok();
+        let task = captain.run(&["task", "show", id, "--json"]).ok().json();
+        let name = task["task"]["session"].as_str().unwrap();
+        world.session(name)["agent"].as_str().unwrap().to_owned()
+    };
+    add("add-login", &["--agent", "claude"]);
+    add("fix-cart", &[]);
+    add("fix-form", &["--agent", "claude"]);
+    assert_eq!(start("add-login", &[]), "claude");
+    assert_eq!(start("fix-cart", &[]), "codex");
+    assert_eq!(start("fix-form", &["--agent", "pi"]), "pi");
+
+    // Each level counts where no higher one names an agent.
+    let levels = [
+        shop_part,
+        "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n",
+        "[ranks.worker]\nagent = \"robin\"\n",
+        "[agents]\ndefault = \"heron\"\n",
+    ];
+    let general = levels[2..].join("\n");
+    let opens = |name: &str, dir: &Path, more: &[&str], program: &str| {
+        let agent = open_with(&world, &captain, name, dir, more);
+        assert_eq!(agent.program(), program, "{name}");
+        assert_eq!(world.session(name)["agent"], program);
+        agent
+    };
+    world.configure(&levels.join("\n"));
+    opens("by-option", &shop.dir, &["--agent", "finch"], "finch");
+    opens("by-rank-here", &shop.dir, &[], "codex");
+    opens("by-rank", &blog.dir, &[], "robin");
+    world.configure(&format!("{}\n{general}", levels[1]));
+    opens("by-project", &shop.dir, &[], "pi");
+    world.configure(&format!(
+        "{}\n[ranks.worker]\nargs = [\"--model=blue\"]\n",
+        levels[3]
+    ));
+    let last = opens("by-default", &shop.dir, &[], "heron");
+    assert!(last.argv().iter().any(|word| word == "--model=blue"));
+    for session in world.sessions() {
+        let chain = &session["chain"];
+        assert_eq!(chain, "captain-shop", "{session}");
+    }
+}
+
+// VERIFIES agents:session-gets-the-rules-of-its-rank
+#[test]
+fn session_gets_the_rules_of_its_rank() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("pi"));
+    let common = "Drink some water.";
+    let of_worker = "Paint the button blue.";
+    let of_lieutenant = "Count the buttons.";
+    world.write(
+        "~/.config/agents-army/rules/mine.toml",
+        &format!(
+            "[drink-water]\ntext = \"{common}\"\n\n\
+             [paint-it]\ntext = \"{of_worker}\"\nranks = [\"worker\"]\n\n\
+             [count-them]\ntext = \"{of_lieutenant}\"\nranks = [\"lieutenant\"]\n"
+        ),
+    );
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let has_the_rules = |agent: &Agent, own: &str, other: &str| -> String {
+        let printed = agent.run(&["whoami", "--rules"]).ok().stdout;
+        for text in [&printed, &agent.rules()] {
+            assert!(text.contains(common), "no common rule in {text}");
+            assert!(text.contains(own), "no rule of the rank in {text}");
+            assert!(!text.contains(other), "a rule of another rank in {text}");
+        }
+        // The rules came before each text of this conversation.
+        assert_eq!(agent.context()[0].role, "rules");
+        printed
+    };
+    let first = open_with(
+        &world,
+        &captain,
+        "worker-one",
+        &shop.dir,
+        &["--agent", "claude"],
+    );
+    let second = open_with(
+        &world,
+        &captain,
+        "worker-two",
+        &shop.dir,
+        &["--agent", "pi"],
+    );
+    let rules = has_the_rules(&first, of_worker, of_lieutenant);
+    assert_eq!(has_the_rules(&second, of_worker, of_lieutenant), rules);
+
+    // A resume gives the rules of now.
+    second.kill();
+    world.wait_for_session("worker-two", "state", "ended");
+    let later = "Paint the button green.";
+    let file = "~/.config/agents-army/rules/mine.toml";
+    world.write(file, &world.read(file).replace(of_worker, later));
+    let _ = world.user(&["resume", "worker-two"]).ok();
+    world.wait_for_session("worker-two", "state", "idle");
+    let _ = has_the_rules(&world.agent("worker-two"), later, of_worker);
+
+    let _ = world.user(&["promote", "worker-one", "lieutenant"]).ok();
+    world.wait_for_session("worker-one", "state", "idle");
+    let _ = has_the_rules(&world.agent("worker-one"), of_lieutenant, later);
+}
+
+// VERIFIES agents:command-works-without-an-event
+#[test]
+fn command_works_without_an_event() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin")
+        .without("turn_ended")
+        .without("prompt")
+        .without("compacted");
+    world.install_agent(&robin);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
+    let question = worker.ask("Which way?");
+    worker.start_turn("Go on in a fresh context.");
+    let _ = worker.run(&["handoff", "new"]).ok();
+    let _ = worker
+        .run_with_stdin(&["handoff", "story", "-"], STORY)
+        .ok();
+    let _ = worker.run(&["handoff", "check"]).ok();
+    let _ = worker.start(&["refresh"], "");
+    let next = wait_for("next generation", || {
+        let agent = (!worker.runs()).then(|| world.agent("worker-login"))?;
+        (agent.pid() != worker.pid()).then_some(agent)
+    });
+    let _ = next.wait_until_idle();
+    wait_for("second generation", || {
+        (world.session("worker-login")["generation"] == 2).then_some(())
+    });
+
+    // The story after a compaction, and the reminder at a text of the user.
+    next.compact();
+    let _ = next
+        .run(&["whoami"])
+        .ok()
+        .says("The cause is the cache.")
+        .says("captain-shop");
+    let _ = next.run(&["pending"]).ok().says(&question);
+}
+
+/// The lines of `doctor agents` about an agent, with a space for each `_`.
+#[track_caller]
+fn gaps(world: &World, agent: &str) -> Vec<String> {
+    let doctor = world.user(&["doctor", "agents"]);
+    let lines = doctor.stdout.lines();
+    let lines = lines.filter(|line| line.contains(agent));
+    lines
+        .map(|line| line.to_lowercase().replace('_', " "))
+        .collect()
+}
+
+// VERIFIES agents:gap-is-stated
+#[test]
+fn gap_is_stated() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("conversation"));
+    let abilities = [
+        "resume",
+        "input_line",
+        "quiet",
+        "tool",
+        "needs_user",
+        "turn_ended",
+        "compacted",
+    ];
+    let mut heron = AgentProfile::new("heron");
+    for ability in abilities {
+        heron = heron.without(ability);
+    }
+    world.install_agent(&heron);
+    world.install_agent(&AgentProfile::new("finch").way(Way::Event));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for name in ["robin", "heron", "finch"] {
+        let session = format!("worker-{name}");
+        open_with(&world, &captain, &session, &shop.dir, &["--agent", name]);
+    }
+
+    let of_robin = gaps(&world, "robin");
+    let size = |line: &String| line.contains("context") && line.contains("notice");
+    assert!(of_robin.iter().any(size), "{of_robin:?}");
+    let of_heron = gaps(&world, "heron");
+    for ability in abilities {
+        let name = ability.replace('_', " ");
+        assert!(
+            of_heron.iter().any(|line| line.contains(&name)),
+            "no `{ability}` in {of_heron:?}"
+        );
+    }
+    // With this way, a message to an idle session waits for its next event.
+    let of_finch = gaps(&world, "finch");
+    let waits = |line: &String| line.contains("message") && line.contains("idle");
+    assert!(of_finch.iter().any(waits), "{of_finch:?}");
+
+    // The values of these agents are no guess.
+    let robin = world.agent("worker-robin");
+    robin.start_turn("Go on.");
+    robin.set_context_tokens(5000);
+    robin.end_turn();
+    world.wait_for_session("worker-robin", "state", "idle");
+    let session = world.session("worker-robin");
+    assert_eq!(session["context_tokens"], Value::Null);
+    let mut silent = AgentProfile::new("wren").without_its_settings();
+    for event in [
+        "started",
+        "prompt",
+        "tool",
+        "needs_user",
+        "turn_ended",
+        "ended",
+        "compacted",
+    ] {
+        silent = silent.without(event);
+    }
+    world.install_agent(&silent);
+    open_with(
+        &world,
+        &captain,
+        "worker-wren",
+        &shop.dir,
+        &["--agent", "wren"],
+    );
+    assert_eq!(world.session("worker-wren")["state"], "unknown");
+}
+
+// VERIFIES agents:event-counts-for-its-own-session
+#[test]
+fn event_counts_for_its_own_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let conversation = worker.conversation();
+    worker.start_turn("Look for the cause.");
+    world.wait_for_session("worker-login", "state", "working");
+    let inner = worker.run_program(&["claude", "--once", "--", "A small question."]);
+    let _ = inner.ok();
+    never_within(Duration::from_secs(1), "event of the inner agent", || {
+        let state = world.session("worker-login")["state"].clone();
+        (state != "working").then_some(state)
+    });
+    let mut names = world.session_names();
+    names.sort_unstable();
+    assert_eq!(names, ["captain-shop", "worker-login"]);
+
+    // Its own event counts, and its own conversation comes back.
+    worker.end_turn();
+    world.wait_for_session("worker-login", "state", "idle");
+    let _ = captain.run(&["restart", "worker-login"]).ok();
+    let again = world.agent("worker-login");
+    assert_eq!(again.conversation(), conversation);
+}
+
+// VERIFIES agents:missing-events-are-found
+#[test]
+fn missing_events_are_found() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
+    let _ = world.open_under(&captain, "worker-cart", "worker", &shop.dir);
+    worker.start_turn("Go on.");
+    worker.end_turn();
+    let item = world.wait_for_item("stuck", Some("worker-login"));
+    let title = item["title"].as_str().unwrap();
+    assert!(title.contains("robin"), "{item}");
+    assert!(title.contains("agents-army agent settings"), "{item}");
+    let others = world.pending();
+    assert!(
+        others.iter().all(|item| item["session"] == "worker-login"),
+        "{others:?}"
+    );
+}
+
+// VERIFIES agents:settings-are-only-printed
+#[test]
+fn settings_are_only_printed() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").without_its_settings();
+    world.install_agent(&robin);
+    let settings = "{\n  \"on_stop\": \"agents-army event turn_ended\"\n}";
+    let text = format!(
+        "{}\n[settings]\nfile = \"~/.robin/hooks.json\"\ntext = '''\n{settings}\n'''\n",
+        robin.toml()
+    );
+    world.write(PROFILE, &text);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let of_claude = world.read("~/.claude/hooks.json");
+    // The file holds a choice of the user too, so it is not the printed text.
+    let own = of_claude.replacen('{', "{\n  \"theme\": \"dark\",", 1);
+    assert!(!own.contains(of_claude.trim()));
+    world.write("~/.claude/hooks.json", &own);
+    // The agent itself writes its conversations.
+    let files = || {
+        let mut files = world.snapshot("~/.claude");
+        files.retain(|path, _| !path.starts_with(world.path("~/.claude/sessions")));
+        (files, world.snapshot("~/.config"))
+    };
+    let before = files();
+
+    let prints = |output: Output, file: &str, text: &str| {
+        let output = output.ok();
+        // The path stands with `~` or in full.
+        let _ = output.clone().says(file);
+        assert!(output.stdout.contains(text.trim()), "{output}");
+    };
+    let claude = ["agent", "settings", "claude"];
+    prints(world.user(&claude), "/.claude/hooks.json", &of_claude);
+    prints(captain.run(&claude), "/.claude/hooks.json", &of_claude);
+    let robin = ["agent", "settings", "robin"];
+    prints(world.user(&robin), "/.robin/hooks.json", settings);
+
+    assert!(files() == before, "a file of an agent changed");
+    assert!(!world.path("~/.robin/hooks.json").exists());
+}
+
+/// The result and the whole line of each ability in the output of a test.
+#[track_caller]
+fn results(output: &Output) -> Vec<(String, String)> {
+    let lines = output.stdout.lines();
+    lines
+        .filter_map(|line| {
+            let word = line.split_whitespace().next()?;
+            ["ok", "failed", "cannot"]
+                .contains(&word)
+                .then(|| (word.to_owned(), line.to_owned()))
+        })
+        .collect()
+}
+
+// VERIFIES agents:agent-is-tested
+#[test]
+fn agent_is_tested() {
+    let world = World::new();
+    world.install_cage(&[]);
+    let codex = AgentProfile::new("codex").without("quiet");
+    world.install_agent(&codex);
+    let broken = codex.toml().replacen("--resume=", "--come-back=", 1);
+    let file = "~/.config/agents-army/agents/codex.toml";
+    world.write(file, &broken);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let of = |output: &Output, ability: &str| -> (String, String) {
+        let found = results(output).into_iter().find(|(_, line)| {
+            let name = line.split_whitespace().nth(1).unwrap_or_default();
+            name == ability || (ability == "message" && name == "message.way")
+        });
+        found.unwrap_or_else(|| panic!("no result of `{ability}` in {output}"))
+    };
+    let closes = || {
+        assert_eq!(world.session_names(), ["captain-shop"]);
+        let agents = world.agents();
+        let agents: Vec<&str> = agents.iter().map(Agent::program).collect();
+        assert_eq!(agents, ["claude"]);
+    };
+
+    let test = ["agent", "test", "codex"];
+    let output = world.user_in(&shop.dir, &test).ends_with(1);
+    let (result, line) = of(&output, "resume");
+    assert_eq!(result, "failed", "{output}");
+    assert!(line.contains("unknown option --come-back"), "{output}");
+    assert_eq!(of(&output, "start").0, "ok", "{output}");
+    assert_eq!(of(&output, "message").0, "ok", "{output}");
+    assert_eq!(of(&output, "turn_ended").0, "ok", "{output}");
+    assert_eq!(of(&output, "quiet").0, "cannot", "{output}");
+    // Each ability of the profile has a line.
+    for ability in [
+        "conversation",
+        "input_line",
+        "started",
+        "prompt",
+        "tool",
+        "needs_user",
+        "ended",
+        "compacted",
+    ] {
+        let _ = of(&output, ability);
+    }
+    closes();
+
+    // A session tests it too, and a sandbox can be around the trial.
+    world.write(file, &codex.toml());
+    let output = captain.run(&test);
+    for ability in [
+        "start",
+        "resume",
+        "message",
+        "conversation",
+        "input_line",
+        "started",
+        "prompt",
+        "turn_ended",
+        "ended",
+    ] {
+        assert_eq!(of(&output, ability).0, "ok", "`{ability}` in {output}");
+    }
+    closes();
+    assert!(world.cage_starts().is_empty());
+    let output = world.user_in(&shop.dir, &[&test[..], &["--sandbox", "cage"]].concat());
+    assert_eq!(of(&output, "start").0, "ok", "{output}");
+    let starts = world.cage_starts();
+    assert!(starts.iter().flatten().any(|word| word == "codex"));
+    closes();
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn stuck_session_is_noticed() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("waits"));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let waits = |agent: &Agent, session: &str, kind: &str| {
+        // One second, and the time of the commands that look.
+        let item = wait_up_to(Duration::from_secs(3), "stuck item", || {
+            let mut items = world.pending().into_iter();
+            items.find(|item| item["kind"] == "stuck" && item["session"] == session)
+        });
+        assert!(item["title"].as_str().unwrap().contains(kind), "{item}");
+        assert_eq!(item["box"], "inbox");
+        assert_eq!(world.session(session)["state"], "stuck");
+        world.terminal.tab_of(session).main().keys("y");
+        wait_for("end of the item", || {
+            world.pending().is_empty().then_some(())
+        });
+        agent.end_turn();
+        world.wait_for_session(session, "state", "idle");
+    };
+    for (wait, kind) in [
+        (Wait::Permission, "permission"),
+        (Wait::Dialog, "dialog"),
+        (Wait::Menu, "menu"),
+    ] {
+        worker.start_turn("Go on.");
+        worker.wait_for_the_user(wait);
+        waits(&worker, "worker-login", kind);
+    }
+
+    // The profile of this agent does not tell the kind.
+    let more = ["--agent", "robin"];
+    let robin = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
+    robin.start_turn("Go on.");
+    robin.wait_for_the_user(Wait::Permission);
+    waits(&robin, "worker-robin", "unknown");
+}
+
+// VERIFIES agents:agents-stay-quiet
+#[test]
+fn agents_stay_quiet() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-cart", "lieutenant", &shop.dir);
+    let workers: Vec<Agent> = (1..=10)
+        .map(|part| world.open_under(&captain, &format!("worker-{part}"), "worker", &shop.dir))
+        .collect();
+    let turn = |agent: &Agent| {
+        let turns = agent.turns();
+        agent.start_turn("Go on.");
+        agent.end_turn();
+        assert!(agent.turns() > turns);
+        agent.notifications()
+    };
+    for agent in workers.iter().chain([&captain, &lieutenant]) {
+        assert_eq!(turn(agent), 0, "{:?}", agent.session());
+    }
+    // The rule names three ranks, and the general is not one of them.
+    assert!(turn(&general) > 0);
+
+    world.configure("[ranks.worker]\nquiet = false\n\n[ranks.general]\nquiet = true\n");
+    let loud = world.open_under(&captain, "worker-loud", "worker", &shop.dir);
+    assert!(turn(&loud) > 0);
+    let _ = world.user(&["restart", "general"]).ok();
+    let general = world.agent("general");
+    let _ = general.wait_until_idle();
+    assert_eq!(turn(&general), 0);
+}
+
+// VERIFIES agents:broken-profile-stops-only-itself
+#[test]
+fn broken_profile_stops_only_itself() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin");
+    world.install_agent(&robin);
+    let text = robin.toml().replacen(
+        "\ncommand = [\"robin\", \"queue\"",
+        "\ncomand = [\"robin\", \"queue\"",
+        1,
+    );
+    let line = text.lines().position(|line| line.starts_with("comand"));
+    let line = line.unwrap() + 1;
+    world.write(PROFILE, &text);
+    world.install_agent(&AgentProfile::new("heron"));
+    world.uninstall("heron");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let before = world.sessions();
+    let stops = |agent: &str| -> Output {
+        let words = open_words(&dir, "worker-login", &["--agent", agent]);
+        let output = captain.run_with_stdin(&words, BRIEF).failed();
+        assert_eq!(world.sessions(), before);
+        output
+    };
+    let file = world.path(PROFILE).display().to_string();
+    let output = stops("robin")
+        .error_says("agents/robin.toml")
+        .error_says("command");
+    let place = [format!("{file}:{line}"), format!("line {line}")];
+    assert!(
+        place.iter().any(|place| output.stderr.contains(place)),
+        "no line {line} in {output}"
+    );
+    let _ = stops("heron").error_says("heron");
+
+    // Every other agent works, for this captain too.
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    assert_eq!(worker.program(), "claude");
+    world.install_agent(&robin);
+    let more = ["--agent", "robin"];
+    let next = open_with(&world, &captain, "worker-cart", &shop.dir, &more);
+    assert_eq!(next.program(), "robin");
+}

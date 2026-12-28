@@ -8,14 +8,17 @@
 #[path = "../support/support.rs"]
 mod support;
 
+mod agents;
 mod chain;
 mod closing;
 mod config;
 mod dashboard;
 mod handoff;
 mod messages;
+mod program;
 mod questions;
 mod queue;
+mod refresh;
 mod rules;
 mod script_files;
 mod scripts;
