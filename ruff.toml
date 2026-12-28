@@ -1,0 +1,10 @@
+line-length = 100
+
+[lint]
+select = ["ALL"]
+ignore = [
+  "COM812", # ruff format owns the trailing commas
+  "CPY001", # the root LICENSE covers every file
+  "D203",   # excludes D211
+  "D213",   # excludes D212
+]

@@ -1,0 +1,16 @@
+# The unit tests, at the commit stage.
+[profile.pre-commit]
+default-filter = "kind(bin)"
+fail-fast = true
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "immediate-final"
+
+# The tests of the real binary, at the push stage. The acceptance tests and the
+# host tests are test binaries too, and each has its own recipe.
+[profile.pre-push]
+default-filter = "kind(test) - binary(acceptance) - binary(host)"
+fail-fast = false
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "immediate-final"

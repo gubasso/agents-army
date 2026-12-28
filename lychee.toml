@@ -1,0 +1,9 @@
+# The link check at the push stage.
+cache = true
+max_cache_age = "7d"
+max_retries = 3
+timeout = 30
+# An outside site limits its callers.
+accept = ["200..=299", "429"]
+# The skill packages and the templates hold placeholder links.
+exclude_path = ["\\.agents/skills/", "\\.claude/skills/", "TEMPLATE-"]

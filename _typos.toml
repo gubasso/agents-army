@@ -1,0 +1,13 @@
+[files]
+# Each file is generated: by cargo, by nix, or by the tool that lands its
+# skill package.
+extend-exclude = [
+  "Cargo.lock",
+  "flake.lock",
+  ".release-kit/manifest.json",
+  ".spec-driven-docs/manifest.json",
+  ".agents/skills/rk-*/",
+  ".agents/skills/sdd-*/",
+  ".claude/skills/rk-*/",
+  ".claude/skills/sdd-*/",
+]

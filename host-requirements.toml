@@ -1,0 +1,23 @@
+# The tools that the host supplies to the justfile, the git hooks, and .envrc.
+# The devshell of flake.nix supplies every other tool.
+schema = 1
+
+[tools.direnv]
+
+[tools.exobrain]
+version = ">=3.0.0"
+
+[tools.git]
+version = ">=2.36.0"
+
+# The compile cache that .envrc names.
+[tools.kache]
+
+[tools.nix]
+
+# prek holds its own floor, minimum_prek_version.
+[tools.prek]
+version = "*"
+
+# prek builds the Python hooks with it.
+[tools.uv]

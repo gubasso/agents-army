@@ -1,0 +1,9 @@
+{
+  "Exclude": [
+    "^Cargo\\.lock$",
+    "^flake\\.lock$",
+    "^\\.release-kit/manifest\\.json$",
+    "^\\.spec-driven-docs/manifest\\.json$",
+    "^\\.(agents|claude)/skills/(rk|sdd)-"
+  ]
+}

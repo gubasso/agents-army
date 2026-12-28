@@ -1,0 +1,42 @@
+[package]
+name = "agents-army"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+description = "Lead many sessions of coding agents on one computer, from one dashboard"
+license = "MIT"
+repository = "https://github.com/gubasso/agents-army"
+readme = "README.md"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+implicit_clone = "warn"
+redundant_clone = "warn"
+unnecessary_wraps = "warn"
+needless_pass_by_value = "warn"
+dbg_macro = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+wildcard_imports = "deny"
+# Only src/ui/ prints. That module allows both lints, and no other module does.
+print_stderr = "deny"
+print_stdout = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

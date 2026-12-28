@@ -1,0 +1,31 @@
+# Rust build output.
+/target/
+# The report of cargo mutants.
+/mutants.out*/
+
+# Nix and direnv.
+/result
+/result-*
+/.direnv/
+
+# The cache of the link check.
+/.lycheecache
+
+# Python tools.
+__pycache__/
+/.venv/
+/.ruff_cache/
+
+# Secrets and environment files.
+.env
+.env.*
+*.pem
+*.key
+
+# Editors and operating systems.
+.DS_Store
+Thumbs.db
+*.swp
+*~
+/.idea/
+/.vscode/
