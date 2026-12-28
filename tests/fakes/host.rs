@@ -30,9 +30,16 @@ fn a_test_sees_no_process_of_the_host() {
 fn a_login_shell_gets_only_the_programs_of_the_test() {
     let world = World::before_setup();
     let shell = world.env()["SHELL"].clone();
-    let terminal = world.in_terminal(&[&shell, "-lc", "echo $PATH; echo $EDITOR"]);
-    terminal.shows("quill");
-    assert_eq!(terminal.lines()[0], world.env()["PATH"]);
+    // The files of the host can print text before the command, so each value
+    // has a mark and a line of its own.
+    let print = r#"printf '\n%s\n' "the path: $PATH" "the editor: $EDITOR""#;
+    let terminal = world.in_terminal(&[&shell, "-lc", print]);
+    assert_eq!(terminal.wait_for_the_end(), 0, "{}", terminal.screen());
+    let lines = terminal.lines();
+    let value = |mark: &str| lines.iter().find_map(|line| line.strip_prefix(mark));
+    let path = world.env()["PATH"].as_str();
+    assert_eq!(value("the path: "), Some(path), "{}", terminal.screen());
+    assert_eq!(value("the editor: "), Some("quill"));
 }
 
 #[test]
