@@ -33,7 +33,7 @@ How a session of a coding agent opens, gets its name and its order, comes back, 
 
 ### `sessions:bare-command-opens-the-general` — The command alone opens the general
 
-When the user runs `agents-army` with no argument, the program MUST show the general that runs, or open one. When a session runs it, the program prints the help and opens nothing.
+When the user runs `agents-army` with no argument, the program MUST show the general that runs, or open one. If the general ended and did not retire, the command resumes it, as `agents-army resume` does, and opens no other one. `agents-army open general` then opens nothing and names that command, except with `--new`. When a session runs `agents-army` alone, the program prints the help and opens nothing.
 
 #### Scenario: The general runs already
 
@@ -138,7 +138,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_only_t
 
 When the program opens a session, it MUST report success only after the agent runs, and otherwise report the last output of the agent within 60 seconds.
 
-A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one.
+A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one. A session that waits for a terminal of the user is no such opening, and stays `starting`.
 
 #### Scenario: The agent is not logged in
 
