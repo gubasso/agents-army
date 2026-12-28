@@ -19,7 +19,7 @@ The public interface of `SPEC-questions.md`. Each entry serves the rule that its
 | `agents-army close <id>`  | `--result`                             | text                                                  | required  | `questions:asker-closes-its-question`      |
 | `agents-army assign <id>` | `<aide>`                               | the name of an aide                                   | required  | `questions:helper-takes-a-question`        |
 
-With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use.
+With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption also names the agent and the folder of the new process, and the adoption with another one is refused.
 
 | Form of `--authorize`                   | Permits        |
 | --------------------------------------- | -------------- |

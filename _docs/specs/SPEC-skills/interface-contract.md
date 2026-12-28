@@ -4,11 +4,11 @@ The public interface of `SPEC-skills.md`. Each entry serves the rule that its `R
 
 ## Commands and flags
 
-| Command                          | Flag or argument | Value                        | Default          | Rule                                       |
-| -------------------------------- | ---------------- | ---------------------------- | ---------------- | ------------------------------------------ |
-| `agents-army skill list`         | `--json`         | none                         | off              | `skills:skill-is-read-by-any-agent`        |
-| `agents-army skill show <skill>` | none             | none                         | none             | `skills:skill-is-read-by-any-agent`        |
-| `agents-army skill land`         | `--agent`        | the name of an agent profile | `agents.default` | `skills:skill-lands-where-the-agent-looks` |
+| Command                          | Flag or argument | Value                               | Default          | Rule                                       |
+| -------------------------------- | ---------------- | ----------------------------------- | ---------------- | ------------------------------------------ |
+| `agents-army skill list`         | `--json`         | none                                | off              | `skills:skill-is-read-by-any-agent`        |
+| `agents-army skill show <skill>` | none             | none                                | none             | `skills:skill-is-read-by-any-agent`        |
+| `agents-army skill land`         | `--agent`        | the id of an agent in `agents.list` | `agents.default` | `skills:skill-lands-where-the-agent-looks` |
 
 ## The skills
 

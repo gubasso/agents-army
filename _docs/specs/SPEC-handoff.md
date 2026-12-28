@@ -80,6 +80,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::evidence_is_copi
 
 When a handoff passes its check, the program MUST add the state of the work: the tasks, the open questions, the scripts, the subordinates, each worktree with its branch, its commits, and its uncommitted changes, and the conversation where the agent can give it.
 
+`agents-army handoff check` reads the worktrees itself and sends the result, by `service:service-starts-nothing-of-a-session`. It names each worktree that the session cannot read, and the check passes with it.
+
 The story links to the task file and repeats no task.
 
 #### Scenario: A session forgets its second worktree
@@ -92,7 +94,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::state_is_recorde
 
 ### `handoff:first-read-is-short` — The next session reads the story and the changes first
 
-When a session starts from a handoff, the program MUST give it the story, the last exchange with the user, the list of the other files, and what changed since the handoff.
+When a session starts from a handoff, the program MUST give it the story, the last exchange with the user, the list of the other files, and what the program knows of the changes since the handoff, such as the tasks and the answers.
+
+`agents-army handoff show` adds the new commits and the uncommitted changes, and the first message names that command.
 
 It opens each other file when it needs it. The last exchange holds at most 4 KiB of each side. The program refuses a story above the limit of the contract, because its details belong in files.
 
@@ -100,7 +104,7 @@ It opens each other file when it needs it. The last exchange holds at most 4 KiB
 
 - GIVEN a handoff that was written before two commits of another worker
 - WHEN the next session starts from it
-- THEN its first message names both commits
+- THEN its first message names `agents-army handoff show`, and that command names both commits
 
 Verify: `cargo nextest run --test acceptance -E 'test(=handoff::first_read_is_short)'`
 

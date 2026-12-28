@@ -32,7 +32,7 @@ A session can use these commands, by `service:session-has-a-fixed-list`. The pro
 | context                | `refresh`, each command of `handoff`, `recover --list`, `event`                                                                                                        |
 | information            | `help`, `docs`, `--version`, `completion`, `config`, `doctor`, `rules show`, `agent list`, `agent settings`, `agent test`, `skill list`, `skill show`, `sandbox needs` |
 
-The options `--here` and `--sandbox`, and `--superior` of `open`, are for the user only. A session uses `--owner` only to read the task file of a session below it.
+The option `--here`, and `--superior` of `open`, are for the user only. A session uses `--owner` only to read the task file of a session below it.
 
 ## Files
 

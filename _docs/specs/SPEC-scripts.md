@@ -84,7 +84,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::script_is_shown_
 
 When a script runs in a git worktree, the program MUST show each change of the watched files since the worktree left the default branch.
 
-An agent can edit the files that decide what a command does, such as `justfile`. The configuration lists the watched files. A long difference is cut after 200 lines, with the count of the rest. A folder outside git, a repository with no default branch, and a branch with no common commit show that no check was possible. A script with such a change, or with no possible check, asks for one confirmation at its start.
+An agent can edit the files that decide what a command does, such as `justfile`. The configuration lists the watched files. A long difference is cut after 200 lines, with the count of the rest. A folder outside git, a repository with no default branch, and a branch with no common commit show that no check was possible. The program shows in the same way each hook, and each program that the configuration of the repository names, that is new or changed since the last script that the user started there. A script with such a change, or with no possible check, asks for one confirmation at its start.
 
 #### Scenario: A changed recipe
 

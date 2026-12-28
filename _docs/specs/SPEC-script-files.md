@@ -89,7 +89,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::queue_refus
 
 ### `script-files:session-code-runs-as-the-session` — Code of a session runs with the access of that session
 
-When a session checks, previews, or tests a script, the program MUST run its code inside the sandbox of that session, with the access of that session.
+When a session checks, previews, or tests a script, the program MUST run its code with the access of that session.
+
+The command that the session calls runs the code and the tests as its own child, and the service never does. The service makes each check of the text itself, and takes only the result of the tests from the command. A session checks and previews only its own scripts. When the user previews a script in Python that a session sent, the program shows it and asks once, as for a start.
 
 At the start by the user, the program checks the text again and runs no test and no preview.
 
@@ -104,6 +106,12 @@ At the start by the user, the program checks the text again and runs no test and
 - GIVEN a sandbox that opens only what every session needs
 - WHEN its session checks a script in Python
 - THEN the finding `environment/closed` names what is closed, and `agents-army sandbox needs`
+
+#### Scenario: The code runs below the command
+
+- GIVEN a script whose test prints the id of its parent process
+- WHEN a session runs `agents-army script check`
+- THEN that process is the command of the session or a child of it, and never the service
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::session_code_runs_as_the_session)'`
 
@@ -153,7 +161,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::environment
 
 If a Python script has packages and its lock file is missing or does not match, then the program MUST refuse it with `lock/outdated` and change no file.
 
-Only `agents-army script lock` writes the lock file, with the access of its caller. It also works for a session whose sandbox closes the network. For each command that needs them, the program gets the packages outside that sandbox: `script lock`, `script check`, `script preview`, and `script new`.
+Only `agents-army script lock` writes the lock file, with the access of its caller. It also works for a session whose sandbox closes the network. For each command that needs them, the service gets the packages, and runs no code of a package: `script lock`, `script check`, `script preview`, and `script new`.
 
 #### Scenario: A package changes after the lock
 
@@ -194,6 +202,18 @@ The index is the one in the `pyproject.toml` of the configuration folder, by def
 - GIVEN a session whose sandbox closes the network, and a script that takes a package from `https://files.example.com/helper.whl`
 - WHEN the session runs `agents-army script lock`
 - THEN the finding names the package and its source, no lock file is written, and the program connected to no host for it
+
+#### Scenario: A file beside the script names a program
+
+- GIVEN a script with a new package, and a `uv.toml` beside it with `keyring-provider = "subprocess"` and another index
+- WHEN its session runs `agents-army script lock`
+- THEN the lock file names only the index of the user, and no command `keyring` ran
+
+#### Scenario: A lock file with a changed address
+
+- GIVEN a lock file where one wheel has the address `https://files.example.com/helper.whl`
+- WHEN the session checks the script
+- THEN the finding `package/other-source` names the package, and the program connected to no host for that address
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::packages_come_from_one_index)'`
 

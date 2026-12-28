@@ -210,7 +210,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_b
 
 When a session that the program did not start joins the chain, the program MUST continue its conversation, and give it a name, a rank, the rules of that rank, and a brief.
 
-It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn.
+It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn. If more than one entry of `agents.list` fits its process, the program adopts nothing and names these entries, and the call then gives one with `--agent`.
 
 #### Scenario: The user started an agent by hand
 

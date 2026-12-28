@@ -4,39 +4,10 @@ The public interface of `SPEC-sandbox.md`. Each entry serves the rule that its `
 
 ## Commands and flags
 
-| Command                                                         | Flag or argument | Value                         | Default                | Rule                                           |
-| --------------------------------------------------------------- | ---------------- | ----------------------------- | ---------------------- | ---------------------------------------------- |
-| `agents-army open`, `agents-army resume`, `agents-army restart` | `--sandbox`      | the name of a sandbox profile | from the configuration | `sandbox:sandbox-comes-from-the-configuration` |
-| `agents-army sandbox needs`                                     | `--json`         | none                          | off                    | `sandbox:needs-are-few-and-printed`            |
-| `agents-army doctor sandbox`                                    | `--json`         | none                          | off                    | `sandbox:sandbox-is-checked-from-inside`       |
-
-## File formats
-
-### A sandbox profile, `sandboxes/<sandbox>.toml` in the configuration folder
-
-- Encoding and syntax: UTF-8 TOML
-- Rule: `sandbox:profile-adds-a-sandbox`
-
-```toml
-command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}", "--", "{agent}"]
-check = ["cage", "--version"]
-```
-
-| Field     | Required | Meaning                                                                                               |
-| --------- | -------- | ----------------------------------------------------------------------------------------------------- |
-| `command` | yes      | the command of the sandbox. `"{agent}"` stands for the command of the agent with all of its arguments |
-| `check`   | no       | a command that ends with 0 when the tool works on this host                                           |
-
-The words in braces are `{agent}`, `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`.
-
-## Configuration keys
-
-| Key                    | Type   | Default           | Allowed values        | Rule                                           |
-| ---------------------- | ------ | ----------------- | --------------------- | ---------------------------------------------- |
-| `sandbox.default`      | string | `none`            | the name of a profile | `sandbox:sandbox-comes-from-the-configuration` |
-| `ranks.<rank>.sandbox` | string | `sandbox.default` | the name of a profile | `sandbox:sandbox-comes-from-the-configuration` |
-
-A section `projects."<path>"` can hold `sandbox`, and the same key of `ranks` for that project.
+| Command                      | Flag or argument | Value | Default | Rule                                     |
+| ---------------------------- | ---------------- | ----- | ------- | ---------------------------------------- |
+| `agents-army sandbox needs`  | `--json`         | none  | off     | `sandbox:needs-are-few-and-printed`      |
+| `agents-army doctor sandbox` | `--json`         | none  | off     | `sandbox:sandbox-is-checked-from-inside` |
 
 ## Environment variables
 

@@ -72,6 +72,8 @@ A step can also be a prompt: `pause`, `ask`, `secret`, `confirm`, or `choose`. T
 
 It holds `requires-python`, the exact versions of `ruff`, `mypy`, and `pytest`, and the tables `tool.ruff` and `tool.mypy`. The table `tool.uv.index` can name one other package index, which replaces PyPI. More than one entry is a mistake. A mistake in this file stops only the scripts in Python, and `agents-army doctor config` names it. No variable and no other file of `uv` changes the index.
 
+For a download, the service gives `uv` only the names and the exact versions of the packages, from the header or the lock file, and the settings of this file. `uv` runs in a folder of the program, and reads no other configuration, no variable of a caller, and no file of a session. It takes a wheel only from the address that the index gives, with the hash of the lock file. A table `tool` in the header is refused with `package/other-source`, and so is an address in the lock file that the index does not give. This happens before `uv` starts.
+
 ### The templates, `scripts/templates/` in the configuration folder
 
 - Encoding and syntax: UTF-8, in the form of the script

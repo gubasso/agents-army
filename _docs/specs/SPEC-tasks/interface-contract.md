@@ -25,7 +25,7 @@ Each command works on the task file of the caller. The user names another file w
 | `agents-army task add <id>`      | `--depends-on`     | a task id, repeatable                           | none                                              | `tasks:readiness-is-computed`           |
 | `agents-army task add <id>`      | `--touches`        | a path of the project, repeatable               | none                                              | `tasks:start-refuses-an-overlap`        |
 | `agents-army task add <id>`      | `--waits-for`      | an entry of `waits_for`, repeatable             | none                                              | `tasks:readiness-is-computed`           |
-| `agents-army task add <id>`      | `--agent`          | the name of an agent profile                    | the agent of the rank                             | `agents:agents-mix-in-one-chain`        |
+| `agents-army task add <id>`      | `--agent`          | the id of an agent in `agents.list`             | the agent of the rank                             | `agents:agents-mix-in-one-chain`        |
 | `agents-army task add <id>`      | `--branch`         | a branch name                                   | the branch of the track                           | `tasks:writes-are-checked-first`        |
 | `agents-army task add <id>`      | `--note`           | text                                            | none                                              | `tasks:writes-are-checked-first`        |
 | `agents-army task edit <id>`     | the flags of `add` | as for `add`                                    | unchanged                                         | `tasks:writes-are-checked-first`        |
@@ -33,7 +33,7 @@ Each command works on the task file of the caller. The user names another file w
 | `agents-army task start <id>`    | `--dir`            | a folder                                        | the worktree of the track, else the main checkout | `tasks:track-is-optional`               |
 | `agents-army task start <id>`    | `--new-worker`     | none                                            | off                                               | `tasks:worker-stays-in-its-track`       |
 | `agents-army task start <id>`    | `--rank`           | `worker`, `lieutenant`                          | `worker`                                          | `tasks:start-is-atomic`                 |
-| `agents-army task start <id>`    | `--agent`          | the name of an agent profile                    | the agent of the task                             | `tasks:start-is-atomic`                 |
+| `agents-army task start <id>`    | `--agent`          | the id of an agent in `agents.list`             | the agent of the task                             | `tasks:start-is-atomic`                 |
 | `agents-army task report`        | `--result`         | text, or `-` for stdin                          | required                                          | `tasks:report-moves-to-review`          |
 | `agents-army task return <id>`   | `--reason`         | text                                            | required                                          | `tasks:status-changes-follow-the-table` |
 | `agents-army task close <id>`    | `--outcome`        | `done`, `cut`, `reshaped`                       | `done`                                            | `tasks:only-the-owner-closes`           |
@@ -93,7 +93,7 @@ Each entry of `domains` and `tracks` has the fields of the example. Only `domain
 | `track`      | id              | no                          | the track that holds the task                                                                                           |
 | `domain`     | id              | no                          | the domain of the task, when its track names none or another one. The program never writes the domain of the track here |
 | `branch`     | string          | no                          | the branch of the task, when its track names none                                                                       |
-| `agent`      | string          | no                          | the agent profile of its worker                                                                                         |
+| `agent`      | string          | no                          | the id of the agent of its worker                                                                                       |
 | `summary`    | string          | yes                         | what the task is, in one line                                                                                           |
 | `order`      | string          | yes                         | what the worker does                                                                                                    |
 | `done_when`  | string          | yes                         | the condition that the owner checks                                                                                     |

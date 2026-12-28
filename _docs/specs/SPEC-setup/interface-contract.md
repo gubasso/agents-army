@@ -18,7 +18,7 @@ The public interface of `SPEC-setup.md`. Each entry serves the rule that its `Ru
 | `$XDG_CONFIG_HOME/agents-army/config.toml`          | each key with its default and its meaning, as comments             | `setup:existing-file-stays`               |
 | the completion file of the shell of the user        | the completion                                                     | `setup:setup-shows-before-it-writes`      |
 
-The setup installs no agent, no sandbox, and no settings of an agent. It names the commands that print them.
+The setup installs no agent and no settings of an agent. It names the commands that print them.
 
 ## The run of the setup
 

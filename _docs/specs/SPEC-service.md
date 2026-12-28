@@ -7,6 +7,7 @@
   - [`service:changes-at-one-moment-both-land` — Two changes at the same moment both land](#servicechanges-at-one-moment-both-land--two-changes-at-the-same-moment-both-land)
   - [`service:session-is-known-by-its-socket` — A session is known by its own socket](#servicesession-is-known-by-its-socket--a-session-is-known-by-its-own-socket)
   - [`service:file-is-read-as-the-caller` — A file is read with the access of the caller](#servicefile-is-read-as-the-caller--a-file-is-read-with-the-access-of-the-caller)
+  - [`service:service-starts-nothing-of-a-session` — The service starts nothing that a session gives](#serviceservice-starts-nothing-of-a-session--the-service-starts-nothing-that-a-session-gives)
   - [`service:session-has-a-fixed-list` — A session has a fixed list of commands](#servicesession-has-a-fixed-list--a-session-has-a-fixed-list-of-commands)
   - [`service:request-runs-to-its-end` — An accepted request runs to its end](#servicerequest-runs-to-its-end--an-accepted-request-runs-to-its-end)
   - [`service:values-stay-values` — A value never becomes an option](#servicevalues-stay-values--a-value-never-becomes-an-option)
@@ -54,13 +55,39 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::session_is_known
 
 When a command takes a file, the program MUST read it with the access of the caller, and refuse a file that the caller cannot read.
 
+The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. In the same way, it writes each file that it makes in a folder of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
+
+The file of a conversation counts only when it is a plain file below the folder that `conversation.files` names before its first `*` or `{conversation}`, with no link on the way from there. An id of a conversation with a `/` or a `*` is refused.
+
 #### Scenario: A brief with a private key
 
 - GIVEN a session in a sandbox that closes `~/.ssh`
 - WHEN it adds `~/.ssh/id_ed25519` to a handoff
 - THEN the command fails, and no copy exists
 
+#### Scenario: A tool around the agent closes the file
+
+- GIVEN a session whose agent runs inside a tool that closes `~/.ssh`
+- WHEN it runs `agents-army handoff add ~/.ssh/id_ed25519 --shows key`
+- THEN the command fails, and no copy of the file exists
+
 Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_the_caller)'`
+
+### `service:service-starts-nothing-of-a-session` — The service starts nothing that a session gives
+
+The service MUST start no code that a session gives, and no program that a folder of a project or of a session names, except a script that the user started.
+
+The command that a session calls runs such code itself, or reads such a folder, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user.
+
+For the root of a project, the default branch, and the changes of the watched files, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
+
+#### Scenario: A repository that names a program
+
+- GIVEN a worker whose repository sets `core.fsmonitor` to a program that writes the id of its parent process
+- WHEN the worker runs `agents-army handoff check`, and the user opens the dashboard
+- THEN the state of the handoff lists the uncommitted changes, and neither the service nor the dashboard started that program
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::service_starts_nothing_of_a_session)'`
 
 ### `service:session-has-a-fixed-list` — A session has a fixed list of commands
 

@@ -4,7 +4,8 @@
 
 - [Purpose](#purpose)
 - [Requirements](#requirements)
-  - [`agents:profile-adds-an-agent` — A file adds an agent](#agentsprofile-adds-an-agent--a-file-adds-an-agent)
+  - [`agents:profile-adds-an-agent` — An entry and a file add an agent](#agentsprofile-adds-an-agent--an-entry-and-a-file-add-an-agent)
+  - [`agents:command-comes-only-from-the-list` — Only the list says what starts](#agentscommand-comes-only-from-the-list--only-the-list-says-what-starts)
   - [`agents:agents-mix-in-one-chain` — One chain can hold several agents](#agentsagents-mix-in-one-chain--one-chain-can-hold-several-agents)
   - [`agents:session-gets-the-rules-of-its-rank` — Each agent gets the rules of the rank](#agentssession-gets-the-rules-of-its-rank--each-agent-gets-the-rules-of-the-rank)
   - [`agents:command-works-without-an-event` — Every feature has a command](#agentscommand-works-without-an-event--every-feature-has-a-command)
@@ -21,31 +22,55 @@
 
 ## Purpose
 
-How the program works with different coding agents in one chain. A profile, one file for each agent, holds everything that this agent alone needs. How a session opens belongs to `SPEC-sessions.md`, and the sandbox around an agent belongs to `SPEC-sandbox.md`. The profile, the events, and the commands are in [the interface contract](./SPEC-agents/interface-contract.md).
+How the program works with different coding agents in one chain. The configuration lists the agents that the user enabled, each with the command that starts it. A profile, one file for each kind of agent, says how to talk to it. How a session opens belongs to `SPEC-sessions.md`, and what a sandbox around an agent must open belongs to `SPEC-sandbox.md`. The profile, the events, and the commands are in [the interface contract](./SPEC-agents/interface-contract.md).
 
 ## Requirements
 
-### `agents:profile-adds-an-agent` — A file adds an agent
+### `agents:profile-adds-an-agent` — An entry and a file add an agent
 
-When the user adds or replaces a profile in the configuration folder, the program MUST use that agent with no other change.
+When the user adds an agent to `agents.list`, or adds or replaces a profile in the configuration folder, the program MUST use it with no other change.
 
-The program ships profiles for Claude Code, claude-session, Codex, codex-session, and pi.
+The program ships profiles for Claude Code, claude-session, Codex, codex-session, and pi. With no list, the only agent is `claude`, with the command `claude`.
 
 #### Scenario: An agent that nobody knew
 
-- GIVEN a new agent `robin` with a command to start and a command to resume
-- WHEN the user writes `agents/robin.toml` and opens a worker with `--agent robin`
+- GIVEN a new agent `robin` with arguments to start and arguments to resume
+- WHEN the user writes `agents/robin.toml`, adds an entry with the id `robin` and the command `robin`, and opens a worker with `--agent robin`
 - THEN the worker runs in `robin`, under its captain, with its brief
 
 Verify: `cargo nextest run --test acceptance -E 'test(=agents::profile_adds_an_agent)'`
 
+### `agents:command-comes-only-from-the-list` — Only the list says what starts
+
+When the program starts an agent, it MUST take the command from the entry of that agent in `agents.list`, and from nowhere else.
+
+The command can start any tool around the agent, such as a container or a sandbox, and the program does not need to know it. A profile adds only arguments. A key, an option, and a task name only the id of an entry, and the program refuses each other id and names the enabled ones. The program finds the command in the environment of `sessions:environment-is-clean`, never with a value of the caller.
+
+Each session can use each entry of the list. A user who wants no agent outside a tool leaves that entry out.
+
+A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. If the entry is gone, the program starts nothing, and names the id and `agents.list`.
+
+#### Scenario: An agent inside a tool of the user
+
+- GIVEN an entry with the id `codex-safe`, the command `["cage", "run", "codex"]`, and the profile `codex`
+- WHEN a captain opens a worker with `--agent codex-safe`
+- THEN the program starts `cage run codex` with the arguments of the profile `codex`, and the worker gets its messages as in each other Codex
+
+#### Scenario: A session asks for an agent outside the list
+
+- GIVEN a list with only the entry `codex-safe`
+- WHEN a captain opens a worker with `--agent claude`, and then starts a task that names `claude`
+- THEN no session opens, and both errors name `codex-safe`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::command_comes_only_from_the_list)'`
+
 ### `agents:agents-mix-in-one-chain` — One chain can hold several agents
 
-When a session opens, the program MUST take the agent from the option or the task, else from the rank in the project, else from the project, else from the rank, else from `agents.default`.
+When a session opens, the program MUST take the agent from the option or the task, else from the rank in the project, else from the project, else from the rank, else from `agents.default`. Each of them names an entry of `agents.list`.
 
 #### Scenario: Another agent for one task
 
-- GIVEN the workers of `shop` use `codex`, and the task `add-login` names `claude`
+- GIVEN a list with `codex` and `claude`, the workers of `shop` use `codex`, and the task `add-login` names `claude`
 - WHEN the captain starts `add-login` and `fix-cart`
 - THEN the first worker runs in `claude`, and the second one in `codex`
 
@@ -133,6 +158,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::settings_are_only
 
 When the user or a session tests an agent, the program MUST open a trial session, try each ability that the profile states, print the result of each one, and close the session.
 
+The trial session works in a new empty folder of the program.
+
 #### Scenario: A new version changed an option
 
 - GIVEN a profile whose resume option no longer exists in the installed agent
@@ -173,8 +200,8 @@ If a profile is not valid or its agent is missing on the host, then the program 
 
 #### Scenario: A field with a wrong name
 
-- GIVEN `agents/robin.toml` with the unknown field `comand`
+- GIVEN an entry `robin`, and `agents/robin.toml` with the unknown field `program`
 - WHEN a captain opens a worker with `--agent robin`
-- THEN no session opens, and the error names the file, the line, and the field `command`
+- THEN no session opens, and the error names the file, the line, and the field `process`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=agents::broken_profile_stops_only_itself)'`

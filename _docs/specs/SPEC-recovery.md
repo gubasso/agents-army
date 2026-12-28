@@ -64,7 +64,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_comes_
 
 ### `recovery:owner-continues-from-the-handoff` — The owner continues from its handoff
 
-When the recovery brings back the owner of a ready handoff, the program MUST give it the handoff, with what changed since then, as its first message.
+When the recovery brings back the owner of a ready handoff, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
 
 The owner runs the check of the handoff. The program never runs it. An owner that the user resumes before the recovery gets its handoff only at the recovery, by `recovery:running-owner-gets-a-message`.
 
