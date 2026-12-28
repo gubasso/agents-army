@@ -179,6 +179,12 @@ fn fitting_session_is_reused() {
         .refused()
         .error_says(&name);
     assert_eq!(chain(&world), before);
+
+    // A task with no track gets a new worker, also beside one that fits.
+    let _ = world.open_under(&captain, "free-worker", "worker", &shop.dir);
+    add_task(&captain, "add-door");
+    let of_the_task = opened(&world, || captain.run(&["task", "start", "add-door"]));
+    assert_eq!(of_the_task, "worker-add-door");
 }
 
 // VERIFIES sessions:unknown-session-is-offered-first
@@ -231,12 +237,21 @@ fn session_has_its_own_name() {
         let _ = world.user_in(&shop.dir, &words).ends_with(2);
         assert_eq!(chain(&world), before, "after the name `{name}`");
     }
-    // These two have the form of a name, and no worker can take them.
-    for name in ["user", "general"] {
+    // These have the form of a name, and only the general can take the last one.
+    world.wait_for_session("worker-add-login", "state", "idle");
+    let wiki = world.project("wiki");
+    let by_hand = by_hand(&world, &wiki.dir);
+    let unknown = world.unknown_session(&wiki.dir);
+    for name in ["user", "agents-army", "general"] {
         let words = ["open", "worker", "--new", "--name", name];
-        let _ = world.user_in(&shop.dir, &words).failed();
+        let _ = world.user_in(&shop.dir, &words).ends_with(2);
+        let words = ["promote", "worker-add-login", "lieutenant", "--name", name];
+        let _ = world.user(&words).ends_with(2);
+        let words = ["adopt", &unknown, "worker", "--name", name];
+        let _ = world.user(&words).ends_with(2);
         assert_eq!(chain(&world), before, "after the name `{name}`");
     }
+    assert!(by_hand.runs());
     let longest = "a".repeat(64);
     let words = ["open", "worker", "--new", "--name", &longest];
     assert_eq!(opened(&world, || world.user_in(&shop.dir, &words)), longest);
@@ -653,6 +668,27 @@ fn session_comes_back_as_it_was() {
         let _ = world.agent("captain-shop");
         assert_eq!(desktop("captain-shop").as_deref(), Some("5"));
     }
+    a_session_with_no_terminal_starts_later(&world, &shop.dir);
+}
+
+/// No profile fits the terminal, so the session waits for one of the user.
+#[track_caller]
+fn a_session_with_no_terminal_starts_later(world: &World, dir: &Path) {
+    let captain = world.agent("captain-shop");
+    let _ = captain.wait_until_idle();
+    fs::remove_file(world.path("~/.config/agents-army/terminals/lark.toml")).unwrap();
+    let folder = dir.display().to_string();
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "far-away", "--brief", "-",
+    ];
+    let _ = captain.run_with_stdin(&words, BRIEF);
+    world.wait_for_session("far-away", "state", "starting");
+    let words = ["agents-army", "resume", "far-away"];
+    let terminal = world.in_terminal_with(&words, dir, WIDE, &[]);
+    let agent = world.agent_on(&terminal);
+    assert_eq!(agent.session(), Some("far-away"));
+    assert!(agent.first_message().contains("Do the work."));
+    world.wait_for_session("far-away", "state", "idle");
 }
 
 // VERIFIES sessions:adoption-keeps-the-conversation

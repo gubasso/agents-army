@@ -287,10 +287,9 @@ fn refresh_needs_a_passed_handoff() {
     write(&no_steps);
     let _ = refused(&["## Next steps"]);
     let item = world.wait_for_item("stuck", Some("worker-login"));
-    assert!(
-        item["title"].as_str().unwrap().contains("Next steps"),
-        "{item}"
-    );
+    let title = item["title"].as_str().unwrap();
+    assert!(title.starts_with("handoff: "), "{item}");
+    assert!(title.contains("Next steps"), "{item}");
 
     write(&complete);
     worker.start_turn("Go on in a fresh context.");
@@ -476,8 +475,7 @@ fn stopped_refresh_waits() {
     let _ = tab.main().shows("please also check");
     captain.end_turn();
     let item = world.wait_for_item("stuck", Some("captain-shop"));
-    let title = item["title"].as_str().unwrap();
-    assert!(title.contains("please also check"), "{item}");
+    assert_eq!(item["title"], "draft: please also check");
     goes_on(&world, "captain-shop", &captain, &conversation);
 
     // The program goes on by itself when the line is empty.
@@ -495,6 +493,7 @@ fn stopped_refresh_waits() {
     next.end_turn();
     let item = world.wait_for_item("stuck", Some("captain-shop"));
     let title = item["title"].as_str().unwrap();
+    assert!(title.starts_with("failure: "), "{item}");
     assert!(title.contains("Please log in"), "{item}");
 
     // A resume by another session needs no authorization.
@@ -601,6 +600,7 @@ fn earlier_generations_stay() {
         let mut entries: Vec<(u64, String)> = entries
             .map(|entry| {
                 assert_eq!(entry["session"], "captain-shop");
+                assert_eq!(entry["state"], "closed", "{entry}");
                 let id = entry["id"].as_str().unwrap().to_owned();
                 (entry["generation"].as_u64().unwrap(), id)
             })

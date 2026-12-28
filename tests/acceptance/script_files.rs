@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::support::{
     Agent, Output, PYTHON, Packages, Project, Pty, World, never_within, set_last_use, wait_for,
 };
+use crate::times;
 
 /// The three lines above the first step of a script. This step is on line 4.
 const HEAD: &str = "version: 1\nreason: \"The test.\"\nsteps:\n";
@@ -161,17 +162,26 @@ fn finds_on(output: Output, id: &str, line: usize) -> Output {
     output
 }
 
-/// The text of a finding for a person holds the id and the number of the line.
+/// The text of a finding of `script new` for a person holds the id and the number of the line.
 #[track_caller]
 fn names(output: Output, id: &str, line: usize) -> Output {
-    let output = output.says(id);
-    let text = output.text();
+    let output = output.error_says(id);
+    let text = &output.stderr;
     let mut numbers = text.split(|sign: char| !sign.is_ascii_digit());
     assert!(
         numbers.any(|number| number == line.to_string()),
         "no line {line} in {output}"
     );
     output
+}
+
+/// The stream that holds the findings of this command.
+fn stream_of<'a>(words: &[&str], output: &'a Output) -> &'a str {
+    if words[1] == "check" {
+        &output.stdout
+    } else {
+        &output.stderr
+    }
 }
 
 #[track_caller]
@@ -214,8 +224,8 @@ fn lines_with_the_command<'a>(output: &'a Output, words: &[&str]) -> Vec<&'a str
 fn wait_for_the_prompt(world: &World, terminal: &Pty, text: &str) {
     terminal.shows(text);
     wait_for("mark of the prompt", || {
-        let output = world.user(&["pending"]).ok();
-        output.stdout.contains("needs input").then_some(())
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["mark"] == "needs input")
     });
 }
 
@@ -436,7 +446,7 @@ fn queue_refuses_a_failed_check() {
     let checked = check(&worker, &text).refused();
     for id in ["secret/literal", "shell/started", "safety/no-verify"] {
         let _ = finds(checked.clone(), id);
-        let _ = send(&worker, "all-wrong", &text).refused().says(id);
+        let _ = send(&worker, "all-wrong", &text).refused().error_says(id);
     }
     for finding in findings(&checked) {
         assert!(finding["line"].is_u64(), "{finding}");
@@ -447,7 +457,9 @@ fn queue_refuses_a_failed_check() {
     // The bell possibly makes the file invalid too.
     let bell = format!("{}# A bell: \x07\n", steps(&[&["tell"]]));
     let _ = finds(check(&worker, &bell), "text/control");
-    let _ = send(&worker, "bell", &bell).refused().says("text/control");
+    let _ = send(&worker, "bell", &bell)
+        .refused()
+        .error_says("text/control");
     is_not_queued(&world, "bell");
     a_wrong_shape_is_refused(&worker);
 
@@ -459,7 +471,8 @@ fn queue_refuses_a_failed_check() {
         let text = steps(&[command]);
         let checked = check(&worker, &text).ok();
         assert_eq!(lines_with(&checked, warning, "warning").len(), 1);
-        let _ = send(&worker, slug, &text).ok().says(warning);
+        let sent = send(&worker, slug, &text).ok().error_says(warning);
+        assert_eq!(sent.stdout.lines().count(), 1, "{sent}");
         assert_eq!(record(&world, slug)["state"], "waiting");
     }
     let passed = steps(&[&["git", "push"]]).replace("The test.", "The check `just check` passed.");
@@ -525,7 +538,7 @@ fn session_code_runs_as_the_session() {
     let _ = caged
         .run(&["script", "new", "tell-key", "tell_key.py"])
         .refused()
-        .says("test/failed");
+        .error_says("test/failed");
     is_not_queued(&world, "tell-key");
     let _ = caged
         .run(&["script", "preview", "tell_key.py"])
@@ -697,6 +710,8 @@ fn secret_checks_stay_on() {
         "helper @ https://files.example.com/helper.whl",
     );
     write(&shop.dir, "other.py", &other);
+    let file = world.path("~/.config/agents-army/config.toml");
+    let file = file.display().to_string();
 
     for id in [
         "secret/literal",
@@ -709,21 +724,43 @@ fn secret_checks_stay_on() {
         for level in ["off", "warning"] {
             set(id, level);
             let _ = world.user(&["doctor", "config"]).ends_with(78).says(id);
-            let lock = |file: &str| worker.run(&["script", "lock", file]).failed();
-            let output = match id {
-                "secret/literal" => check(&worker, &literal).failed(),
-                "secret/leak" => check(&worker, &leak).failed(),
-                "package/not-built" => lock("needs_raw.py"),
-                "package/other-source" => lock("other.py"),
-                // Such a mistake stops each start, and only a start finds these two.
-                _ => continue,
+            // The mistake gives a warning, and the check has its default.
+            let of_the_warning =
+                |line: &str| line.contains(&file) || line.contains("scripts.checks");
+            let warns = |output: Output| {
+                let output = output.refused();
+                let mut lines = output.stderr.lines();
+                let warned = lines.any(|line| line.contains(&file) && line.contains(id));
+                assert!(warned, "no warning in {output}");
+                output
             };
-            let _ = output.says(id);
+            // The warning can name the check too.
+            let finds_it = |output: &Output| {
+                let mut lines = output.stderr.lines();
+                let found = lines.any(|line| line.contains(id) && !of_the_warning(line));
+                assert!(found, "no finding `{id}` in {output}");
+            };
+            let lock = |file: &str| worker.run(&["script", "lock", file]);
+            match id {
+                "secret/literal" => drop(finds(warns(check(&worker, &literal)), id)),
+                "secret/leak" => drop(finds(warns(check(&worker, &leak)), id)),
+                "package/not-built" => finds_it(&warns(lock("needs_raw.py"))),
+                "package/other-source" => finds_it(&warns(lock("other.py"))),
+                // Such a mistake stops each start, and only a start finds these two.
+                _ => drop(world.user(&["run", "--yes"]).ends_with(78).says(id)),
+            }
         }
     }
 
-    // Each other check can be off, or give a warning.
+    // Only the key with the mistake has its default.
     let force = steps(&[&["git", "push", "--force", "origin", "login"]]);
+    world.configure("[scripts.checks]\n\"safety/force-push\" = \"off\"\n[run]\njobs = 0\n");
+    let checked = check(&worker, &force).ok();
+    let warned = checked.stderr.contains(&file) && checked.stderr.contains("run.jobs");
+    assert!(warned, "no warning in {checked}");
+    let _ = checked.never_says("safety/force-push");
+
+    // Each other check can be off, or give a warning.
     set("safety/force-push", "off");
     let _ = world.user(&["doctor", "config"]).ok();
     let _ = check(&worker, &force).ok().never_says("safety/force-push");
@@ -796,7 +833,16 @@ fn environment_comes_from_the_program() {
     world.write(PYPROJECT, &format!("{text}\n{second}\n"));
     let file = world.path(PYPROJECT).display().to_string();
     let _ = world.user(&["doctor", "config"]).ends_with(78).says(&file);
-    let _ = check_file(&worker, "tell_version.py").failed();
+    for words in [
+        &["script", "check", "tell_version.py"][..],
+        &["script", "new", "tell-again", "tell_version.py"],
+        &["script", "preview", "tell_version.py"],
+        &["script", "lock", "tell_version.py"],
+    ] {
+        let _ = worker.run(words).ends_with(78);
+    }
+    is_not_queued(&world, "tell-again");
+    assert_eq!(record(&world, "tell-version")["state"], "ok");
     let _ = send(&worker, "list-files", &steps(&[&["ls"]])).ok();
     let _ = run(&world, "list-files").ok();
 }
@@ -819,14 +865,14 @@ fn lock_file_is_enforced() {
         for words in [
             &["script", "check", "helped.py"][..],
             &["script", "new", "helped", "helped.py"],
+            &["script", "preview", "helped.py"],
         ] {
-            let _ = free
-                .run(words)
-                .refused()
-                .says("lock/outdated")
-                .says("helped.py.lock");
+            let output = free.run(words).refused();
+            let stream = stream_of(words, &output);
+            for part in ["lock/outdated", "helped.py.lock"] {
+                assert!(stream.contains(part), "no `{part}` in {output}");
+            }
         }
-        let _ = free.run(&["script", "preview", "helped.py"]).refused();
         let _ = finds(check_file(&free, "helped.py"), "lock/outdated");
         is_not_queued(&world, "helped");
         assert!(what == "changed" || !lock.exists());
@@ -921,11 +967,11 @@ fn packages_come_ready_built() {
     packages.add_wheel("helper", "1.0.0", &["raw==1.0.0"], "WORD = 'blue'\n");
     let lock = shop.dir.join("helped.py.lock");
     let refused = |words: &[&str]| {
-        let _ = worker
-            .run(words)
-            .refused()
-            .says("package/not-built")
-            .says("raw");
+        let output = worker.run(words).refused();
+        let stream = stream_of(words, &output);
+        for part in ["package/not-built", "raw"] {
+            assert!(stream.contains(part), "no `{part}` in {output}");
+        }
         assert!(!mark.exists(), "code of a package ran");
     };
     let text = telling(&[("helper", "1.0.0")]);
@@ -1056,9 +1102,9 @@ fn packages_come_from_one_index() {
         let _ = caged
             .run(&["script", "lock", &file])
             .refused()
-            .says("package/other-source")
-            .says(package)
-            .says(source);
+            .error_says("package/other-source")
+            .error_says(package)
+            .error_says(source);
         assert!(!shop.dir.join(format!("{file}.lock")).exists());
         // Only the index tells what `near` needs, and only `script lock` asks it.
         if *package != "far" {
@@ -1539,8 +1585,7 @@ fn each_step_is_recorded() {
         assert_eq!(step["command"], serde_json::json!(command), "{step}");
         assert_eq!(step["dir"], *dir, "{step}");
         assert_eq!(step["exit_code"], code, "{step}");
-        let start = step["started_at"].as_str().unwrap();
-        assert!(start.starts_with("20") && start.contains('T'), "{step}");
+        times::is_utc(&step["started_at"]);
         assert!(step["seconds"].as_f64().unwrap() >= 0.0, "{step}");
     }
     let output = |step: &Value, stream: &str| step[stream].as_str().unwrap_or("").to_owned();
@@ -1623,8 +1668,8 @@ fn tests_run_with_the_check() {
     let _ = worker
         .run(&new)
         .refused()
-        .says("test/failed")
-        .says("test_the_order");
+        .error_says("test/failed")
+        .error_says("test_the_order");
     is_not_queued(&world, "clean-up");
     let checked = finds(check_file(&worker, "clean_up.py"), "test/failed").says("test_the_order");
     // The other test found the package of the script.

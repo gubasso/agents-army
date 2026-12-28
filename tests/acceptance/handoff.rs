@@ -2,11 +2,13 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::dashboard::holds_a_time;
-use crate::support::{Agent, AgentProfile, Output, World, wait_for};
+use crate::support::{Agent, AgentProfile, BRIEF, Output, World, never_within, wait_for};
+use crate::times;
 
 /// Each part of the story of a handoff for a restart of the host.
 const PARTS: [(&str, &str); 8] = [
@@ -44,6 +46,14 @@ fn handoffs(agent: &Agent) -> Vec<Value> {
     list["handoffs"].as_array().unwrap().clone()
 }
 
+/// The entry of `handoff list --json` with this id.
+#[track_caller]
+fn entry(agent: &Agent, id: &str) -> Value {
+    let mut all = handoffs(agent).into_iter();
+    let entry = all.find(|handoff| handoff["id"] == id);
+    entry.unwrap_or_else(|| panic!("no handoff `{id}`"))
+}
+
 /// Start a handoff, and give its id.
 #[track_caller]
 pub fn new(agent: &Agent, purpose: &str) -> String {
@@ -53,6 +63,8 @@ pub fn new(agent: &Agent, purpose: &str) -> String {
     after.retain(|handoff| !before.iter().any(|old| old["id"] == handoff["id"]));
     assert_eq!(after.len(), 1, "{after:#?}");
     assert_eq!(after[0]["for"], purpose);
+    assert_eq!(after[0]["state"], "draft");
+    times::is_utc(&after[0]["at"]);
     after[0]["id"].as_str().unwrap().to_owned()
 }
 
@@ -132,8 +144,26 @@ fn story_is_complete() {
             .unwrap();
         let _ = write_story(&worker, &id, &format!("{rest}{first}")).ok();
         let _ = check(&worker, &id).refused();
+        let state = |expected: &str| assert_eq!(entry(&worker, &id)["state"], expected);
+        state("draft");
         let _ = write_story(&worker, &id, &story(purpose, &[])).ok();
+        state("draft");
         let _ = check(&worker, &id).ok();
+        state("waiting");
+
+        // A new story needs a new check. A file and a line of the log do not.
+        let goal = ("## Goal", Some("The screen shows the cart."));
+        let _ = write_story(&worker, &id, &story(purpose, &[goal])).ok();
+        state("draft");
+        let _ = check(&worker, &id).ok();
+        state("waiting");
+        world.write("~/tmp/build.log", "Line one.\n");
+        let log = world.path("~/tmp/build.log").display().to_string();
+        let words = ["handoff", "add", &log, "--id", &id, "--shows", "The build."];
+        let _ = worker.run(&words).ok();
+        state("waiting");
+        let _ = worker.run(&["handoff", "log", "--id", &id, "A line."]).ok();
+        state("waiting");
     }
 }
 
@@ -156,6 +186,7 @@ fn handoff_is_used_by_command() {
     let _ = worker.run(&["handoff", "log", "The first line."]).ok();
     let _ = check(&worker, &id).ok();
     let next = refresh(&world, "worker-shop", &worker);
+    assert_eq!(entry(&next, &id)["state"], "closed");
 
     // The sandbox closes every folder of the state but the scratch folder.
     let folder = world.state_dir().display().to_string();
@@ -167,10 +198,13 @@ fn handoff_is_used_by_command() {
     let _ = read(&next, &id, "build.log")
         .ok()
         .says("The heron stops the build.");
-    let _ = next
-        .run(&["handoff", "show", &id])
-        .ok()
-        .says("The old driver breaks at the word heron.");
+    // With no open handoff, the command takes the one of this generation.
+    for words in [&["handoff", "show", &id][..], &["handoff", "show"]] {
+        let _ = next
+            .run(words)
+            .ok()
+            .says("The old driver breaks at the word heron.");
+    }
     let _ = read(&next, &id, "log.md").ok().says("The first line.");
 }
 
@@ -191,6 +225,9 @@ fn each_handoff_has_an_id() {
 
     let second = new(&worker, "refresh");
     assert_ne!(first, second);
+    // One is of the generation that wrote it, and one of the next generation.
+    assert_eq!(entry(&worker, &first)["generation"], 1);
+    assert_eq!(entry(&worker, &second)["generation"], 2);
     for words in [
         &["handoff", "check"][..],
         &["handoff", "show"],
@@ -219,7 +256,10 @@ fn each_handoff_has_an_id() {
     }
 
     // A second one for a refresh does not stand beside the first one.
-    let _ = worker.run(&["handoff", "new"]);
+    let _ = worker
+        .run(&["handoff", "new"])
+        .refused()
+        .error_says(&second);
     let mut open = handoffs(&worker);
     open.retain(|handoff| handoff["for"] == "refresh" && handoff["state"] != "closed");
     assert_eq!(open.len(), 1, "{open:#?}");
@@ -274,6 +314,91 @@ fn evidence_is_copied() {
     assert!(of_the_log[0].contains("Why the build stops."), "{list}");
 }
 
+/// One entry of `worktrees` in `state.json`.
+struct Tree<'a> {
+    dir: &'a Path,
+    branch: Option<&'a str>,
+    /// The one commit since the default branch.
+    commit: Option<String>,
+    /// The paths from `dir`, in the order of the alphabet.
+    changes: &'a [&'a str],
+}
+
+impl Tree<'_> {
+    #[track_caller]
+    fn is_in(&self, state: &Value) {
+        let dir = self.dir.display().to_string();
+        let mut trees = state["worktrees"].as_array().unwrap().iter();
+        let tree = trees.find(|tree| tree["dir"] == dir.as_str());
+        let tree = tree.unwrap_or_else(|| panic!("no `{dir}` in {state}"));
+        assert_eq!(tree.get("branch"), Some(&json!(self.branch)), "{tree}");
+        let changes = tree["changes"].as_array().unwrap().iter();
+        let mut changes: Vec<&str> = changes.map(|path| path.as_str().unwrap()).collect();
+        changes.sort_unstable();
+        assert_eq!(changes, self.changes, "{tree}");
+        let commits: Vec<&String> = self.commit.iter().collect();
+        assert_eq!(tree["commits"], json!(commits), "{tree}");
+    }
+}
+
+/// These are all the worktrees in a state.
+#[track_caller]
+fn only(state: &Value, trees: &[&Tree]) {
+    let count = state["worktrees"].as_array().unwrap().len();
+    assert_eq!(count, trees.len(), "{state}");
+    for tree in trees {
+        tree.is_in(state);
+    }
+}
+
+/// The state in a new handoff that passed its check.
+#[track_caller]
+fn state_of(agent: &Agent) -> Value {
+    let id = new(agent, "refresh");
+    let _ = write_story(agent, &id, &story("refresh", &[])).ok();
+    let _ = check(agent, &id).ok();
+    read(agent, &id, "state.json").ok().json()
+}
+
+/// A lieutenant has its folder and the worktrees of its task file, and a worker
+/// has only its folder.
+#[track_caller]
+fn each_rank_has_its_worktrees(
+    world: &World,
+    captain: &Agent,
+    worker: &Agent,
+    [login, cart]: [&Tree; 2],
+) {
+    only(&state_of(worker), &[login]);
+    let lead = world.open_under(captain, "lieutenant-shop", "lieutenant", login.dir);
+    let dir = cart.dir.display().to_string();
+    let words = [
+        "track",
+        "add",
+        "cart",
+        "--summary",
+        "The cart.",
+        "--dir",
+        &dir,
+    ];
+    let _ = lead.run(&words).ok();
+    only(&state_of(&lead), &[login, cart]);
+
+    // This repository has no default branch, and its folder has no branch.
+    let blog = world.project("blog");
+    blog.git(&["remote", "remove", "origin"]);
+    blog.git(&["branch", "-m", "main", "trunk"]);
+    blog.git(&["switch", "--quiet", "--detach"]);
+    let single = Tree {
+        dir: &blog.dir,
+        branch: None,
+        commit: None,
+        changes: &[],
+    };
+    let other = world.open("worker-blog", "worker", &blog.dir);
+    only(&state_of(&other), &[&single]);
+}
+
 // VERIFIES handoff:state-is-recorded
 #[test]
 fn state_is_recorded() {
@@ -283,10 +408,11 @@ fn state_is_recorded() {
     let login = shop.worktree("login");
     let cart = shop.worktree("cart");
     shop.commit_in(&login, "login.rs", "fn login() {}\n");
-    shop.commit_in(&cart, "cart.rs", "fn cart() {}\n");
+    shop.commit_in(&cart, "src/cart.rs", "fn cart() {}\n");
+    fs::write(cart.join("src/cart.rs"), "fn cart() { todo!() }\n").unwrap();
     fs::write(cart.join("coins.txt"), "five\n").unwrap();
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let _ = world.open_under(&captain, "worker-login", "worker", &login);
+    let worker = world.open_under(&captain, "worker-login", "worker", &login);
     let words = [
         "task",
         "add",
@@ -308,25 +434,45 @@ fn state_is_recorded() {
     let done = "The worktree of the login holds the form.";
     let _ = write_story(&captain, &id, &story("refresh", &[("## Done", Some(done))])).ok();
     let _ = check(&captain, &id).ok();
-    let state = read(&captain, &id, "state.json").ok();
-    assert!(state.json().is_object());
-    let commit = |dir| shop.git_in(dir, &["rev-parse", "--short=7", "HEAD"]);
-    let folders = [&login, &cart].map(|dir| dir.display().to_string());
-    for part in [
-        "add-door",
-        &format!("\"{question}\""),
-        "push-the-login",
-        "worker-login",
-        &folders[0],
-        &folders[1],
-        "\"login\"",
-        "\"cart\"",
-        &commit(&login),
-        &commit(&cart),
-        "coins.txt",
+    let state = read(&captain, &id, "state.json").ok().json();
+    let script = ["script", "show", "push-the-login", "--json"];
+    let script = captain.run(&script).ok().json();
+    for (field, expected) in [
+        ("version", json!(1)),
+        ("tasks", json!([{ "id": "add-door", "status": "todo" }])),
+        (
+            "questions",
+            json!([{ "id": question, "question": "Which way?" }]),
+        ),
+        (
+            "scripts",
+            json!([{ "id": script["id"], "slug": "push-the-login", "state": "waiting" }]),
+        ),
+        ("subordinates", json!(["worker-login"])),
+        ("conversation", json!(captain.conversation())),
     ] {
-        assert!(state.stdout.contains(part), "no `{part}` in {state}");
+        assert_eq!(state[field], expected, "`{field}` in {state}");
     }
+    let login = Tree {
+        dir: &login,
+        branch: Some("login"),
+        commit: Some(shop.git_in(&login, &["rev-parse", "HEAD"])),
+        changes: &[],
+    };
+    let cart = Tree {
+        dir: &cart,
+        branch: Some("cart"),
+        commit: Some(shop.git_in(&cart, &["rev-parse", "HEAD"])),
+        changes: &["coins.txt", "src/cart.rs"],
+    };
+    let main = Tree {
+        dir: &shop.dir,
+        branch: Some("main"),
+        commit: None,
+        changes: &[],
+    };
+    only(&state, &[&main, &login, &cart]);
+    each_rank_has_its_worktrees(&world, &captain, &worker, [&login, &cart]);
     let copy = read(&captain, &id, "conversation").ok();
     let _ = copy.says("The word is swan.");
 }
@@ -369,6 +515,8 @@ fn first_read_is_short() {
     captain.end_turn();
     captain.start_turn("Go on in a fresh context.");
     captain.says_to_the_user("The form is ready.");
+    // The summary of a shorter context is an entry of the user in the file.
+    captain.compact();
     // A text of another session is no text of the user.
     let words = ["message", "captain-shop", "info: the blog is done"];
     let _ = other.run(&words).ok();
@@ -428,22 +576,80 @@ fn first_read_is_short() {
         assert!(message.contains(text), "no `{text}` in {message}");
     }
     assert!(!message.contains("An older"), "{message}");
+    assert!(
+        !message.contains("The earlier context is gone."),
+        "{message}"
+    );
 
-    // The last 4 KiB of each side.
+    // The last 4 KiB of each side, below a line about the rest.
     world.install_agent(&AgentProfile::new("robin"));
     let asked = long("the first wish", "the last wish");
     let said = long("the first reply", "the last reply");
     let message = first_message_after(&world, "captain-long", &shop.dir, &asked, &said);
     for text in [&asked, &said] {
-        assert!(message.contains(&text[text.len() - 4000..]), "{message}");
+        let end = &text[text.len() - 4096..];
+        let cut = format!("\n[cut: 904 bytes before this]\n{end}");
+        assert!(message.contains(&cut), "{message}");
         assert!(!message.contains(&text[text.len() - 4097..]), "{message}");
     }
+    another_text_stands_in_its_place(&world, &shop.dir, &other);
 
     // The profile does not say who wrote an entry.
     world.install_agent(&AgentProfile::new("robin").without("conversation.author"));
     let message = first_message_after(&world, "captain-short", &shop.dir, "A wish.", "A reply.");
-    let named = |line: &str| line.contains("exchange") && line.contains("missing");
-    assert!(message.lines().any(named), "{message}");
+    let missing = "The last exchange is missing, because the agent does not give it.";
+    assert!(message.lines().any(|line| line == missing), "{message}");
+    let doctor = world.user(&["doctor", "agents"]);
+    let mut lines = doctor.stdout.lines().filter(|line| line.contains("robin"));
+    assert!(
+        lines.any(|line| line.contains("conversation.author") || line.contains("exchange")),
+        "{doctor}"
+    );
+}
+
+/// The user wrote nothing to these two sessions. One of them has a message of
+/// another session.
+#[track_caller]
+fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
+    let nobody = "Nobody wrote to this session yet.";
+    let folder = dir.display().to_string();
+    for (name, is_told) in [("captain-told", true), ("captain-new", false)] {
+        let words = [
+            "open", "captain", &folder, "--new", "--name", name, "--brief", "-", "--tab",
+        ];
+        let _ = world.command(&words).stdin(BRIEF).run().ok();
+        world.wait_for_session(name, "state", "idle");
+        let session = world.agent(name);
+        session.long_turns(true);
+        if is_told {
+            let _ = other.run(&["message", name, "info: an old word"]).ok();
+            let _ = session.wait_for_message("an old word");
+            session.end_turn();
+            world.wait_for_session(name, "state", "idle");
+            let _ = other.run(&["message", name, "info: the pond is dry"]).ok();
+            let _ = session.wait_for_message("the pond is dry");
+        } else {
+            // The program itself starts this turn.
+            let known = session.messages().len();
+            let _ = world.user(&["refresh", name]).ok();
+            wait_for("request for a refresh", || {
+                (session.messages().len() > known).then_some(())
+            });
+        }
+        let id = new(&session, "refresh");
+        let _ = write_story(&session, &id, &story("refresh", &[])).ok();
+        let _ = check(&session, &id).ok();
+        let message = refresh(world, name, &session).first_message();
+        let says_nobody = message.lines().any(|line| line == nobody);
+        assert_eq!(says_nobody, !is_told, "{message}");
+        if is_told {
+            let mut lines = message.lines().skip_while(|line| {
+                !(line.starts_with("[message m") && line.contains(" from captain-blog, captain"))
+            });
+            assert_eq!(lines.nth(1), Some("info: the pond is dry"), "{message}");
+            assert!(!message.contains("an old word"), "{message}");
+        }
+    }
 }
 
 // VERIFIES handoff:log-only-grows
@@ -481,6 +687,16 @@ fn log_only_grows() {
         }
         before = now;
     }
+
+    // A text is never the name of a file.
+    let notes = shop.dir.join("notes.txt");
+    fs::write(&notes, "The word of the file.\n").unwrap();
+    let text = notes.display().to_string();
+    let _ = worker.run(&["handoff", "log", "--id", &id, &text]).ok();
+    let now = log();
+    let new = now.strip_prefix(&before).unwrap();
+    assert!(new.contains(&text), "{new}");
+    assert!(!new.contains("The word of the file."), "{new}");
 }
 
 /// Whether an output names a line outside the path of the file.
@@ -550,15 +766,15 @@ fn handoff_closes_with_a_result() {
         let _ = write_story(&worker, id, &story("reboot", &[])).ok();
         let _ = check(&worker, id).ok();
     }
-    let state = |agent: &Agent, id: &str| {
-        let all = handoffs(agent);
-        let found = all.iter().find(|handoff| handoff["id"] == id);
-        found.map_or(Value::Null, |handoff| handoff["state"].clone())
-    };
+    let state = |agent: &Agent, id: &str| entry(agent, id)["state"].clone();
     let ready = |world: &World| {
         let items = world.pending();
         let of_the_worker = |item: &&Value| {
-            item["kind"] == "reboot" && item["session"] == "worker-shop" && item["box"] == "inbox"
+            item["kind"] == "reboot"
+                && item["session"] == "worker-shop"
+                && item["box"] == "inbox"
+                && item["title"] == "The screen shows the shop."
+                && ids.iter().any(|id| item["id"] == id.as_str())
         };
         items.iter().filter(of_the_worker).count()
     };
@@ -591,16 +807,17 @@ fn handoff_closes_with_a_result() {
     let stranger = world.agent("captain-blog");
     for (id, who) in ids.iter().zip([Some(&worker), Some(&captain), None]) {
         let words = ["handoff", "close", id, "--result", "The shop shows."];
-        let before = state(&worker, id);
         let _ = worker.run(&words[..3]).ends_with(2);
         let _ = stranger.run(&words).refused();
-        assert_eq!(state(&worker, id), before);
+        assert_eq!(state(&worker, id), "ready");
         let _ = who
             .map_or_else(|| world.user(&words), |agent| agent.run(&words))
             .ok();
-        assert_ne!(state(&worker, id), before);
+        assert_eq!(state(&worker, id), "closed");
     }
     assert_eq!(ready(&world), 0);
     world.restart_the_host();
-    assert_eq!(ready(&world), 0);
+    never_within(Duration::from_secs(1), "a closed handoff", || {
+        (ready(&world) > 0).then_some(())
+    });
 }

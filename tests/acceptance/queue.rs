@@ -85,12 +85,9 @@ fn messages_with(agent: &Agent, part: &str) -> usize {
 #[track_caller]
 fn dashboard(world: &World, slug: &str) -> Pty {
     let item = wait_for(&format!("item of `{slug}`"), || {
-        world.pending().into_iter().find(|item| {
-            let title = item["title"].as_str().unwrap_or_default();
-            title
-                .split(|sign: char| !(sign.is_alphanumeric() || sign == '-'))
-                .any(|word| word == slug)
-        })
+        let title = format!("{slug}: The test.");
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["title"] == title)
     });
     let id = item["id"].as_str().unwrap().to_owned();
     let inbox = world.in_terminal(&["agents-army", "inbox", &id, "--tab", "scripts"]);
@@ -111,8 +108,8 @@ fn confirm(dashboard: &Pty, what: &str, mut happened: impl FnMut() -> bool) {
 fn wait_for_the_prompt(world: &World, terminal: &Pty, text: &str) {
     terminal.shows(text);
     wait_for("mark of the prompt", || {
-        let output = world.user(&["pending"]).ok();
-        output.stdout.contains("needs input").then_some(())
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["mark"] == "needs input")
     });
 }
 
@@ -317,7 +314,7 @@ fn yes_holds_the_unclear_scripts() {
         assert!(line.is_some(), "no `{slug}` with `{reason}` in {output}");
         let item = pending
             .iter()
-            .find(|item| item["title"].as_str().unwrap_or_default().contains(slug));
+            .find(|item| item["title"] == format!("{slug}: The test."));
         assert_eq!(item.unwrap()["box"], "inbox", "{slug}");
     }
 
@@ -718,18 +715,26 @@ fn restart_empties_the_queue() {
     let runs = ["seven", "nine", "eight"].map(|slug| start(&world, &[slug]));
     let seven = wait_for_start(&world, "seven");
     let service = world.service.pid();
+    let _ = send(&worker, "ten", "wait", &[]).ok();
     let restart = world.in_terminal(&["agents-army", "service", "restart"]);
     // The restart names the script that it waits for.
     restart.shows("seven");
+    // A start during this wait joins the end of the queue.
+    let late = start(&world, &["ten"]);
+    assert_eq!(state(&world, "ten"), "queued");
     seven.end(0);
     assert_eq!(restart.wait_for_the_end(), 0);
     assert_ne!(world.service.pid(), service);
     let nine = wait_for_start(&world, "nine");
     assert_eq!(state(&world, "eight"), "queued");
     nine.end(0);
-    wait_for_start(&world, "eight").end(0);
-    wait_for_state(&world, "eight", "ok");
-    drop(runs);
+    let eight = wait_for_start(&world, "eight");
+    assert_eq!(state(&world, "ten"), "queued");
+    eight.end(0);
+    wait_for_start(&world, "ten").end(0);
+    wait_for_state(&world, "ten", "ok");
+    assert_eq!(state(&world, "eight"), "ok");
+    drop((runs, late));
 
     // A failure of the service keeps the queue and its order too.
     let mut runs = Vec::new();

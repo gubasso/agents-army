@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{AgentProfile, Output, World, wait_for, wait_up_to};
+use crate::support::{Agent, AgentProfile, Output, World, wait_for, wait_up_to};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
 
@@ -140,6 +140,25 @@ fn project_changes_nothing() {
     assert_eq!(lines_of(&list, "run.jobs"), ["default\t-\trun.jobs=4"]);
 }
 
+/// The commands of `script` print a warning about the mistake, and go on.
+#[track_caller]
+fn scripts_work_with_the_defaults(world: &World, worker: &Agent) {
+    let steps = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [\"serve\"]\n";
+    let file = world.path(CONFIG).display().to_string();
+    let warns = |text: &str| text.contains(&file) && text.contains("run.job");
+    for words in [
+        &["script", "check", "-"][..],
+        &["script", "new", "with-a-mistake", "-"],
+        &["script", "show", "with-a-mistake", "--json"],
+        &["script", "withdraw", "with-a-mistake"],
+        &["script", "done", "with-a-mistake"],
+    ] {
+        let output = worker.run_with_stdin(words, steps).ok();
+        assert!(warns(&output.stderr), "no warning in {output}");
+        assert!(!warns(&output.stdout), "{output}");
+    }
+}
+
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
 fn mistake_is_found_before_the_start() {
@@ -193,11 +212,14 @@ fn mistake_is_found_before_the_start() {
     // What runs goes on, and so does each command that starts nothing.
     assert!(worker.runs());
     let _ = worker.run(&["list"]).ok();
+    scripts_work_with_the_defaults(&world, &worker);
 
     world.configure(&format!("{above}[run]\njobs = 0\n"));
     nothing_starts(38, CONFIG, accepted);
     world.configure(&format!("{above}[run]\njobs = = 8\n"));
     nothing_starts(38, CONFIG, "");
+    let output = worker.run(&["script", "show", "start-the-shop"]).ok();
+    names_the_line(&output, &world.path(CONFIG), 38);
     world.configure("");
     let rule = "~/.config/agents-army/rules/mine.toml";
     let above = "\n".repeat(36);
@@ -215,7 +237,7 @@ fn mistake_is_found_before_the_start() {
     let robin = [
         "open", "worker", "--new", "--name", "late", "--agent", "robin",
     ];
-    let _ = world.user_in(&shop.dir, &robin).failed();
+    let _ = world.user_in(&shop.dir, &robin).ends_with(78);
     assert_eq!(world.session_names(), sessions);
     let _ = world
         .user(&["doctor", "config"])
@@ -228,6 +250,45 @@ fn mistake_is_found_before_the_start() {
         assert_eq!(problem["stops"], file, "{doctor}");
     }
     let _ = world.open("other", "worker", &shop.dir);
+    each_profile_of_a_session_counts(&world, &shop.dir);
+}
+
+/// A mistake in the profile of a terminal, a sandbox, or a desktop stops each
+/// session that uses it.
+#[track_caller]
+fn each_profile_of_a_session_counts(world: &World, dir: &Path) {
+    world.install_cage(&[]);
+    let sessions = world.session_names();
+    let open = |name: &str| {
+        let words = ["open", "worker", "--new", "--tab", "--name", name];
+        world.user_in(dir, &words)
+    };
+    for (use_it, profile, mistake) in [
+        (
+            "[places]\nterminal = \"lark\"\n",
+            "terminals/lark.toml",
+            "[actions]\nlist = [\"lark\", \"list\"]\nopen = 5\n",
+        ),
+        (
+            "[sandbox]\ndefault = \"cage\"\n",
+            "sandboxes/cage.toml",
+            "command = 5\n",
+        ),
+        (
+            "[places]\ndesktop = \"roost\"\n",
+            "desktops/roost.toml",
+            "[actions]\ndesktops = 5\n",
+        ),
+    ] {
+        let profile = format!("~/.config/agents-army/{profile}");
+        let right = world.read(&profile);
+        world.configure(use_it);
+        world.write(&profile, mistake);
+        let _ = open("late").ends_with(78);
+        assert_eq!(world.session_names(), sessions, "with `{profile}`");
+        world.write(&profile, &right);
+    }
+    let _ = open("later").ok();
 }
 
 // VERIFIES config:change-needs-no-restart

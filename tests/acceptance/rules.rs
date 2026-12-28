@@ -305,8 +305,8 @@ fn named_commands_exist() {
     let world = World::new();
     let help = |words: &[&str]| world.user(&[&["help"][..], words].concat());
     // A help that knows every word would prove nothing.
-    let _ = help(&["no-such-command"]).failed();
-    let _ = help(&["task", "no-such-command"]).failed();
+    let _ = help(&["no-such-command"]).ends_with(2);
+    let _ = help(&["task", "no-such-command"]).ends_with(2);
     let mut seen = 0;
     for rank in RANKS {
         let output = world.user(&["rules", "show", rank, "--json"]).ok();

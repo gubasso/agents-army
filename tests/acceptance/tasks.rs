@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::support::{Agent, Output, World, never_within, wait_for};
+use crate::times;
 
 /// Ask for a task whose order is `Do <id>.` and whose condition is `<id> works.`.
 fn try_add(run: impl FnOnce(&[&str]) -> Output, id: &str, more: &[&str]) -> Output {
@@ -295,6 +296,13 @@ fn readiness_is_computed() {
     let text = captain.run(&["task", "ready"]).ok().stdout;
     let line = lines_of(&text, &deploy).join("\n");
     assert!(line.contains("failed"), "the cause in {text}");
+    // The new version keeps the id, and the entry settles with its end.
+    world.install_command_that_ends("deploy", 0);
+    captain.send_script("deploy-it", &["deploy"]);
+    let waits = waits_for(&ready(&captain), "after-the-deploy");
+    assert_eq!(waits.unwrap(), [deploy.as_str()]);
+    let _ = world.user(&["run", "deploy-it", "--yes"]).ok();
+    assert_eq!(waits_for(&ready(&captain), "after-the-deploy"), None);
 
     // The list tells the same, and the file holds no such status.
     for task in tasks(&captain, &["--status", "todo"]) {
@@ -761,7 +769,7 @@ fn only_the_owner_closes() {
     let closed = task(&captain, "limit-search");
     assert_eq!(closed["status"], "closed");
     assert_eq!(closed["outcome"], "done");
-    assert!(closed["closed_at"].is_string(), "{closed}");
+    times::is_utc(&closed["closed_at"]);
 }
 
 /// Each command that the table does not hold for the status of `the-task` is
@@ -1113,7 +1121,7 @@ fn validate_names_each_problem() {
 // VERIFIES tasks:history-keeps-each-change
 #[test]
 fn history_keeps_each_change() {
-    let world = World::new();
+    let world = times::far_from_utc();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "limit-search", &[]);
@@ -1146,18 +1154,20 @@ fn history_keeps_each_change() {
         .map(|change| ["by", "from", "to"].map(|field| change[field].as_str().unwrap_or("")))
         .collect();
     assert_eq!(seen, expected);
-    let times: Vec<&str> = changes
+    let seen: Vec<&str> = changes
         .iter()
         .map(|change| change["at"].as_str().unwrap())
         .collect();
-    assert!(times.iter().all(|time| time.contains('T')), "{times:?}");
-    assert!(times.is_sorted(), "{times:?}");
+    for change in &changes {
+        times::is_utc(&change["at"]);
+    }
+    assert!(seen.is_sorted(), "{seen:?}");
 
-    let output = world.user(&details).ok();
-    for [by, from, to] in expected {
+    // The text shows the local time.
+    let output = world.command(&details).env("TZ", times::ZONE).run().ok();
+    for ([by, from, to], at) in expected.into_iter().zip(seen) {
         let line = output.stdout.lines().find(|line| {
-            [by, from, to].iter().all(|word| line.contains(word))
-                && line.chars().any(|sign| sign.is_ascii_digit())
+            [by, from, to].iter().all(|word| line.contains(word)) && times::shows_local(line, at)
         });
         assert!(line.is_some(), "no {by} {from} {to} in {output}");
     }

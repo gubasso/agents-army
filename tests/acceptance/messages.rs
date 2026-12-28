@@ -3,10 +3,13 @@
 use std::path::Path;
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::dashboard;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for,
 };
+use crate::times;
 
 /// The time in which a message that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -132,11 +135,21 @@ fn message_arrives_once() {
         assert_eq!(entry["delivered"], true, "{entry}");
         assert_eq!(entry["from"], "captain-shop");
         assert_eq!(entry["to"], "worker-robin");
-        assert!(entry["state"].as_str().unwrap().starts_with("order"));
-        let time = entry["at"].as_str().unwrap();
-        assert!(time.len() >= 20 && time.ends_with('Z'), "{entry}");
+        assert_eq!(entry["state"], "order");
+        times::is_utc(&entry["at"]);
         assert!(entry["id"].as_str().unwrap().starts_with('m'), "{entry}");
+        assert_eq!(
+            entry_with(&captain, line),
+            entry,
+            "in the list of the sender"
+        );
     }
+    let first = from_the_program(&robin).remove(0);
+    assert_eq!(first["to"], "worker-robin", "{first}");
+    let line = first["first_line"].as_str().unwrap();
+    assert!(robin.messages()[0].contains(line), "{first}");
+    let list = back.run(&["message", "list", "--json"]).ok();
+    let _ = list.says("the first one").never_says("the last one");
 
     let pi = open_with(&world, &captain, "worker-pi", "pi", &shop.dir);
     let _ = send(&captain, "worker-pi", "order: the fifth one");
@@ -146,6 +159,26 @@ fn message_arrives_once() {
         .into_iter()
         .filter(|entry| entry.role == "user" && entry.text.contains("the fifth one"));
     assert_eq!(typed.count(), 1);
+}
+
+/// The entries of `message list --json` from the program itself.
+#[track_caller]
+fn from_the_program(reader: &Agent) -> Vec<Value> {
+    let list = reader.run(&["message", "list", "--json"]).ok().json();
+    let entries = list["messages"].as_array().unwrap().iter();
+    let own = entries.filter(|entry| entry["from"] == "agents-army");
+    own.cloned().collect()
+}
+
+/// The entry of `message list --json` with this first line.
+#[track_caller]
+fn entry_with(reader: &Agent, line: &str) -> Value {
+    let list = reader.run(&["message", "list", "--json"]).ok().json();
+    let mut entries = list["messages"].as_array().unwrap().iter();
+    let entry = entries.find(|entry| entry["first_line"] == line);
+    entry
+        .unwrap_or_else(|| panic!("no `{line}` in {list}"))
+        .clone()
 }
 
 /// The session cannot get a message through its terminal, so the sender learns
@@ -317,7 +350,11 @@ fn change_of_the_chain_is_told() {
     }
 
     // Another rank and another name, under the same superior.
+    let _ = send(&worker, "captain-shop", "info: the early bird");
+    let _ = captain.wait_for_message("the early bird");
+    world.wait_for_session("captain-shop", "state", "idle");
     world.wait_for_session("worker-shop", "state", "idle");
+    let of_the_worker = from_the_program(&worker).len();
     one_message_each(
         &[&captain, &worker],
         "lieutenant-shop",
@@ -344,6 +381,13 @@ fn change_of_the_chain_is_told() {
     let lieutenant = world.agent("lieutenant-shop");
     let _ = send(&captain, "worker-shop", "order: to the old name");
     let _ = lieutenant.wait_for_message("to the old name");
+    // The list has the present names, and the program has its own one.
+    let early = entry_with(&captain, "info: the early bird");
+    assert_eq!(early["from"], "lieutenant-shop", "{early}");
+    let old = entry_with(&lieutenant, "order: to the old name");
+    assert_eq!(old["to"], "lieutenant-shop", "{old}");
+    let own = from_the_program(&lieutenant);
+    assert_eq!(own.len(), of_the_worker + 1, "{own:#?}");
     let next = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let _ = send(&captain, "worker-shop", "order: to the next one");
     let _ = next.wait_for_message("to the next one");
@@ -444,6 +488,18 @@ fn sender_is_shown() {
     let message = worker.wait_for_message("look at the cart");
     let first = message.lines().next().unwrap();
     assert!(first.contains(" from user"), "{first}");
+    // The text of the user needs no word of the table.
+    let text = "The heron has a cart.";
+    let _ = world.user(&["message", "worker-shop", text]).ok();
+    let _ = worker.wait_for_message(text);
+    for (line, state) in [
+        ("order: look at the cart", Value::from("order")),
+        (text, Value::Null),
+    ] {
+        let entry = entry_with(&worker, line);
+        assert_eq!(entry["from"], "user", "{entry}");
+        assert_eq!(entry.get("state"), Some(&state), "{entry}");
+    }
     assert_eq!(count(&worker, "stop it"), 0);
 }
 
@@ -588,16 +644,18 @@ fn message_for_the_user_is_an_item() {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let title = |item: &serde_json::Value| item["title"].as_str().unwrap_or("").to_owned();
 
     let _ = send(&captain, "user", "info: the heron works");
     let item = world.wait_for_item("message", Some("captain-shop"));
     assert_eq!(world.pending().len(), 1);
     assert_eq!(item["box"], "inbox");
-    assert!(title(&item).contains("the heron works"), "{item}");
+    assert_eq!(item["title"], "info: the heron works");
+    times::is_utc(&item["since"]);
     assert_eq!(count(&general, "the heron works"), 0);
 
     let id = item["id"].as_str().unwrap();
+    let number = id.strip_prefix('m').unwrap_or_default();
+    assert!(number.parse::<u64>().is_ok(), "{item}");
     let reply = "Then build the cart.";
     dashboard::send_a_message(&world, id, "the heron works", reply, &captain);
     assert_eq!(count(&general, reply), 0);
@@ -608,7 +666,7 @@ fn message_for_the_user_is_an_item() {
     let report = world
         .pending()
         .into_iter()
-        .find(|item| title(item).contains("the cart works"))
+        .find(|item| item["title"] == "done: the cart works")
         .expect("the final report in the dashboard");
     assert_eq!(report["kind"], "message");
     assert_eq!(report["session"], "captain-shop");

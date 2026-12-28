@@ -403,9 +403,7 @@ fn missing_events_are_found() {
     worker.start_turn("Go on.");
     worker.end_turn();
     let item = world.wait_for_item("stuck", Some("worker-login"));
-    let title = item["title"].as_str().unwrap();
-    assert!(title.contains("robin"), "{item}");
-    assert!(title.contains("agents-army agent settings"), "{item}");
+    assert_eq!(item["title"], "events: agents-army agent settings robin");
     let others = world.pending();
     assert!(
         others.iter().all(|item| item["session"] == "worker-login"),
@@ -545,6 +543,48 @@ fn agent_is_tested() {
     closes();
 }
 
+/// The program knows the menu from `tools.menu`. The event after it changes the
+/// kind only with a match in `waits`.
+#[track_caller]
+fn a_menu_of_a_tool_has_its_kind(world: &World, dir: &Path) {
+    let dialog = "dialog = [\"trust_question\"]\n";
+    let both = dialog.replace(']', ", \"choice\"]");
+    for (name, waits, kind) in [("wren", both.as_str(), "dialog"), ("finch", dialog, "menu")] {
+        let profile = AgentProfile::new(name);
+        world.install_agent(&profile);
+        let own = format!("{dialog}menu = [\"choice\"]\n");
+        let text = profile.toml();
+        assert!(text.contains(&own), "{text}");
+        let file = format!("~/.config/agents-army/agents/{name}.toml");
+        world.write(&file, &text.replacen(&own, waits, 1));
+        has_a_menu(world, dir, name, kind);
+    }
+    // The profile of this one has no `fields.wait`.
+    has_a_menu(world, dir, "robin", "menu");
+}
+
+/// The user opens a session with this agent, and its menu has this kind.
+#[track_caller]
+fn has_a_menu(world: &World, dir: &Path, program: &str, kind: &str) {
+    let session = format!("menu-of-{program}");
+    let words = [
+        "open", "worker", "--new", "--name", &session, "--agent", program,
+    ];
+    let _ = world.user_in(dir, &words).ok();
+    let agent = world.agent(&session);
+    let _ = agent.wait_until_idle();
+    agent.start_turn("Choose a color.");
+    assert_eq!(agent.open_menu(), None);
+    let title = || world.wait_for_item("stuck", Some(&session))["title"].clone();
+    let wanted = format!("{kind}: {session}");
+    wait_for(&format!("title `{wanted}`"), || {
+        (title() == wanted.as_str()).then_some(())
+    });
+    never_within(Duration::from_millis(500), "another kind", || {
+        (title() != wanted.as_str()).then_some(())
+    });
+}
+
 // VERIFIES agents:stuck-session-is-noticed
 #[test]
 fn stuck_session_is_noticed() {
@@ -553,14 +593,24 @@ fn stuck_session_is_noticed() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
-    let waits = |agent: &Agent, session: &str, kind: &str| {
+    let waits = |agent: &Agent, session: &str, wait: Wait, kind: &str| {
+        agent.start_turn("Go on.");
+        agent.wait_for_the_user(wait);
         // One second, and the time of the commands that look.
         let item = wait_up_to(Duration::from_secs(3), "stuck item", || {
             let mut items = world.pending().into_iter();
             items.find(|item| item["kind"] == "stuck" && item["session"] == session)
         });
-        assert!(item["title"].as_str().unwrap().contains(kind), "{item}");
+        assert_eq!(item["title"], format!("{kind}: {session}"));
+        let id = item["id"].as_str().unwrap();
+        let number = id.strip_prefix('w').unwrap_or_default();
+        assert!(number.parse::<u64>().is_ok(), "{item}");
         assert_eq!(item["box"], "inbox");
+        // The same event again does not show that it goes on.
+        agent.wait_for_the_user(wait);
+        never_within(Duration::from_millis(500), "end of the item", || {
+            (world.pending().len() != 1).then_some(())
+        });
         assert_eq!(world.session(session)["state"], "stuck");
         world.terminal.tab_of(session).main().keys("y");
         wait_for("end of the item", || {
@@ -574,17 +624,23 @@ fn stuck_session_is_noticed() {
         (Wait::Dialog, "dialog"),
         (Wait::Menu, "menu"),
     ] {
-        worker.start_turn("Go on.");
-        worker.wait_for_the_user(wait);
-        waits(&worker, "worker-login", kind);
+        waits(&worker, "worker-login", wait, kind);
     }
 
     // The profile of this agent does not tell the kind.
     let more = ["--agent", "robin"];
     let robin = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
-    robin.start_turn("Go on.");
-    robin.wait_for_the_user(Wait::Permission);
-    waits(&robin, "worker-robin", "unknown");
+    waits(&robin, "worker-robin", Wait::Permission, "unknown");
+
+    // The end of the agent ends the item too.
+    worker.start_turn("Go on.");
+    worker.wait_for_the_user(Wait::Menu);
+    let _ = world.wait_for_item("stuck", Some("worker-login"));
+    worker.kill();
+    wait_for("end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    a_menu_of_a_tool_has_its_kind(&world, &shop.dir);
 }
 
 // VERIFIES agents:agents-stay-quiet
@@ -640,14 +696,14 @@ fn broken_profile_stops_only_itself() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let dir = shop.dir.display().to_string();
     let before = world.sessions();
-    let stops = |agent: &str| -> Output {
+    let stops = |agent: &str, code: i32| -> Output {
         let words = open_words(&dir, "worker-login", &["--agent", agent]);
-        let output = captain.run_with_stdin(&words, BRIEF).failed();
+        let output = captain.run_with_stdin(&words, BRIEF).ends_with(code);
         assert_eq!(world.sessions(), before);
         output
     };
     let file = world.path(PROFILE).display().to_string();
-    let output = stops("robin")
+    let output = stops("robin", 78)
         .error_says("agents/robin.toml")
         .error_says("command");
     let place = [format!("{file}:{line}"), format!("line {line}")];
@@ -655,7 +711,7 @@ fn broken_profile_stops_only_itself() {
         place.iter().any(|place| output.stderr.contains(place)),
         "no line {line} in {output}"
     );
-    let _ = stops("heron").error_says("heron");
+    let _ = stops("heron", 1).error_says("heron");
 
     // Every other agent works, for this captain too.
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);

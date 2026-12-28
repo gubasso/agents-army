@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::support::{Agent, AgentProfile, BRIEF, Output, Pty, UserCommand, WIDE, World, wait_for};
+use crate::times;
 
 /// Every command of the contracts.
 const COMMANDS: [&str; 75] = [
@@ -169,12 +170,54 @@ fn exit_code_says_what_happened() {
         let _ = world.user(words).ends_with(2);
     }
     let _ = captain.run(&["list", "--sideways"]).ends_with(2);
+    let slug = ["script", "new", "The Script", "-"];
+    let _ = captain.run_with_stdin(&slug, STEPS).ends_with(2);
     let _ = captain.run_with_stdin(&open, BRIEF).ends_with(0);
+    a_mistake_has_its_own_code(&world, &shop.dir, &captain);
+}
 
+const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
+
+/// Each command that opens a session, starts a script, or shows the values in
+/// use, while the configuration holds a mistake.
+#[track_caller]
+fn a_mistake_has_its_own_code(world: &World, dir: &Path, captain: &Agent) {
+    world.install_command("push");
+    captain.send_script("push-it", &["push"]);
+    add_task(captain, "add-login");
+    let ended = world.open_under(captain, "worker-ended", "worker", dir);
+    ended.kill();
+    world.wait_for_session("worker-ended", "state", "ended");
+    let by_hand = world.agent_on(world.in_lark(dir, &["claude"]).main());
+    let _ = by_hand.wait_until_idle();
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
+    let unknown = world.unknown_session(dir);
     world.configure("[run]\njobs = \"many\"\n");
-    let words = ["open", "worker", &folder, "--new", "--name", "late"];
-    let _ = world.user(&words).ends_with(78);
-    let _ = world.user(&["doctor", "config"]).ends_with(78);
+    let before = world.sessions();
+    for words in [
+        &["open", "worker", "--new", "--name", "late"][..],
+        &["resume", "worker-ended"],
+        &["restart", "captain-shop"],
+        &["adopt", &unknown, "worker"],
+        &["promote", "captain-shop", "lieutenant"],
+        &["recover"],
+        &["task", "start", "add-login", "--owner", "captain-shop"],
+        &["run", "--yes"],
+        &["agent", "test", "claude"],
+        &["config", "list"],
+        &["config", "get", "run.jobs"],
+        // With no `uv` on this host, the plain command ends with 1.
+        &["doctor", "config"],
+    ] {
+        let _ = world.user_in(dir, words).ends_with(78);
+        assert_eq!(world.sessions(), before, "after {words:?}");
+    }
+    let terminal = world.in_terminal(&["agents-army"]);
+    assert_eq!(terminal.wait_for_the_end(), 78, "{}", terminal.screen());
+    let _ = captain.run(&["task", "start", "add-login"]).ends_with(78);
+    assert_eq!(world.sessions(), before);
+    assert!(world.command_starts("push").is_empty());
 }
 
 // VERIFIES program:refused-command-changes-nothing
@@ -349,7 +392,7 @@ fn machine_output_is_clean() {
     let table = [
         ("list", "sessions", of_session),
         ("whoami", "session", of_session),
-        ("pending", "items", "id kind box session title since"),
+        ("pending", "items", "id kind box session title mark since"),
         ("task list", "tasks", of_task),
         (
             "task show add-login",
@@ -386,6 +429,7 @@ fn machine_output_is_clean() {
         ),
         ("task ready", "tracks", ""),
         ("script show push-it", "state", ""),
+        ("script show push-it", "id", ""),
     ];
     for (command, member, fields) in table {
         let mut words: Vec<&str> = command.split(' ').collect();
@@ -401,6 +445,9 @@ fn machine_output_is_clean() {
         for entry in entries {
             for field in fields.split_whitespace() {
                 assert!(entry.get(field).is_some(), "no `{field}` in {entry}");
+                if ["at", "since"].contains(&field) {
+                    times::is_utc(&entry[field]);
+                }
             }
         }
     }
@@ -495,18 +542,49 @@ fn is_help_of(output: &Output, command: &str) {
     };
     assert!(lines.iter().any(is_example), "no example in {output}");
 
-    // An event always ends with 0. A mistake in the configuration stops each
-    // command that opens a session or starts a script.
-    let mut codes = vec!["0"];
-    if command != "event" {
-        codes.extend(["1", "2"]);
-    }
-    if ["open", "task start", "run", "doctor"].contains(&command) {
-        codes.push("78");
-    }
+    let codes: &[&str] = match command {
+        "event" => &["0"],
+        "help" | "docs" | "completion" => &["0", "2"],
+        _ if WITH_78.contains(&command) => &["0", "1", "2", "78"],
+        _ => &["0", "1", "2"],
+    };
+    lists_the_codes(output, codes);
+}
+
+/// The commands that a mistake in the configuration stops.
+const WITH_78: [&str; 17] = [
+    "adopt",
+    "agent test",
+    "config get",
+    "config list",
+    "doctor",
+    "open",
+    "promote",
+    "recover",
+    "restart",
+    "resume",
+    "run",
+    "script check",
+    "script lock",
+    "script new",
+    "script preview",
+    "setup",
+    "task start",
+];
+
+/// Another number can stand in the help, but not at the start of a line.
+#[track_caller]
+fn lists_the_codes(output: &Output, codes: &[&str]) {
     let words = words_of(&output.stdout);
-    for code in codes {
-        assert!(words.contains(&code), "no code {code} in {output}");
+    for code in ["0", "1", "2", "78"] {
+        if codes.contains(&code) {
+            assert!(words.contains(&code), "no code {code} in {output}");
+            continue;
+        }
+        let first =
+            |line: &str| words_of(line).into_iter().find(|word| !word.is_empty()) == Some(code);
+        assert!(!output.stdout.lines().any(first), "code {code} in {output}");
+        assert!(code != "78" || !words.contains(&code), "78 in {output}");
     }
 }
 
@@ -549,6 +627,8 @@ fn help_is_at_every_level() {
     assert_eq!(list["tasks"].as_array().map(Vec::len), Some(0));
 
     let all = [&["help"][..], &["--help"]].map(|words| world.user(words).ok());
+    // The program alone opens the general.
+    lists_the_codes(&all[1], &["0", "1", "2", "78"]);
     for command in COMMANDS {
         let words: Vec<&str> = command.split(' ').collect();
         for all in &all {
@@ -605,18 +685,9 @@ fn manual_is_inside() {
         assert!(topics.contains(&domain), "no `{domain}` in {list}");
         is_markdown(&worker.run(&["docs", domain]).ok());
     }
-    let first_day = list.stdout.lines().find_map(|line| {
-        let is_it = line.to_lowercase().replace('-', " ").contains("first day");
-        // A sign of a list or of code can stand before the topic.
-        let topic = || {
-            words_of(line)
-                .into_iter()
-                .find(|word| word.contains(char::is_alphanumeric))
-        };
-        is_it.then(topic).flatten()
-    });
-    let first_day = first_day.unwrap_or_else(|| panic!("no guide for the first day in {list}"));
-    is_markdown(&world.user(&["docs", first_day]).ok());
+    assert!(topics.contains(&"first-day"), "no `first-day` in {list}");
+    is_markdown(&world.user(&["docs", "first-day"]).ok());
+    let _ = world.user(&["docs", "no-such-topic"]).ends_with(2);
 }
 
 // VERIFIES program:shell-completes-names
@@ -819,6 +890,43 @@ fn files_follow_the_xdg_folders() {
         let command = world.command(words).without_env("XDG_RUNTIME_DIR");
         let _ = command.run().failed().error_says("XDG_RUNTIME_DIR");
     }
+    some_commands_need_no_runtime_folder(&world);
+}
+
+#[track_caller]
+fn some_commands_need_no_runtime_folder(world: &World) {
+    let run = |words: &[&str]| {
+        let command = world.command(words).without_env("XDG_RUNTIME_DIR");
+        command.run()
+    };
+    for words in [
+        &["help"][..],
+        &["help", "task", "add"],
+        &["--help"],
+        &["retire", "--help"],
+        &["--version"],
+        &["docs"],
+        &["docs", "refresh"],
+        &["completion", "bash"],
+    ] {
+        let output = run(words).ok();
+        assert!(!output.stdout.is_empty(), "{output}");
+    }
+    let event = run(&["event", "turn_ended"]).ok();
+    assert!(event.stdout.is_empty(), "{event}");
+    let _ = event.error_says("XDG_RUNTIME_DIR");
+
+    // The checks that need no such folder run too.
+    let checks = run(&["doctor", "--json"]).json()["checks"].clone();
+    let checks = checks.as_array().unwrap();
+    let of_service = |check: &&Value| check["category"] == "service";
+    let failed = |check: &Value| check["result"] == "failed";
+    assert!(checks.iter().filter(of_service).any(failed), "{checks:#?}");
+    for category in ["config", "agents", "places", "scripts"] {
+        let mut of_it = checks.iter().filter(|check| check["category"] == category);
+        let ran = of_it.any(|check| check["result"] != "skipped");
+        assert!(ran, "no check of {category} ran: {checks:#?}");
+    }
 }
 
 // VERIFIES program:failure-without-a-screen-is-seen
@@ -838,12 +946,16 @@ fn failure_without_a_screen_is_seen() {
 
     let item = world.wait_for_item("stuck", Some("worker-login"));
     assert_eq!(item["box"], "inbox");
+    let title = item["title"].as_str().unwrap();
+    assert!(title.starts_with("failure: "), "{item}");
+    assert!(title.contains("Please log in"), "{item}");
+    assert!(item["id"].as_str().unwrap().starts_with('w'), "{item}");
     let items = world.pending();
     assert_eq!(items.len(), 1, "{items:?}");
     let inbox = world.in_terminal(&["agents-army", "inbox", "--tab", "stuck"]);
     let _ = inbox.shows("worker-login").shows("Please log in");
-    let _ = inbox.wait_until("the next step", |screen| {
-        screen.contains("resume") || screen.contains("restart")
+    let _ = inbox.wait_until("each next step", |screen| {
+        screen.contains("resume") && screen.contains("restart")
     });
     let log = world.snapshot("~/.local/state/agents-army/log");
     let tells = |text: &[u8]| {

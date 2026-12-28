@@ -234,6 +234,17 @@ fn dashboard(world: &World, slug: &str) -> Pty {
     inbox
 }
 
+/// Move the focus from the list to the output of the selected script. The last
+/// line says where the keys go, so it stays the same where the output has the
+/// focus already, and the Enter is then an answer to the prompt.
+#[track_caller]
+fn go_to_the_output(inbox: &Pty) {
+    let last_line = || inbox.lines().pop().unwrap_or_default();
+    let of_the_list = last_line();
+    inbox.keys("\r");
+    inbox.wait_until("focus of the output", |_| last_line() != of_the_list);
+}
+
 // VERIFIES prompts:secret-stays-hidden
 #[test]
 fn secret_stays_hidden() {
@@ -944,7 +955,11 @@ fn stop_restores_the_terminal() {
         shell.wait_until(&code, |_| shell.lines().contains(&code));
         shell.keys(&format!("typed after {slug}"));
         shell.shows(&format!("typed after {slug}"));
+        // The keys show before `cat` runs too, and then ctrl-c does not end it.
+        let cat_runs = || processes().iter().any(|process| process.argv == ["cat"]);
+        wait_for("start of `cat`", || cat_runs().then_some(()));
         shell.keys("\x03");
+        wait_for("end of `cat`", || (!cat_runs()).then_some(()));
     }
 
     // In the dashboard, it stops the script in the same way.
@@ -1004,6 +1019,7 @@ fn prompt_waits_for_the_dashboard() {
     waits("in-the-dashboard");
     let inbox = dashboard(&world, "in-the-dashboard");
     inbox.shows("A new forge token.");
+    go_to_the_output(&inbox);
     type_hidden(&inbox, "heron");
     wait_for("end of the script", || {
         (state(&world, "in-the-dashboard") == "ok").then_some(())

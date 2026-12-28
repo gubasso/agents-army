@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::dashboard;
 use crate::support::{
     Agent, AgentProfile, Output, World, is_running, never_within, wait_for, wait_up_to,
 };
@@ -299,7 +300,7 @@ fn unsent_text_stops_a_close() {
         let _ = output.says(text);
         assert!(captain.runs());
         let item = world.wait_for_item("stuck", Some("captain-shop"));
-        assert!(item["title"].as_str().unwrap().contains(text), "{item}");
+        assert_eq!(item["title"], format!("draft: {text}"));
         let _ = world.terminal.tab_of("captain-shop").main().shows(text);
     };
     let restart = ["restart", "captain-shop", "--order", &order];
@@ -330,29 +331,130 @@ fn unsent_text_stops_a_close() {
         "--brief",
         "-",
     ];
-    let _ = general.run_with_stdin(&words, crate::support::BRIEF).ok();
+    let captain = world.agent("captain-shop");
+    let _ = captain.run_with_stdin(&words, crate::support::BRIEF).ok();
     world.wait_for_session("worker-robin", "state", "idle");
     let worker = world.agent("worker-robin");
-    let close = |answer: &str| {
-        let close = general.start(&["retire", "worker-robin", "--now"], "");
-        let item = wait_for("question about the close", || {
-            let mut items = world.pending().into_iter();
-            items.find(|item| {
-                item["kind"] == "decision" && item.to_string().contains("worker-robin")
-            })
+    a_no_or_no_answer_stops_the_close(&world, &shop.dir, &worker);
+    a_refresh_asks_too(&world, &worker);
+    let worker = world.agent("worker-robin");
+    let close = captain.start(&["retire", "worker-robin", "--now"], "");
+    let _ = world.user(&["answer", &question(&world), "1"]).ok();
+    let _ = close.wait().ok();
+    assert!(!worker.runs());
+    assert!(!is_listed(&world, "worker-robin"));
+}
+
+/// The one question of the program itself about a close.
+#[track_caller]
+fn question(world: &World) -> String {
+    let item = world.wait_for_item("decision", None);
+    assert!(item["session"].is_null(), "{item}");
+    assert_eq!(world.pending().len(), 1, "{item}");
+    item["id"].as_str().unwrap().to_owned()
+}
+
+/// The agent of `worker` cannot show its input line.
+#[track_caller]
+fn a_no_or_no_answer_stops_the_close(world: &World, dir: &Path, worker: &Agent) {
+    let by_hand = world.agent_on(world.in_lark(dir, &["robin"]).main());
+    let _ = by_hand.wait_until_idle();
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
+    let unknown = world.unknown_session(dir);
+    let adopt = ["adopt", &unknown, "worker", "--name", "worker-hand"];
+    let before = world.sessions();
+    let mut last = String::new();
+    for (words, agent) in [
+        (&["retire", "worker-robin", "--now"][..], worker),
+        (&["restart", "worker-robin"], worker),
+        (&["promote", "worker-robin", "lieutenant"], worker),
+        (&adopt, &by_hand),
+    ] {
+        let mut close = world.command(words).start();
+        last = question(world);
+        never_within(Duration::from_secs(1), "close with no answer", || {
+            (!close.runs() || !agent.runs()).then_some(())
         });
+        if words[0] == "retire" {
+            let inbox = dashboard::open(world, &[&last]);
+            let _ = inbox.wait_until("both options", |screen| {
+                let has = |number: char, word: &str| {
+                    let mut lines = screen.lines().map(str::to_lowercase);
+                    lines.any(|line| line.contains(number) && line.contains(word))
+                };
+                has('1', "close") && has('2', "keep")
+            });
+            dashboard::leave(&inbox);
+        }
+        let _ = world.user(&["answer", &last, "2"]).ok();
+        let _ = close.wait().refused().error_says("closing/unsent-text");
+        assert!(agent.runs(), "after {words:?}");
+        assert_eq!(world.sessions(), before, "after {words:?}");
+        assert!(world.pending().is_empty(), "after {words:?}");
+    }
+
+    // The time of the wait ends with no answer.
+    for words in [
+        &["retire", "worker-robin", "--now", "--wait", "10s"][..],
+        &["restart", "worker-robin", "--wait", "10s"],
+    ] {
+        let close = world.command(words).start();
+        let id = question(world);
+        assert_ne!(id, last);
+        let _ = close.wait().refused().error_says("closing/unsent-text");
         assert!(worker.runs());
-        let id = item["id"].as_str().unwrap();
-        let _ = world.user(&["answer", id, answer]).ok();
-        close
+        assert!(world.pending().is_empty(), "after {words:?}");
+        let _ = world.user(&["answer", &id, "1"]).refused();
+    }
+    by_hand.end();
+}
+
+#[track_caller]
+fn a_refresh_asks_too(world: &World, worker: &Agent) {
+    let story = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\n\
+        None\n\n## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
+    let refresh = || {
+        worker.start_turn("Go on in a fresh context.");
+        let _ = worker.run(&["refresh"]).ok();
+        worker.end_turn();
+        let id = question(world);
+        never_within(Duration::from_secs(1), "end with no answer", || {
+            (!worker.runs()).then_some(())
+        });
+        id
     };
-    let _ = close("2").wait().refused();
-    assert!(worker.runs());
-    assert!(is_listed(&world, "worker-robin"));
-    let _close = close("1");
-    wait_for("end of the session", || {
-        (!worker.runs() && !is_listed(&world, "worker-robin")).then_some(())
+    let _ = worker.run(&["handoff", "new"]).ok();
+    let _ = worker
+        .run_with_stdin(&["handoff", "story", "-"], story)
+        .ok();
+    let ends = || {
+        wait_for("end of the question", || {
+            world.pending().is_empty().then_some(())
+        });
+    };
+    let _ = world.user(&["answer", &refresh(), "2"]).ok();
+    ends();
+    never_within(Duration::from_secs(1), "another try", || {
+        (!worker.runs() || !world.pending().is_empty()).then_some(())
     });
+    // The same handoff serves the next request.
+    let list = worker.run(&["handoff", "list", "--json"]).ok().json();
+    let state = |entry: &Value| entry["state"].clone();
+    let states: Vec<Value> = list["handoffs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(state)
+        .collect();
+    assert_eq!(states, ["waiting"], "{list}");
+    let _ = world.user(&["answer", &refresh(), "1"]).ok();
+    wait_for("second generation", || {
+        (world.session("worker-robin")["generation"] == 2).then_some(())
+    });
+    assert!(!worker.runs());
+    ends();
+    let _ = world.agent("worker-robin").wait_until_idle();
 }
 
 // VERIFIES closing:close-waits-for-the-turn
@@ -489,12 +591,7 @@ fn each_close_is_recorded() {
         for word in words {
             assert!(line.contains(word), "no `{word}` in `{line}`");
         }
-        // The form of the time is open. Each one has the hour and the minute.
-        let signs: Vec<char> = line.chars().collect();
-        let time = signs.windows(4).any(|part| {
-            part[1] == ':' && [part[0], part[2], part[3]].iter().all(char::is_ascii_digit)
-        });
-        assert!(time, "no time in `{line}`");
+        assert!(dashboard::holds_a_time(line), "no time in `{line}`");
     };
 
     let restarted = captain.run(&["restart", "worker-shop"]).ok();

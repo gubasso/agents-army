@@ -438,6 +438,7 @@ fn update_waits_for_the_scripts() {
     let restart = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     restart.shows("copy-the-disk");
     let push = world.command(&["run", "push-the-login", "--yes"]).start();
+    wait_for_the_script(&world, "push-the-login", "queued");
     never_within(Duration::from_secs(1), "a restart or a start", || {
         let restarted = world.service.pid() != service || restart.end().is_some();
         let started = !world.command_starts("push").is_empty();
@@ -449,17 +450,10 @@ fn update_waits_for_the_scripts() {
     assert_eq!(script(&world, "copy-the-disk")["state"], "ok");
     copy.kill();
 
-    // The queue goes on after the restart. A start that came during the wait
-    // is possibly lost, and then the user starts the script again.
-    let again = (script(&world, "push-the-login")["state"] == "waiting").then(|| {
-        let words = ["run", "push-the-login", "--yes"];
-        world.command(&words).start()
-    });
+    // The script that the user started during the wait runs now.
     let login = world.running_command("push");
+    assert_eq!(world.command_starts("push").len(), 1);
     push.kill();
-    if let Some(again) = again {
-        again.kill();
-    }
 
     // With `--now`, nothing waits.
     let service = world.service.pid();

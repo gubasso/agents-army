@@ -53,7 +53,12 @@ fn answer_goes_to_the_asker() {
     let question = worker.ask("Which way?");
 
     let _ = world.user(&["answer", &question, "2"]).ok();
-    let _ = worker.wait_for_message("the second way");
+    let message = worker.wait_for_message("the second way");
+    let form = |id: &str, question: &str, answer: &str| {
+        format!("[answer to {id} from the user]\nquestion: {question}\nanswer: {answer}")
+    };
+    let expected = form(&question, "Which way?", "2, the second way");
+    assert_eq!(message.trim_end(), expected);
     never_within(A_MOMENT, "another message", || {
         let again = count(&worker, "the second way") != 1;
         let above = count(&captain, "the second way") + count(&general, "the second way");
@@ -61,6 +66,30 @@ fn answer_goes_to_the_asker() {
     });
     assert_eq!(captain.messages().len(), 1, "only its brief");
     assert_eq!(general.messages().len(), 1, "only its brief");
+
+    // A long text arrives whole.
+    let openly = ask_openly(&worker, "Which bird?");
+    let text = format!("a heron {} at the pond", "-".repeat(9000));
+    let _ = world.user(&["answer", &openly, &text]).ok();
+    let message = worker.wait_for_message("at the pond");
+    assert_eq!(message.trim_end(), form(&openly, "Which bird?", &text));
+
+    // An edit is an answer too.
+    let edited = worker.ask("Which door?");
+    let inbox = dashboard::open_item(&world, &edited, "Which door?");
+    dashboard::edit(&world, &inbox, "Which door?", |text| {
+        text.replace("the second way", "the second way, by boat")
+    });
+    // The editor shows the title too, but not the boxes.
+    inbox.shows("Drafts").keys("s");
+    inbox.keys("y");
+    let message = worker.wait_for_message(&edited);
+    let start = form(&edited, "Which door?", "edited\n");
+    let change = message.strip_prefix(&start);
+    let change = change.unwrap_or_else(|| panic!("no `{start}` in {message}"));
+    assert!(change.contains("the second way, by boat"), "{message}");
+    // This text stands far from the change.
+    assert!(!change.contains("Both ways work."), "{message}");
 }
 
 // VERIFIES questions:only-the-user-answers
@@ -82,7 +111,8 @@ fn only_the_user_answers() {
         .refused()
         .says("a heron");
     assert!(dashboard::holds_a_time(&second.text()), "{second}");
-    let _ = captain.wait_for_message("a heron");
+    let message = captain.wait_for_message("a heron");
+    assert_eq!(message.lines().last(), Some("answer: a heron"));
     never_within(A_MOMENT, "another answer", || {
         let refused = count(&captain, "a swan") + count(&captain, "a robin");
         (refused > 0 || count(&captain, "a heron") != 1).then_some(())
@@ -294,6 +324,31 @@ fn waiting_task_is_blocked() {
     });
 }
 
+/// The program writes the question and its options, and the words of the session
+/// are the reason.
+#[track_caller]
+fn only_a_reason_stands_beside_the_action(world: &World, general: &Agent) {
+    let action = ["ask", "--authorize", "retire captain-shop"];
+    for wrong in [
+        &["--option", "the left one"][..],
+        &["--recommend", "1"],
+        &["--open"],
+    ] {
+        let _ = general.run(&[&action[..], wrong].concat()).ends_with(2);
+        assert!(world.pending().is_empty(), "after {wrong:?}");
+    }
+    let reason = ["Can the captain go?", "--context", "The shop is closed."];
+    let order = id_of(&general.run(&[&action[..], &reason].concat()).ok());
+    let title = item(world, &order).unwrap()["title"].clone();
+    assert!(title.as_str().unwrap().contains("captain-shop"), "{title}");
+    let inbox = dashboard::open_item(world, &order, "captain-shop");
+    inbox.shows(reason[0]).shows(reason[2]);
+    dashboard::leave(&inbox);
+    let _ = general
+        .run(&["close", &order, "--result", "It stays."])
+        .ok();
+}
+
 // VERIFIES questions:authorization-names-one-action
 #[test]
 fn authorization_names_one_action() {
@@ -314,7 +369,8 @@ fn authorization_names_one_action() {
     };
     let _ = general
         .run(&["ask", "--authorize", "praise captain-shop"])
-        .failed();
+        .ends_with(2);
+    only_a_reason_stands_beside_the_action(&world, &general);
 
     let retire = authorize(
         "retire captain-shop",
@@ -471,6 +527,9 @@ fn menus_only_where_the_user_works() {
     for agent in [&general, &aide, &colonel, &of_the_user, &direct] {
         assert_eq!(agent.open_menu(), None, "{:?}", agent.session());
         assert_eq!(agent.doing(), Doing::WaitingForTheUser);
+        let name = agent.session().unwrap();
+        let item = world.wait_for_item("stuck", Some(name));
+        assert_eq!(item["title"], format!("menu: {name}"));
     }
 }
 

@@ -1,7 +1,7 @@
 //! The rules of `_docs/specs/SPEC-scripts.md`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -34,6 +34,17 @@ fn shop(world: &World) -> (Project, Agent) {
 fn send(agent: &Agent, slug: &str, options: &[&str], text: &str) -> Output {
     let words = [&["script", "new", slug, "-"][..], options].concat();
     agent.run_with_stdin(&words, text)
+}
+
+/// The id that `agents-army script new` prints, alone on stdout.
+#[track_caller]
+fn id_of(output: &Output) -> String {
+    let line = output.stdout.strip_suffix('\n').unwrap_or(&output.stdout);
+    let id = line.strip_prefix("id=").unwrap_or_default();
+    let number = id.strip_prefix('s').unwrap_or_default();
+    let is_a_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    assert!(is_a_number, "no line `id=s<number>` alone in {output}");
+    id.to_owned()
 }
 
 #[track_caller]
@@ -94,8 +105,8 @@ fn confirm(dashboard: &Pty, what: &str, mut happened: impl FnMut() -> bool) {
 fn wait_for_the_prompt(world: &World, terminal: &Pty, text: &str) {
     terminal.shows(text);
     wait_for("mark of the prompt", || {
-        let output = world.user(&["pending"]).ok();
-        output.stdout.contains("needs input").then_some(())
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["mark"] == "needs input")
     });
 }
 
@@ -147,9 +158,12 @@ fn runs_exactly_as_checked() {
     let screen = terminal.screen();
     assert!(on_one_line(&screen, &["push", "docs"]), "{screen}");
     let _ = send(&worker, "read-first", &[], &steps(&[&["destroy"]])).ok();
+    let asked = terminal.raw().len();
     terminal.keys("y\r");
     assert_eq!(terminal.wait_for_the_end(), 1);
-    assert_eq!(state(&world, "read-first"), "held");
+    let said = terminal.raw().split_off(asked);
+    assert!(said.contains("read-first"), "no word about it in {said}");
+    assert_eq!(state(&world, "read-first"), "waiting");
     nothing_ran();
 
     // The checks run again, so a stricter configuration holds the script.
@@ -166,12 +180,49 @@ fn runs_exactly_as_checked() {
 
     let _ = worker.wait_for_message("safety/force-push");
     let _ = run(&world, "push-login").refused();
-    let _ = worker.wait_for_message("read-first");
-    never_within(Duration::from_secs(1), "second message of a hold", || {
-        ["push-login", "read-first", "push-by-force"]
+    never_within(Duration::from_secs(1), "another message", || {
+        [("push-login", 1), ("push-by-force", 1), ("read-first", 0)]
             .into_iter()
-            .find(|slug| messages_with(&worker, slug) != 1)
+            .find(|(slug, count)| messages_with(&worker, slug) != *count)
     });
+    a_changed_copy_is_held(&world, &worker);
+    nothing_ran();
+
+    // With `--yes`, the version that waits at the start of the command counts.
+    let _ = send(&worker, "read-first", &[], &steps(&[&["push", "docs"]])).ok();
+    let _ = run(&world, "read-first").ok();
+    // The program runs its copy of a file that is gone.
+    fs::write(&file, steps(&[&["push", "a copy"]])).unwrap();
+    let new = ["script", "new", "push-a-copy", "push.yaml"];
+    let _ = worker.run(&new).ok();
+    fs::remove_file(&file).unwrap();
+    let _ = run(&world, "push-a-copy").ok();
+    let pushes = world.command_starts("push");
+    let words: Vec<&str> = pushes.iter().map(|push| push.argv()[1].as_str()).collect();
+    assert_eq!(words, ["docs", "a copy"]);
+    assert!(world.command_starts("destroy").is_empty());
+}
+
+/// The file where the program keeps the text of a queued script.
+fn copy_of(world: &World, id: &str, name: &str) -> PathBuf {
+    world.path(&format!("~/.local/state/agents-army/scripts/{id}/{name}"))
+}
+
+/// A script from stdin has only the copy that the program keeps.
+#[track_caller]
+fn a_changed_copy_is_held(world: &World, worker: &Agent) {
+    // A comment and a space at the end of a line are in the copy too.
+    let text = steps(&[&["push", "crown-jewels"]]) + "# The end. \n\n";
+    let id = id_of(&send(worker, "push-the-copy", &[], &text).ok());
+    let copy = copy_of(world, &id, "steps.yaml");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), text);
+    fs::write(&copy, text.replace("crown-jewels", "crown-of-tin")).unwrap();
+    let _ = run(world, "push-the-copy").refused();
+    let held = record(world, "push-the-copy");
+    assert_eq!(held["state"], "held", "{held}");
+    let reason = held["reason"].as_str().unwrap();
+    assert!(reason.contains("integrity/changed"), "{held}");
+    let _ = worker.wait_for_message("push-the-copy");
 }
 
 // VERIFIES scripts:script-environment-is-stated
@@ -287,17 +338,26 @@ fn script_is_shown_before_the_start() {
     let push = "# agents-army: allow safety/no-verify the hooks ran by hand";
     let text = steps(&[&["git", "push", "--no-verify"]]);
     let text = text.replace("steps:\n", &format!("steps:\n  {push}\n"));
-    let _ = send(&worker, "push", &["--reason", "Push the cart."], &text).ok();
+    // The finding goes to stderr, so the id stands alone.
+    let sent = send(&worker, "push", &["--reason", "Push the cart."], &text).ok();
+    let id = id_of(&sent);
+    assert_eq!(record(&world, "push")["id"], id);
+    let mut items = world.pending().into_iter();
+    let item = items.find(|item| item["id"] == id.as_str()).unwrap();
+    assert_eq!(item["title"], "push: Push the cart.");
     let needs = ["--needs", "push"];
     let _ = send(&worker, "deploy", &needs, &steps(&[&["send", "a site"]])).ok();
+    let count = shop.dir.join("count.py");
     fs::write(
-        shop.dir.join("count.py"),
+        &count,
         "# /// script\n# requires-python = \">=3.14\"\n# dependencies = []\n# ///\n\
          from agents_army import run, script\n\n\n@script(reason=\"Count the birds.\")\n\
          def main() -> None:\n    run([\"send\", \"heron\"])\n",
     )
     .unwrap();
-    let _ = worker.run(&["script", "new", "count", "count.py"]).ok();
+    let id = id_of(&worker.run(&["script", "new", "count", "count.py"]).ok());
+    let copy = fs::read(copy_of(&world, &id, "script.py")).unwrap();
+    assert_eq!(copy, fs::read(&count).unwrap());
 
     let list = world.user(&["run", "--list"]).ok().stdout;
     // `push` is a word of its script too, so the names carry their sessions.
@@ -382,7 +442,7 @@ fn a_slug_names_one_script(world: &World, worker: &Agent, other: &Agent) {
 
     let long = "a".repeat(65);
     for slug in ["Same", "the_same", "the same", "sämtlich", "a.b", "", &long] {
-        let _ = send(worker, slug, &[], &text("wren")).failed();
+        let _ = send(worker, slug, &[], &text("wren")).ends_with(2);
     }
     for slug in ["7-birds", &long[1..]] {
         let _ = send(worker, slug, &[], &text("wren")).ok();
@@ -641,6 +701,8 @@ fn stop_ends_only_one_script() {
 
     let inbox = dashboard(&world, &item_of(&world, "worker-shop"));
     inbox.shows("it goes on");
+    // The dashboard opens with the focus in the list.
+    inbox.keys("\r");
     inbox.keys("\x02x");
     let mut since = Instant::now();
     confirm(&inbox, "request to end", || {
@@ -929,9 +991,13 @@ fn withdrawn_script_is_skipped() {
                 assert!(has_word(&output.text(), name), "{output}");
             }
         }
+        let id = record(&world, &first)["id"].clone();
         let output = send(&worker, &first, &[], &new);
         if sends {
-            let _ = output.ok();
+            let sent = id_of(&output.ok());
+            assert_eq!(record(&world, &first)["id"], sent, "{first}");
+            // Only a withdrawn script has no new version.
+            assert_eq!(id == sent, name != "withdrawn", "{first}: {id}, {sent}");
             assert_eq!(state(&world, &first), "waiting", "{first}");
         } else {
             let output = output.refused();
