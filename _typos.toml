@@ -11,3 +11,9 @@ extend-exclude = [
   ".claude/skills/rk-*/",
   ".claude/skills/sdd-*/",
 ]
+
+[default.extend-words]
+# A crate name.
+ratatui = "ratatui"
+# The prefix of a ruff rule.
+CPY = "CPY"

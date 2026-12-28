@@ -8,7 +8,230 @@ default_language_version:
   node: system
 
 # The commit stage runs the cheap checks, and the push stage runs the costly
+# ones. Neither stage repeats the other, and CI runs both. A hook in the group
+# `local-only` does not run in CI, and its comment gives the reason.
 repos:
+  # --- Files ---
+  #
+  # The fixers skip the generated files: the locks, the two manifests, and the
+  # landed skill packages.
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        stages: [pre-commit, pre-merge-commit]
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+      - id: end-of-file-fixer
+        stages: [pre-commit, pre-merge-commit]
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+      - id: mixed-line-ending
+        args: [--fix=lf]
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+        stages: [pre-commit, pre-merge-commit]
+      - id: check-case-conflict
+      # The argument also finds a marker that a resolved conflict left behind.
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-symlinks
+      - id: destroyed-symlinks
+        stages: [pre-commit, pre-merge-commit]
+      - id: check-executables-have-shebangs
+        stages: [pre-commit, pre-merge-commit]
+      - id: check-shebang-scripts-are-executable
+        stages: [pre-commit, pre-merge-commit]
+      - id: check-yaml
+        args: [--disallow-unknown-tags]
+      - id: check-toml
+      - id: check-json5
+        types: [file]
+        types_or: [json, json5, jsonc]
+      - id: detect-private-key
+
+  # Each formatter owns the indentation of its files, and end-of-file-fixer
+  # owns the last newline. .editorconfig-checker.json excludes the generated
+  # files.
+  - repo: https://github.com/editorconfig-checker/editorconfig-checker
+    rev: v4.0.2
+    hooks:
+      - id: editorconfig-checker
+        alias: ec
+        args: [-disable-insert-final-newline, -disable-indent-size]
+        exclude: '\.md$'
+
+  # A spec over 100 lines carries a table of contents between two `TOC` marks.
+  # The specs that sdd ships keep the bytes of sdd.
+  - repo: https://github.com/frnmst/md-toc
+    rev: 9.1.0
+    hooks:
+      - id: md-toc
+        args: [-p, -c, --skip-lines, '1', github, -l, '3']
+        files: '^_docs/specs/SPEC-.*\.md$'
+        exclude: '^_docs/specs/SPEC-(budget-debt|comparison-docs|decision-records|docs-format|docs-foundations|docs-specs|guides|instance|known-issues|spec-to-code|tracking|writing-policy|writing-style)\.md$'
+
+  # It reports a typo and fixes none, because a fix can rename an identifier.
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.52.2
+    hooks:
+      - id: typos
+        args: [--force-exclude]
+        stages: [pre-commit, pre-merge-commit]
+
+  # --- Rust ---
+  - repo: local
+    hooks:
+      # owner: devshell (project-environment) cargo fmt is part of the Rust toolchain that the devshell pins.
+      - id: cargo-fmt
+        name: cargo fmt check
+        entry: cargo fmt --check
+        language: system
+        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^rust-toolchain\.toml)$'
+        pass_filenames: false
+      # owner: devshell (project-environment) cargo clippy is part of the Rust toolchain and builds the crate.
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --all-targets --all-features -- -D warnings
+        language: system
+        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^(rust-toolchain|clippy)\.toml)$'
+        pass_filenames: false
+      # src/domain/ holds the pure rules. The expression refuses an import of
+      # another folder of the program, async code, a clock, and I/O. It reads
+      # text, so it also refuses such a path in a comment.
+      - id: domain-imports
+        name: src/domain/ imports no other folder and does no I/O
+        language: pygrep
+        entry: '\bcrate::(?!domain\b)|\bsuper::super::super\b|\basync\s+(fn|move)\b|\basync\s*\{|\.await\b|\b(tokio|rustix|ratatui|clap|figment|tracing)::|\bstd::(env|fs|io|net|os|process|thread)\b|\bstd::time::(Instant|SystemTime)\b|\bstd::(time::)?\{[^;]*\b(env|fs|io|net|os|process|thread|Instant|SystemTime)\b'
+        args: [--multiline]
+        files: '^src/domain(/.*)?\.rs$'
+      # owner: devshell (project-environment) cargo nextest runs the unit tests of the crate.
+      - id: unit-tests
+        name: unit tests
+        entry: cargo nextest run --all-features --profile pre-commit --no-tests=pass
+        language: system
+        files: '^(src|assets)/|(^|/)Cargo\.(toml|lock)$|^(rust-toolchain|\.config/nextest)\.toml$'
+        pass_filenames: false
+      # A test can read any file of the repository, so each push runs them.
+      # owner: devshell (project-environment) cargo nextest runs the tests of the real binary.
+      - id: integration-tests
+        name: tests of the real binary
+        entry: cargo nextest run --all-features --profile pre-push --no-tests=pass
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+      # local-only: the tests open windows and use paid agents, and a CI runner
+      # has no desktop. No git hook starts the manual stage.
+      # owner: devshell (project-environment) the recipe runs the host tests of the crate.
+      - id: host-tests
+        name: tests with a real desktop
+        entry: just host-test
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
+        groups: [local-only]
+      # owner: devshell (project-environment) cargo deny is a cargo subcommand that reads the lock file of the crate.
+      - id: cargo-deny
+        name: cargo deny
+        entry: cargo deny check
+        language: system
+        files: '((^|/)Cargo\.(toml|lock)|^deny\.toml)$'
+        pass_filenames: false
+        stages: [pre-push]
+  - repo: https://github.com/bnjbvr/cargo-machete
+    rev: v0.10.1
+    hooks:
+      - id: cargo-machete
+        stages: [pre-push]
+
+  # --- Nix ---
+  - repo: https://github.com/astro/deadnix
+    rev: v1.3.2
+    hooks:
+      - id: deadnix
+  - repo: local
+    hooks:
+      # owner: devshell (outside-caller) nix fmt runs the nixpkgs nixfmt, so the hook runs the same one.
+      - id: nixfmt
+        name: nixfmt
+        entry: nixfmt
+        language: system
+        types: [nix]
+      # owner: devshell (no-hook-language) statix has no hook in a language that prek builds.
+      - id: statix
+        name: statix
+        entry: statix check
+        language: system
+        types: [nix]
+        pass_filenames: false
+
+  # --- The Python module of the binary ---
+  #
+  # ruff.toml and pyrightconfig.json hold the configuration.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.5
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+  - repo: https://github.com/RobertCraigie/pyright-python
+    rev: v1.1.414
+    hooks:
+      - id: pyright
+        pass_filenames: false
+
+  # --- Secrets ---
+  #
+  # ripsecrets reads each commit, and gitleaks reads the history before a push.
+  - repo: https://github.com/sirwart/ripsecrets
+    rev: v0.1.11
+    hooks:
+      - id: ripsecrets
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        entry: gitleaks git --redact --verbose --no-banner
+        pass_filenames: false
+        stages: [pre-push]
+
+  # --- Links ---
+  - repo: https://github.com/lycheeverse/lychee
+    rev: lychee-v0.24.2
+    hooks:
+      # local-only: an outside site can block a CI runner.
+      # owner: devshell (no-hook-language) upstream lychee offers only script, docker_image, and system ids.
+      - id: lychee-system
+        stages: [pre-push]
+        groups: [local-only]
+        types: [markdown]
+        args: [--no-progress]
+
+  # --- Commit message ---
+  - repo: https://github.com/crate-ci/committed
+    rev: v1.1.12
+    hooks:
+      - id: committed
+        stages: [commit-msg]
+
+  # --- This configuration ---
+  - repo: https://github.com/gubasso/exobrain-tech
+    rev: v3.0.0
+    hooks:
+      - id: no-path-flake-reference
+      - id: no-hook-runner-in-flake
+      # owner: host (host-tool) the host supplies `exobrain`.
+      - id: host-requirements
+      # owner: host (host-tool) the host supplies `exobrain`.
+      - id: hook-revisions
+        args: [--set, common, --set, rust, --set, nix, --set, python]
+  - repo: meta
+    hooks:
+      - id: check-useless-excludes
+
 # BEGIN release-kit
 # The release convention's hooks. Install every stage they run at with
 # the hook manager this project uses, for example:
