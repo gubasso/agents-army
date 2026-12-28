@@ -102,30 +102,171 @@ fn bare_command_opens_the_general() {
     assert_eq!(world.desktop.focus(), browser);
     assert_eq!(chain(&world), ["general"]);
     general_that_ended_comes_back(&world, &general);
-    missing_profile_leaves_the_general_in_reach();
+    mistake_leaves_the_general_in_reach();
+    mistake_opens_no_general();
+    general_out_of_reach_is_no_mistake();
 }
 
-/// Showing the general opens no session, so a name of a terminal or a desktop
-/// that nobody knows stops nothing.
+/// `open` refuses each mistake, also when a session fits. The command alone
+/// opens nothing here, so it still shows the general.
 #[track_caller]
-fn missing_profile_leaves_the_general_in_reach() {
+fn mistake_leaves_the_general_in_reach() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("general", "general", &shop.dir);
     let _ = world.open("worker-shop", "worker", &shop.dir);
-    let front = || world.terminal.front().unwrap().session;
-    for key in ["terminal", "desktop"] {
-        for words in [&[][..], &["open", "general"]] {
-            world.configure("");
-            let _ = world.user(&["focus", "worker-shop"]).ok();
-            assert_eq!(front().as_deref(), Some("worker-shop"));
-            world.configure(&format!("[places]\n{key} = \"nowhere\"\n"));
-            let _ = world.user(words).ends_with(0);
-            let case = format!("after {words:?} with `{key}`");
-            assert_eq!(front().as_deref(), Some("general"), "{case}");
-            assert_eq!(chain(&world), ["general", "worker-shop"], "{case}");
-            assert_eq!(world.agents().len(), 2, "{case}");
+    let is_in_front = |name: &str, case: &str| {
+        let front = world.terminal.front().unwrap().session;
+        assert_eq!(front.as_deref(), Some(name), "{case}");
+        assert_eq!(chain(&world), ["general", "worker-shop"], "{case}");
+        assert_eq!(world.agents().len(), 2, "{case}");
+    };
+    for (file, mistake, key) in MISTAKES {
+        let _ = world.user(&["focus", "worker-shop"]).ok();
+        is_in_front("worker-shop", "before the mistake");
+        world.write(file, mistake);
+        let path = world.path(file).display().to_string();
+        let names_it = |output: &Output| {
+            let rest = output.stderr.replace(&path, "<file>");
+            assert!(rest.contains("<file>"), "no `{path}` in {output}");
+            assert!(rest.contains(key), "no `{key}` in {output}");
+        };
+
+        let output = world.user(&["open", "general"]).ends_with(78);
+        names_it(&output);
+        is_in_front("worker-shop", mistake);
+        let output = world.user(&[]).ends_with(0);
+        // Only a mistake in the configuration has a warning.
+        if file == CONFIG {
+            names_it(&output);
         }
+        is_in_front("general", mistake);
+        let output = world.user_in(&shop.dir, &["open", "worker"]).ends_with(78);
+        names_it(&output);
+        is_in_front("general", mistake);
+        world.write(file, "");
+    }
+
+    // Without these profiles, nothing can show the general.
+    world.configure(BOTH_PROFILES);
+    for (profile, mistake) in BROKEN_PROFILES {
+        let right = world.read(profile);
+        world.write(profile, mistake);
+        let _ = world.user(&[]).ends_with(78);
+        assert_eq!(chain(&world), ["general", "worker-shop"]);
+        assert_eq!(world.agents().len(), 2);
+        world.write(profile, &right);
+        let _ = world.user(&[]).ends_with(0);
+    }
+}
+
+/// While no general runs, the command alone would open or resume one.
+#[track_caller]
+fn mistake_opens_no_general() {
+    let world = World::new();
+    let nothing_opens = |case: &str| {
+        let before = world.sessions();
+        let stops = |file: &str, mistake: &str| {
+            let right = world.path(file).exists().then(|| world.read(file));
+            world.write(file, mistake);
+            let output = world.user(&[]).ends_with(78);
+            assert_eq!(world.sessions(), before, "{case}: {output}");
+            assert!(world.agents().is_empty(), "{case}: {output}");
+            world.write(file, &right.unwrap_or_default());
+        };
+        for (file, mistake, _) in MISTAKES {
+            stops(file, mistake);
+        }
+        world.configure(BOTH_PROFILES);
+        for (file, mistake) in BROKEN_PROFILES {
+            stops(file, mistake);
+        }
+        world.configure("");
+    };
+
+    nothing_opens("no general yet");
+    let _ = world.user(&[]).ends_with(0);
+    world.agent("general").end();
+    world.wait_for_session("general", "state", "ended");
+    nothing_opens("the general ended");
+    let _ = world.user(&["retire", "general"]).ok();
+    nothing_opens("the general retired");
+    let _ = world.user(&[]).ends_with(0);
+    assert_eq!(chain(&world), ["general"]);
+}
+
+/// No profile knows the terminal of this general.
+#[track_caller]
+fn general_out_of_reach_is_no_mistake() {
+    let world = World::new();
+    let terminal = world.in_terminal(&["agents-army"]);
+    let general = world.agent_on(&terminal);
+    assert_eq!(general.session(), Some("general"));
+    world.wait_for_session("general", "state", "idle");
+    let _ = world.user(&[]).ends_with(1);
+    assert!(general.runs());
+    assert_eq!(chain(&world), ["general"]);
+    assert_eq!(world.agents().len(), 1);
+}
+
+const CONFIG: &str = "~/.config/agents-army/config.toml";
+const RULE: &str = "~/.config/agents-army/rules/mine.toml";
+/// A file, a mistake in it, and the key of the mistake.
+const MISTAKES: [(&str, &str, &str); 5] = [
+    (
+        CONFIG,
+        "[places]\nterminal = \"nowhere\"\n",
+        "places.terminal",
+    ),
+    (
+        CONFIG,
+        "[places]\ndesktop = \"nowhere\"\n",
+        "places.desktop",
+    ),
+    (CONFIG, "[places]\nterminal = 5\n", "places.terminal"),
+    (CONFIG, "[run]\njobs = \"many\"\n", "run.jobs"),
+    (
+        RULE,
+        "[mine]\nrank = [\"worker\"]\ntext = \"Rest.\"\n",
+        "rank",
+    ),
+];
+const BOTH_PROFILES: &str = "[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n";
+const BROKEN_PROFILES: [(&str, &str); 2] = [
+    (
+        "~/.config/agents-army/terminals/lark.toml",
+        "[actions]\nlist = [\"lark\", \"list\"]\nfocus = 5\n",
+    ),
+    (
+        "~/.config/agents-army/desktops/roost.toml",
+        "[actions]\nfocus = 5\n",
+    ),
+];
+
+/// A session that nobody can show still fits.
+#[track_caller]
+fn hidden_session_is_reused() {
+    let world = World::new();
+    world.configure(BOTH_PROFILES);
+    let shop = world.project("shop");
+    let worker = world.open("worker-swan", "worker", &shop.dir);
+    let with_a_brief = || {
+        let command = world.command(&["open", "worker", "--brief", "-"]);
+        command.dir(&shop.dir).stdin(BRIEF).run()
+    };
+    for (profile, mistake) in BROKEN_PROFILES {
+        let right = world.read(profile);
+        world.write(profile, mistake);
+        let name = Path::new(profile).file_stem().unwrap().to_str().unwrap();
+        let output = world.user_in(&shop.dir, &["open", "worker"]).ends_with(0);
+        let _ = output.says("worker-swan").error_says(name);
+        // Nobody gets the brief of this call.
+        let output = with_a_brief().ends_with(1);
+        let _ = output.error_says("worker-swan").error_says(name);
+        assert_eq!(chain(&world), ["worker-swan"]);
+        assert_eq!(world.agents().len(), 1);
+        assert_eq!(worker.turns(), 1);
+        world.write(profile, &right);
     }
 }
 
@@ -226,6 +367,7 @@ fn fitting_session_is_reused() {
     assert_eq!(of_the_task, "worker-add-door");
 
     any_worker_of_the_project_fits_for_the_user();
+    hidden_session_is_reused();
 }
 
 /// The user names no superior, so each worker and each lieutenant of the project
