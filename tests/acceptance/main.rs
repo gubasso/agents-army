@@ -8,5 +8,9 @@
 #[path = "../support/support.rs"]
 mod support;
 
+mod chain;
+mod closing;
 mod config;
+mod rules;
 mod sessions;
+mod tasks;

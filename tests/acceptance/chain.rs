@@ -1,0 +1,664 @@
+//! The rules of `_docs/specs/SPEC-chain.md`.
+
+use std::fs;
+use std::path::Path;
+
+use crate::support::{Agent, AgentProfile, BRIEF, Output, WIDE, World, wait_for};
+
+/// The superiors that the table of the ranks allows.
+const ALLOWED: [(&str, &[&str]); 6] = [
+    ("general", &["user"]),
+    ("colonel", &["general"]),
+    ("captain", &["general", "colonel", "user"]),
+    ("lieutenant", &["captain", "user"]),
+    ("aide", &["general", "captain", "user"]),
+    ("worker", &["captain", "lieutenant", "general", "user"]),
+];
+
+#[track_caller]
+fn superior(world: &World, session: &str) -> String {
+    let session = world.session(session);
+    session["superior"].as_str().unwrap().to_owned()
+}
+
+/// Ask the user for an authorization, and give its id.
+#[track_caller]
+fn ask_for(agent: &Agent, action: &str) -> String {
+    let words = ["ask", "Can I do this?", "--authorize", action];
+    let output = agent.run(&words).ok();
+    let id = output
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("id="));
+    id.unwrap_or_else(|| panic!("no line `id=` in {output}"))
+        .to_owned()
+}
+
+/// An authorization that the user gave.
+#[track_caller]
+fn authorized(world: &World, agent: &Agent, action: &str) -> String {
+    let id = ask_for(agent, action);
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    id
+}
+
+/// The user starts `claude` by hand in `lark`. The result is the agent and its
+/// name in the list.
+#[track_caller]
+fn by_hand(world: &World, dir: &Path) -> (Agent, String) {
+    let agent = world.agent_on(world.in_lark(dir, &["claude"]).main());
+    agent.wait_until_idle();
+    agent.start_turn("Hello.");
+    agent.end_turn();
+    (agent, world.unknown_session(dir))
+}
+
+// VERIFIES chain:coordinators-delegate
+#[test]
+fn coordinators_delegate() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    shop.commit("src/cart.rs", "fn cart() {}\n");
+    let cart = shop.dir.join("src/cart.rs");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    for coordinator in [&captain, &lieutenant] {
+        coordinator.start_turn("Correct the cart.");
+        for file in [&cart, &shop.dir.join("new.rs"), &login.join("README.md")] {
+            let before = fs::read_to_string(file).ok();
+            let reason = coordinator.edit_file(file, "fn card() {}\n");
+            let reason = reason.unwrap_or_else(|| panic!("no refusal for {}", file.display()));
+            assert!(reason.contains("agents-army task start"), "{reason}");
+            assert_eq!(fs::read_to_string(file).ok(), before);
+        }
+        // A file outside its project is no work of the project.
+        let scratch = Path::new(coordinator.env("AGENTS_ARMY_SCRATCH").unwrap()).join("notes");
+        assert_eq!(coordinator.edit_file(&scratch, "A note."), None);
+        coordinator.end_turn();
+    }
+    worker.start_turn("Correct the cart.");
+    assert_eq!(worker.edit_file(&cart, "fn card() {}\n"), None);
+    worker.end_turn();
+    assert_eq!(fs::read_to_string(&cart).unwrap(), "fn card() {}\n");
+
+    // Without the event, only the text of the rule stands against the edit.
+    world.install_agent(&AgentProfile::new("robin").without("tool"));
+    world.configure("[ranks.captain]\nagent = \"robin\"\n");
+    let blog = world.project("blog");
+    let captain = world.open("captain-blog", "captain", &blog.dir);
+    assert_eq!(captain.program(), "robin");
+    assert!(captain.rules().contains("Do no task yourself"));
+    let doctor = world.user(&["doctor", "agents"]);
+    let text = doctor.stdout.to_lowercase();
+    for word in ["robin", "tool", "rule"] {
+        assert!(text.contains(word), "no `{word}` in {doctor}");
+    }
+}
+
+/// The error names each rank of a list, outside the names of the sessions.
+#[track_caller]
+fn names_the_superiors(output: &Output, allowed: &[&str], sessions: &[&str]) {
+    let mut text = output.stderr.clone();
+    for session in sessions {
+        text = text.replace(session, "");
+    }
+    for superior in allowed {
+        assert!(text.contains(superior), "no `{superior}` in {output}");
+    }
+}
+
+/// The name, the rank, and the superior of each session.
+#[track_caller]
+fn places(world: &World) -> Vec<[String; 3]> {
+    let fields = ["name", "rank", "superior"];
+    let sessions = world.sessions();
+    let sessions = sessions.iter();
+    sessions
+        .map(|session| fields.map(|field| session[field].to_string()))
+        .collect()
+}
+
+// VERIFIES chain:rank-has-allowed-superiors
+#[test]
+fn rank_has_allowed_superiors() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open("captain-one", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-one", "lieutenant", &shop.dir);
+    let folder = shop.dir.display().to_string();
+    let words = [
+        "open",
+        "lieutenant",
+        &folder,
+        "--new",
+        "--name",
+        "late",
+        "--brief",
+        "-",
+    ];
+    let before = world.sessions();
+    let output = lieutenant.run_with_stdin(&words, BRIEF).refused();
+    names_the_superiors(&output, &["captain", "user"], &["lieutenant-one"]);
+    assert_eq!(world.sessions().len(), before.len());
+
+    // One session of each rank moves to one of each rank, by the table.
+    let _ = world.open_under(&general, "colonel-one", "colonel", &shop.dir);
+    let _ = world.open_under(&general, "aide-one", "aide", &shop.dir);
+    let _ = world.open("worker-one", "worker", &shop.dir);
+    let _ = world.open_under(&general, "colonel-two", "colonel", &shop.dir);
+    let second = world.open("captain-two", "captain", &blog.dir);
+    let _ = world.open_under(&second, "lieutenant-two", "lieutenant", &blog.dir);
+    let _ = world.open_under(&second, "aide-captain-two-news", "aide", &blog.dir);
+    let _ = world.open_under(&second, "worker-two", "worker", &blog.dir);
+    let targets = [
+        ("general", "general"),
+        ("colonel", "colonel-two"),
+        ("captain", "captain-two"),
+        ("lieutenant", "lieutenant-two"),
+        ("aide", "aide-captain-two-news"),
+        ("worker", "worker-two"),
+        ("user", "user"),
+    ];
+    for (rank, allowed) in ALLOWED {
+        let one = if rank == "general" {
+            rank.to_owned()
+        } else {
+            format!("{rank}-one")
+        };
+        let mut place = superior(&world, &one);
+        for (superior_rank, target) in targets {
+            // An aide of a captain has another home and another name, so none
+            // moves there. `aide-captain-two-news` shows that this place exists.
+            if one == target || (rank == "aide" && superior_rank == "captain") {
+                continue;
+            }
+            let output = world.user(&["move", &one, target]);
+            if allowed.contains(&superior_rank) {
+                // A move to the same place changes nothing.
+                if place != target {
+                    let _ = output.ok();
+                }
+                target.clone_into(&mut place);
+            } else {
+                names_the_superiors(&output.refused(), allowed, &[&one, target]);
+            }
+            assert_eq!(superior(&world, &one), place, "after the move to {target}");
+        }
+    }
+
+    // An opening, an adoption, and a promotion obey the same table. The news
+    // about the last move can change a state, so no state is compared.
+    let before = places(&world);
+    let words = [
+        "promote",
+        "worker-one",
+        "lieutenant",
+        "--superior",
+        "lieutenant-two",
+    ];
+    let output = world.user(&words).refused();
+    names_the_superiors(
+        &output,
+        &["captain", "user"],
+        &["worker-one", "lieutenant-two"],
+    );
+    let words = [
+        "open",
+        "worker",
+        "--new",
+        "--name",
+        "late",
+        "--superior",
+        "colonel-two",
+    ];
+    let output = world.user_in(&shop.dir, &words).refused();
+    let allowed = ["captain", "lieutenant", "general", "user"];
+    names_the_superiors(&output, &allowed, &["colonel-two"]);
+    assert_eq!(places(&world), before);
+    let wiki = world.project("wiki");
+    let (agent, name) = by_hand(&world, &wiki.dir);
+    let words = ["adopt", &name, "captain", "--superior", "worker-two"];
+    let output = world.user(&words).refused();
+    names_the_superiors(&output, &["general", "colonel", "user"], &["worker-two"]);
+    assert!(world.session(&name)["rank"].is_null());
+    assert!(agent.runs());
+}
+
+// VERIFIES chain:tree-stays-valid
+#[test]
+fn tree_stays_valid() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let earlier = world.open("general", "general", &shop.dir);
+    let _ = world.user(&["retire", "general", "--now"]).ok();
+    let general = world.open("general", "general", &shop.dir);
+    assert_ne!(general.conversation(), earlier.conversation());
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let home = general.dir().to_owned();
+    let (_, by_hand) = by_hand(&world, &home);
+    let before = world.sessions();
+
+    let commands: [&[&str]; 8] = [
+        &["resume", "general"],
+        // A second general.
+        &["open", "general", "--new"],
+        &["adopt", &by_hand, "general"],
+        // A circle.
+        &["move", "captain-shop", "captain-shop"],
+        &["move", "captain-shop", "worker-shop"],
+        // A superior that does not exist.
+        &["move", "worker-shop", "captain-nobody"],
+        &["open", "worker", "--new", "--superior", "captain-nobody"],
+        &[
+            "adopt",
+            &by_hand,
+            "aide",
+            "--scope",
+            "news",
+            "--superior",
+            "captain-nobody",
+        ],
+    ];
+    for words in commands {
+        let output = world.user_in(&shop.dir, words).refused();
+        assert_eq!(world.sessions(), before, "after {output}");
+        assert_eq!(world.agents().len(), 4, "after {output}");
+    }
+    assert!(general.runs());
+}
+
+// VERIFIES chain:orphan-moves-to-allowed-superior
+#[test]
+fn orphan_moves_to_allowed_superior() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let wiki = world.project("wiki");
+    let general = world.open("general", "general", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let first = world.open_under(&colonel, "captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&first, "worker-shop", "worker", &shop.dir);
+    let other = world.open_under(&general, "colonel-wait", "colonel", &shop.dir);
+    // Here a lieutenant that ended stands between.
+    let second = world.open_under(&colonel, "captain-blog", "captain", &blog.dir);
+    let lieutenant = world.open_under(&second, "lieutenant-blog", "lieutenant", &blog.dir);
+    let _ = world.open_under(&lieutenant, "worker-blog", "worker", &blog.dir);
+    let third = world.open("captain-wiki", "captain", &wiki.dir);
+    let _ = world.open_under(&third, "worker-wiki", "worker", &wiki.dir);
+    let ends = |agent: &Agent| {
+        let name = agent.session().unwrap().to_owned();
+        agent.kill();
+        world.wait_for_session(&name, "state", "ended");
+    };
+    for agent in [&first, &lieutenant, &third] {
+        ends(agent);
+    }
+    // A superior that ended can come back, so nothing moves yet.
+    for (session, place) in [
+        ("worker-shop", "captain-shop"),
+        ("worker-blog", "lieutenant-blog"),
+        ("worker-wiki", "captain-wiki"),
+    ] {
+        assert_eq!(superior(&world, session), place);
+    }
+
+    let _ = world.user(&["prune"]).ok();
+    for (session, place) in [
+        ("worker-shop", "general"),
+        ("worker-blog", "captain-blog"),
+        ("worker-wiki", "user"),
+        ("captain-blog", "colonel-move"),
+        ("colonel-move", "general"),
+    ] {
+        assert_eq!(superior(&world, session), place, "of {session}");
+        // The news about its superior can start a turn.
+        world.wait_for_session(session, "state", "idle");
+    }
+
+    // A captain that runs loses its colonel, and then its general.
+    ends(&colonel);
+    let _ = world.user(&["prune"]).ok();
+    assert_eq!(superior(&world, "captain-blog"), "general");
+    ends(&general);
+    let _ = world.user(&["prune"]).ok();
+    for (session, place) in [
+        ("captain-blog", "user"),
+        ("worker-blog", "captain-blog"),
+        ("worker-shop", "user"),
+        // Only a colonel waits for the next general.
+        ("colonel-wait", "general"),
+    ] {
+        assert_eq!(superior(&world, session), place, "of {session}");
+    }
+    assert!(second.runs());
+    let general = world.open("general", "general", &shop.dir);
+    assert_eq!(superior(&world, "colonel-wait"), "general");
+    assert_eq!(world.session("colonel-wait")["chain"], "general");
+    assert!(other.runs());
+    assert!(general.runs());
+}
+
+// VERIFIES chain:direct-superior-commands
+#[test]
+fn direct_superior_commands() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-one", "worker", &shop.dir);
+    let other = world.open_under(&captain, "worker-two", "worker", &shop.dir);
+    let folder = shop.dir.display().to_string();
+    let before = world.sessions();
+
+    for caller in [&general, &other] {
+        for words in [
+            &["retire", "worker-one"][..],
+            &["retire", "worker-one", "--now"],
+            &["restart", "worker-one"],
+            &["promote", "worker-one", "lieutenant"],
+        ] {
+            let output = caller.run(words).refused();
+            assert!(output.stderr.contains("captain-shop"), "{output}");
+            assert_eq!(world.sessions(), before, "after {output}");
+            assert!(worker.runs());
+        }
+    }
+    let words = [
+        "open",
+        "worker",
+        &folder,
+        "--new",
+        "--superior",
+        "captain-shop",
+        "--brief",
+        "-",
+    ];
+    let output = general.run_with_stdin(&words, BRIEF).refused();
+    assert!(output.stderr.contains("captain-shop"), "{output}");
+    assert_eq!(world.sessions(), before);
+
+    // The direct superior and the user can do it.
+    let _ = captain.run(&["restart", "worker-one"]).ok();
+    let again = world.agent("worker-one");
+    assert_ne!(again.pid(), worker.pid());
+    let _ = world.user(&["restart", "worker-one"]).ok();
+    assert_ne!(world.agent("worker-one").pid(), again.pid());
+    let _ = captain.run(&["retire", "worker-one", "--now"]).ok();
+    let _ = world.user(&["retire", "worker-two", "--now"]).ok();
+    assert_eq!(world.sessions().len(), 2);
+}
+
+// VERIFIES chain:user-decides-a-move
+#[test]
+fn user_decides_a_move() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let _ = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let lead = world.open("captain-blog", "captain", &blog.dir);
+    let stays = |words: &[&str], session: &str| {
+        let place = superior(&world, session);
+        let _ = general.run(words).refused();
+        assert_eq!(superior(&world, session), place, "after {words:?}");
+    };
+
+    // No authorization, one without an answer, and one with a no.
+    let to_general = |session| ["move", session, "general"];
+    stays(&to_general("captain-shop"), "captain-shop");
+    let open = ask_for(&general, "move captain-shop general");
+    let refused_with = |words: &[&str], id: &str, session: &str| {
+        stays(&[words, &["--order", id]].concat(), session);
+    };
+    refused_with(&to_general("captain-shop"), &open, "captain-shop");
+    let _ = world.user(&["answer", &open, "2"]).ok();
+    refused_with(&to_general("captain-shop"), &open, "captain-shop");
+
+    // One for another session, another superior, or another action.
+    let id = authorized(&world, &general, "move captain-shop general");
+    refused_with(&to_general("captain-blog"), &id, "captain-blog");
+    refused_with(
+        &["move", "captain-shop", "colonel-move"],
+        &id,
+        "captain-shop",
+    );
+    let _ = general
+        .run(&["move", "captain-shop", "general", "--order", &id])
+        .ok();
+    assert_eq!(superior(&world, "captain-shop"), "general");
+
+    // The user needs none, and the used one serves no second time.
+    let _ = world.user(&["move", "captain-shop", "user"]).ok();
+    assert_eq!(superior(&world, "captain-shop"), "user");
+    refused_with(&to_general("captain-shop"), &id, "captain-shop");
+
+    // An adoption.
+    let wiki = world.project("wiki");
+    let (agent, name) = by_hand(&world, &wiki.dir);
+    let adopt = ["adopt", &name, "worker", "--name", "worker-wiki"];
+    let other = authorized(&world, &general, "move captain-blog general");
+    stays(&adopt, &name);
+    refused_with(&adopt, &other, &name);
+    assert!(agent.runs());
+    let id = authorized(&world, &general, &format!("adopt {name} worker general"));
+    let _ = general.run(&[&adopt[..], &["--order", &id]].concat()).ok();
+    assert_eq!(superior(&world, "worker-wiki"), "general");
+
+    // A promotion to another superior.
+    world.wait_for_session("worker-wiki", "state", "idle");
+    let promote = [
+        "promote",
+        "worker-wiki",
+        "captain",
+        "--superior",
+        "colonel-move",
+    ];
+    stays(&promote, "worker-wiki");
+    refused_with(&promote, &id, "worker-wiki");
+    assert_eq!(world.session("worker-wiki")["rank"], "worker");
+    let id = authorized(&world, &general, "promote worker-wiki captain colonel-move");
+    let _ = general
+        .run(&[&promote[..], &["--order", &id]].concat())
+        .ok();
+    assert_eq!(superior(&world, "worker-wiki"), "colonel-move");
+
+    // One that changes no superior is no move.
+    let _ = world.open_under(&lead, "worker-blog", "worker", &blog.dir);
+    let _ = lead.run(&["promote", "worker-blog", "lieutenant"]).ok();
+    let session = world.session("worker-blog");
+    assert_eq!(session["rank"], "lieutenant");
+    assert_eq!(session["superior"], "captain-blog");
+}
+
+// VERIFIES chain:one-captain-per-project
+#[test]
+fn one_captain_per_project() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let general = world.open("general", "general", &shop.dir);
+    let first = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let worker = world.open_under(&general, "worker-shop", "worker", &shop.dir);
+    let folder = fix.display().to_string();
+    let open = ["open", "captain", &folder, "--brief", "-", "--new"];
+    let before = world.sessions();
+
+    for caller in [&general, &colonel] {
+        let output = caller.run_with_stdin(&open, BRIEF).refused();
+        assert!(output.stderr.contains("captain-shop"), "{output}");
+        assert_eq!(world.sessions(), before);
+    }
+    // A promotion and a move come to the same rule.
+    let words = ["promote", "worker-shop", "captain", "--name", "second"];
+    let _ = world.user(&words).refused().says("captain-shop");
+    assert_eq!(world.session("worker-shop")["rank"], "worker");
+    assert!(worker.runs());
+    let _ = world.open("of-the-user", "captain", &shop.dir);
+    for target in ["general", "colonel-move"] {
+        let output = world.user(&["move", "of-the-user", target]).refused();
+        assert!(output.text().contains("captain-shop"), "{output}");
+        assert_eq!(superior(&world, "of-the-user"), "user");
+    }
+
+    // A captain that ended leads nothing.
+    first.kill();
+    world.wait_for_session("captain-shop", "state", "ended");
+    let _ = world.user(&["move", "of-the-user", "general"]).ok();
+    assert_eq!(superior(&world, "of-the-user"), "general");
+}
+
+// VERIFIES chain:captain-of-another-chain-warns
+#[test]
+fn captain_of_another_chain_warns() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let first = world.open("captain-first", "captain", &shop.dir);
+    let folder = shop.dir.display().to_string();
+    let words = [
+        "open",
+        "captain",
+        &folder,
+        "--name",
+        "captain-second",
+        "--brief",
+        "-",
+    ];
+    let output = general.run_with_stdin(&words, BRIEF).ok();
+    let _ = output.says("captain-first");
+    assert_eq!(superior(&world, "captain-second"), "general");
+    assert!(world.agent("captain-second").runs());
+    assert!(first.runs());
+
+    // The chain of the second one is the one of the general.
+    let words = ["open", "captain", "--new", "--name", "captain-third"];
+    let output = world.user_in(&shop.dir, &words).ok();
+    let text = output.text();
+    let warning = text.lines().find(|line| line.contains("captain-second"));
+    let warning = warning.unwrap_or_else(|| panic!("no warning in {output}"));
+    assert!(warning.contains("general"), "{output}");
+    assert_eq!(superior(&world, "captain-third"), "user");
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn unknown_session_stands_under_user() {
+    let world = World::new();
+    // Without its settings, the agent tells nothing, and only its process shows.
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let first = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let terminal = world.in_terminal_with(&["robin"], &blog.dir, WIDE, &[]);
+    let second = world.agent_on(&terminal);
+
+    for (agent, dir) in [(&first, &shop.dir), (&second, &blog.dir)] {
+        let dir = dir.display().to_string();
+        let session = wait_for("session with no rank", || {
+            let list = general.run(&["list", "--json"]).ok().json();
+            let sessions = list["sessions"].as_array().unwrap();
+            let mut unknown = sessions.iter().filter(|session| session["rank"].is_null());
+            unknown.find(|session| session["dir"] == dir).cloned()
+        });
+        assert_eq!(session["superior"], "user", "{session}");
+        assert_eq!(session["agent"], agent.program(), "{session}");
+        assert!(session["task"].is_null(), "{session}");
+        let name = session["name"].as_str().unwrap();
+        let _ = general.run(&["list"]).ok().says(name);
+        for words in [&["retire", name][..], &["retire", name, "--now"]] {
+            let _ = general.run(words).refused();
+            assert!(agent.runs());
+        }
+    }
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn caller_is_session_or_user() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    world.configure(&format!(
+        "[projects.\"{}\"]\nsandbox = \"cage\"\n",
+        blog.dir.display()
+    ));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.send_script("push-it", &["push"]);
+    let question = worker.ask("Which way?");
+    let waits = || {
+        let items = world.pending();
+        let kinds: Vec<_> = items.iter().map(|item| item["kind"].as_str()).collect();
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert!(kinds.contains(&Some("script")), "{items:?}");
+        assert!(kinds.contains(&Some("decision")), "{items:?}");
+        assert!(world.command_starts("push").is_empty());
+    };
+
+    let (outside, _) = by_hand(&world, &shop.dir);
+    let _ = outside.run(&["run", "--yes"]).refused();
+    let _ = outside.run(&["answer", &question, "1"]).refused();
+    waits();
+    let caged = world.open("worker-blog", "worker", &blog.dir);
+    assert_eq!(world.cage_starts().len(), 1);
+    let _ = caged.run(&["answer", &question, "1"]).refused();
+    let _ = caged.run(&["run", "--yes"]).refused();
+    waits();
+
+    // Without its socket, a process inside the agent is still the session.
+    let answer = ["agents-army", "answer", &question, "1"];
+    let without = ["env", "-u", "AGENTS_ARMY_SOCKET"];
+    let _ = worker
+        .run_program(&[&without[..], &answer].concat())
+        .refused();
+    waits();
+
+    // This process leaves the agent first, so nothing shows who started it.
+    let text = "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
+                [ \"$parent\" = $$ ]; do :; done; exec \"$@\" ) \
+                < /dev/null > /dev/null 2>&1 &";
+    let hidden = [&without[..], &["bash", "-c", text, "bash"], &answer].concat();
+    let _ = worker.run_program(&hidden).ok();
+    let _ = worker.wait_for_message("the first way");
+    let _ = world.user(&["run", "--yes"]).ok();
+    assert_eq!(world.command_starts("push").len(), 1);
+}
+
+// VERIFIES chain:open-questions-follow-the-session
+#[test]
+fn open_questions_follow_the_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let first = world.open("captain-shop", "captain", &shop.dir);
+    let second = world.open("captain-blog", "captain", &blog.dir);
+    let worker = world.open_under(&first, "worker-shop", "worker", &shop.dir);
+    let questions = [worker.ask("Which way?"), worker.ask("Which color?")];
+    let _ = world.user(&["move", "worker-shop", "captain-blog"]).ok();
+    assert_eq!(superior(&world, "worker-shop"), "captain-blog");
+    let items = world.pending();
+    for question in &questions {
+        let item = items.iter().find(|item| item["id"] == **question);
+        assert_eq!(item.unwrap()["session"], "worker-shop");
+    }
+
+    let _ = world.user(&["answer", &questions[0], "1"]).ok();
+    let _ = world.user(&["answer", &questions[1], "2"]).ok();
+    let _ = worker.wait_for_message("the first way");
+    let _ = worker.wait_for_message("the second way");
+    for captain in [&first, &second] {
+        for message in captain.messages() {
+            assert!(!message.contains("the first way"), "{message}");
+            assert!(!message.contains("the second way"), "{message}");
+        }
+    }
+}

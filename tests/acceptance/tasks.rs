@@ -1,0 +1,1243 @@
+//! The rules of `_docs/specs/SPEC-tasks.md`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::support::{Agent, Output, World, never_within, wait_for};
+
+/// Ask for a task whose order is `Do <id>.` and whose condition is `<id> works.`.
+fn try_add(run: impl FnOnce(&[&str]) -> Output, id: &str, more: &[&str]) -> Output {
+    let texts = [
+        format!("The part {id}."),
+        format!("Do {id}."),
+        format!("{id} works."),
+    ];
+    let words = [
+        "task",
+        "add",
+        id,
+        "--summary",
+        &texts[0],
+        "--order",
+        &texts[1],
+        "--done-when",
+        &texts[2],
+    ];
+    run(&[&words, more].concat())
+}
+
+#[track_caller]
+fn add(owner: &Agent, id: &str, more: &[&str]) {
+    let _ = try_add(|words| owner.run(words), id, more).ok();
+}
+
+#[track_caller]
+fn add_track(owner: &Agent, id: &str, dir: &Path) {
+    let dir = dir.display().to_string();
+    let summary = format!("The part {id}.");
+    let words = ["track", "add", id, "--summary", &summary, "--dir", &dir];
+    let _ = owner.run(&words).ok();
+}
+
+/// Start a task and give the agent of its session.
+#[track_caller]
+fn start(world: &World, owner: &Agent, id: &str, more: &[&str]) -> Agent {
+    let _ = owner.run(&[&["task", "start", id], more].concat()).ok();
+    let session = field(owner, id, "session");
+    world.wait_for_session(&session, "state", "idle");
+    world.agent(&session)
+}
+
+#[track_caller]
+fn report(worker: &Agent) {
+    let words = ["task", "report", "--result", "It works, and I checked it."];
+    let _ = worker.run(&words).ok();
+}
+
+#[track_caller]
+fn task(owner: &Agent, id: &str) -> Value {
+    owner.run(&["task", "show", id, "--json"]).ok().json()["task"].clone()
+}
+
+#[track_caller]
+fn field(owner: &Agent, id: &str, field: &str) -> String {
+    let task = task(owner, id);
+    let value = task[field].as_str();
+    value
+        .unwrap_or_else(|| panic!("no text `{field}` in {task}"))
+        .to_owned()
+}
+
+/// The tasks of the caller, by `task list --json`.
+#[track_caller]
+fn tasks(owner: &Agent, more: &[&str]) -> Vec<Value> {
+    let list = owner.run(&[&["task", "list", "--json"], more].concat());
+    let list = list.ok().json();
+    list["tasks"].as_array().unwrap().clone()
+}
+
+fn ids(tasks: &[Value]) -> Vec<&str> {
+    let mut ids: Vec<&str> = tasks
+        .iter()
+        .filter_map(|task| task["id"].as_str())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// What waits, for one task of `task ready --json`. None when it is ready.
+#[track_caller]
+fn waits_for(ready: &Value, id: &str) -> Option<Vec<String>> {
+    let ready_ids = ready["no_track"].as_array().unwrap();
+    let blocked = ready["blocked"].as_array().unwrap();
+    let blocked = blocked.iter().find(|task| task["id"] == id);
+    let is_ready = ready_ids.iter().any(|ready| ready == id);
+    assert_ne!(is_ready, blocked.is_some(), "`{id}` in {ready}");
+    let by = blocked?["by"].as_array().unwrap().iter();
+    Some(by.map(|by| by.as_str().unwrap().to_owned()).collect())
+}
+
+#[track_caller]
+fn ready(owner: &Agent) -> Value {
+    owner.run(&["task", "ready", "--json"]).ok().json()
+}
+
+/// The file `tasks.yaml` that holds a task. The contract gives its name and the
+/// folder of the state, and not its whole path.
+#[track_caller]
+fn file_with(world: &World, id: &str) -> PathBuf {
+    let files = world.snapshot("~/.local/state/agents-army");
+    files
+        .into_iter()
+        .filter(|(path, _)| path.file_name().is_some_and(|name| name == "tasks.yaml"))
+        .find(|(_, (_, text))| String::from_utf8_lossy(text).contains(id))
+        .unwrap_or_else(|| panic!("no `tasks.yaml` holds `{id}`"))
+        .0
+}
+
+/// The places of a word in a line, where it is no part of a longer name.
+fn places(line: &str, word: &str) -> Vec<usize> {
+    let part = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
+    line.match_indices(word)
+        .map(|(place, _)| place)
+        .filter(|place| {
+            let before = line[..*place].chars().next_back();
+            let after = line[place + word.len()..].chars().next();
+            !before.is_some_and(part) && !after.is_some_and(part)
+        })
+        .collect()
+}
+
+/// The lines of a text that hold a task as a word of its own.
+fn lines_of<'a>(text: &'a str, id: &str) -> Vec<&'a str> {
+    text.lines()
+        .filter(|line| !places(line, id).is_empty())
+        .collect()
+}
+
+// VERIFIES tasks:one-owner-per-file
+#[test]
+fn one_owner_per_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "rebuild-checkout", &[]);
+    let rank = ["--rank", "lieutenant"];
+    let lieutenant = start(&world, &captain, "rebuild-checkout", &rank);
+    let name = lieutenant.session().unwrap().to_owned();
+    assert_eq!(world.session(&name)["rank"], "lieutenant");
+
+    add(&lieutenant, "split-the-cart", &[]);
+    assert_eq!(ids(&tasks(&lieutenant, &[])), ["split-the-cart"]);
+    assert_eq!(ids(&tasks(&captain, &[])), ["rebuild-checkout"]);
+
+    // The superior reads the file below it, and changes nothing there.
+    let below = ["--owner", &name];
+    assert_eq!(ids(&tasks(&captain, &below)), ["split-the-cart"]);
+    let late = |agent: &Agent| {
+        let _ = try_add(|words| agent.run(words), "a-late-idea", &below)
+            .refused()
+            .says(&name);
+    };
+    late(&captain);
+
+    // The worker does not change its own task in this way either.
+    let worker = start(&world, &lieutenant, "split-the-cart", &[]);
+    let words = ["task", "edit", "split-the-cart", "--summary", "Less."];
+    let _ = worker
+        .run(&[&words[..], &below].concat())
+        .refused()
+        .says(&name);
+    late(&worker);
+    // Only a superior reads the file of another session.
+    let read = ["task", "list", "--owner", &name];
+    let _ = worker.run(&read).refused();
+    assert_eq!(ids(&tasks(&lieutenant, &[])), ["split-the-cart"]);
+    let summary = field(&lieutenant, "split-the-cart", "summary");
+    assert_eq!(summary, "The part split-the-cart.");
+    report(&worker);
+    assert_eq!(field(&lieutenant, "split-the-cart", "status"), "review");
+
+    // The user changes every file.
+    for (owner, id) in [("captain-shop", "of-the-user"), (&name, "of-the-user-too")] {
+        let _ = try_add(|words| world.user(words), id, &["--owner", owner]).ok();
+    }
+    assert_eq!(
+        ids(&tasks(&captain, &[])),
+        ["of-the-user", "rebuild-checkout"]
+    );
+    let below = ids(&tasks(&lieutenant, &[])).join(" ");
+    assert_eq!(below, "of-the-user-too split-the-cart");
+}
+
+/// A task waits for each of its conditions, and one that is settled goes away
+/// alone.
+#[track_caller]
+fn each_condition_counts(world: &World, owner: &Agent) {
+    let question = owner.ask("Which color?");
+    let decision = format!("decision:{question}");
+    add(owner, "count-the-words", &[]);
+    add(owner, "sort-the-words", &[]);
+    let conditions = [
+        "--depends-on",
+        "count-the-words",
+        "--depends-on",
+        "sort-the-words",
+        "--waits-for",
+        &decision,
+    ];
+    add(owner, "print-the-words", &conditions);
+    let rest = |expected: &[&str]| {
+        let mut by = waits_for(&ready(owner), "print-the-words").unwrap_or_default();
+        let mut expected = expected.to_vec();
+        by.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(by, expected);
+    };
+    let finish = |id: &str| {
+        report(&start(world, owner, id, &[]));
+        let _ = owner.run(&["task", "close", id]).ok();
+    };
+    rest(&["count-the-words", "sort-the-words", &decision]);
+    finish("sort-the-words");
+    rest(&["count-the-words", &decision]);
+    let _ = world.user(&["answer", &question, "1"]).ok();
+    rest(&["count-the-words"]);
+    finish("count-the-words");
+    rest(&[]);
+}
+
+// VERIFIES tasks:readiness-is-computed
+#[test]
+fn readiness_is_computed() {
+    let mut world = World::new();
+    world.install_command_that_ends("push", 0);
+    world.install_command_that_ends("deploy", 1);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "store-the-tokens", &[]);
+    add(&captain, "add-login", &["--depends-on", "store-the-tokens"]);
+    assert_eq!(waits_for(&ready(&captain), "store-the-tokens"), None);
+    let waits = waits_for(&ready(&captain), "add-login");
+    assert_eq!(waits.unwrap(), ["store-the-tokens"]);
+
+    let close = ["task", "close", "store-the-tokens", "--outcome", "cut"];
+    let _ = captain.run(&close).ok();
+    assert!(waits_for(&ready(&captain), "add-login").is_some());
+    let text = captain.run(&["task", "ready"]).ok().stdout;
+    let line = lines_of(&text, "store-the-tokens").join("\n");
+    assert!(line.contains("cut"), "{text}");
+
+    // Only a dependency that is closed as `done` counts.
+    add(&captain, "draw-the-form", &[]);
+    add(
+        &captain,
+        "test-the-form",
+        &["--depends-on", "draw-the-form"],
+    );
+    let worker = start(&world, &captain, "draw-the-form", &[]);
+    assert!(waits_for(&ready(&captain), "test-the-form").is_some());
+    report(&worker);
+    assert!(waits_for(&ready(&captain), "test-the-form").is_some());
+    let _ = captain.run(&["task", "close", "draw-the-form"]).ok();
+    assert_eq!(waits_for(&ready(&captain), "test-the-form"), None);
+
+    let question = captain.ask("Which way?");
+    captain.send_script("push-it", &["push"]);
+    let push = world.wait_for_item("script", Some("captain-shop"));
+    captain.send_script("deploy-it", &["deploy"]);
+    let deploy = wait_for("second script", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "script" && item["id"] != push["id"])
+    });
+    let decision = format!("decision:{question}");
+    let push = format!("script:{}", push["id"].as_str().unwrap());
+    let deploy = format!("script:{}", deploy["id"].as_str().unwrap());
+    for (id, entry) in [
+        ("after-the-answer", decision.as_str()),
+        ("after-the-push", &push),
+        ("after-the-deploy", &deploy),
+        ("after-the-start", "reboot"),
+    ] {
+        add(&captain, id, &["--waits-for", entry]);
+        assert_eq!(waits_for(&ready(&captain), id).unwrap(), [entry]);
+    }
+
+    let _ = world.user(&["answer", &question, "2"]).ok();
+    assert_eq!(waits_for(&ready(&captain), "after-the-answer"), None);
+    let _ = world.user(&["run", "--yes"]);
+    assert_eq!(waits_for(&ready(&captain), "after-the-push"), None);
+    let waits = waits_for(&ready(&captain), "after-the-deploy");
+    assert_eq!(waits.unwrap(), [deploy.as_str()]);
+    let text = captain.run(&["task", "ready"]).ok().stdout;
+    let line = lines_of(&text, &deploy).join("\n");
+    assert!(line.contains("failed"), "the cause in {text}");
+
+    // The list tells the same, and the file holds no such status.
+    for task in tasks(&captain, &["--status", "todo"]) {
+        let id = task["id"].as_str().unwrap();
+        let by = waits_for(&ready(&captain), id);
+        assert_eq!(task["ready"], by.is_none(), "{task}");
+        assert_eq!(task["blocked_by"], json!(by.unwrap_or_default()), "{task}");
+    }
+    let file = fs::read_to_string(file_with(&world, "add-login")).unwrap();
+    assert!(!file.contains("blocked"), "{file}");
+    assert!(!file.contains("ready"), "{file}");
+
+    each_condition_counts(&world, &captain);
+
+    // The captain does not run after the restart, so the user reads its file.
+    world.restart_the_host();
+    let late = ["--waits-for", "reboot", "--owner", "captain-shop"];
+    let _ = try_add(|words| world.user(words), "after-the-next-start", &late).ok();
+    let words = ["task", "ready", "--json", "--owner", "captain-shop"];
+    let ready = world.user(&words).ok().json();
+    assert_eq!(waits_for(&ready, "after-the-start"), None);
+    let waits = waits_for(&ready, "after-the-next-start");
+    assert_eq!(waits.unwrap(), ["reboot"]);
+}
+
+// VERIFIES tasks:track-is-optional
+#[test]
+fn track_is_optional() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let cart = shop.worktree("cart");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let no_problem = || {
+        let _ = captain.run(&["task", "validate"]).ok();
+        let result = captain.run(&["task", "validate", "--json"]).ok().json();
+        assert_eq!(result["problems"], json!([]));
+    };
+    add_track(&captain, "login", &login);
+    add(&captain, "fix-a-typo", &[]);
+    let main = shop.dir.display().to_string();
+    let worker = start(&world, &captain, "fix-a-typo", &["--dir", &main]);
+    assert_eq!(worker.dir(), shop.dir);
+    no_problem();
+
+    // Two tracks in one worktree, one of them with a branch.
+    let folder = login.display().to_string();
+    let summary = "The words of the login.";
+    let words = [
+        "track",
+        "add",
+        "words",
+        "--summary",
+        summary,
+        "--branch",
+        "login",
+        "--dir",
+        &folder,
+    ];
+    let _ = captain.run(&words).ok();
+    add(&captain, "draw-the-form", &["--track", "login"]);
+    add(&captain, "name-the-form", &["--track", "words"]);
+    no_problem();
+    let worker = start(&world, &captain, "draw-the-form", &[]);
+    assert_eq!(worker.dir(), login);
+    // With no track and no folder, a task starts in the main checkout.
+    add(&captain, "fix-a-link", &[]);
+    let worker = start(&world, &captain, "fix-a-link", &[]);
+    assert_eq!(worker.dir(), shop.dir);
+
+    // A track changes, and goes away when it has no open task.
+    let folder = cart.display().to_string();
+    let _ = captain
+        .run(&["track", "edit", "words", "--dir", &folder])
+        .ok();
+    let ready = ready(&captain);
+    assert_eq!(ready["tracks"][0]["id"], "words");
+    assert_eq!(ready["tracks"][0]["dir"], folder);
+    let _ = captain.run(&["track", "remove", "words"]).refused();
+    let cut = ["task", "close", "name-the-form", "--outcome", "cut"];
+    let _ = captain.run(&cut).ok();
+    let _ = captain.run(&["track", "remove", "words"]).ok();
+    no_problem();
+}
+
+// VERIFIES tasks:worker-stays-in-its-track
+#[test]
+fn worker_stays_in_its_track() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_track(&captain, "login", &login);
+    for id in [
+        "the-form",
+        "the-button",
+        "the-text",
+        "the-color",
+        "the-link",
+    ] {
+        add(&captain, id, &["--track", "login"]);
+    }
+    let worker = start(&world, &captain, "the-form", &[]);
+    report(&worker);
+    let _ = captain.run(&["task", "close", "the-form"]).ok();
+    let before = world.session_names();
+
+    let _ = captain.run(&["task", "start", "the-button"]).ok();
+    let message = worker.wait_for_message("Do the-button.");
+    assert!(message.contains("the-button works."), "{message}");
+    assert_eq!(world.session_names(), before);
+    assert_eq!(world.agents().len(), 2);
+    let name = worker.session().unwrap();
+    assert_eq!(field(&captain, "the-button", "session"), name);
+    assert_eq!(field(&captain, "the-button", "status"), "doing");
+    assert_eq!(world.session(name)["task"], "the-button");
+
+    // A task in review does not hold the worker.
+    report(&worker);
+    let _ = captain.run(&["task", "start", "the-text"]).ok();
+    let _ = worker.wait_for_message("Do the-text.");
+    assert_eq!(world.session_names(), before);
+
+    // The option gives the task to another worker, also beside a free one.
+    report(&worker);
+    let other = start(&world, &captain, "the-color", &["--new-worker"]);
+    assert_ne!(other.pid(), worker.pid());
+    assert_eq!(other.dir(), login);
+    assert_eq!(world.session_names().len(), before.len() + 1);
+
+    // A worker that ended takes no task.
+    report(&other);
+    for ended in [&worker, &other] {
+        ended.kill();
+        world.wait_for_session(ended.session().unwrap(), "state", "ended");
+    }
+    let third = start(&world, &captain, "the-link", &[]);
+    assert!(third.first_message().contains("Do the-link."));
+}
+
+// VERIFIES tasks:ready-tasks-by-track
+#[test]
+fn ready_tasks_by_track() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let shared = "src/http/mod.rs";
+    let folders = ["login", "search", "docs"].map(|track| {
+        let dir = shop.worktree(track);
+        add_track(&captain, track, &dir);
+        dir.display().to_string()
+    });
+    add(&captain, "fix-a-typo", &[]);
+    add(
+        &captain,
+        "send-a-link",
+        &["--track", "login", "--touches", shared],
+    );
+    add(
+        &captain,
+        "find-a-word",
+        &["--track", "search", "--touches", shared],
+    );
+    let own = ["--track", "docs", "--touches", "docs/start.md"];
+    add(&captain, "write-a-page", &own);
+    // The second task of `login`, after the tasks of the other tracks.
+    add(&captain, "send-a-mail", &["--track", "login"]);
+
+    let track = |id: &str, dir: &str, worker: Value, ready: &[&str]| json!({ "id": id, "dir": dir, "worker": worker, "ready": ready });
+    let [login, search, docs] = &folders;
+    let mut expected = vec![
+        track("login", login, Value::Null, &["send-a-link", "send-a-mail"]),
+        track("search", search, Value::Null, &["find-a-word"]),
+        track("docs", docs, Value::Null, &["write-a-page"]),
+    ];
+    let same = |now: &Value, expected: &[Value]| {
+        let tracks = now["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), expected.len(), "{now}");
+        for track in expected {
+            assert!(tracks.contains(track), "no {track} in {now}");
+        }
+        assert_eq!(now["no_track"], json!(["fix-a-typo"]), "{now}");
+        let paths = now["shared_paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 1, "{now}");
+        assert_eq!(paths[0]["path"], shared);
+        let tracks = paths[0]["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 2, "{now}");
+        assert!(tracks.contains(&json!("login")), "{now}");
+        assert!(tracks.contains(&json!("search")), "{now}");
+    };
+    same(&ready(&captain), &expected);
+    let output = captain.run(&["task", "ready"]).ok();
+    let place = |word: &str| {
+        let place = output.stdout.find(word);
+        place.unwrap_or_else(|| panic!("no `{word}` in {output}"))
+    };
+    // The tasks of a track stand together, with the worktree of this track.
+    let mut parts = [
+        (login, &["send-a-link", "send-a-mail"][..]),
+        (search, &["find-a-word"]),
+        (docs, &["write-a-page"]),
+    ]
+    .map(|(folder, tasks)| {
+        let mut places: Vec<usize> = tasks.iter().map(|task| place(task)).collect();
+        places.push(place(folder.rsplit('/').next().unwrap()));
+        places.sort_unstable();
+        (places[0], places[places.len() - 1])
+    });
+    parts.sort_unstable();
+    assert!(parts[0].1 < parts[1].0, "{output}");
+    assert!(parts[1].1 < parts[2].0, "{output}");
+    assert!(parts[2].1 < place("fix-a-typo"), "{output}");
+    let warnings = |output: &Output| {
+        let text = output.text();
+        let both = |line: &&str| {
+            line.contains(shared)
+                && !places(line, "login").is_empty()
+                && !places(line, "search").is_empty()
+        };
+        text.lines().filter(both).count()
+    };
+    assert_eq!(warnings(&output), 1, "{output}");
+
+    // The task of `login` runs, and the next one of the track is ready.
+    add(&captain, "send-a-code", &["--track", "login"]);
+    let worker = start(&world, &captain, "send-a-link", &[]);
+    let name = worker.session().unwrap();
+    expected[0] = track("login", login, json!(name), &["send-a-mail", "send-a-code"]);
+    same(&ready(&captain), &expected);
+    let output = captain.run(&["task", "ready"]).ok().says(name);
+    assert_eq!(warnings(&output), 1, "{output}");
+}
+
+// VERIFIES tasks:list-shows-by-status
+#[test]
+fn list_shows_by_status() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_track(&captain, "login", &shop.worktree("login"));
+    add(&captain, "alpha", &[]);
+    add(&captain, "bravo", &["--track", "login"]);
+    add(&captain, "delta", &[]);
+    add(&captain, "gamma", &["--depends-on", "alpha"]);
+    add(&captain, "kappa", &["--track", "login"]);
+    add(&captain, "sigma", &[]);
+    for id in ["bravo", "sigma"] {
+        report(&start(&world, &captain, id, &[]));
+    }
+    let _ = start(&world, &captain, "delta", &[]);
+    let _ = captain
+        .run(&["task", "close", "kappa", "--outcome", "cut"])
+        .ok();
+
+    let words = ["task", "list", "--status", "review"];
+    let review = captain.run(&words).ok();
+    for (id, worker) in [("bravo", "worker-bravo"), ("sigma", "worker-sigma")] {
+        let lines = lines_of(&review.stdout, id).join("\n");
+        assert!(lines.contains(worker), "{review}");
+    }
+    for id in ["alpha", "delta", "gamma", "kappa"] {
+        let _ = review.clone().never_says(id);
+    }
+    let review = tasks(&captain, &["--status", "review"]);
+    assert_eq!(ids(&review), ["bravo", "sigma"]);
+    assert_eq!(
+        review[0]["session"],
+        format!("worker-{}", review[0]["id"].as_str().unwrap())
+    );
+
+    // The whole list goes from one status to the next one, in both forms.
+    let all = tasks(&captain, &[]);
+    assert_eq!(all.len(), 6);
+    let text = captain.run(&["task", "list"]).ok().stdout;
+    let mut in_the_text = all.clone();
+    in_the_text.sort_by_key(|task| {
+        let id = task["id"].as_str().unwrap();
+        let line = text.lines().position(|line| !places(line, id).is_empty());
+        line.unwrap_or_else(|| panic!("no `{id}` in {text}"))
+    });
+    for order in [&all, &in_the_text] {
+        let mut statuses: Vec<&str> = order
+            .iter()
+            .map(|task| task["status"].as_str().unwrap())
+            .collect();
+        statuses.dedup();
+        assert_eq!(statuses.len(), 4, "{statuses:?} in {text}");
+        for status in statuses {
+            assert!(text.contains(status), "no `{status}` in {text}");
+        }
+    }
+    let gamma = all.iter().find(|task| task["id"] == "gamma").unwrap();
+    assert_eq!(gamma["ready"], false);
+    assert_eq!(gamma["blocked_by"], json!(["alpha"]));
+    let line = lines_of(&text, "gamma").join("\n");
+    assert!(line.contains("alpha"), "{text}");
+    let line = lines_of(&text, "bravo").join("\n");
+    assert!(
+        line.contains("login") && line.contains("worker-bravo"),
+        "{text}"
+    );
+
+    let of_the_track = tasks(&captain, &["--track", "login"]);
+    assert_eq!(ids(&of_the_track), ["bravo", "kappa"]);
+    let two = ["--status", "doing", "--status", "closed"];
+    assert_eq!(ids(&tasks(&captain, &two)), ["delta", "kappa"]);
+}
+
+// VERIFIES tasks:start-is-atomic
+#[test]
+fn start_is_atomic() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "add-login", &["--note", "The old form was red."]);
+    let words = ["task", "start", "add-login"];
+    let both = [captain.start(&words, ""), captain.start(&words, "")];
+    let mut ends = both.map(|call| call.wait());
+    ends.sort_by_key(|end| end.code);
+    let [first, second] = ends;
+    let _ = first.ok();
+    let _ = second.refused().says("worker-add-login");
+    let mut names = world.session_names();
+    names.sort_unstable();
+    assert_eq!(names, ["captain-shop", "worker-add-login"]);
+    assert_eq!(world.agents().len(), 2);
+
+    let worker = world.agent("worker-add-login");
+    let brief = worker.first_message();
+    assert!(brief.contains("Do add-login."), "{brief}");
+    assert!(brief.contains("add-login works."), "{brief}");
+    assert!(brief.contains("The old form was red."), "{brief}");
+    let started = task(&captain, "add-login");
+    assert_eq!(started["status"], "doing");
+    assert_eq!(started["session"], "worker-add-login");
+    assert_eq!(started["dir"], shop.dir.display().to_string());
+    assert_eq!(world.session("worker-add-login")["task"], "add-login");
+
+    // A session that does not open leaves nothing of the step behind.
+    add(&captain, "add-logout", &[]);
+    let before = task(&captain, "add-logout");
+    world.program_fails("claude", "Please log in");
+    let _ = captain.run(&["task", "start", "add-logout"]).refused();
+    assert_eq!(task(&captain, "add-logout"), before);
+    assert_eq!(before["status"], "todo");
+    assert_eq!(world.session_names().len(), 2);
+    world.program_works("claude");
+    let worker = start(&world, &captain, "add-logout", &[]);
+    assert_eq!(worker.session(), Some("worker-add-logout"));
+}
+
+// VERIFIES tasks:start-refuses-an-overlap
+#[test]
+fn start_refuses_an_overlap() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_track(&captain, "limits", &shop.worktree("limits"));
+    add_track(&captain, "search", &shop.worktree("search"));
+    let path = "src/http/limit.rs";
+    let in_limits = ["--track", "limits", "--touches", path];
+    add(&captain, "limit-search", &in_limits);
+    let more = [&in_limits[..], &["--touches", "src/login.rs"]].concat();
+    add(&captain, "limit-login", &more);
+    add(
+        &captain,
+        "limit-mails",
+        &["--track", "limits", "--touches", "src/mail.rs"],
+    );
+    add(
+        &captain,
+        "limit-words",
+        &["--track", "search", "--touches", path],
+    );
+    let worker = start(&world, &captain, "limit-search", &[]);
+    let before = world.session_names();
+
+    let again = ["task", "start", "limit-login", "--new-worker"];
+    let _ = captain
+        .run(&again)
+        .refused()
+        .says("limit-search")
+        .says(path);
+    assert_eq!(world.session_names(), before);
+    assert_eq!(world.agents().len(), 2);
+    assert_eq!(field(&captain, "limit-login", "status"), "todo");
+
+    // The worktree counts, and not the track.
+    let limits = shop.dir.with_file_name("shop@limits");
+    add_track(&captain, "forms", &limits);
+    let in_forms = ["--track", "forms", "--touches", path];
+    add(&captain, "limit-forms", &in_forms);
+    add(&captain, "limit-colors", &["--touches", path]);
+    let limits = limits.display().to_string();
+    for words in [
+        &["task", "start", "limit-forms"][..],
+        &["task", "start", "limit-colors", "--dir", &limits],
+    ] {
+        let _ = captain.run(words).refused().says("limit-search").says(path);
+        assert_eq!(world.session_names(), before);
+        assert_eq!(field(&captain, words[2], "status"), "todo");
+    }
+
+    // Another file there and the same file in another worktree fit.
+    let _ = start(&world, &captain, "limit-mails", &["--new-worker"]);
+    let _ = start(&world, &captain, "limit-words", &[]);
+
+    report(&worker);
+    let _ = start(&world, &captain, "limit-login", &["--new-worker"]);
+}
+
+// VERIFIES tasks:report-moves-to-review
+#[test]
+fn report_moves_to_review() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "limit-search", &[]);
+    let worker = start(&world, &captain, "limit-search", &[]);
+    let result = "The limit is 20 calls.\n\nThe tests of the limit pass.\n";
+    let words = ["task", "report", "--result", "-"];
+    let _ = worker.run_with_stdin(&words, result).ok();
+
+    let reported = task(&captain, "limit-search");
+    assert_eq!(reported["status"], "review");
+    let kept = reported["report"].to_string();
+    let message = captain.wait_for_message("The limit is 20 calls.");
+    let shown = captain.run(&["task", "show", "limit-search"]).ok().stdout;
+    for text in [&kept, &message, &shown] {
+        assert!(text.contains("The limit is 20 calls."), "{text}");
+        assert!(text.contains("The tests of the limit pass."), "{text}");
+    }
+    assert!(message.contains("limit-search"), "{message}");
+
+    // Neither the end of the turn nor the end of the worker tells it again.
+    worker.start_turn("Thank you.");
+    worker.end_turn();
+    never_within(Duration::from_secs(1), "a second message", || {
+        let messages = captain.messages();
+        let about = messages.iter().filter(|text| text.contains("limit-search"));
+        (about.count() > 1).then_some(())
+    });
+    assert_eq!(field(&captain, "limit-search", "status"), "review");
+}
+
+// VERIFIES tasks:only-the-owner-closes
+#[test]
+fn only_the_owner_closes() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "limit-search", &[]);
+    let worker = start(&world, &captain, "limit-search", &[]);
+    let close = ["task", "close", "limit-search", "--outcome", "done"];
+    let refuses = |status: &str| {
+        let _ = worker.run(&close).refused().says("agents-army task report");
+        assert_eq!(field(&captain, "limit-search", "status"), status);
+    };
+    refuses("doing");
+    report(&worker);
+    refuses("review");
+
+    let _ = captain.run(&close).ok();
+    let closed = task(&captain, "limit-search");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["outcome"], "done");
+    assert!(closed["closed_at"].is_string(), "{closed}");
+}
+
+/// Each command that the table does not hold for the status of `the-task` is
+/// refused, names the status, and writes nothing. A removal, and a return while
+/// the worker runs, are refused for another reason than the table.
+#[track_caller]
+fn refuses_each(world: &World, owner: &Agent, status: &str, commands: &[&[&str]]) {
+    let file = file_with(world, "the-task");
+    let before = (fs::read_to_string(&file).unwrap(), task(owner, "the-task"));
+    assert_eq!(before.1["status"], status);
+    for words in commands {
+        let output = owner.run(words).refused();
+        let without_the_name = output.text().replace("the-task", "");
+        let by_the_table = words[1] != "remove" && (words[1], status) != ("return", "doing");
+        assert!(
+            !by_the_table || without_the_name.contains(status),
+            "{output}"
+        );
+        let after = (fs::read_to_string(&file).unwrap(), task(owner, "the-task"));
+        assert_eq!(after, before, "after {output}");
+    }
+}
+
+// VERIFIES tasks:status-changes-follow-the-table
+#[test]
+fn status_changes_follow_the_table() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let start_it = &["task", "start", "the-task"][..];
+    let give_back = &[
+        "task",
+        "return",
+        "the-task",
+        "--reason",
+        "The form is cold.",
+    ][..];
+    let done = &["task", "close", "the-task", "--outcome", "done"][..];
+    let cut = &["task", "close", "the-task", "--outcome", "cut"][..];
+    let reopen = &[
+        "task",
+        "reopen",
+        "the-task",
+        "--reason",
+        "A part is missing.",
+    ][..];
+    let remove = &["task", "remove", "the-task"][..];
+    let status = |status: &str| assert_eq!(field(&captain, "the-task", "status"), status);
+    add(&captain, "the-task", &[]);
+    refuses_each(&world, &captain, "todo", &[done, give_back, reopen]);
+
+    let worker = start(&world, &captain, "the-task", &[]);
+    // The scenario: a task in `doing` closes as `done`. The worker runs, so no
+    // return works either.
+    let not_now = [done, cut, start_it, give_back, reopen, remove];
+    refuses_each(&world, &captain, "doing", &not_now);
+
+    report(&worker);
+    refuses_each(&world, &captain, "review", &[start_it, reopen, remove]);
+    let again = ["task", "report", "--result", "It still works."];
+    let _ = worker.run(&again).refused().says("review");
+    let _ = captain.run(give_back).ok();
+    status("doing");
+    let _ = worker.wait_for_message("The form is cold.");
+    report(&worker);
+    let _ = captain.run(done).ok();
+    let not_now = [start_it, done, cut, give_back, remove];
+    refuses_each(&world, &captain, "closed", &not_now);
+    let _ = captain.run(reopen).ok();
+    status("todo");
+
+    // The worker ended, so its task is free again.
+    let worker = start(&world, &captain, "the-task", &[]);
+    let name = worker.session().unwrap().to_owned();
+    worker.kill();
+    world.wait_for_session(&name, "state", "ended");
+    let _ = captain.run(give_back).ok();
+    status("todo");
+    let _ = world.user(&["prune"]).ok();
+
+    // The program archives the worker, by both commands.
+    for prune in [false, true] {
+        let worker = start(&world, &captain, "the-task", &[]);
+        let name = worker.session().unwrap().to_owned();
+        if prune {
+            worker.kill();
+            world.wait_for_session(&name, "state", "ended");
+            let _ = world.user(&["prune"]).ok();
+        } else {
+            let _ = captain.run(&["retire", &name, "--now"]).ok();
+        }
+        status("todo");
+    }
+
+    // A task that another one needs stays.
+    add(&captain, "the-next-one", &["--depends-on", "the-task"]);
+    let _ = captain.run(remove).refused().says("the-next-one");
+    status("todo");
+    let _ = captain.run(&["task", "remove", "the-next-one"]).ok();
+    let _ = captain.run(cut).ok();
+    status("closed");
+    let _ = captain.run(reopen).ok();
+
+    // A task in `review` can be cut too.
+    report(&start(&world, &captain, "the-task", &[]));
+    status("review");
+    let _ = captain.run(cut).ok();
+    status("closed");
+    let _ = captain.run(reopen).ok();
+    let _ = captain.run(remove).ok();
+    assert!(tasks(&captain, &[]).is_empty());
+}
+
+// VERIFIES tasks:reshaped-names-its-successor
+#[test]
+fn reshaped_names_its_successor() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "draw-the-form", &[]);
+    add(&captain, "store-the-tokens", &[]);
+    add(&captain, "use-the-keyring", &[]);
+    add(&captain, "add-login", &["--depends-on", "store-the-tokens"]);
+    let two = [
+        "--depends-on",
+        "draw-the-form",
+        "--depends-on",
+        "store-the-tokens",
+    ];
+    add(&captain, "add-logout", &two);
+    let before = tasks(&captain, &[]);
+
+    let close = ["task", "close", "store-the-tokens", "--outcome", "reshaped"];
+    let _ = captain.run(&close).failed();
+    assert_eq!(tasks(&captain, &[]), before);
+
+    let _ = captain
+        .run(&[&close[..], &["--successor", "use-the-keyring"]].concat())
+        .ok();
+    let closed = task(&captain, "store-the-tokens");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["outcome"], "reshaped");
+    assert_eq!(closed["successor"], "use-the-keyring");
+    let needs = |id: &str| task(&captain, id)["depends_on"].clone();
+    assert_eq!(needs("add-login"), json!(["use-the-keyring"]));
+    let mut both: Vec<String> = serde_json::from_value(needs("add-logout")).unwrap();
+    both.sort_unstable();
+    assert_eq!(both, ["draw-the-form", "use-the-keyring"]);
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+fn writes_are_checked_first() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "north", &[]);
+    add(&captain, "south", &["--depends-on", "north"]);
+    let file = file_with(&world, "south");
+    let before = fs::read_to_string(&file).unwrap();
+    let unchanged = |output: &Output| {
+        assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
+    };
+
+    let circle = ["task", "edit", "north", "--depends-on", "south"];
+    let output = captain.run(&circle).refused();
+    unchanged(&output);
+    let text = output.text();
+    let mut rest = text.as_str();
+    for id in ["north", "south", "north"] {
+        let place = rest.find(id);
+        let place = place.unwrap_or_else(|| panic!("no circle in {output}"));
+        rest = &rest[place + id.len()..];
+    }
+
+    // An unknown and a repeated id, a wrong form, and a status that a
+    // dependency does not allow.
+    unchanged(&captain.run(&["task", "start", "south"]).failed());
+    for (id, more) in [
+        ("west", &["--depends-on", "nowhere"][..]),
+        ("west", &["--track", "nowhere"]),
+        ("west", &["--waits-for", "sometime"]),
+        ("north", &[]),
+        ("West Side", &[]),
+    ] {
+        unchanged(&try_add(|words| captain.run(words), id, more).failed());
+    }
+    for missing in ["--summary", "--order", "--done-when"] {
+        let all = |words: &[&str]| {
+            let place = words.iter().position(|word| *word == missing).unwrap();
+            captain.run(&[&words[..place], &words[place + 2..]].concat())
+        };
+        unchanged(&try_add(all, "west", &[]).failed());
+    }
+    assert_eq!(world.session_names(), ["captain-shop"]);
+
+    // A change that passes the checks lands, and touches only what it names.
+    let words = [
+        "task",
+        "add",
+        "west",
+        "--summary",
+        "One line.",
+        "--order",
+        "-",
+        "--done-when",
+        "It works.",
+        "--branch",
+        "west-side",
+        "--note",
+        "Slowly.",
+        "--touches",
+        "src/west.rs",
+    ];
+    let _ = captain
+        .run_with_stdin(&words, "First this.\nThen that.\n")
+        .ok();
+    let added = task(&captain, "west");
+    for (field, value) in [
+        ("summary", "One line."),
+        ("done_when", "It works."),
+        ("branch", "west-side"),
+        ("note", "Slowly."),
+        ("status", "todo"),
+    ] {
+        assert_eq!(added[field], value, "{added}");
+    }
+    assert_eq!(
+        added["order"].as_str().unwrap().trim_end(),
+        "First this.\nThen that."
+    );
+    assert_eq!(added["touches"], json!(["src/west.rs"]));
+    let _ = captain
+        .run(&["task", "edit", "west", "--summary", "Another line."])
+        .ok();
+    let mut expected = added;
+    expected["summary"] = json!("Another line.");
+    assert_eq!(task(&captain, "west"), expected);
+}
+
+/// The text of one task in a hand-written file, which has the lines of `more`
+/// at its end.
+fn by_hand(id: &str, status: &str, needs: &str, more: &str) -> String {
+    format!(
+        "  - id: {id}\n    summary: \"A part.\"\n    order: \"Do it.\"\n    done_when: \"It works.\"\n    \
+         status: {status}\n    depends_on: [{needs}]\n    touches: []\n{more}"
+    )
+}
+
+/// The number of the line that holds a text, at its place `nth`.
+#[track_caller]
+fn line_with(text: &str, part: &str, nth: usize) -> u64 {
+    let mut lines = (1..).zip(text.lines());
+    let found = lines
+        .by_ref()
+        .filter(|(_, line)| line.contains(part))
+        .nth(nth);
+    found.unwrap_or_else(|| panic!("no `{part}` in {text}")).0
+}
+
+// VERIFIES tasks:validate-names-each-problem
+#[test]
+fn validate_names_each_problem() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "north", &[]);
+    let file = file_with(&world, "north");
+    let path = file.display().to_string();
+    let validate = |tasks: &str| {
+        let text = format!("version: 1\ntracks: []\ntasks:\n{tasks}");
+        fs::write(&file, &text).unwrap();
+        let lines = captain.run(&["task", "validate"]);
+        let json = captain.run(&["task", "validate", "--json"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        (text, lines, json)
+    };
+
+    let twice = [
+        by_hand("north", "todo", "", ""),
+        by_hand("south", "todo", "nowhere", ""),
+        by_hand("north", "todo", "", ""),
+    ];
+    let (text, output, problems) = validate(&twice.concat());
+    let output = output.refused();
+    let lines: Vec<&str> = output.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{output}");
+    let problems = problems.refused().json()["problems"].clone();
+    assert_eq!(problems.as_array().unwrap().len(), 2, "{problems}");
+    // Each task has seven lines, and each one names its problem well enough.
+    let line_of = |id: &str, nth: usize| line_with(&text, &format!("id: {id}"), nth);
+    let [first, second] = [0, 1].map(|nth| line_of("north", nth));
+    let unknown = line_of("south", 0);
+    for (starts, word) in [(&[first, second][..], "north"), (&[unknown], "nowhere")] {
+        let fits = |problem: &&Value| {
+            let line = problem["line"].as_u64().unwrap();
+            let text = problem["text"].as_str().unwrap();
+            starts
+                .iter()
+                .any(|start| (*start..start + 7).contains(&line))
+                && text.contains(word)
+        };
+        let problem = problems.as_array().unwrap().iter().find(fits);
+        let problem = problem.unwrap_or_else(|| panic!("no problem `{word}` in {problems}"));
+        assert_eq!(problem["file"], path);
+        let line = problem["line"].to_string();
+        let has_it = |shown: &&&str| {
+            let rest = shown.replace(&path, "");
+            shown.contains(&path) && !places(&rest, &line).is_empty() && rest.contains(word)
+        };
+        assert_eq!(lines.iter().filter(has_it).count(), 1, "{output}");
+    }
+    // The user checks the file of a session in the same way.
+    let words = ["task", "validate", "--owner", "captain-shop"];
+    assert_eq!(world.user(&words).refused().stdout, output.stdout);
+
+    let circle = [
+        by_hand("north", "todo", "south", ""),
+        by_hand("south", "todo", "north", ""),
+    ];
+    let details = "    session: captain-shop\n    dir: /tmp\n";
+    let too_early = [
+        by_hand("north", "todo", "", ""),
+        by_hand("south", "doing", "north", details),
+    ];
+    let shapeless = by_hand("north", "sleeping", "", "");
+    let nameless = by_hand("north", "todo", "", "").replace("    order: \"Do it.\"\n", "");
+    for (tasks, first, last) in [
+        (circle.concat(), 4, 17),
+        (too_early.concat(), 11, 19),
+        (shapeless, 8, 8),
+        (nameless, 4, 9),
+        ("  - id: [north\n".to_owned(), 4, 5),
+    ] {
+        let (text, output, problems) = validate(&tasks);
+        let _ = output.refused();
+        let problems = problems.refused().json()["problems"].clone();
+        let problem = &problems[0];
+        assert_eq!(problem["file"], path, "{problems}");
+        let line = problem["line"].as_u64().unwrap();
+        assert!((first..=last).contains(&line), "{problems} for {text}");
+    }
+
+    let (_, output, problems) = validate(&by_hand("north", "todo", "", ""));
+    let _ = output.ok();
+    assert_eq!(problems.ok().json()["problems"], json!([]));
+}
+
+// VERIFIES tasks:history-keeps-each-change
+#[test]
+fn history_keeps_each_change() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "limit-search", &[]);
+    let worker = start(&world, &captain, "limit-search", &[]);
+    report(&worker);
+    let _ = captain.run(&["task", "close", "limit-search"]).ok();
+    let of_the_captain = ["--owner", "captain-shop"];
+    let reopen = ["task", "reopen", "limit-search", "--reason", "Not yet."];
+    let _ = world.user(&[&reopen[..], &of_the_captain].concat()).ok();
+
+    let expected = [
+        ["captain-shop", "todo", "doing"],
+        ["worker-limit-search", "doing", "review"],
+        ["captain-shop", "review", "closed"],
+        ["user", "closed", "todo"],
+    ];
+    let details = [&["task", "show", "limit-search"][..], &of_the_captain].concat();
+    let json = world
+        .user(&[&details[..], &["--json"]].concat())
+        .ok()
+        .json();
+    let history = json["task"]["history"].as_array().unwrap();
+    // An entry with no old status is no change of one.
+    let changes: Vec<&Value> = history
+        .iter()
+        .filter(|change| change["from"].is_string())
+        .collect();
+    let seen: Vec<[&str; 3]> = changes
+        .iter()
+        .map(|change| ["by", "from", "to"].map(|field| change[field].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(seen, expected);
+    let times: Vec<&str> = changes
+        .iter()
+        .map(|change| change["at"].as_str().unwrap())
+        .collect();
+    assert!(times.iter().all(|time| time.contains('T')), "{times:?}");
+    assert!(times.is_sorted(), "{times:?}");
+
+    let output = world.user(&details).ok();
+    for [by, from, to] in expected {
+        let line = output.stdout.lines().find(|line| {
+            [by, from, to].iter().all(|word| line.contains(word))
+                && line.chars().any(|sign| sign.is_ascii_digit())
+        });
+        assert!(line.is_some(), "no {by} {from} {to} in {output}");
+    }
+}
+
+// VERIFIES tasks:views-show-the-order
+#[test]
+fn views_show_the_order() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let open: [(&str, &[&str]); 6] = [
+        ("alpha", &[]),
+        ("bravo", &[]),
+        ("delta", &["alpha"]),
+        ("gamma", &["delta"]),
+        ("kappa", &["alpha", "bravo"]),
+        ("sigma", &["bravo"]),
+    ];
+    for (id, needs) in open {
+        let needs: Vec<&str> = needs.iter().flat_map(|id| ["--depends-on", id]).collect();
+        add(&captain, id, &needs);
+    }
+    add(&captain, "omega", &[]);
+    let _ = captain
+        .run(&["task", "close", "omega", "--outcome", "cut"])
+        .ok();
+    for id in ["alpha", "bravo"] {
+        let _ = start(&world, &captain, id, &[]);
+    }
+
+    let tree = captain.run(&["task", "graph", "--tree"]).ok();
+    let tree = tree.never_says("omega").stdout;
+    // The place of each line that stands for a task: its line and its column.
+    let spots = |id: &str| -> Vec<(usize, usize)> {
+        tree.lines()
+            .enumerate()
+            .filter_map(|(line, text)| Some((line, *places(text, id).first()?)))
+            .collect()
+    };
+    for (id, needs) in open {
+        for need in needs {
+            let below = spots(id).iter().any(|(line, column)| {
+                spots(need)
+                    .iter()
+                    .any(|(above, left)| above < line && left < column)
+            });
+            assert!(below, "`{id}` does not stand under `{need}` in\n{tree}");
+        }
+    }
+    let list = captain.run(&["task", "graph"]).ok().never_says("omega");
+    for text in [&tree, &list.stdout] {
+        for (id, needs) in open {
+            let lines = lines_of(text, id).join("\n");
+            let status = if needs.is_empty() { "doing" } else { "todo" };
+            assert!(lines.contains(status), "`{id}` in\n{text}");
+            if needs.is_empty() {
+                assert!(lines.contains(&format!("worker-{id}")), "`{id}` in\n{text}");
+            }
+        }
+    }
+    for (id, needs) in open {
+        for need in needs {
+            let lines = lines_of(&list.stdout, id);
+            let named = lines.iter().any(|line| !places(line, need).is_empty());
+            assert!(named, "`{id}` and `{need}` in {list}");
+        }
+    }
+
+    let json = captain.run(&["task", "graph", "--json"]).ok().json();
+    let mut shown = json["tasks"].as_array().unwrap().clone();
+    shown.sort_by_key(|task| task["id"].as_str().unwrap().to_owned());
+    let expected = open.map(|(id, needs)| {
+        let runs = needs.is_empty();
+        json!({
+            "id": id,
+            "status": if runs { "doing" } else { "todo" },
+            "session": runs.then(|| format!("worker-{id}")),
+            "depends_on": needs,
+        })
+    });
+    assert_eq!(shown, expected);
+}
