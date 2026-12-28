@@ -48,7 +48,7 @@ Each command works on the task file of the caller. The user names another file w
 | `agents-army task graph`         | `--tree`, `--json` | none                                            | off                                               | `tasks:views-show-the-order`            |
 | `agents-army task validate`      | `--json`           | none                                            | off                                               | `tasks:validate-names-each-problem`     |
 
-A closed task keeps the name of a track that is removed later, and `task validate` accepts that. When the task opens again, it loses that name. A new domain stands at the end of the list.
+A closed task keeps the name of a track that is removed later, and `task validate` accepts that. When the task opens again and the file has no track with that name, it loses the name. A new domain stands at the end of the list.
 
 In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use, `--owner` included. A value that holds only spaces is an empty value, and so is a text from stdin with nothing in it. An empty value beside another one of the same option is a wrong use.
 

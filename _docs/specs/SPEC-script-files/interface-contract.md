@@ -91,6 +91,8 @@ The program ships these three. A file of the user with the same name replaces th
 | ----------------------- | ------ | --------------- | ------------------------- | ------------------------------------ |
 | `scripts.checks."<id>"` | string | the level below | `error`, `warning`, `off` | `script-files:secret-checks-stay-on` |
 
+An `<id>` that names no check is a mistake in the configuration.
+
 ## Machine output
 
 ### `agents-army script check --json`

@@ -50,7 +50,7 @@ sandbox = "agents-bunker"
 agent = "claude"
 ```
 
-A path of `projects` stands for the repository with all of its worktrees, and can hold `*`. Of two that match, the longer one wins. The keys that a project can hold are `agent`, `sandbox`, and `ranks`. `agents-army config options` prints every key of the program, and the contract of each domain states its keys.
+A path of `projects` stands for the repository with all of its worktrees, and can hold `*`, which stands for any text inside one folder name, and never for a `/`. Of two that match, the longer one wins. Each path in `config.toml` or a rule file starts with `/` or `~/`, and each other one is a mistake. The keys that a project can hold are `agent`, `sandbox`, and `ranks`. `agents-army config options` prints every key of the program, and the contract of each domain states its keys. `agents-army config get` takes no key that starts with `projects.`: it ends with 2 and names `agents-army config list --project`.
 
 ## Machine output
 
