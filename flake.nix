@@ -66,6 +66,8 @@
               pkgs.just
               pkgs.lychee
               pkgs.nixfmt
+              # The runtime of the markdownlint hook.
+              pkgs.nodejs
               pkgs.release-plz
               pkgs.statix
             ]
