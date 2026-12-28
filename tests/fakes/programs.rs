@@ -67,6 +67,24 @@ fn an_editor_stays_open_until_the_user_closes_it() {
 }
 
 #[test]
+fn an_editor_with_a_file_is_not_the_empty_one() {
+    let world = World::before_setup();
+    world.write("~/d12.md", "# d12: Which one?\n");
+    let with_a_file = world.in_terminal(&["quill", "d12.md"]);
+    with_a_file.shows("# d12: Which one?");
+    let empty = world.in_terminal(&["quill"]);
+    world.empty_editor().draw("no file");
+    empty.shows("no file");
+
+    // The empty editor is the newest one, and it is still open.
+    assert_eq!(world.editor().file(), world.path("~/d12.md"));
+    world.empty_editor().close();
+    assert_eq!(empty.wait_for_the_end(), 0);
+    world.editor().close();
+    assert_eq!(with_a_file.wait_for_the_end(), 0);
+}
+
+#[test]
 fn a_cage_closes_all_but_the_folders_that_it_opens() {
     let world = World::before_setup();
     world.install_cage(&["--no-network"]);

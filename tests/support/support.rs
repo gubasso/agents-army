@@ -166,6 +166,9 @@
 //! editor.close();
 //! ```
 //!
+//! [`World::editor`] never gives an editor that got no file, such as the one in
+//! the first tab of a window. [`World::empty_editor`] gives that one.
+//!
 //! What the program shows:
 //!
 //! ```ignore

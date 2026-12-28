@@ -665,10 +665,14 @@ impl World {
     }
 
     fn newest(&self, role: Role, name: &str) -> Option<Fake> {
+        self.newest_with(role, name, |_| true)
+    }
+
+    fn newest_with(&self, role: Role, name: &str, fits: fn(&Fake) -> bool) -> Option<Fake> {
         self.registry
             .all(role)
             .into_iter()
-            .rfind(|fake| fake.hello.name == name && fake.runs())
+            .rfind(|fake| fake.hello.name == name && fake.runs() && fits(fake))
     }
 
     /// Wait until a command of [`World::install_command`] runs.
@@ -692,11 +696,24 @@ impl World {
             .collect()
     }
 
-    /// Wait until the editor `quill` is open.
+    /// Wait until the editor `quill` is open with a file. This is the newest one.
     #[track_caller]
     #[must_use]
     pub fn editor(&self) -> Editor {
-        let fake = wait_for("open editor", || self.newest(Role::Editor, "quill"));
+        let fake = wait_for("editor with a file", || {
+            self.newest_with(Role::Editor, "quill", |fake| fake.hello.argv.len() > 1)
+        });
+        Editor { fake }
+    }
+
+    /// Wait until the editor `quill` is open with no file, as in the first tab of
+    /// a window. This is the newest one.
+    #[track_caller]
+    #[must_use]
+    pub fn empty_editor(&self) -> Editor {
+        let fake = wait_for("editor with no file", || {
+            self.newest_with(Role::Editor, "quill", |fake| fake.hello.argv.len() == 1)
+        });
         Editor { fake }
     }
 

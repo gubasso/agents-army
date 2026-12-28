@@ -99,7 +99,7 @@ impl TypedAnswer {
     }
 }
 
-/// The editor `quill` with an open file. The test is the user who edits.
+/// The editor `quill`. The test is the user who edits.
 #[derive(Clone)]
 pub struct Editor {
     pub(super) fake: Fake,

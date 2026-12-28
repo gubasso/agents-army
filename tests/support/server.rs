@@ -49,10 +49,13 @@ impl Fake {
     pub(super) fn send(&self, order: Order) -> mpsc::Receiver<Value> {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::channel();
-        self.shared().waiting.insert(id, sender);
-        let sent = write(&self.stream, &ToFake::Do { id, order });
+        // Look before the write: an order to end can be done right after it.
+        let mut shared = self.shared();
+        let runs = !shared.gone;
+        shared.waiting.insert(id, sender);
+        drop(shared);
         assert!(
-            sent.is_ok() && self.runs(),
+            runs && write(&self.stream, &ToFake::Do { id, order }).is_ok(),
             "`{}` ended before this order",
             self.hello.argv.join(" ")
         );
