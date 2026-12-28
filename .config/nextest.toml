@@ -19,7 +19,7 @@ setup = "fake-program"
 run-wrapper = "isolate"
 
 [[profile.default.scripts]]
-filter = "test(/^script_files::|^scripts::|^prompts::|^packages::/)"
+filter = "test(/^script_files::|^scripts::|^prompts::|^packages::|^setup::|^doctor::/)"
 setup = "tools-of-the-checks"
 
 # A test waits for a visible state with its own limit. This limit ends a test

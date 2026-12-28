@@ -221,8 +221,8 @@
 //!
 //! The packages of the scripts in Python, with the real `uv`, ruff, mypy, and
 //! pytest and no network. The filter in `.config/nextest.toml` gives these tools
-//! to the modules `script_files`, `scripts`, `prompts`, and `packages`, so add
-//! another module there:
+//! to the modules `script_files`, `scripts`, `prompts`, `packages`, `setup`, and
+//! `doctor`, so add another module there:
 //!
 //! ```ignore
 //! let packages = world.install_python_scripts();
