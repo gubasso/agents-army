@@ -4,22 +4,28 @@ The public interface of `SPEC-program.md`. Each entry serves the rule that its `
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                       | Rule                                   |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| 0    | the command did its work                                                                                                                                                      | `program:exit-code-says-what-happened` |
-| 1    | the command refused or failed, such as for an unknown session, an incomplete brief, or a folder that does not fit                                                             | `program:exit-code-says-what-happened` |
-| 2    | the command got a wrong use, such as an unknown option, a missing value, or a value that the option never accepts, such as an unknown rank or a session name outside its form | `program:exit-code-says-what-happened` |
-| 78   | the configuration holds a mistake                                                                                                                                             | `program:exit-code-says-what-happened` |
+| Code | Meaning                                                                                                                                                                         | Rule                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 0    | the command did its work                                                                                                                                                        | `program:exit-code-says-what-happened` |
+| 1    | the command refused or failed, such as for an unknown session, an incomplete brief, or a folder that does not fit                                                               | `program:exit-code-says-what-happened` |
+| 2    | the command got a wrong use, such as an unknown option, a missing value, or a value that the option never accepts, such as an unknown rank or a name or a slug outside its form | `program:exit-code-says-what-happened` |
+| 78   | the configuration holds a mistake                                                                                                                                               | `program:exit-code-says-what-happened` |
+
+The help of a command lists each exit code that the command can give. `agents-army event` gives only 0. `help`, `docs`, and `completion` give 0 and 2. Without `XDG_RUNTIME_DIR`, `agents-army event` prints the error on stderr and still ends with 0. Without it, `agents-army doctor` shows a `failed` check in the category `service`, and runs each check that does not need it. These commands also give 78: `agents-army` alone, `open`, `resume`, `restart`, `adopt`, `promote`, `recover`, `task start`, `run`, `agent test`, `config list`, `config get`, `doctor`, `setup`, and, for a script in Python, `script new`, `script check`, `script preview`, and `script lock`.
+
+With a mistake in `config.toml`, the commands of `script` work on. They use the default of each key that nobody can read, and print a warning on stderr. A mistake in `scripts/pyproject.toml` ends `new`, `check`, `preview`, and `lock` with 78 for a script in Python, and the other commands of `script` work on. A session does not open, with 78, when the profile of its agent, sandbox, terminal, or desktop holds a mistake. If only the program of a profile is missing, the exit code is 1. `recover` ends with 78 before it starts a session when `config.toml` or a rule file holds a mistake, and with 1 when a profile stops one of its sessions.
 
 ## Commands and flags
 
-| Command                          | Flag or argument | Value                 | Default                  | Rule                             |
-| -------------------------------- | ---------------- | --------------------- | ------------------------ | -------------------------------- |
-| each command                     | `--help`         | none                  | off                      | `program:help-is-at-every-level` |
-| `agents-army`                    | `--version`      | none                  | off                      | `program:help-is-at-every-level` |
-| `agents-army help`               | `<command>`      | a command             | the list of the commands | `program:help-is-at-every-level` |
-| `agents-army docs`               | `<topic>`        | a topic               | the list of the topics   | `program:manual-is-inside`       |
-| `agents-army completion <shell>` | none             | `bash`, `zsh`, `fish` | none                     | `program:shell-completes-names`  |
+| Command                          | Flag or argument | Value                                                            | Default                  | Rule                             |
+| -------------------------------- | ---------------- | ---------------------------------------------------------------- | ------------------------ | -------------------------------- |
+| each command                     | `--help`         | none                                                             | off                      | `program:help-is-at-every-level` |
+| `agents-army`                    | `--version`      | none                                                             | off                      | `program:help-is-at-every-level` |
+| `agents-army help`               | `<command>`      | a command                                                        | the list of the commands | `program:help-is-at-every-level` |
+| `agents-army docs`               | `<topic>`        | a topic: the name of a domain, such as `refresh`, or `first-day` | the list of the topics   | `program:manual-is-inside`       |
+| `agents-army completion <shell>` | none             | `bash`, `zsh`, `fish`                                            | none                     | `program:shell-completes-names`  |
+
+The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `config`, `doctor`, `handoff`, `inbox`, `messages`, `places`, `program`, `prompts`, `questions`, `queue`, `recovery`, `refresh`, `rules`, `sandbox`, `script-files`, `scripts`, `service`, `sessions`, `setup`, `skills`, and `tasks`.
 
 ## Machine output
 
@@ -38,11 +44,11 @@ The public interface of `SPEC-program.md`. Each entry serves the rule that its `
 
 ## Environment variables
 
-| Variable                                             | Read when                      | Default when unset                                  | Rule                                   |
-| ---------------------------------------------------- | ------------------------------ | --------------------------------------------------- | -------------------------------------- |
-| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                         | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
-| `XDG_RUNTIME_DIR`                                    | always                         | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
-| `NO_COLOR`                                           | a command prints to a terminal | color is on                                         | `program:output-fits-its-reader`       |
+| Variable                                             | Read when                                                                             | Default when unset                                  | Rule                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------- |
+| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                                                                                | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
+| `XDG_RUNTIME_DIR`                                    | each command except `help`, `--help`, `--version`, `docs`, `completion`, and `doctor` | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
+| `NO_COLOR`                                           | a command prints to a terminal                                                        | color is on                                         | `program:output-fits-its-reader`       |
 
 ### The shape of each other `--json` output
 
@@ -72,3 +78,8 @@ The public interface of `SPEC-program.md`. Each entry serves the rule that its `
 | `systemctl`                                                  | the setup, and a restart of the service                 | `program:missing-tool-is-named-first` |
 | `uv`                                                         | each script in Python                                   | `program:missing-tool-is-named-first` |
 | the program of an agent, a sandbox, a terminal, or a desktop | each session that uses its profile                      | `program:missing-tool-is-named-first` |
+
+## Texts and times
+
+- A value that a contract names as text is always text. The program never reads it as the name of a file. Where a contract allows `-`, it reads the text from stdin.
+- A `--json` output and a file that the program writes hold a date and time in UTC, in the form `2026-12-28T09:12:00Z`. Each other output shows it in the local time zone, in the form `2026-12-28 09:12`.

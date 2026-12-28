@@ -138,7 +138,7 @@ The program ships these three. A file of the user with the same name replaces th
 
 ## Error codes
 
-Each code is the `id` of a finding, on stdout. A finding with the level `error` ends `script check` and `script new` with the exit code 1.
+Each code is the `id` of a finding, on stdout for `script check`, and on stderr for `script new`, `script preview`, and `script lock`. A finding with the level `error` ends each of these four with the exit code 1.
 
 | Code                      | Level   | Condition                                                                                                                                                                                                           | Rule                                              |
 | ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |

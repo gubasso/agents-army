@@ -68,7 +68,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::go_before_a_clos
 
 If the input line of a session holds text that nobody sent, then the program MUST close nothing, show the text, and list the session as stuck.
 
-No option closes over it. Where the agent cannot show its input line, the program asks the user before the close.
+No option closes over it. Where the agent cannot show its input line, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
+
+The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. A 2 ends the request for the refresh and keeps the handoff. While the question is open, it is the only item for this refresh.
 
 #### Scenario: A half-written message
 

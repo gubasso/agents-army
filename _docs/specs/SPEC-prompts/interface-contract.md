@@ -47,3 +47,15 @@ The public interface of `SPEC-prompts.md`. Each entry serves the rule that its `
 | `run(args, input=secret, line_end=...)` | nothing                                   | `prompts:secret-goes-to-one-command` |
 | `confirm(text, stop=True)`              | nothing. With `stop=False`, true or false | `prompts:only-yes-confirms`          |
 | `choose(text, options, default=...)`    | one of the options                        | `prompts:choice-shows-every-option`  |
+
+## The words on the screen
+
+`ctrl-c` stops the script at each prompt. The record keeps the name of the YAML field as `kind`, also for a script in Python.
+
+| `kind` in the record | Word on the screen | Keys that work                     | `answer` in the record  |
+| -------------------- | ------------------ | ---------------------------------- | ----------------------- |
+| `pause`              | `pause`            | Enter goes on                      | `continued`             |
+| `ask`                | `value`            | text, and Enter                    | the text                |
+| `secret`             | `secret`           | hidden text, and Enter             | `received, hidden`      |
+| `confirm`            | `yes or no`        | `y` or `n`, and Enter              | `yes` or `no`           |
+| `choose`             | `choice`           | the number of an option, and Enter | the value of the option |

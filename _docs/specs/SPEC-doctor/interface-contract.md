@@ -20,6 +20,18 @@ The public interface of `SPEC-doctor.md`. Each entry serves the rule that its `R
 | `places`  | the terminal, the desktop, and the names of the desktops in the configuration                           | `doctor:category-runs-alone` |
 | `scripts` | `uv`, the script environment, and the tools of the checks                                               | `doctor:category-runs-alone` |
 
+These results are fixed:
+
+| What the check finds                                                                     | Result                                    |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `uv` is missing                                                                          | `failed`                                  |
+| the script environment is not built yet. The first check of a script in Python builds it | `note`                                    |
+| no service of the desktop notification runs                                              | `note`                                    |
+| inside a sandbox, a need of every session is closed                                      | `failed`                                  |
+| inside a sandbox, a need only for scripts in Python is closed                            | `note`                                    |
+| inside a sandbox, a part of the state is open that no session needs                      | `failed`                                  |
+| `agents-army doctor sandbox` runs outside a sandbox                                      | `skipped`, for each check from the inside |
+
 ## Machine output
 
 ### `agents-army doctor --json`

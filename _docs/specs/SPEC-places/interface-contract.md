@@ -11,6 +11,8 @@ The public interface of `SPEC-places.md`. Each entry serves the rule that its `R
 
 An aide and a colonel take no `--desktop`, because they open beside their superior.
 
+The program looks up the name of a desktop when a session opens, not when it reads the configuration. An unknown name stops only that session, with the exit code 78 when the configuration gives it, and 1 when `--desktop` or the earlier desktop of a resumed session gives it.
+
 ## File formats
 
 ### A terminal profile, `terminals/<terminal>.toml`, and a desktop profile, `desktops/<desktop>.toml`

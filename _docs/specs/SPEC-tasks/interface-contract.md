@@ -71,25 +71,25 @@ tasks:
 
 Each entry of `tracks` has the fields of the example. Only `branch` is optional. Each entry of `tasks` has these fields:
 
-| Field        | Type            | Required                    | Meaning                                                        |
-| ------------ | --------------- | --------------------------- | -------------------------------------------------------------- |
-| `id`         | slug            | yes                         | unique in the file, lowercase words with dashes                |
-| `track`      | id              | no                          | the track that holds the task                                  |
-| `branch`     | string          | no                          | the branch of the task, when its track names none              |
-| `agent`      | string          | no                          | the agent profile of its worker                                |
-| `summary`    | string          | yes                         | what the task is, in one line                                  |
-| `order`      | string          | yes                         | what the worker does                                           |
-| `done_when`  | string          | yes                         | the condition that the owner checks                            |
-| `status`     | string          | yes                         | `todo`, `doing`, `review`, or `closed`                         |
-| `depends_on` | list of ids     | yes, can be empty           | the tasks that come first                                      |
-| `touches`    | list of paths   | yes, can be empty           | the exact files that the task changes, relative to the project |
-| `waits_for`  | list of strings | no                          | `decision:<id>`, `script:<id>`, or `reboot`                    |
-| `session`    | string          | in `doing` and `review`     | the session that works on the task                             |
-| `dir`        | string          | in `doing` and `review`     | the folder where the session works                             |
-| `note`       | string          | no                          | how to handle the task                                         |
-| `outcome`    | string          | in `closed`                 | `done`, `cut`, or `reshaped`                                   |
-| `closed_at`  | date and time   | in `closed`                 | when the owner closed it                                       |
-| `successor`  | id              | with the outcome `reshaped` | the task that replaces it                                      |
+| Field        | Type            | Required                    | Meaning                                                                                    |
+| ------------ | --------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
+| `id`         | slug            | yes                         | unique in the file, lowercase words with dashes                                            |
+| `track`      | id              | no                          | the track that holds the task                                                              |
+| `branch`     | string          | no                          | the branch of the task, when its track names none                                          |
+| `agent`      | string          | no                          | the agent profile of its worker                                                            |
+| `summary`    | string          | yes                         | what the task is, in one line                                                              |
+| `order`      | string          | yes                         | what the worker does                                                                       |
+| `done_when`  | string          | yes                         | the condition that the owner checks                                                        |
+| `status`     | string          | yes                         | `todo`, `doing`, `review`, or `closed`                                                     |
+| `depends_on` | list of ids     | yes, can be empty           | the tasks that come first                                                                  |
+| `touches`    | list of paths   | yes, can be empty           | the exact files that the task changes, relative to the project                             |
+| `waits_for`  | list of strings | no                          | `decision:<id>` or `script:<id>` with the id of the item, such as `script:s7`, or `reboot` |
+| `session`    | string          | in `doing` and `review`     | the session that works on the task                                                         |
+| `dir`        | string          | in `doing` and `review`     | the folder where the session works                                                         |
+| `note`       | string          | no                          | how to handle the task                                                                     |
+| `outcome`    | string          | in `closed`                 | `done`, `cut`, or `reshaped`                                                               |
+| `closed_at`  | date and time   | in `closed`                 | when the owner closed it                                                                   |
+| `successor`  | id              | with the outcome `reshaped` | the task that replaces it                                                                  |
 
 ## Machine output
 

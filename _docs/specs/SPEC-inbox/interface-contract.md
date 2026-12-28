@@ -14,24 +14,34 @@ The public interface of `SPEC-inbox.md`. Each entry serves the rule that its `Ru
 
 The keys of a list and of a decision:
 
-| Key                            | Action                                                                        | Rule                                       |
-| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------ |
-| `j`, `k`, arrows, click        | select the next or the previous item                                          | `inbox:item-opens-beside-the-list`         |
-| `tab`, `shift-tab`, `1` to `6` | change the tab                                                                | `inbox:tabs-split-the-kinds`               |
-| `[`, `]`                       | change the box                                                                | `inbox:boxes-follow-the-state`             |
-| `ctrl-d`, `ctrl-u`, wheel      | scroll the item                                                               | `inbox:item-opens-beside-the-list`         |
-| `e`                            | open the item in the editor                                                   | `inbox:item-opens-in-the-editor`           |
-| `a`                            | choose an option as the answer                                                | `inbox:edit-can-be-the-answer`             |
-| `s`                            | submit the edit as the answer                                                 | `inbox:edit-can-be-the-answer`             |
-| `m`                            | send the edit as a message, or reply to the sender of a message               | `inbox:message-keeps-the-item-open`        |
-| `d`                            | show what the user changed                                                    | `inbox:edit-can-be-the-answer`             |
-| `h`                            | show the history                                                              | `inbox:history-is-kept`                    |
-| `enter`                        | go to a stuck session                                                         | `inbox:go-to-a-stuck-session`              |
-| `b`                            | bring back the sessions of the ready work, in the tab for work after a reboot | `recovery:user-starts-the-recovery`        |
-| `x`                            | end an item that needs no answer, such as a message or a failure              | `inbox:boxes-follow-the-state`             |
-| `/`                            | filter the list                                                               | `inbox:filter-narrows-the-list`            |
-| `?`                            | open the help                                                                 | `inbox:help-finds-and-runs`                |
-| `q`                            | leave                                                                         | `board:leaving-asks-about-running-scripts` |
+| Key                            | Name                       | Action                                                                        | Rule                                       |
+| ------------------------------ | -------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------ |
+| `j`, `k`, arrows, click        | `next`, `previous`         | select the next or the previous item                                          | `inbox:item-opens-beside-the-list`         |
+| `tab`, `shift-tab`, `1` to `6` | `next-tab`, `previous-tab` | change the tab                                                                | `inbox:tabs-split-the-kinds`               |
+| `[`, `]`                       | `previous-box`, `next-box` | change the box                                                                | `inbox:boxes-follow-the-state`             |
+| `ctrl-d`, `ctrl-u`, wheel      | `scroll-down`, `scroll-up` | scroll the item                                                               | `inbox:item-opens-beside-the-list`         |
+| `e`                            | `edit`                     | open the item in the editor                                                   | `inbox:item-opens-in-the-editor`           |
+| `a`                            | `answer`                   | choose an option as the answer                                                | `inbox:edit-can-be-the-answer`             |
+| `s`                            | `submit`                   | submit the edit as the answer                                                 | `inbox:edit-can-be-the-answer`             |
+| `m`                            | `message`                  | send the edit as a message, or reply to the sender of a message               | `inbox:message-keeps-the-item-open`        |
+| `d`                            | `changes`                  | show what the user changed                                                    | `inbox:edit-can-be-the-answer`             |
+| `h`                            | `history`                  | show the history                                                              | `inbox:history-is-kept`                    |
+| `enter`                        | `go`                       | go to a stuck session                                                         | `inbox:go-to-a-stuck-session`              |
+| `b`                            | `recover`                  | bring back the sessions of the ready work, in the tab for work after a reboot | `recovery:user-starts-the-recovery`        |
+| `x`                            | `end`                      | end an item that needs no answer, such as a message or a failure              | `inbox:boxes-follow-the-state`             |
+| `/`                            | `filter`                   | filter the list                                                               | `inbox:filter-narrows-the-list`            |
+| `?`                            | `help`                     | open the help                                                                 | `inbox:help-finds-and-runs`                |
+| `q`                            | `leave`                    | leave                                                                         | `board:leaving-asks-about-running-scripts` |
+
+The name is the `<action>` of `inbox.keys.<action>`. The arrows, the numbers of the tabs, and the mouse always work as in the table.
+
+| Input                           | Keys                                                                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| a confirmation of the dashboard | `y` confirms at once, with no Enter. `n`, `esc`, and Enter refuse. Each other key does nothing                                     |
+| the answer after `a`            | the number of an option, or the text for an open question, in one line. Enter sends it with no confirmation, and `esc` cancels     |
+| the filter after `/`            | the list narrows with each letter. Enter goes back to the list and keeps the filter, and `esc` clears it, also later from the list |
+
+`m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing.
 
 ## File formats
 
@@ -52,10 +62,10 @@ The user can edit every part of the file.
 
 ## Configuration keys
 
-| Key                   | Type    | Default              | Allowed values                             | Rule                             |
-| --------------------- | ------- | -------------------- | ------------------------------------------ | -------------------------------- |
-| `inbox.keys.<action>` | string  | the key of the table | a key that no other action of the view has | `inbox:main-keys-stay-visible`   |
-| `inbox.notify`        | boolean | `true`               | `true`, `false`                            | `inbox:one-notification-for-all` |
+| Key                   | Type    | Default                                  | Allowed values                             | Rule                             |
+| --------------------- | ------- | ---------------------------------------- | ------------------------------------------ | -------------------------------- |
+| `inbox.keys.<action>` | string  | the first key of the table for this name | a key that no other action of the view has | `inbox:main-keys-stay-visible`   |
+| `inbox.notify`        | boolean | `true`                                   | `true`, `false`                            | `inbox:one-notification-for-all` |
 
 ## Environment variables
 
@@ -84,16 +94,39 @@ A changed count replaces the notification, with `replaces_id`. The button is an 
 {
   "schema_version": 1,
   "items": [
-    { "id": "d12", "kind": "decision", "box": "inbox", "session": "captain-shop", "title": "Which login method?", "since": "2026-12-28T09:12:00Z" }
+    { "id": "d12", "kind": "decision", "box": "inbox", "session": "captain-shop", "title": "Which login method?", "mark": null, "since": "2026-12-28T09:12:00Z" }
   ]
 }
 ```
 
-| Field     | Type           | Always present | Meaning                                                                 |
-| --------- | -------------- | -------------- | ----------------------------------------------------------------------- |
-| `id`      | string         | yes            | the id of the item                                                      |
-| `kind`    | string         | yes            | `decision`, `script`, `stuck`, `reboot`, or `message`                   |
-| `box`     | string         | yes            | `inbox`, `drafts`, `queue`, or `sent`                                   |
-| `session` | string or null | yes            | the session that waits, or null when the program itself asks or reports |
-| `title`   | string         | yes            | the item in one line                                                    |
-| `since`   | date and time  | yes            | when it began to wait                                                   |
+| Field     | Type           | Always present | Meaning                                                                        |
+| --------- | -------------- | -------------- | ------------------------------------------------------------------------------ |
+| `id`      | string         | yes            | the id of the item                                                             |
+| `kind`    | string         | yes            | `decision`, `script`, `stuck`, `reboot`, or `message`                          |
+| `box`     | string         | yes            | `inbox`, `drafts`, `queue`, or `sent`                                          |
+| `session` | string or null | yes            | the session that waits, or null when the program itself asks or reports        |
+| `title`   | string         | yes            | the item in one line, by the table below                                       |
+| `mark`    | string or null | yes            | `needs input` or `needs input?` for a script that waits at a prompt, else null |
+| `since`   | date and time  | yes            | when it began to wait                                                          |
+
+| Item                                                           | `id`                               | `title`                              |
+| -------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
+| a decision                                                     | `d<number>`                        | the question                         |
+| a script                                                       | `s<number>`                        | `<slug>: <reason>`                   |
+| a stuck session, or a failure of the service                   | `w<number>`                        | `<kind>: <text>`, by the table below |
+| a handoff for a restart of the host                            | the id of the handoff, `h<number>` | the first line below `## Goal`       |
+| a session with work and no handoff after a restart of the host | `u<number>`                        | `<task>: <summary>`                  |
+| a message                                                      | `m<number>`                        | its first line                       |
+
+The kind and the text of a stuck session or a failure:
+
+| Kind                                      | When                                                                                 | Text                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------ |
+| `permission`, `dialog`, `menu`, `unknown` | the agent waits for the user                                                         | the name of the session              |
+| `draft`                                   | an unsent text stops a close, a refresh, or a message                                | the unsent text                      |
+| `events`                                  | no event arrived, by `agents:missing-events-are-found`                               | `agents-army agent settings <agent>` |
+| `handoff`                                 | three checks failed, by `refresh:refresh-needs-a-passed-handoff`                     | the first problem                    |
+| `terminal`                                | a session waits for a terminal of the user, or the program cannot reach its terminal | `agents-army resume <session>`       |
+| `failure`                                 | other work of the service failed, a new conversation that does not start included    | the cause                            |
+
+The user ends an item `failure` with the key `x`. Such an item of a refresh also goes away when the refresh ends. The item in full holds the session, the cause, and each next step.

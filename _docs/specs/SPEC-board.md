@@ -63,7 +63,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::screen_never_moves
 
 ### `board:keys-reach-only-one-target` — Keys go either to the script or to the dashboard
 
-While a script shows its live output, the program MUST send each key to that script, except the prefix key and the key after it.
+While the live output of a script has the focus, the program MUST send each key to that script, except the prefix key and the key after it.
+
+The dashboard opens with the focus in the list. The output gets the focus in three cases: the program selects a script that needs input, the user starts the selected script and it runs at once, or the user selects a running script with a key after the prefix key or presses `enter` on it. A move with the keys of the list never moves the focus.
+
+After `ctrl-b l`, the focus stays in the list until the user presses `enter` on a running script or starts the selected script and it runs at once, also when the program selects another script that needs input. A script that first waits in the queue gets no focus when it starts to run. When the script with the focus ends, the list gets the focus. An open question, confirmation, help, or scroll takes the keys until it closes. While the list has the focus, `ctrl-c` stops no script. The last line of the screen says where the keys go.
 
 #### Scenario: The letter that also stops a script
 

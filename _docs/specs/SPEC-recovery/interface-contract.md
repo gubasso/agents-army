@@ -12,6 +12,12 @@ The public interface of `SPEC-recovery.md`. Each entry serves the rule that its 
 
 ## Machine output
 
+### `agents-army recover --list`
+
+- Stream: stdout
+- Format: one line for each item, with a tab between its id, `ready`, `waiting`, or `unplanned`, the session, and the title of the item. With no item, it prints nothing
+- Rule: `recovery:restart-is-detected`
+
 ### `agents-army recover`
 
 - Stream: stdout

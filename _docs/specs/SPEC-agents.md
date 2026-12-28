@@ -141,6 +141,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agent_is_tested)'
 
 When an agent waits at a permission prompt, a dialog, or a menu, the program MUST list its session as stuck with the kind of wait, and remove the item when the agent goes on.
 
+The next event of the session that is not `needs_user`, or the end of its agent, shows that it goes on.
+
 #### Scenario: A permission in a hidden tab
 
 - GIVEN a worker whose agent asks for a permission in a tab that nobody sees

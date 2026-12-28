@@ -153,13 +153,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::history_is_kept)'`
 
 When the user presses the go key on a stuck session, the program MUST show the terminal of that session.
 
-A session is stuck when it waits at a permission prompt, a dialog, a menu, or an unsent draft.
+A session is stuck in the cases of the table in the contract. An unsent draft makes an item only when it stops a close, a refresh, or a message. This item goes away when the input line is empty.
 
 #### Scenario: A worker waits for a permission
 
 - GIVEN a worker at a permission prompt
 - WHEN the user presses the go key on its item
-- THEN the tab of the worker is in front, and the item goes away when the user has answered the prompt
+- THEN the tab of the worker is in front, and the item goes away with the next event after the user answered the prompt
 
 Verify: `cargo nextest run --test acceptance -E 'test(=inbox::go_to_a_stuck_session)'`
 

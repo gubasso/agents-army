@@ -25,6 +25,8 @@ The public interface of `SPEC-messages.md`. Each entry serves the rule that its 
 | `question:` | the sender needs an answer of the receiver                                |
 | `info:`     | the receiver needs to know it for its own work                            |
 
+In `agents-army message list --json`, `state` is the first word with no colon, or null when the message starts with no word of the table, as a message of the user can. `delivered` is a boolean. `from` and `to` are the present names of the two sessions, `user`, or `agents-army` for a message of the program itself.
+
 It arrives in this form, where the program writes the first line:
 
 ```text

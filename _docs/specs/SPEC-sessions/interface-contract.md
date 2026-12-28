@@ -34,7 +34,7 @@ Where `open` starts nothing, its exit code tells whether an order got lost. A ca
 | a scope                | `aide-<scope>`, `aide-<captain>-<scope>`, or `colonel-<scope>` |
 | a project              | `<rank>-<folder of the main checkout>`                         |
 
-A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user` is no session name, and only the general has the name `general`. The name of an aide of a captain starts with `aide-<captain>-`.
+A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user` and `agents-army` are no session names, and only the general has the name `general`. The name of an aide of a captain starts with `aide-<captain>-`.
 
 ## File formats
 

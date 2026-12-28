@@ -167,7 +167,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=prompts::stop_restores_th
 
 While a script of the execution queue waits at a prompt and no dashboard is open, the program MUST keep it as `needs input` until the user answers it in the dashboard or in the terminal of `agents-army run`.
 
-A script outside the queue, such as a script in Python that somebody starts by hand with no terminal, stops at a prompt with the kind of input and the next step.
+Each script runs in the execution queue, so no script that runs meets a prompt without a place for the answer. In a test, a prompt of the library fails at once and names its kind, unless the test replaces it.
 
 #### Scenario: The user closed the dashboard
 

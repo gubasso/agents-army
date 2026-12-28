@@ -36,8 +36,9 @@ The options `--here` and `--sandbox`, and `--superior` of `open`, are for the us
 
 ## Files
 
-| Path                                             | Holds                           | Rule                       |
-| ------------------------------------------------ | ------------------------------- | -------------------------- |
-| `$XDG_STATE_HOME/agents-army/`                   | the state                       | `service:state-is-private` |
-| `$XDG_STATE_HOME/agents-army/scratch/<session>/` | the scratch folder of a session | `service:state-is-private` |
-| `$XDG_STATE_HOME/agents-army/log/`               | the log of the service          | `service:state-is-private` |
+| Path                                             | Holds                                             | Rule                       |
+| ------------------------------------------------ | ------------------------------------------------- | -------------------------- |
+| `$XDG_STATE_HOME/agents-army/`                   | the state                                         | `service:state-is-private` |
+| `$XDG_STATE_HOME/agents-army/scratch/<session>/` | the scratch folder of a session                   | `service:state-is-private` |
+| `$XDG_STATE_HOME/agents-army/log/`               | the log of the service                            | `service:state-is-private` |
+| `$XDG_STATE_HOME/agents-army/items/`             | the items, as a git repository with their history | `inbox:history-is-kept`    |

@@ -138,6 +138,6 @@ When its session, a superior, or the user closes a handoff for a restart of the 
 
 - GIVEN a handoff whose check failed
 - WHEN the host restarts again
-- THEN the handoff waits again, with the finding of the first try in its log
+- THEN the handoff is `ready` and in the tab for work after a reboot, with the finding of the first try in its log
 
 Verify: `cargo nextest run --test acceptance -E 'test(=handoff::handoff_closes_with_a_result)'`

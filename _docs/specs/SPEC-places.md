@@ -126,7 +126,7 @@ Where no terminal profile fits, the program MUST open the session in the termina
 
 - GIVEN a user on a remote host with no window system
 - WHEN a captain starts a worker from a task
-- THEN the worker waits as `starting`, and an item in the dashboard names the command that opens it in a terminal
+- THEN the worker waits as `starting`, and a stuck item of the kind `terminal` names `agents-army resume` with its name
 
 Verify: `cargo nextest run --test acceptance -E 'test(=places::any_terminal_works)'`
 

@@ -47,7 +47,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. The option `--new` opens a new one.
+An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
 
 #### Scenario: A second worker for the same folder
 
@@ -192,7 +192,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The option `--desktop` gives it another desktop, which stays.
+The option `--desktop` gives it another desktop, which stays. For a session in the state `starting`, `agents-army resume` starts it in the terminal of the user, with its brief as the first message.
 
 If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 

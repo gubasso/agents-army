@@ -116,7 +116,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::failure_loses_no
 
 When the user restarts the service for a new version, the program MUST start no other script, wait until the running scripts end, and then restart.
 
-A command of another version than the service names `agents-army service restart`.
+A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`.
 
 #### Scenario: A long backup runs
 

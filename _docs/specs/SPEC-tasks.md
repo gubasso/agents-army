@@ -55,7 +55,7 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 | `script:<id>`   | the script ended as `ok`                         |
 | `reboot`        | the host started again after the entry was added |
 
-An entry that can no longer settle, such as a failed script, shows with its cause.
+An entry that cannot settle without a new step, such as a failed script, shows with its cause. A new version of the script keeps the id, so the entry settles when that version ends as `ok`.
 
 #### Scenario: A dependency was cut
 

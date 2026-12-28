@@ -68,7 +68,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=doctor::doctor_runs_on_a_
 
 ### `doctor:failure-shows-in-the-exit-code` — The exit code tells whether all is well
 
-When every check is `ok`, `note`, or `skipped` because the host does not use it, the program MUST end with 0, and otherwise with 1. When only the configuration has a problem, it ends with 78.
+When every check is `ok`, `note`, or `skipped` because the host does not use it or because it runs only inside a sandbox, the program MUST end with 0, and otherwise with 1. When only the configuration has a problem, it ends with 78.
 
 #### Scenario: An agent that nobody uses
 

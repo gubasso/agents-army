@@ -16,10 +16,10 @@ The public interface of `SPEC-closing.md`. Each entry serves the rule that its `
 
 Each code is on stderr, with the exit code 1.
 
-| Code                     | Condition                                          | Rule                                      |
-| ------------------------ | -------------------------------------------------- | ----------------------------------------- |
-| `closing/open-work`      | the session holds open work                        | `closing:open-work-stops-a-retirement`    |
-| `closing/needs-the-user` | the call names no fitting authorization            | `closing:go-before-a-close`               |
-| `closing/unsent-text`    | the input line holds text that nobody sent         | `closing:unsent-text-stops-a-close`       |
-| `closing/still-working`  | the turn did not end in the time of `--wait`       | `closing:close-waits-for-the-turn`        |
-| `closing/no-report`      | the session sent no report in the time of `--wait` | `closing:retirement-waits-for-the-report` |
+| Code                     | Condition                                                                                            | Rule                                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `closing/open-work`      | the session holds open work                                                                          | `closing:open-work-stops-a-retirement`    |
+| `closing/needs-the-user` | the call names no fitting authorization                                                              | `closing:go-before-a-close`               |
+| `closing/unsent-text`    | the input line holds text that nobody sent, or the user did not agree where the agent cannot show it | `closing:unsent-text-stops-a-close`       |
+| `closing/still-working`  | the turn did not end in the time of `--wait`                                                         | `closing:close-waits-for-the-turn`        |
+| `closing/no-report`      | the session sent no report in the time of `--wait`                                                   | `closing:retirement-waits-for-the-report` |
