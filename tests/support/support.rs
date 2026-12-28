@@ -278,4 +278,4 @@ pub use pty::{Pty, Size, WIDE};
 pub use service::Service;
 pub use terminal::{Tab, Terminal};
 pub use wait::{SOON, look_until, never_within, wait_for, wait_up_to};
-pub use world::{BRIEF, Snapshot, UserCommand, UserRun, World};
+pub use world::{BRIEF, HeldOpening, Snapshot, UserCommand, UserRun, World};

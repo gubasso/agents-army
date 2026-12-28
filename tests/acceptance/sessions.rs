@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, Project, WIDE, Wait, World, is_running, wait_for,
-    wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Output, Project, UserRun, WIDE, Wait, World,
+    is_running, never_within, wait_for, wait_up_to,
 };
+
+/// How long the program gets for something that it must not do.
+const A_MOMENT: Duration = Duration::from_millis(500);
 
 /// The names of the sessions with a rank.
 #[track_caller]
@@ -104,6 +107,9 @@ fn bare_command_opens_the_general() {
     general_that_ended_comes_back(&world, &general);
     mistake_leaves_the_general_in_reach();
     mistake_opens_no_general();
+    two_calls_open_one_general();
+    failed_opening_ends_both_calls();
+    mistake_during_the_opening_hides_nothing();
     general_out_of_reach_is_no_mistake();
 }
 
@@ -193,6 +199,80 @@ fn mistake_opens_no_general() {
     nothing_opens("the general retired");
     let _ = world.user(&[]).ends_with(0);
     assert_eq!(chain(&world), ["general"]);
+}
+
+#[track_caller]
+fn two_calls_open_one_general() {
+    let world = World::new();
+    // At the same moment, either one can be the first.
+    let calls = [&[][..], &[]].map(|words| world.command(words).start());
+    for call in calls {
+        let _ = call.wait().ends_with(0);
+    }
+    assert_eq!(chain(&world), ["general"]);
+    assert_eq!(world.agents().len(), 1);
+
+    // Here the second one comes during the opening.
+    let world = World::new();
+    let opening = world.hold_the_next_opening(true);
+    let [first, second] = second_call_waits(&world, &opening);
+    opening.go_on();
+    let _ = first.wait().ends_with(0);
+    let _ = second.wait().ends_with(0);
+    assert_eq!(chain(&world), ["general"]);
+    assert_eq!(world.agents().len(), 1);
+    let front = world.terminal.front().expect("the terminal in front");
+    assert_eq!(front.session.as_deref(), Some("general"));
+}
+
+#[track_caller]
+fn failed_opening_ends_both_calls() {
+    let world = World::new();
+    let opening = world.hold_the_next_opening(false);
+    let calls = second_call_waits(&world, &opening);
+    opening.go_on();
+    for call in calls {
+        let _ = call.wait().ends_with(1).error_says("no tab opened");
+    }
+    assert!(chain(&world).is_empty());
+    assert!(world.agents().is_empty());
+}
+
+/// The second call opens nothing itself, so it shows the general after the
+/// opening, as it shows one that runs already.
+#[track_caller]
+fn mistake_during_the_opening_hides_nothing() {
+    for (file, mistake, key) in MISTAKES {
+        let world = World::new();
+        let opening = world.hold_the_next_opening(true);
+        let first = world.command(&[]).start();
+        opening.wait_until_it_starts();
+        world.write(file, mistake);
+        let second = world.command(&[]).start();
+        opening.go_on();
+        let output = second.wait().ends_with(0);
+        if file == CONFIG {
+            let path = world.path(file).display().to_string();
+            let _ = output.error_says(&path).error_says(key);
+        }
+        let _ = first.wait();
+        let front = world.terminal.front().expect("the terminal in front");
+        assert_eq!(front.session.as_deref(), Some("general"), "{mistake}");
+        assert_eq!(chain(&world), ["general"], "{mistake}");
+        assert_eq!(world.agents().len(), 1, "{mistake}");
+    }
+}
+
+/// The user runs the command alone twice, the second time during the opening.
+#[track_caller]
+fn second_call_waits(world: &World, opening: &HeldOpening) -> [UserRun; 2] {
+    let first = world.command(&[]).start();
+    opening.wait_until_it_starts();
+    let mut second = world.command(&[]).start();
+    never_within(A_MOMENT, "the end of the second call", || {
+        (!second.runs()).then_some(())
+    });
+    [first, second]
 }
 
 /// No profile knows the terminal of this general.
@@ -1190,6 +1270,32 @@ fn session_comes_back_as_it_was() {
         assert_eq!(desktop("captain-shop").as_deref(), Some("5"));
     }
     a_session_with_no_terminal_starts_later(&world, &shop.dir);
+    opening_that_runs_refuses_a_resume();
+}
+
+#[track_caller]
+fn opening_that_runs_refuses_a_resume() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--new", "--name", "worker-late"];
+    let first = world.command(&words).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    let why = |name: &str| {
+        let output = world.user(&["resume", name]).ends_with(1);
+        output.stderr.replace(name, "<name>")
+    };
+    // The reason is another one than for a session that nobody knows.
+    let during_the_opening = why("worker-late");
+    assert_ne!(during_the_opening, why("worker-lost"));
+    assert!(world.agents().is_empty());
+
+    opening.go_on();
+    let _ = first.wait().ends_with(0);
+    // Nor is it the one for a session that runs.
+    assert_ne!(during_the_opening, why("worker-late"));
+    assert_eq!(chain(&world), ["worker-late"]);
+    assert_eq!(world.agents().len(), 1);
 }
 
 /// A new session took the name of a retired one.

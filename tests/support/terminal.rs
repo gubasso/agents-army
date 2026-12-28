@@ -73,9 +73,16 @@ type Act = Box<dyn FnOnce(&BTreeMap<String, String>) + Send>;
 
 /// What happens during the next action `open`, before its answer.
 struct Interruption {
-    /// Whether the tab opens before that.
-    tab_opens: bool,
+    tab: TabOfAnOpening,
     act: Act,
+}
+
+/// What becomes of the tab of an interrupted opening.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabOfAnOpening {
+    OpensBefore,
+    OpensAfter,
+    Fails,
 }
 
 /// The terminal program of the user.
@@ -96,11 +103,11 @@ impl Terminal {
     /// Do something during the next action `open`.
     pub(super) fn interrupt_the_next_open(
         &self,
-        tab_opens: bool,
+        tab: TabOfAnOpening,
         act: impl FnOnce(&BTreeMap<String, String>) + Send + 'static,
     ) {
         self.state().interruption = Some(Interruption {
-            tab_opens,
+            tab,
             act: Box::new(act),
         });
     }
@@ -370,13 +377,17 @@ impl Terminal {
         let position: Option<usize> =
             serde_json::from_value(input["position"].clone()).map_err(|_| wrong("position"))?;
         let interruption = self.state().interruption.take();
-        let interruption = match interruption {
-            Some(interruption) if !interruption.tab_opens => {
-                (interruption.act)(&env);
+        let mut act_after = None;
+        if let Some(Interruption { tab, act }) = interruption {
+            if tab == TabOfAnOpening::OpensBefore {
+                act_after = Some(act);
+            } else {
+                act(&env);
+            }
+            if tab == TabOfAnOpening::Fails {
                 return Err(failure("lark: no tab opened"));
             }
-            interruption => interruption,
-        };
+        }
         let tab = self
             .open(
                 input["window"].as_str(),
@@ -388,8 +399,8 @@ impl Terminal {
                 &env,
             )
             .map_err(|error| failure(&error.to_string()))?;
-        if let Some(interruption) = interruption {
-            (interruption.act)(&env);
+        if let Some(act) = act_after {
+            act(&env);
         }
         Ok(success(&json!({
             "window": tab.window,

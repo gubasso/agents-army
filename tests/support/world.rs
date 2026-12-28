@@ -7,7 +7,7 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use rustix::process::Signal;
@@ -26,7 +26,7 @@ use super::protocol::{Answer, Role};
 use super::pty::{Pty, Size, WIDE};
 use super::server::{Fake, Registry};
 use super::service::Service;
-use super::terminal::{Tab, Terminal};
+use super::terminal::{Tab, TabOfAnOpening, Terminal};
 use super::wait::{SOON, look_until, wait_for};
 
 /// The limit of one command. A rule gives the longest wait of a command, which
@@ -640,20 +640,42 @@ impl World {
     pub fn service_crashes_in_the_next_opening(&self, agent_runs: bool) {
         let service = self.service.clone();
         let registry = Arc::downgrade(&self.registry);
-        self.terminal
-            .interrupt_the_next_open(agent_runs, move |env| {
-                let scratch = env.get("AGENTS_ARMY_SCRATCH");
-                let runs = |fake: &Fake| {
-                    fake.runs() && fake.hello.env.get("AGENTS_ARMY_SCRATCH") == scratch
-                };
-                if agent_runs {
-                    let _ = look_until(SOON, || {
-                        let agents = registry.upgrade()?.all(Role::Agent);
-                        agents.iter().any(runs).then_some(())
-                    });
-                }
-                service.crash();
-            });
+        let tab = if agent_runs {
+            TabOfAnOpening::OpensBefore
+        } else {
+            TabOfAnOpening::Fails
+        };
+        self.terminal.interrupt_the_next_open(tab, move |env| {
+            let scratch = env.get("AGENTS_ARMY_SCRATCH");
+            let runs =
+                |fake: &Fake| fake.runs() && fake.hello.env.get("AGENTS_ARMY_SCRATCH") == scratch;
+            if agent_runs {
+                let _ = look_until(SOON, || {
+                    let agents = registry.upgrade()?.all(Role::Agent);
+                    agents.iter().any(runs).then_some(())
+                });
+            }
+            service.crash();
+        });
+    }
+
+    /// The next opening stops before its tab, until the test lets it go on. Then
+    /// the tab opens, or `lark` fails with `no tab opened`.
+    #[must_use]
+    pub fn hold_the_next_opening(&self, tab_opens: bool) -> HeldOpening {
+        let tab = if tab_opens {
+            TabOfAnOpening::OpensAfter
+        } else {
+            TabOfAnOpening::Fails
+        };
+        let (here, is_here) = mpsc::channel();
+        let (go_on, goes_on) = mpsc::channel::<()>();
+        self.terminal.interrupt_the_next_open(tab, move |_| {
+            let _ = here.send(());
+            // A test that fails drops its end, which lets the opening go on too.
+            let _ = goes_on.recv();
+        });
+        HeldOpening { is_here, go_on }
     }
 
     /// The user starts a program in a new window of `lark`, by hand.
@@ -986,6 +1008,26 @@ impl Drop for World {
 impl Default for World {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// An opening that waits for the test.
+pub struct HeldOpening {
+    is_here: mpsc::Receiver<()>,
+    go_on: mpsc::Sender<()>,
+}
+
+impl HeldOpening {
+    /// Wait until the program asks for the tab.
+    #[track_caller]
+    pub fn wait_until_it_starts(&self) {
+        self.is_here
+            .recv_timeout(SOON)
+            .unwrap_or_else(|_| panic!("no session opens"));
+    }
+
+    pub fn go_on(self) {
+        let _ = self.go_on.send(());
     }
 }
 
