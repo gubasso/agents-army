@@ -6,17 +6,18 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::Winsize;
 
-use super::wait::wait_for;
+use super::wait::{SOON, look_until, wait_for};
 
 /// The size of a terminal: rows, then columns.
 pub type Size = (u16, u16);
@@ -77,7 +78,11 @@ struct Shown {
 pub struct Pty {
     pub pid: i32,
     pub argv: Vec<String>,
+    /// The end of the terminal that the program uses.
+    place: PathBuf,
     keyboard: Arc<Mutex<Option<File>>>,
+    /// Whether the thread that reads the screen let the terminal go.
+    screen_is_free: Arc<AtomicBool>,
     shown: Arc<Mutex<Shown>>,
 }
 
@@ -108,11 +113,12 @@ impl Pty {
             },
         )?;
         let name = rustix::pty::ptsname(&master, Vec::new())?;
+        let place = PathBuf::from(name.to_string_lossy().into_owned());
         let mut words = start.to_vec();
         words.extend([
             super::world::fake_program().to_string_lossy().into_owned(),
             "on-terminal".to_owned(),
-            name.to_string_lossy().into_owned(),
+            place.display().to_string(),
         ]);
         words.extend_from_slice(argv);
         let mut child = Command::new(&words[0])
@@ -132,7 +138,9 @@ impl Pty {
         let pty = Self {
             pid,
             argv: argv.to_vec(),
+            place,
             keyboard: Arc::new(Mutex::new(Some(keyboard))),
+            screen_is_free: Arc::default(),
             shown,
         };
         let ended = Arc::clone(&pty.shown);
@@ -153,12 +161,18 @@ impl Pty {
         });
         let shown = Arc::clone(&pty.shown);
         let keyboard = Arc::clone(&pty.keyboard);
+        let is_free = Arc::clone(&pty.screen_is_free);
         thread::spawn(move || {
             // It goes away with this thread, and that is the sign.
             let _all_read = all_read;
             let mut bytes = [0; 8192];
             loop {
-                match screen.read(&mut bytes) {
+                let count = screen.read(&mut bytes);
+                // The user closed the terminal, and nobody sees more of it.
+                if lock_keyboard(&keyboard).is_none() {
+                    break;
+                }
+                match count {
                     Ok(count) if count > 0 => {
                         let mut shown = lock(&shown);
                         shown.parser.process(&bytes[..count]);
@@ -171,10 +185,12 @@ impl Pty {
                     }
                     // Nothing has the terminal open now. Before the program
                     // opens it, the same error can come.
-                    _ if program_ended.load(Ordering::Acquire) => return,
+                    _ if program_ended.load(Ordering::Acquire) => break,
                     _ => thread::sleep(Duration::from_millis(2)),
                 }
             }
+            drop(screen);
+            is_free.store(true, Ordering::Release);
         });
         Ok(pty)
     }
@@ -295,25 +311,38 @@ impl Pty {
         wait_for(&format!("end of `{}`", self.argv.join(" ")), || self.end())
     }
 
-    /// The user closes the terminal. Each program in it gets the hangup.
+    /// The user closes the terminal. The kernel sends the hangup, and each read
+    /// of the terminal ends. A signal alone is no close: it misses a program
+    /// that has no terminal yet, and a shell that gets it during its start can
+    /// go on to its prompt.
+    #[track_caller]
     pub fn close(&self) {
-        drop(
-            self.keyboard
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(),
-        );
-        // The screen still holds the terminal open, so send the hangup itself.
-        super::process::signal_session(self.pid, rustix::process::Signal::HUP);
+        // While this copy is open, no other terminal gets the same place.
+        let last_copy = lock_keyboard(&self.keyboard).take();
+        // The thread of the screen can wait in a read, and one sign ends that.
+        let sign = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let closed = look_until(SOON, || {
+            if !self.screen_is_free.load(Ordering::Acquire)
+                && let Ok(place) = rustix::fs::open(&self.place, sign, Mode::empty())
+            {
+                let _ = rustix::io::write(&place, b"\0");
+            }
+            self.screen_is_free.load(Ordering::Acquire).then_some(())
+        });
+        assert!(closed.is_some(), "`{}` stays open", self.place.display());
+        drop(last_copy);
     }
 }
 
 fn type_into(keyboard: &Mutex<Option<File>>, keys: &str) {
-    let mut keyboard = keyboard.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(keyboard) = keyboard.as_mut() {
+    if let Some(keyboard) = lock_keyboard(keyboard).as_mut() {
         // A program that ended reads no key.
         let _ = keyboard.write_all(keys.as_bytes());
     }
+}
+
+fn lock_keyboard(keyboard: &Mutex<Option<File>>) -> MutexGuard<'_, Option<File>> {
+    keyboard.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn lock(shown: &Mutex<Shown>) -> MutexGuard<'_, Shown> {

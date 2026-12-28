@@ -106,11 +106,3 @@ pub fn signal(pid: i32, signal: Signal) {
         let _ = rustix::process::kill_process(pid, signal);
     }
 }
-
-pub(super) fn signal_session(session: i32, kind: Signal) {
-    for process in processes() {
-        if process.session == session {
-            signal(process.pid, kind);
-        }
-    }
-}
