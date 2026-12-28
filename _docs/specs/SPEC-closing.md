@@ -1,0 +1,154 @@
+# Closing Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`closing:retirement-waits-for-the-report` — A session retires after its final report](#closingretirement-waits-for-the-report--a-session-retires-after-its-final-report)
+  - [`closing:open-work-stops-a-retirement` — Open work stops a retirement](#closingopen-work-stops-a-retirement--open-work-stops-a-retirement)
+  - [`closing:go-before-a-close` — The user agrees before a session that they work with closes](#closinggo-before-a-close--the-user-agrees-before-a-session-that-they-work-with-closes)
+  - [`closing:unsent-text-stops-a-close` — Text that the user did not send stops a close](#closingunsent-text-stops-a-close--text-that-the-user-did-not-send-stops-a-close)
+  - [`closing:close-waits-for-the-turn` — A close waits for the turn](#closingclose-waits-for-the-turn--a-close-waits-for-the-turn)
+  - [`closing:restart-keeps-the-place` — A restart keeps the conversation and the place](#closingrestart-keeps-the-place--a-restart-keeps-the-conversation-and-the-place)
+  - [`closing:each-close-is-recorded` — Each close leaves one line](#closingeach-close-is-recorded--each-close-leaves-one-line)
+  - [`closing:prune-archives-ended-sessions` — A prune archives the sessions that ended](#closingprune-archives-ended-sessions--a-prune-archives-the-sessions-that-ended)
+  - [`closing:empty-window-is-kept` — An empty window closes only on a choice of the user](#closingempty-window-is-kept--an-empty-window-closes-only-on-a-choice-of-the-user)
+
+<!--TOC-->
+
+## Purpose
+
+How a session ends or restarts without a loss: the final report, the work that stops an end, the go of the user, and the text that the user typed and did not send. How a session opens and comes back belongs to `SPEC-sessions.md`. The commands and the reasons of a refusal are in [the interface contract](./SPEC-closing/interface-contract.md).
+
+## Requirements
+
+### `closing:retirement-waits-for-the-report` — A session retires after its final report
+
+When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
+
+One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. The option `--now` skips the report, sets a task in `doing` back to `todo`, and ends a turn that goes on after the time of `--wait`.
+
+#### Scenario: A worker finished its work
+
+- GIVEN an idle worker with no open work
+- WHEN its captain runs `agents-army retire worker-login`
+- THEN the captain gets the report of the worker, and then the worker is out of the list
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::retirement_waits_for_the_report)'`
+
+### `closing:open-work-stops-a-retirement` — Open work stops a retirement
+
+If a session still holds open work, then the program MUST refuse to retire it, and name each piece.
+
+Open work is a live subordinate, an open question, a script that did not end, a task in `review`, a task in `doing` except with `--now`, a task file with open tasks, and an open handoff for a reboot.
+
+#### Scenario: A captain with one live worker
+
+- GIVEN a captain with a live worker and an open question
+- WHEN the general retires the captain
+- THEN the captain runs on, and the error names the worker and the question
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::open_work_stops_a_retirement)'`
+
+### `closing:go-before-a-close` — The user agrees before a session that they work with closes
+
+If a session asks to retire, restart, adopt, or promote a session that the user works with, then the program MUST refuse unless the call names an authorization of the user for that action.
+
+The user works with the general, each colonel, captain, and aide, each session directly under the user, and each session that the program did not start. A refresh and a call of the user need no authorization.
+
+#### Scenario: The general closes a captain
+
+- GIVEN an idle captain with no open work
+- WHEN the general retires it with no authorization
+- THEN the captain runs on, and the error names `agents-army ask --authorize`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::go_before_a_close)'`
+
+### `closing:unsent-text-stops-a-close` — Text that the user did not send stops a close
+
+If the input line of a session holds text that nobody sent, then the program MUST close nothing, show the text, and list the session as stuck.
+
+No option closes over it. Where the agent cannot show its input line, the program asks the user before the close.
+
+#### Scenario: A half-written message
+
+- GIVEN the user typed `please also check` in the tab of a captain, and did not send it
+- WHEN an authorized restart of that captain starts
+- THEN the captain runs on, and the stuck item shows `please also check`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stops_a_close)'`
+
+### `closing:close-waits-for-the-turn` — A close waits for the turn
+
+While a session works, the program MUST wait with a restart or a retirement until its turn ends, up to the time in `--wait`, and then refuse, except for a retirement with `--now`.
+
+#### Scenario: A restart during a long turn
+
+- GIVEN a worker in the middle of a turn
+- WHEN the user restarts it
+- THEN the turn ends first, and the same conversation goes on in the new process
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::close_waits_for_the_turn)'`
+
+### `closing:restart-keeps-the-place` — A restart keeps the conversation and the place
+
+When a session restarts, the program MUST continue the same conversation in the same place, with the current rules and configuration.
+
+#### Scenario: The rules of a rank changed
+
+- GIVEN the user changed a rule of the rank captain
+- WHEN the user restarts `captain-shop`
+- THEN it has the new rule, and its tab is where it was
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::restart_keeps_the_place)'`
+
+### `closing:each-close-is-recorded` — Each close leaves one line
+
+When a session closes, the program MUST record its name, the action, the caller, the reason, the authorization, and the time, and print that line.
+
+#### Scenario: A session disappeared from the list
+
+- GIVEN the general retired `captain-shop` yesterday
+- WHEN the user runs `agents-army list --closed`
+- THEN the line names the general, the authorization, and the time
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::each_close_is_recorded)'`
+
+### `closing:prune-archives-ended-sessions` — A prune archives the sessions that ended
+
+When the user or the general runs `agents-army prune`, the program MUST archive each session whose agent no longer runs, and print one line for each.
+
+| What the session held                  | After the prune                                                  |
+| -------------------------------------- | ---------------------------------------------------------------- |
+| an open question, a script not started | withdrawn                                                        |
+| a script that runs                     | runs on, and its result stays in the archive                     |
+| a task in `doing`                      | `todo` again                                                     |
+| a task in `review`                     | stays for its owner                                              |
+| a task file                            | stays in the archive, where its superior reads it with `--owner` |
+| a handoff for a restart of the host    | the session is not archived                                      |
+
+Each other session is refused. An archived session can come back with `agents-army resume`, with its task file.
+
+#### Scenario: Three terminals closed last week
+
+- GIVEN three ended workers, one of which owns a handoff for a restart of the host
+- WHEN the user runs `agents-army prune`
+- THEN two are archived, their tasks are `todo`, and the third one stays in the list
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_ended_sessions)'`
+
+### `closing:empty-window-is-kept` — An empty window closes only on a choice of the user
+
+When the last session of a project window closes, the program MUST keep the window, and ask the user with one decision of the program itself whether to close it.
+
+The decision has the options 1, close, and 2, keep.
+
+If anything except an idle shell or the empty editor of the program runs there at the answer, the window stays.
+
+#### Scenario: An editor with a file
+
+- GIVEN a window without a session, where the user opened a file in the editor
+- WHEN the user answers that the window can close
+- THEN it stays, and the item names the editor
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::empty_window_is_kept)'`

@@ -1,0 +1,38 @@
+# Questions interface contract
+
+The public interface of `SPEC-questions.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                   | Flag or argument                       | Value                                                 | Default   | Rule                                       |
+| ------------------------- | -------------------------------------- | ----------------------------------------------------- | --------- | ------------------------------------------ |
+| `agents-army ask`         | `<question>`                           | one line                                              | required  | `questions:question-carries-its-context`   |
+| `agents-army ask`         | `--context`                            | text, or `-` for stdin                                | required  | `questions:question-carries-its-context`   |
+| `agents-army ask`         | `--option`                             | one line, repeatable                                  | none      | `questions:question-carries-its-context`   |
+| `agents-army ask`         | `--recommend`                          | the number of an option                               | none      | `questions:question-carries-its-context`   |
+| `agents-army ask`         | `--open`                               | none                                                  | off       | `questions:question-carries-its-context`   |
+| `agents-army ask`         | `--task`                               | a task id                                             | none      | `questions:waiting-task-is-blocked`        |
+| `agents-army ask`         | `--authorize`                          | one of the forms below                                | none      | `questions:authorization-names-one-action` |
+| `agents-army reply <id>`  | `<text>`                               | text, or `-` for stdin                                | required  | `questions:session-corrects-its-question`  |
+| `agents-army reply <id>`  | `--context`, `--option`, `--recommend` | as for `ask`                                          | unchanged | `questions:session-corrects-its-question`  |
+| `agents-army answer <id>` | `<answer>`                             | the number of an option, or text for an open question | required  | `questions:only-the-user-answers`          |
+| `agents-army close <id>`  | `--result`                             | text                                                  | required  | `questions:asker-closes-its-question`      |
+| `agents-army assign <id>` | `<aide>`                               | the name of an aide                                   | required  | `questions:helper-takes-a-question`        |
+
+With `--authorize`, a question needs no context and no option, because the program writes both.
+
+| Form of `--authorize`                   | Permits        |
+| --------------------------------------- | -------------- |
+| `"retire <session>"`                    | one retirement |
+| `"restart <session>"`                   | one restart    |
+| `"adopt <session> <rank> <superior>"`   | one adoption   |
+| `"promote <session> <rank> <superior>"` | one promotion  |
+| `"move <session> <superior>"`           | one move       |
+
+## Machine output
+
+### `agents-army ask`
+
+- Stream: stdout
+- Format: one line, `id=d<number>`
+- Rule: `questions:question-carries-its-context`

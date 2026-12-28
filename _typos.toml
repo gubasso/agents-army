@@ -13,6 +13,9 @@ extend-exclude = [
 ]
 
 [default.extend-words]
+# Mistyped words that the specs use as examples.
+comand = "comand"
+captian = "captian"
 # A crate name.
 ratatui = "ratatui"
 # The prefix of a ruff rule.

@@ -1,0 +1,193 @@
+# Program Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`program:exit-code-says-what-happened` — The exit code says what happened](#programexit-code-says-what-happened--the-exit-code-says-what-happened)
+  - [`program:refused-command-changes-nothing` — A refused command changes nothing](#programrefused-command-changes-nothing--a-refused-command-changes-nothing)
+  - [`program:error-names-the-next-step` — An error names the cause and the next step](#programerror-names-the-next-step--an-error-names-the-cause-and-the-next-step)
+  - [`program:machine-output-is-clean` — The machine output is only data](#programmachine-output-is-clean--the-machine-output-is-only-data)
+  - [`program:output-fits-its-reader` — The output fits its reader](#programoutput-fits-its-reader--the-output-fits-its-reader)
+  - [`program:help-is-at-every-level` — Help is at every level](#programhelp-is-at-every-level--help-is-at-every-level)
+  - [`program:manual-is-inside` — The manual is in the program](#programmanual-is-inside--the-manual-is-in-the-program)
+  - [`program:shell-completes-names` — The shell completes commands and names](#programshell-completes-names--the-shell-completes-commands-and-names)
+  - [`program:missing-tool-is-named-first` — A missing tool is named before the work starts](#programmissing-tool-is-named-first--a-missing-tool-is-named-before-the-work-starts)
+  - [`program:files-follow-the-xdg-folders` — The files follow the XDG folders](#programfiles-follow-the-xdg-folders--the-files-follow-the-xdg-folders)
+  - [`program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard](#programfailure-without-a-screen-is-seen--a-failure-that-nobody-sees-reaches-the-dashboard)
+  - [`program:wait-says-what-it-waits-for` — A command that waits says why](#programwait-says-what-it-waits-for--a-command-that-waits-says-why)
+  - [`program:no-data-leaves-the-host` — The program sends no data away](#programno-data-leaves-the-host--the-program-sends-no-data-away)
+
+<!--TOC-->
+
+## Purpose
+
+Rules that hold for the whole of `agents-army`: the exit codes, the machine output, the errors, the help, and the host that it needs. The goals, the non-goals, and the feature inventory are in [the overview](./SPEC-program/overview.md). The exit codes and the global options are in [the interface contract](./SPEC-program/interface-contract.md).
+
+## Requirements
+
+### `program:exit-code-says-what-happened` — The exit code says what happened
+
+When a command ends, the program MUST use the exit code of the contract: done, refused or failed, a wrong use, or a mistake in the configuration.
+
+#### Scenario: Three ends
+
+- GIVEN a worker `worker-login`
+- WHEN the user retires it, retires it again, and then runs `retire` with no name
+- THEN the exit codes are 0, 1, and 2
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::exit_code_says_what_happened)'`
+
+### `program:refused-command-changes-nothing` — A refused command changes nothing
+
+If a command refuses or gets a wrong use, then the program MUST leave every file, session, and item as it was.
+
+#### Scenario: Half of a change is possible
+
+- GIVEN a promotion whose rank is allowed and whose new name is in use
+- WHEN the user runs it
+- THEN the session has its old rank and its old name
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::refused_command_changes_nothing)'`
+
+### `program:error-names-the-next-step` — An error names the cause and the next step
+
+When a command fails, the program MUST print on stderr what it did not do, why, and one next step where one exists.
+
+#### Scenario: A wrong name
+
+- GIVEN no session `worker-logn`
+- WHEN the user runs `agents-army resume worker-logn`
+- THEN stderr says that no session was resumed, that the name is unknown, and names `worker-login`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::error_names_the_next_step)'`
+
+### `program:machine-output-is-clean` — The machine output is only data
+
+When a command runs with `--json`, the program MUST print one JSON value on stdout and nothing else there, also for an error.
+
+The object holds `schema_version`. A field changes its meaning or goes away only with a new number.
+
+#### Scenario: A warning at the same time
+
+- GIVEN a session with older rules
+- WHEN a script reads `agents-army list --json`
+- THEN stdout is valid JSON, and the warning is on stderr
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::machine_output_is_clean)'`
+
+### `program:output-fits-its-reader` — The output fits its reader
+
+When a command prints to a terminal, the program MUST use the layout with color, and otherwise plain lines with no color and no control characters.
+
+`NO_COLOR` turns the color off in a terminal too.
+
+#### Scenario: A list in a pipe
+
+- GIVEN three sessions
+- WHEN the user runs `agents-army list | grep worker`
+- THEN each line is one session, with no color code in it
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::output_fits_its_reader)'`
+
+### `program:help-is-at-every-level` — Help is at every level
+
+When a caller passes `--help`, or runs `agents-army help <command>`, the program MUST print the use of that command, its options, one example, and its exit codes, and do nothing else.
+
+#### Scenario: An agent learns a command
+
+- GIVEN a session that never used `task`
+- WHEN it runs `agents-army help task add`
+- THEN it reads the options with one full example, and no task exists
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::help_is_at_every_level)'`
+
+### `program:manual-is-inside` — The manual is in the program
+
+When a caller runs `agents-army docs`, the program MUST print the list of the topics, and with a topic its text as Markdown, with no network.
+
+The topics cover each domain of the overview and one guide for the first day.
+
+#### Scenario: A host without a browser
+
+- GIVEN a session inside a sandbox with no network
+- WHEN it runs `agents-army docs refresh`
+- THEN it reads how a refresh works
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::manual_is_inside)'`
+
+### `program:shell-completes-names` — The shell completes commands and names
+
+When the user presses the completion key in a supported shell, the program MUST offer the commands, the options, and the names of the sessions, tasks, and items that fit.
+
+#### Scenario: A long name
+
+- GIVEN the sessions `worker-login` and `worker-cart`
+- WHEN the user types `agents-army focus worker-l` and presses the key
+- THEN the name `worker-login` completes
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::shell_completes_names)'`
+
+### `program:missing-tool-is-named-first` — A missing tool is named before the work starts
+
+When a command needs another program, the program MUST look for it before it changes anything, and name each one that is missing.
+
+It uses no other program in its place.
+
+#### Scenario: A script in Python without uv
+
+- GIVEN a host without `uv`
+- WHEN a session sends a script in Python
+- THEN the script is refused, and the error names `uv` and what needs it
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::missing_tool_is_named_first)'`
+
+### `program:files-follow-the-xdg-folders` — The files follow the XDG folders
+
+The program MUST keep its configuration, state, data, and sockets in the folders that the XDG variables name, and end with an error when `XDG_RUNTIME_DIR` is not set.
+
+#### Scenario: Another folder for the configuration
+
+- GIVEN `XDG_CONFIG_HOME` is `/data/conf`
+- WHEN the user runs `agents-army config list`
+- THEN the values come from `/data/conf/agents-army/config.toml`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::files_follow_the_xdg_folders)'`
+
+### `program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard
+
+When work of the service fails and no caller waits for its result, the program MUST write it to the log and show one item in the tab for stuck sessions, which the user ends with a key.
+
+#### Scenario: A restart in the background
+
+- GIVEN an accepted refresh, whose new conversation does not start
+- WHEN nobody looks at the tab
+- THEN one item names the session, the cause, and the next step
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::failure_without_a_screen_is_seen)'`
+
+### `program:wait-says-what-it-waits-for` — A command that waits says why
+
+While a command waits for more than one second, the program MUST print what it waits for.
+
+#### Scenario: A turn that takes long
+
+- GIVEN a worker in a long turn
+- WHEN the user retires it
+- THEN the terminal shows that the command waits for the end of the turn
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::wait_says_what_it_waits_for)'`
+
+### `program:no-data-leaves-the-host` — The program sends no data away
+
+The program MUST open no network connection of its own.
+
+The agents and the scripts that it starts use the network as their own programs do. For scripts in Python, it also starts `uv`, which downloads the Python version, the tools of the checks, and the packages.
+
+#### Scenario: A host with no network
+
+- GIVEN a host with no network
+- WHEN the user opens the dashboard, answers a question, and starts a script that needs no network
+- THEN everything works, and the service tried no connection
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::no_data_leaves_the_host)'`

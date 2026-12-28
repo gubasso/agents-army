@@ -1,0 +1,67 @@
+# Scripts interface contract
+
+The public interface of `SPEC-scripts.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                              | Flag or argument | Value                                     | Default                          | Rule                                       |
+| ------------------------------------ | ---------------- | ----------------------------------------- | -------------------------------- | ------------------------------------------ |
+| `agents-army script new <slug>`      | `<file>`         | a script file, or `-` for steps on stdin  | required                         | `scripts:script-is-shown-before-the-start` |
+| `agents-army script new <slug>`      | `--reason`       | one line                                  | the reason in the file           | `scripts:script-is-shown-before-the-start` |
+| `agents-army script new <slug>`      | `--needs`        | a slug, or `<session>/<slug>`, repeatable | none                             | `queue:needs-run-first`                    |
+| `agents-army script new <slug>`      | `--timeout`      | a duration, such as `90s`, `30m`, or `2h` | the limit in the file, else none | `scripts:time-limit-ends-a-script`         |
+| `agents-army script done <slug>`     | none             | none                                      | none                             | `scripts:done-keeps-a-needed-script`       |
+| `agents-army script withdraw <slug>` | none             | none                                      | none                             | `scripts:withdrawn-script-is-skipped`      |
+| `agents-army script show <slug>`     | `--json`         | none                                      | off                              | `scripts:result-reaches-its-session-once`  |
+| `agents-army script show <slug>`     | `--output`       | the number of a step                      | none                             | `scripts:result-reaches-its-session-once`  |
+
+A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
+
+## Configuration keys
+
+| Key                   | Type            | Default                                                                                 | Allowed values                      | Rule                                           |
+| --------------------- | --------------- | --------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------------- |
+| `run.command_timeout` | duration        | `10m`                                                                                   | a duration                          | `script-files:failed-command-stops-the-script` |
+| `run.watch`           | list of strings | `justfile`, `flake.nix`, `.envrc`, `Makefile`, `package.json`, `scripts/`               | patterns in the syntax of gitignore | `scripts:changed-tools-show-first`             |
+| `run.variables`       | list of strings | `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` | names of variables                  | `scripts:script-environment-is-stated`         |
+
+## Machine output
+
+### `agents-army script show <slug> --json`
+
+- Stream: stdout
+- Format: one JSON object
+- Rule: `scripts:result-reaches-its-session-once`
+
+```json
+{
+  "schema_version": 1,
+  "slug": "push-login",
+  "session": "worker-login",
+  "state": "failed",
+  "exit_code": 1,
+  "reason": null,
+  "steps": []
+}
+```
+
+| Field       | Type            | Always present | Meaning                                                               |
+| ----------- | --------------- | -------------- | --------------------------------------------------------------------- |
+| `slug`      | string          | yes            | the name of the script                                                |
+| `session`   | string          | yes            | the session that sent it                                              |
+| `state`     | string          | yes            | one of the states below                                               |
+| `exit_code` | integer or null | yes            | the exit code of the script, or null when it has none                 |
+| `reason`    | string or null  | yes            | why the program ended, held, or blocked it                            |
+| `steps`     | list of objects | yes            | the record of each step, as the contract of the script files gives it |
+
+| State         | Meaning                                                          |
+| ------------- | ---------------------------------------------------------------- |
+| `waiting`     | it waits for its start by the user                               |
+| `queued`      | the user started it, and it waits for a need or for a free place |
+| `held`        | a check or a change stops it until its session acts              |
+| `blocked`     | a script that it needs did not end as `ok`                       |
+| `running`     | it runs                                                          |
+| `ok`          | it ended with the exit code 0                                    |
+| `failed`      | it ended with another exit code, or passed its time limit        |
+| `interrupted` | the user stopped it, a signal ended it, or its run ended early   |
+| `withdrawn`   | its session took it back before it ran                           |

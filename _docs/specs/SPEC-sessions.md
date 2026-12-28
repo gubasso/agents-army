@@ -1,0 +1,285 @@
+# Sessions Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`sessions:bare-command-opens-the-general` — The command alone opens the general](#sessionsbare-command-opens-the-general--the-command-alone-opens-the-general)
+  - [`sessions:fitting-session-is-reused` — A session that fits is used before a new one opens](#sessionsfitting-session-is-reused--a-session-that-fits-is-used-before-a-new-one-opens)
+  - [`sessions:unknown-session-is-offered-first` — A session without a rank is offered first](#sessionsunknown-session-is-offered-first--a-session-without-a-rank-is-offered-first)
+  - [`sessions:session-has-its-own-name` — Each session has one name of its own](#sessionssession-has-its-own-name--each-session-has-one-name-of-its-own)
+  - [`sessions:session-works-at-its-home` — A session works at the home of its rank](#sessionssession-works-at-its-home--a-session-works-at-the-home-of-its-rank)
+  - [`sessions:brief-is-the-first-message` — A session starts with a complete brief](#sessionsbrief-is-the-first-message--a-session-starts-with-a-complete-brief)
+  - [`sessions:brief-is-only-text` — A brief stays text](#sessionsbrief-is-only-text--a-brief-stays-text)
+  - [`sessions:start-is-confirmed` — An opening ends with a running session or an error](#sessionsstart-is-confirmed--an-opening-ends-with-a-running-session-or-an-error)
+  - [`sessions:environment-is-clean` — A session starts with a clean environment](#sessionsenvironment-is-clean--a-session-starts-with-a-clean-environment)
+  - [`sessions:scratch-belongs-to-the-session` — Each session has one scratch folder](#sessionsscratch-belongs-to-the-session--each-session-has-one-scratch-folder)
+  - [`sessions:list-shows-the-real-state` — The list shows what each session does now](#sessionslist-shows-the-real-state--the-list-shows-what-each-session-does-now)
+  - [`sessions:session-comes-back-as-it-was` — An ended session comes back as it was](#sessionssession-comes-back-as-it-was--an-ended-session-comes-back-as-it-was)
+  - [`sessions:adoption-keeps-the-conversation` — An adopted session keeps its conversation](#sessionsadoption-keeps-the-conversation--an-adopted-session-keeps-its-conversation)
+  - [`sessions:one-process-for-one-conversation` — One conversation has one process](#sessionsone-process-for-one-conversation--one-conversation-has-one-process)
+  - [`sessions:conversation-stays-in-its-folder` — A session keeps its folder with its conversation](#sessionsconversation-stays-in-its-folder--a-session-keeps-its-folder-with-its-conversation)
+  - [`sessions:promotion-takes-everything-along` — A session with a new rank or name keeps all of its work](#sessionspromotion-takes-everything-along--a-session-with-a-new-rank-or-name-keeps-all-of-its-work)
+  - [`sessions:failed-change-restores-the-session` — A failed change leaves the session as it was](#sessionsfailed-change-restores-the-session--a-failed-change-leaves-the-session-as-it-was)
+  - [`sessions:old-name-starts-empty` — A reused name starts empty](#sessionsold-name-starts-empty--a-reused-name-starts-empty)
+
+<!--TOC-->
+
+## Purpose
+
+How a session of a coding agent opens, gets its name and its order, comes back, and changes its rank. Which rank stands under which belongs to `SPEC-chain.md`, the end of a session belongs to `SPEC-closing.md`, and a fresh context belongs to `SPEC-refresh.md`. The commands, the brief, and the machine output are in [the interface contract](./SPEC-sessions/interface-contract.md).
+
+## Requirements
+
+### `sessions:bare-command-opens-the-general` — The command alone opens the general
+
+When the user runs `agents-army` with no argument, the program MUST show the general that runs, or open one. When a session runs it, the program prints the help and opens nothing.
+
+#### Scenario: The general runs already
+
+- GIVEN a general in a tab of another window
+- WHEN the user runs `agents-army`
+- THEN that tab is in front, and no second general opens
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_opens_the_general)'`
+
+### `sessions:fitting-session-is-reused` — A session that fits is used before a new one opens
+
+If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
+
+An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. The option `--new` opens a new one.
+
+#### Scenario: A second worker for the same folder
+
+- GIVEN an idle worker in the worktree `shop@login`
+- WHEN its captain opens a worker there
+- THEN no session opens, and the output names the idle worker
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::fitting_session_is_reused)'`
+
+### `sessions:unknown-session-is-offered-first` — A session without a rank is offered first
+
+If the user opens a session in a project where agents outside the chain run, then the program MUST open nothing, and print the command that adopts each of them.
+
+The option `--new` opens a new one.
+
+#### Scenario: The user worked by hand before
+
+- GIVEN an agent that the user started by hand in `shop`
+- WHEN the user runs `agents-army open` there
+- THEN no session opens, and the output holds one `agents-army adopt` line
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::unknown_session_is_offered_first)'`
+
+### `sessions:session-has-its-own-name` — Each session has one name of its own
+
+The program MUST give each live session a name that no other live session has, and refuse a name outside the form of the contract.
+
+Without a given name, the name comes from the rank and the project, or from the task, with a number when the name is in use.
+
+#### Scenario: Two captains of projects with the same folder name
+
+- GIVEN `captain-shop` runs
+- WHEN the user opens a captain in another repository that is also named `shop`
+- THEN the new session is `captain-shop-2`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_has_its_own_name)'`
+
+### `sessions:session-works-at-its-home` — A session works at the home of its rank
+
+When a session opens, the program MUST start it in the folder that its rank gives.
+
+| Rank                                                 | Home                                                          |
+| ---------------------------------------------------- | ------------------------------------------------------------- |
+| general, colonel, aide of the general or of the user | the folder in `general.home`                                  |
+| captain, aide of a captain                           | the main checkout of the project                              |
+| lieutenant                                           | the main checkout of the project, or the worktree it is given |
+| worker                                               | the checkout or worktree it is given                          |
+
+A folder outside every git repository is refused for a captain, a lieutenant, and a worker.
+
+#### Scenario: A captain opens from a worktree
+
+- GIVEN the user stands in the worktree `shop@login`
+- WHEN the user opens a captain
+- THEN the captain works in the main checkout of `shop`, and the output says so
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_works_at_its_home)'`
+
+### `sessions:brief-is-the-first-message` — A session starts with a complete brief
+
+When a session opens, the program MUST give it one first message with its name, rank, superior, scope, order, condition of completion, and scratch folder.
+
+The caller writes the order and the condition of completion. The program writes the rest. Without a given scope, the message shows the project and its folder. An opening without an order is refused, except by the user, whose session waits for its order.
+
+#### Scenario: A brief with no condition of completion
+
+- GIVEN a brief that holds only an order
+- WHEN a captain opens a worker with it
+- THEN no session opens, and the error names the missing part
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_the_first_message)'`
+
+### `sessions:brief-is-only-text` — A brief stays text
+
+When a brief holds a line that looks like an option or a command, the program MUST pass it to the agent as text.
+
+A session gives a brief from its scratch folder or from stdin.
+
+#### Scenario: A brief that starts with two dashes
+
+- GIVEN a brief whose first line is `--resume old`
+- WHEN a session opens with it
+- THEN the new session reads that line in its first message, and no other conversation resumes
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_only_text)'`
+
+### `sessions:start-is-confirmed` — An opening ends with a running session or an error
+
+When the program opens a session, it MUST report success only after the agent runs, and otherwise report the last output of the agent within 60 seconds.
+
+A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it.
+
+#### Scenario: The agent is not logged in
+
+- GIVEN an agent that ends at once with the text `Please log in`
+- WHEN a captain starts a worker from a task
+- THEN the command fails and shows that text, and the task is `todo` again
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::start_is_confirmed)'`
+
+### `sessions:environment-is-clean` — A session starts with a clean environment
+
+When a session opens, the program MUST start it with the environment of a new login shell of the user, with the variables of `run.variables` from the desktop session, and no variable of the development environment of its caller.
+
+#### Scenario: A captain works in a development shell
+
+- GIVEN a captain whose shell has the tools of `shop` on its path
+- WHEN it opens a worker in another project
+- THEN the worker has none of these tools on its path
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::environment_is_clean)'`
+
+### `sessions:scratch-belongs-to-the-session` — Each session has one scratch folder
+
+When a session opens, the program MUST create a folder for its temporary files outside every project, and delete it when the session retires.
+
+A retired session that comes back gets a new empty one.
+
+#### Scenario: A worker leaves files behind
+
+- GIVEN a worker with three files in its scratch folder
+- WHEN it retires
+- THEN the folder is gone
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::scratch_belongs_to_the_session)'`
+
+### `sessions:list-shows-the-real-state` — The list shows what each session does now
+
+When a caller lists the sessions, the program MUST show for each one its name, rank, superior, agent, state, task, folder, and scope, as they are at that moment.
+
+A session whose agent ended is `ended` until it comes back or its record goes. A value that an agent cannot give is `unknown`.
+
+#### Scenario: An agent ended without a word
+
+- GIVEN a worker whose agent stopped by an error
+- WHEN the captain runs `agents-army list`
+- THEN the worker is `ended`, and its task still shows
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_real_state)'`
+
+### `sessions:session-comes-back-as-it-was` — An ended session comes back as it was
+
+When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
+
+The option `--desktop` gives it another desktop, which stays.
+
+If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
+
+#### Scenario: A terminal closed by mistake
+
+- GIVEN the tab of `captain-shop` closed
+- WHEN the user runs `agents-army resume captain-shop`
+- THEN the conversation goes on, and the workers of the captain still stand under it
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_back_as_it_was)'`
+
+### `sessions:adoption-keeps-the-conversation` — An adopted session keeps its conversation
+
+When a session that the program did not start joins the chain, the program MUST continue its conversation, and give it a name, a rank, the rules of that rank, and a brief.
+
+It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn.
+
+#### Scenario: The user started an agent by hand
+
+- GIVEN an idle agent that the user started in `shop`
+- WHEN the user adopts it as a captain
+- THEN it is `captain-shop`, and it still knows what the user told it before
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::adoption_keeps_the_conversation)'`
+
+### `sessions:one-process-for-one-conversation` — One conversation has one process
+
+When an adoption, a promotion, a restart, or a refresh starts a new process, the program MUST end the old one first.
+
+For a refresh, the old process ends after the accepted refresh. If the program cannot reach the terminal then, the refresh waits as `refresh:stopped-refresh-waits` says, and the stuck item names two steps for the user: end the agent there, and run `agents-army resume`, which starts the next generation.
+
+If it cannot reach the terminal for one of the other three actions, it refuses, and names the steps for the user: end the agent there, and run `agents-army resume`, or `agents-army adopt` with the id of the conversation.
+
+#### Scenario: An agent in an unknown terminal
+
+- GIVEN an agent that the user started in a terminal with no profile
+- WHEN the user adopts it
+- THEN the agent runs on, and the output names both steps
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::one_process_for_one_conversation)'`
+
+### `sessions:conversation-stays-in-its-folder` — A session keeps its folder with its conversation
+
+If an adoption or a promotion would give a session another home than its folder, then the program MUST refuse, change nothing, and name the command that opens a new session at that home.
+
+#### Scenario: A worker in a worktree becomes a captain
+
+- GIVEN a worker in the worktree `shop@login`
+- WHEN the user promotes it to captain
+- THEN it stays a worker, and the error names the main checkout of `shop`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::conversation_stays_in_its_folder)'`
+
+### `sessions:promotion-takes-everything-along` — A session with a new rank or name keeps all of its work
+
+When a session gets another rank or name, the program MUST keep its conversation, tasks, questions, scripts, messages, handoffs, and subordinates with it.
+
+If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate.
+
+#### Scenario: A worker becomes a captain
+
+- GIVEN `worker-shop` with an open question and a waiting script
+- WHEN the user promotes it to `captain-shop`
+- THEN the answer and the result of the script reach `captain-shop`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::promotion_takes_everything_along)'`
+
+### `sessions:failed-change-restores-the-session` — A failed change leaves the session as it was
+
+If an adoption, a promotion, or a restart fails after the old process ended, then the program MUST restore the earlier state, and print the command that brings the session back.
+
+#### Scenario: The new process does not start
+
+- GIVEN an idle worker, and an agent that fails at its next start
+- WHEN the user promotes the worker
+- THEN the list shows the worker with its old rank and the state `ended`, and the output names `agents-army resume`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::failed_change_restores_the_session)'`
+
+### `sessions:old-name-starts-empty` — A reused name starts empty
+
+When a new session takes the name of a retired one, the program MUST keep the old records apart, and give the new session none of them.
+
+#### Scenario: The second worker of a name
+
+- GIVEN the retired `worker-shop` left a handoff
+- WHEN a new `worker-shop` opens
+- THEN it gets no handoff, and the old one is still in the archive
+
+Verify: `cargo nextest run --test acceptance -E 'test(=sessions::old_name_starts_empty)'`

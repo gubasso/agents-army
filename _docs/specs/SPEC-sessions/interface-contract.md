@@ -1,0 +1,74 @@
+# Sessions interface contract
+
+The public interface of `SPEC-sessions.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                         | Flag or argument                  | Value                                                      | Default                                                                                     | Rule                                        |
+| ------------------------------- | --------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `agents-army`                   | none                              | none                                                       | none                                                                                        | `sessions:bare-command-opens-the-general`   |
+| `agents-army open <rank>`       | `<rank>`                          | a rank                                                     | `captain`, for the user                                                                     | `sessions:fitting-session-is-reused`        |
+| `agents-army open <rank>`       | `<dir>`                           | a folder of the project                                    | the current folder                                                                          | `sessions:session-works-at-its-home`        |
+| `agents-army open <rank>`       | `--name`                          | a session name                                             | from the rank and the project                                                               | `sessions:session-has-its-own-name`         |
+| `agents-army open <rank>`       | `--brief`                         | a file, or `-` for stdin                                   | none, only for the user                                                                     | `sessions:brief-is-the-first-message`       |
+| `agents-army open <rank>`       | `--scope`                         | one line                                                   | required for an aide and a colonel                                                          | `sessions:brief-is-the-first-message`       |
+| `agents-army open <rank>`       | `--superior`                      | a session name, or `user`, for the user only               | the caller. For a colonel, and for an aide that the user opens, the general                 | `chain:rank-has-allowed-superiors`          |
+| `agents-army open <rank>`       | `--agent`                         | the name of an agent profile                               | the agent of the rank                                                                       | `agents:agents-mix-in-one-chain`            |
+| `agents-army open <rank>`       | `--new`                           | none                                                       | off                                                                                         | `sessions:fitting-session-is-reused`        |
+| `agents-army open <rank>`       | `--here`, `--tab`                 | none                                                       | `--here` in a terminal of the user, else `--tab`. For an aide and a colonel, always `--tab` | `places:caller-gives-the-place`             |
+| `agents-army resume <session>`  | `--here`, `--tab`                 | none                                                       | as for `open`                                                                               | `places:caller-gives-the-place`             |
+| `agents-army adopt <session>`   | `--name`, `--scope`               | as for `open`                                              | as for `open`                                                                               | `sessions:adoption-keeps-the-conversation`  |
+| `agents-army adopt`             | `--conversation`                  | the id of an ended conversation, in place of `<session>`   | none                                                                                        | `sessions:one-process-for-one-conversation` |
+| `agents-army adopt`             | `--agent`                         | the name of an agent profile                               | required with `--conversation`                                                              | `sessions:one-process-for-one-conversation` |
+| `agents-army adopt`             | `--dir`                           | the folder where the conversation ran                      | the current folder                                                                          | `sessions:one-process-for-one-conversation` |
+| `agents-army promote <session>` | `--name`, `--scope`, `--superior` | as for `open`                                              | unchanged                                                                                   | `sessions:promotion-takes-everything-along` |
+| `agents-army whoami`            | `--json`                          | none                                                       | off                                                                                         | `sessions:list-shows-the-real-state`        |
+| `agents-army list`              | `--live`                          | none                                                       | off                                                                                         | `sessions:list-shows-the-real-state`        |
+| `agents-army list`              | `--dir`                           | a folder, which stands for its project with every worktree | every project                                                                               | `sessions:list-shows-the-real-state`        |
+
+| The session comes from | Its name                                                       |
+| ---------------------- | -------------------------------------------------------------- |
+| a task                 | `worker-<task id>`, or `lieutenant-<task id>`                  |
+| a scope                | `aide-<scope>`, `aide-<captain>-<scope>`, or `colonel-<scope>` |
+| a project              | `<rank>-<folder of the main checkout>`                         |
+
+A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user` is no session name, and only the general has the name `general`. The name of an aide of a captain starts with `aide-<captain>-`.
+
+## File formats
+
+### A brief
+
+- Encoding and syntax: UTF-8 Markdown, with the headings below
+- Rule: `sessions:brief-is-the-first-message`
+
+| Heading        | Required | Holds                                                 |
+| -------------- | -------- | ----------------------------------------------------- |
+| `## Order`     | yes      | what the session does                                 |
+| `## Done when` | yes      | the condition of completion                           |
+| `## Report`    | no       | what the report holds                                 |
+| `## Context`   | no       | what the session needs to know, and the files to read |
+
+## Configuration keys
+
+| Key            | Type | Default                           | Allowed values | Rule                                 |
+| -------------- | ---- | --------------------------------- | -------------- | ------------------------------------ |
+| `general.home` | path | `$XDG_DATA_HOME/agents-army/home` | a folder       | `sessions:session-works-at-its-home` |
+
+## Machine output
+
+### The fields of `agents-army list --json` that this spec adds
+
+- Stream: stdout
+- Format: members of each object in `sessions`
+- Rule: `sessions:list-shows-the-real-state`
+
+| Field            | Type            | Always present | Meaning                                                                                 |
+| ---------------- | --------------- | -------------- | --------------------------------------------------------------------------------------- |
+| `agent`          | string          | yes            | the name of the agent profile                                                           |
+| `state`          | string          | yes            | `starting`, `working`, `idle`, `stuck`, `refreshing`, `retiring`, `ended`, or `unknown` |
+| `dir`            | string          | yes            | the folder of the session                                                               |
+| `scope`          | string or null  | yes            | the scope                                                                               |
+| `generation`     | integer         | yes            | 1 for the first conversation, and one more after each refresh                           |
+| `context_tokens` | integer or null | yes            | the size of its context, or null when the agent does not tell it                        |
+| `chain`          | string          | yes            | the session directly under the user at the top of its chain                             |
+| `older_rules`    | boolean         | yes            | whether a new session of its rank would get other rules                                 |

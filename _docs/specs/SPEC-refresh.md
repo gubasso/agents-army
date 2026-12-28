@@ -1,0 +1,156 @@
+# Refresh Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`refresh:session-or-user-decides` — The session or the user decides on a refresh](#refreshsession-or-user-decides--the-session-or-the-user-decides-on-a-refresh)
+  - [`refresh:work-is-never-cut` — A refresh never stops work in the middle](#refreshwork-is-never-cut--a-refresh-never-stops-work-in-the-middle)
+  - [`refresh:size-gives-one-notice` — A large context gives one notice](#refreshsize-gives-one-notice--a-large-context-gives-one-notice)
+  - [`refresh:refresh-needs-a-passed-handoff` — A refresh starts only from a passed handoff](#refreshrefresh-needs-a-passed-handoff--a-refresh-starts-only-from-a-passed-handoff)
+  - [`refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn](#refreshrefresh-needs-the-end-of-a-turn--a-refresh-needs-a-known-end-of-the-turn)
+  - [`refresh:next-generation-takes-over` — The next generation takes over the same seat](#refreshnext-generation-takes-over--the-next-generation-takes-over-the-same-seat)
+  - [`refresh:messages-wait-for-the-next-generation` — A message during a refresh is not lost](#refreshmessages-wait-for-the-next-generation--a-message-during-a-refresh-is-not-lost)
+  - [`refresh:stopped-refresh-waits` — A refresh that cannot finish waits](#refreshstopped-refresh-waits--a-refresh-that-cannot-finish-waits)
+  - [`refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back](#refreshcompaction-gives-the-story-back--a-compaction-by-the-agent-gives-the-story-back)
+  - [`refresh:earlier-generations-stay` — The earlier handoffs stay for a while](#refreshearlier-generations-stay--the-earlier-handoffs-stay-for-a-while)
+
+<!--TOC-->
+
+## Purpose
+
+How a session continues its work with an empty context, for better work and fewer tokens. What it carries over belongs to `SPEC-handoff.md`. The commands and the configuration are in [the interface contract](./SPEC-refresh/interface-contract.md).
+
+## Requirements
+
+### `refresh:session-or-user-decides` — The session or the user decides on a refresh
+
+When a session asks for its own refresh, or the user asks for it, the program MUST accept it with no authorization, and refuse a request of any other session.
+
+A superior can propose a refresh in a message.
+
+#### Scenario: A captain wants a fresh worker
+
+- GIVEN a worker in the middle of its task
+- WHEN its captain runs `agents-army refresh worker-login`
+- THEN the command fails, and the worker works on
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::session_or_user_decides)'`
+
+### `refresh:work-is-never-cut` — A refresh never stops work in the middle
+
+When the user asks for a refresh, the program MUST tell the session once, and let the session choose the point where it writes its handoff.
+
+#### Scenario: The user asks during a hard problem
+
+- GIVEN a worker that looks for the cause of an error
+- WHEN the user asks for its refresh
+- THEN the worker finds the cause first, and then writes its handoff
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::work_is_never_cut)'`
+
+### `refresh:size-gives-one-notice` — A large context gives one notice
+
+When the context of a session passes the size in `refresh.notice_at`, the program MUST tell that session once, and nobody else.
+
+Where an agent cannot tell its size, no notice comes, and `agents-army doctor agents` says so.
+
+#### Scenario: A captain passes the size
+
+- GIVEN a captain with a context just below the size
+- WHEN two more turns take it above
+- THEN it gets one notice, and works on until a clean point
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::size_gives_one_notice)'`
+
+### `refresh:refresh-needs-a-passed-handoff` — A refresh starts only from a passed handoff
+
+When a session asks for its refresh, the program MUST check its handoff first, and refuse the refresh with each problem while the check fails.
+
+The session works on with its full context until the check passes. After three failed checks in a row, the program ends the request and lists the session as stuck with the problems, so that the user can look.
+
+#### Scenario: A story without its next steps
+
+- GIVEN a handoff with no next steps
+- WHEN its session runs `agents-army refresh`
+- THEN the same conversation goes on, and the output names `## Next steps`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_a_passed_handoff)'`
+
+### `refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn
+
+If the profile maps the end of a turn and that event never arrived in this session, then the program MUST refuse its refresh and name `agents-army agent settings`.
+
+For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the session stops its work after it.
+
+#### Scenario: The settings of the agent are not installed
+
+- GIVEN a session whose agent never sent an event
+- WHEN it asks for its refresh after a passed handoff
+- THEN the same conversation goes on, and the error names the settings
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_the_end_of_a_turn)'`
+
+### `refresh:next-generation-takes-over` — The next generation takes over the same seat
+
+When the turn ends after an accepted refresh, the program MUST start a new conversation from the handoff, with the same name, rank, superior, tasks, questions, scripts, scratch folder, and place.
+
+#### Scenario: A captain with three workers
+
+- GIVEN a captain with three workers and an open question
+- WHEN it refreshes
+- THEN the three workers stand under it, the answer reaches it, and its context holds the handoff and no earlier message
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::next_generation_takes_over)'`
+
+### `refresh:messages-wait-for-the-next-generation` — A message during a refresh is not lost
+
+While a refresh runs, the program MUST keep each message and answer for the next generation.
+
+#### Scenario: An answer at the wrong moment
+
+- GIVEN a captain whose old conversation ended a second ago
+- WHEN the user answers its question
+- THEN the next generation gets the answer
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::messages_wait_for_the_next_generation)'`
+
+### `refresh:stopped-refresh-waits` — A refresh that cannot finish waits
+
+If the next generation cannot start, then the program MUST keep the handoff, list the session as stuck with the cause, and finish the refresh when the cause is gone.
+
+The program tries again by itself when a text in the input line was the cause. For each other cause, the next restart or resume finishes the refresh, with no authorization.
+
+#### Scenario: The user typed in the tab
+
+- GIVEN an accepted refresh, and unsent text in the input line
+- WHEN the turn ends
+- THEN the old conversation stays, the stuck item shows the text, and the refresh goes on when the line is empty
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_waits)'`
+
+### `refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back
+
+When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, and the story of its last handoff again.
+
+Where the agent does not report a compaction, `agents-army whoami` gives the same text.
+
+#### Scenario: An agent compacts in a long task
+
+- GIVEN a worker of the second generation
+- WHEN its agent compacts the conversation
+- THEN its next turn starts with its rank, its task, and the story
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::compaction_gives_the_story_back)'`
+
+### `refresh:earlier-generations-stay` — The earlier handoffs stay for a while
+
+When a refresh ends, the program MUST keep the handoffs of the last three generations, and delete older ones.
+
+#### Scenario: A detail from yesterday
+
+- GIVEN a captain of the fifth generation
+- WHEN it runs `agents-army handoff list`
+- THEN the handoffs of the generations 3, 4, and 5 show
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::earlier_generations_stay)'`

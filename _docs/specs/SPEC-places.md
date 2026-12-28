@@ -1,0 +1,167 @@
+# Places Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`places:one-window-per-project` — One window holds a project on each desktop](#placesone-window-per-project--one-window-holds-a-project-on-each-desktop)
+  - [`places:caller-gives-the-place` — The caller gives the place](#placescaller-gives-the-place--the-caller-gives-the-place)
+  - [`places:tabs-follow-the-ranks` — The tabs stand in the order of the ranks](#placestabs-follow-the-ranks--the-tabs-stand-in-the-order-of-the-ranks)
+  - [`places:helper-stays-with-its-superior` — A helper opens beside its superior](#placeshelper-stays-with-its-superior--a-helper-opens-beside-its-superior)
+  - [`places:first-tab-is-the-users` — The first tab belongs to the user](#placesfirst-tab-is-the-users--the-first-tab-belongs-to-the-user)
+  - [`places:desktop-by-the-first-match` — The desktop comes from the first match](#placesdesktop-by-the-first-match--the-desktop-comes-from-the-first-match)
+  - [`places:unknown-desktop-opens-nothing` — An unknown desktop opens nothing](#placesunknown-desktop-opens-nothing--an-unknown-desktop-opens-nothing)
+  - [`places:any-terminal-works` — A session opens in any terminal](#placesany-terminal-works--a-session-opens-in-any-terminal)
+  - [`places:profile-adds-a-terminal` — A file adds a terminal or a desktop](#placesprofile-adds-a-terminal--a-file-adds-a-terminal-or-a-desktop)
+  - [`places:focus-command-moves-only-for-the-user` — Only the user moves the focus](#placesfocus-command-moves-only-for-the-user--only-the-user-moves-the-focus)
+  - [`places:tab-carries-the-name` — The tab carries the name of the session](#placestab-carries-the-name--the-tab-carries-the-name-of-the-session)
+
+<!--TOC-->
+
+## Purpose
+
+Where a session shows on the screen: the window, the tab, and the desktop. A terminal profile and a desktop profile hold what one program alone needs. The commands, the profiles, and the keys of the configuration are in [the interface contract](./SPEC-places/interface-contract.md).
+
+## Requirements
+
+### `places:one-window-per-project` — One window holds a project on each desktop
+
+When a session opens in a tab, the program MUST use the window of its project on the desktop of that session, or open one.
+
+All worktrees of a repository belong to one project. Of two windows of the project there, the one with the superior of the session wins, else the older one.
+
+#### Scenario: Two workers in two worktrees
+
+- GIVEN the window of `shop` with its captain
+- WHEN two workers open in `shop@login` and `shop@cart`
+- THEN both are tabs of that window
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::one_window_per_project)'`
+
+### `places:caller-gives-the-place` — The caller gives the place
+
+When the user opens or resumes a session in a terminal, the program MUST run it in that terminal, and otherwise in a tab.
+
+The options `--here` and `--tab` choose the other place. An aide and a colonel always open in a tab beside their superior, except with `--here`. The rules about windows, tabs, and desktops hold for a session in a tab.
+
+#### Scenario: The user and a captain open a worker
+
+- GIVEN the user in a terminal, and a captain in its tab
+- WHEN each one opens a worker
+- THEN the worker of the user runs in that terminal, and the other one in a new tab
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::caller_gives_the_place)'`
+
+### `places:tabs-follow-the-ranks` — The tabs stand in the order of the ranks
+
+Where the terminal can order its tabs, the program MUST place a new session by its rank: general, colonel, captain, lieutenant, worker, with each aide directly after its superior.
+
+A restart or a refresh keeps the place.
+
+#### Scenario: A captain refreshes
+
+- GIVEN a window with the tabs of a captain and two workers, in this order
+- WHEN the captain refreshes
+- THEN its new tab is before both workers
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::tabs_follow_the_ranks)'`
+
+### `places:helper-stays-with-its-superior` — A helper opens beside its superior
+
+When an aide or a colonel opens, the program MUST put it in the window of its superior.
+
+#### Scenario: An aide of a captain
+
+- GIVEN the captain of `shop` in a window on the second desktop
+- WHEN it opens an aide
+- THEN the aide is a tab of that window
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::helper_stays_with_its_superior)'`
+
+### `places:first-tab-is-the-users` — The first tab belongs to the user
+
+When the program opens a window for a project, it MUST open the first tab with the programs in `places.first_tab`, in the main checkout, before the tab of the session.
+
+By default, these are the editor of the user and a shell.
+
+#### Scenario: A new project
+
+- GIVEN no window of `shop`
+- WHEN a captain of `shop` opens
+- THEN the window has a tab with the editor and a shell, and then the tab of the captain
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::first_tab_is_the_users)'`
+
+### `places:desktop-by-the-first-match` — The desktop comes from the first match
+
+Where a desktop profile is set, the program MUST take the desktop of a session from the option, else from its name, else from its rank, else from its project, else from `places.default`.
+
+Of two projects that match, the longer path wins. Without a match, the window opens where the desktop puts it.
+
+#### Scenario: The rank wins over the project
+
+- GIVEN the rank `captain` on desktop `1`, and the project `shop` on desktop `5`
+- WHEN a captain of `shop` opens in a tab
+- THEN its window is on desktop `1`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::desktop_by_the_first_match)'`
+
+### `places:unknown-desktop-opens-nothing` — An unknown desktop opens nothing
+
+If the desktop of a session does not exist, then the program MUST open nothing, and name the desktops that exist.
+
+#### Scenario: A typing error in the configuration
+
+- GIVEN the rank `worker` on desktop `11`, and nine desktops
+- WHEN a worker opens
+- THEN no session opens, and the error names the nine desktops and the key
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::unknown_desktop_opens_nothing)'`
+
+### `places:any-terminal-works` — A session opens in any terminal
+
+Where no terminal profile fits, the program MUST open the session in the terminal of the user, and name the command for a session that another session opens.
+
+#### Scenario: A captain on a server
+
+- GIVEN a user on a remote host with no window system
+- WHEN a captain starts a worker from a task
+- THEN the worker waits as `starting`, and an item in the dashboard names the command that opens it in a terminal
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::any_terminal_works)'`
+
+### `places:profile-adds-a-terminal` — A file adds a terminal or a desktop
+
+When the user adds or replaces a terminal profile or a desktop profile in the configuration folder, the program MUST use it with no other change than its name in `places.terminal` or `places.desktop`.
+
+#### Scenario: A terminal that nobody knew
+
+- GIVEN a terminal `lark`, and `terminals/lark.toml` with a command for each action
+- WHEN the user sets `places.terminal` to `lark`, and a captain opens a worker
+- THEN the worker runs in a new tab of `lark`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::profile_adds_a_terminal)'`
+
+### `places:focus-command-moves-only-for-the-user` — Only the user moves the focus
+
+When the user runs `agents-army focus`, the program MUST bring the tab of the session to the front. When a session runs it, the program prints the place and moves nothing.
+
+#### Scenario: An aide looks for a worker
+
+- GIVEN the user types in a browser
+- WHEN an aide runs `agents-army focus worker-login`
+- THEN the aide reads the window and the tab, and the browser keeps the focus
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::focus_command_moves_only_for_the_user)'`
+
+### `places:tab-carries-the-name` — The tab carries the name of the session
+
+While a session runs in a tab, the program MUST show the name of the session as the title of that tab.
+
+#### Scenario: An agent that sets its own title
+
+- GIVEN an agent that changes the title of its terminal
+- WHEN it works on a task
+- THEN the tab still shows `worker-login`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=places::tab_carries_the_name)'`

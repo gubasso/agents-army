@@ -1,0 +1,174 @@
+# Agents Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`agents:profile-adds-an-agent` — A file adds an agent](#agentsprofile-adds-an-agent--a-file-adds-an-agent)
+  - [`agents:agents-mix-in-one-chain` — One chain can hold several agents](#agentsagents-mix-in-one-chain--one-chain-can-hold-several-agents)
+  - [`agents:session-gets-the-rules-of-its-rank` — Each agent gets the rules of the rank](#agentssession-gets-the-rules-of-its-rank--each-agent-gets-the-rules-of-the-rank)
+  - [`agents:command-works-without-an-event` — Every feature has a command](#agentscommand-works-without-an-event--every-feature-has-a-command)
+  - [`agents:gap-is-stated` — A missing ability is stated](#agentsgap-is-stated--a-missing-ability-is-stated)
+  - [`agents:event-counts-for-its-own-session` — An event counts only for its own session](#agentsevent-counts-for-its-own-session--an-event-counts-only-for-its-own-session)
+  - [`agents:missing-events-are-found` — A session without its events is found](#agentsmissing-events-are-found--a-session-without-its-events-is-found)
+  - [`agents:settings-are-only-printed` — The settings of an agent are printed](#agentssettings-are-only-printed--the-settings-of-an-agent-are-printed)
+  - [`agents:agent-is-tested` — A test shows what an agent can do here](#agentsagent-is-tested--a-test-shows-what-an-agent-can-do-here)
+  - [`agents:stuck-session-is-noticed` — A session that waits for the user is noticed](#agentsstuck-session-is-noticed--a-session-that-waits-for-the-user-is-noticed)
+  - [`agents:agents-stay-quiet` — The dashboard is the only one that notifies](#agentsagents-stay-quiet--the-dashboard-is-the-only-one-that-notifies)
+  - [`agents:broken-profile-stops-only-itself` — A broken profile stops only its own agent](#agentsbroken-profile-stops-only-itself--a-broken-profile-stops-only-its-own-agent)
+
+<!--TOC-->
+
+## Purpose
+
+How the program works with different coding agents in one chain. A profile, one file for each agent, holds everything that this agent alone needs. How a session opens belongs to `SPEC-sessions.md`, and the sandbox around an agent belongs to `SPEC-sandbox.md`. The profile, the events, and the commands are in [the interface contract](./SPEC-agents/interface-contract.md).
+
+## Requirements
+
+### `agents:profile-adds-an-agent` — A file adds an agent
+
+When the user adds or replaces a profile in the configuration folder, the program MUST use that agent with no other change.
+
+The program ships profiles for Claude Code, claude-session, Codex, codex-session, and pi.
+
+#### Scenario: An agent that nobody knew
+
+- GIVEN a new agent `robin` with a command to start and a command to resume
+- WHEN the user writes `agents/robin.toml` and opens a worker with `--agent robin`
+- THEN the worker runs in `robin`, under its captain, with its brief
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::profile_adds_an_agent)'`
+
+### `agents:agents-mix-in-one-chain` — One chain can hold several agents
+
+When a session opens, the program MUST take the agent from the option or the task, else from the rank in the project, else from the project, else from the rank, else from `agents.default`.
+
+#### Scenario: Another agent for one task
+
+- GIVEN the workers of `shop` use `codex`, and the task `add-login` names `claude`
+- WHEN the captain starts `add-login` and `fix-cart`
+- THEN the first worker runs in `claude`, and the second one in `codex`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::agents_mix_in_one_chain)'`
+
+### `agents:session-gets-the-rules-of-its-rank` — Each agent gets the rules of the rank
+
+When a session starts, resumes, or gets a new rank, the program MUST give its agent the common rules and the rules of its rank, in the way that the profile states, before its first turn.
+
+#### Scenario: Two agents, one rank
+
+- GIVEN a worker in `claude` and a worker in `pi`
+- WHEN both run `agents-army whoami --rules`
+- THEN both print the same rules, and each agent had them before its first message
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::session_gets_the_rules_of_its_rank)'`
+
+### `agents:command-works-without-an-event` — Every feature has a command
+
+The program MUST offer each feature that an event of an agent starts also as a command that a session or the user can run.
+
+#### Scenario: An agent without an event at the end of a turn
+
+- GIVEN an agent that reports nothing when its turn ends
+- WHEN its session runs `agents-army refresh` after a passed handoff
+- THEN the refresh goes on
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::command_works_without_an_event)'`
+
+### `agents:gap-is-stated` — A missing ability is stated
+
+Where an agent cannot do something that the program uses, the program MUST show it in `agents-army doctor agents`, with what happens in its place.
+
+A value that the agent cannot give shows as `unknown`, and never as a guess.
+
+#### Scenario: An agent that hides its context size
+
+- GIVEN a profile with no way to read the context size
+- WHEN the user runs `agents-army doctor agents`
+- THEN the line names the missing size, and says that the notice about a large context does not come
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::gap_is_stated)'`
+
+### `agents:event-counts-for-its-own-session` — An event counts only for its own session
+
+When an agent that a session started inside itself sends an event, the program MUST ignore it.
+
+#### Scenario: A worker starts an agent for a small question
+
+- GIVEN a worker whose shell command runs the same agent once, with the same settings
+- WHEN that inner agent ends its turn
+- THEN the worker is still `working`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::event_counts_for_its_own_session)'`
+
+### `agents:missing-events-are-found` — A session without its events is found
+
+When a session runs for one turn and none of the events in its profile arrived, the program MUST list it as stuck, and name `agents-army agent settings`.
+
+#### Scenario: The settings are not installed
+
+- GIVEN an agent whose settings do not call the program
+- WHEN a worker in that agent ends its first turn
+- THEN the stuck item names the agent and the command that prints the settings
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::missing_events_are_found)'`
+
+### `agents:settings-are-only-printed` — The settings of an agent are printed
+
+When a caller asks for the settings that an agent needs, the program MUST print them with the file where they belong, and change no file of the agent.
+
+#### Scenario: A user with another configuration tool
+
+- GIVEN a user who manages the files of the home folder with a tool
+- WHEN the user runs `agents-army agent settings claude`
+- THEN the output holds the text and the path, and the file is unchanged
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::settings_are_only_printed)'`
+
+### `agents:agent-is-tested` — A test shows what an agent can do here
+
+When the user or a session tests an agent, the program MUST open a trial session, try each ability that the profile states, print the result of each one, and close the session.
+
+#### Scenario: A new version changed an option
+
+- GIVEN a profile whose resume option no longer exists in the installed agent
+- WHEN the user runs `agents-army agent test codex`
+- THEN the line for the resume fails and shows the error of the agent, and the other abilities have their own results
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::agent_is_tested)'`
+
+### `agents:stuck-session-is-noticed` — A session that waits for the user is noticed
+
+When an agent waits at a permission prompt, a dialog, or a menu, the program MUST list its session as stuck with the kind of wait, and remove the item when the agent goes on.
+
+#### Scenario: A permission in a hidden tab
+
+- GIVEN a worker whose agent asks for a permission in a tab that nobody sees
+- WHEN one second passes
+- THEN the item is in the tab for stuck sessions, with the kind `permission`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::stuck_session_is_noticed)'`
+
+### `agents:agents-stay-quiet` — The dashboard is the only one that notifies
+
+Where a profile can turn off the notifications of its agent, the program MUST turn them off for a captain, a lieutenant, and a worker, unless the configuration says otherwise.
+
+#### Scenario: Ten workers end their turns
+
+- GIVEN ten workers with the default configuration
+- WHEN each one ends its turn
+- THEN no agent shows a desktop notification
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::agents_stay_quiet)'`
+
+### `agents:broken-profile-stops-only-itself` — A broken profile stops only its own agent
+
+If a profile is not valid or its agent is missing on the host, then the program MUST refuse to open a session with it, name the field or the program, and keep every other agent usable.
+
+#### Scenario: A field with a wrong name
+
+- GIVEN `agents/robin.toml` with the unknown field `comand`
+- WHEN a captain opens a worker with `--agent robin`
+- THEN no session opens, and the error names the file, the line, and the field `command`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::broken_profile_stops_only_itself)'`

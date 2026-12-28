@@ -1,0 +1,156 @@
+# Script Files interface contract
+
+The public interface of `SPEC-script-files.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                              | Flag or argument | Value                                     | Default       | Rule                                                                                                                        |
+| ------------------------------------ | ---------------- | ----------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `agents-army script check`           | `<file or slug>` | a file, `-` for stdin, or a queued script | required      | `script-files:queue-refuses-a-failed-check`                                                                                 |
+| `agents-army script check`           | `--json`         | none                                      | off           | `script-files:queue-refuses-a-failed-check`                                                                                 |
+| `agents-army script preview`         | `<file or slug>` | a file, or a queued script                | required      | `script-files:preview-changes-nothing`                                                                                      |
+| `agents-army script template <name>` | `--python`       | none                                      | steps in YAML | `script-files:new-script-starts-from-a-template`                                                                            |
+| `agents-army script lock <file>`     | none             | none                                      | none          | `script-files:lock-file-is-enforced`, `script-files:packages-come-ready-built`, `script-files:packages-come-from-one-index` |
+
+A value with the name of a script in the queue means that script. For a file with the same name, write its path with `./`.
+
+## File formats
+
+### A script of steps, `<name>.yaml`
+
+- Encoding and syntax: UTF-8 YAML
+- Rule: `script-files:steps-start-no-shell`
+
+```yaml
+version: 1
+reason: "Push the branch of the login work. The hooks passed."
+timeout: 5m
+steps:
+  - run: [git, push, -u, origin, add-login]
+    in: ~/Projects/shop@login
+  - secret: { save: token, text: "A new forge token with the repo scope." }
+  - run: [gh, auth, login, --with-token]
+    input: token
+    expect: "Logged in"
+```
+
+| Field     | Type     | Required | Meaning                       |
+| --------- | -------- | -------- | ----------------------------- |
+| `version` | integer  | yes      | 1                             |
+| `reason`  | string   | yes      | why the user runs it          |
+| `timeout` | duration | no       | the limit of the whole script |
+| `steps`   | list     | yes      | one step or more, in order    |
+
+| Field of a `run` step | Type            | Required | Meaning                                                                                                                                                                                                               |
+| --------------------- | --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`                 | list of strings | yes      | the program and its arguments. `{name}` stands for a saved value, inside one argument but never in the program. Any other text in braces, such as `stash@{0}`, stays as it is, and `{{name}}` gives the text `{name}` |
+| `in`                  | path            | no       | the folder. Without it, the folder where the session was when it sent the script                                                                                                                                      |
+| `input`               | name            | no       | a saved value or secret, for the standard input                                                                                                                                                                       |
+| `line_end`            | boolean         | no       | `true` adds a line end after the input. Without it, no line end                                                                                                                                                       |
+| `expect`              | string          | no       | a text that the output must hold, else the step fails                                                                                                                                                                 |
+| `timeout`             | duration        | no       | the limit of this step. Without it, the one of the script, else the one in `run.command_timeout`                                                                                                                      |
+
+A step can also be a prompt: `pause`, `ask`, `secret`, `confirm`, or `choose`. The contract of the prompts gives their fields.
+
+### A script in Python, `<name>.py`
+
+- Encoding and syntax: UTF-8 Python, with inline script metadata for its Python version and packages, and `<name>.py.lock` beside it when it has packages
+- Rule: `script-files:lock-file-is-enforced`
+
+| Name in the module `agents_army`                             | Meaning                                                               |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `@script(reason=..., timeout=...)`                           | marks the one function that runs                                      |
+| `read(args, cwd=..., timeout=...)`                           | runs a command that changes nothing, and returns its output           |
+| `run(args, cwd=..., input=..., line_end=False, timeout=...)` | runs a command that makes a change                                    |
+| `try_run(args, ...)`                                         | as `run`, and returns `Ok` or `Failed`                                |
+| `CommandError`                                               | the error of `read` and `run`, with `args`, `exit_code`, and `stderr` |
+
+### `scripts/pyproject.toml` in the configuration folder
+
+- Encoding and syntax: UTF-8 TOML
+- Rule: `script-files:environment-comes-from-the-program`
+
+It holds `requires-python`, the exact versions of `ruff`, `mypy`, and `pytest`, and the tables `tool.ruff` and `tool.mypy`. The table `tool.uv.index` can name one other package index, which replaces PyPI. More than one entry is a mistake. A mistake in this file stops only the scripts in Python, and `agents-army doctor config` names it. No variable and no other file of `uv` changes the index.
+
+## Configuration keys
+
+| Key                     | Type   | Default         | Allowed values            | Rule                                 |
+| ----------------------- | ------ | --------------- | ------------------------- | ------------------------------------ |
+| `scripts.checks."<id>"` | string | the level below | `error`, `warning`, `off` | `script-files:secret-checks-stay-on` |
+
+## Machine output
+
+### `agents-army script check --json`
+
+- Stream: stdout
+- Format: one JSON object with `schema_version` and `findings`
+- Rule: `script-files:queue-refuses-a-failed-check`
+
+```json
+{
+  "schema_version": 1,
+  "findings": [
+    { "id": "secret/literal", "level": "error", "line": 7, "text": "token = \"REDACTED\"", "fix": "Take the token with a secret prompt." }
+  ]
+}
+```
+
+| Field   | Type    | Always present | Meaning                                              |
+| ------- | ------- | -------------- | ---------------------------------------------------- |
+| `id`    | string  | yes            | the id of the check                                  |
+| `level` | string  | yes            | `error`, `warning`, or `accepted`                    |
+| `line`  | integer | yes            | the line, or 0 for the whole script                  |
+| `text`  | string  | yes            | the line, with each secret hidden                    |
+| `fix`   | string  | yes            | the correction, or the reason of an accepted finding |
+
+### One step in the record of a script
+
+- Stream: a member of `steps` in `agents-army script show --json`
+- Format: one JSON object
+- Rule: `script-files:each-step-is-recorded`
+
+| Field        | Type                    | Always present | Meaning                                       |
+| ------------ | ----------------------- | -------------- | --------------------------------------------- |
+| `line`       | integer                 | yes            | the line of the step in the script            |
+| `kind`       | string                  | yes            | `read`, `run`, or the kind of a prompt        |
+| `command`    | list of strings or null | yes            | the program and its arguments, with no secret |
+| `dir`        | string or null          | yes            | the folder                                    |
+| `started_at` | date and time           | yes            | the start                                     |
+| `seconds`    | number                  | yes            | the duration                                  |
+| `exit_code`  | integer or null         | yes            | the exit code of the command                  |
+| `stderr`     | string or null          | yes            | the error output                              |
+| `stdout`     | string or null          | yes            | the normal output, at most 64 KiB             |
+| `text`       | string or null          | yes            | the question of a prompt                      |
+| `answer`     | string or null          | yes            | the answer of a prompt, or `received, hidden` |
+
+## Error codes
+
+Each code is the `id` of a finding, on stdout. A finding with the level `error` ends `script check` and `script new` with the exit code 1.
+
+| Code                      | Level   | Condition                                                                                                                                                                                                           | Rule                                              |
+| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `shape/invalid`           | error   | the file does not have one of the two forms                                                                                                                                                                         | `script-files:queue-refuses-a-failed-check`       |
+| `shell/started`           | error   | a command starts a shell, such as `sh`, `bash`, `dash`, `zsh`, `fish`, or `ksh`, also behind `sudo`, `doas`, `env`, `nice`, `nohup`, `timeout`, `setsid`, `time`, `xargs`, `ssh`, `systemd-run`, `nix`, or `direnv` | `script-files:no-script-starts-a-shell`           |
+| `command/not-fixed`       | error   | the program of a step or a call is a saved value or is computed                                                                                                                                                     | `script-files:program-of-a-command-is-fixed`      |
+| `text/control`            | error   | the text holds a control character other than a line end or a tab                                                                                                                                                   | `script-files:queue-refuses-a-failed-check`       |
+| `environment/closed`      | error   | the sandbox of the session closes something that the check of a script in Python needs                                                                                                                              | `script-files:session-code-runs-as-the-session`   |
+| `command/outside-library` | error   | a Python script starts a process without the library                                                                                                                                                                | `script-files:each-step-is-recorded`              |
+| `secret/literal`          | error   | the text holds a token, a key, or a password                                                                                                                                                                        | `script-files:secret-checks-stay-on`              |
+| `secret/leak`             | error   | a secret goes to an argument, a variable, or a print                                                                                                                                                                | `script-files:secret-checks-stay-on`              |
+| `error/hidden`            | error   | a Python script catches an error and does nothing with it                                                                                                                                                           | `script-files:failed-command-stops-the-script`    |
+| `outcome/ignored`         | error   | a script ignores the outcome of `try_run`                                                                                                                                                                           | `script-files:expected-failure-has-an-outcome`    |
+| `lint/ruff`               | error   | ruff has a finding                                                                                                                                                                                                  | `script-files:environment-comes-from-the-program` |
+| `types/mypy`              | error   | mypy has a finding in its strict mode                                                                                                                                                                               | `script-files:environment-comes-from-the-program` |
+| `test/failed`             | error   | a test beside the script fails                                                                                                                                                                                      | `script-files:tests-run-with-the-check`           |
+| `package/not-exact`       | error   | a package has no exact version                                                                                                                                                                                      | `script-files:lock-file-is-enforced`              |
+| `package/not-built`       | error   | a package has no wheel for this host and the Python version of the script environment                                                                                                                               | `script-files:packages-come-ready-built`          |
+| `package/other-source`    | error   | a package comes from another source than the index of the user                                                                                                                                                      | `script-files:packages-come-from-one-index`       |
+| `lock/outdated`           | error   | the lock file is missing or does not match                                                                                                                                                                          | `script-files:lock-file-is-enforced`              |
+| `safety/no-verify`        | error   | a git command skips the hooks                                                                                                                                                                                       | `script-files:one-finding-can-be-accepted`        |
+| `safety/force-push`       | error   | a push replaces the remote branch without a lease                                                                                                                                                                   | `script-files:one-finding-can-be-accepted`        |
+| `scope/user-only`         | warning | no command needs the user, so the session can run it                                                                                                                                                                | `script-files:queue-refuses-a-failed-check`       |
+| `scope/needs-check`       | warning | a push whose reason names no check that passed                                                                                                                                                                      | `script-files:queue-refuses-a-failed-check`       |
+| `allow/reason`            | error   | a comment accepts a finding and gives no reason                                                                                                                                                                     | `script-files:one-finding-can-be-accepted`        |
+| `allow/rule`              | error   | a comment names an unknown finding, or one that no comment accepts                                                                                                                                                  | `script-files:one-finding-can-be-accepted`        |
+| `integrity/changed`       | error   | a queued script changed after its check                                                                                                                                                                             | `script-files:secret-checks-stay-on`              |
+| `integrity/folder`        | error   | the folder of a queued script is a link or not its own                                                                                                                                                              | `script-files:secret-checks-stay-on`              |

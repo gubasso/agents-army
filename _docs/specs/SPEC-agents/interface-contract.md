@@ -1,0 +1,144 @@
+# Agents interface contract
+
+The public interface of `SPEC-agents.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                              | Flag or argument | Value                                     | Default           | Rule                                        |
+| ------------------------------------ | ---------------- | ----------------------------------------- | ----------------- | ------------------------------------------- |
+| `agents-army agent list`             | `--json`         | none                                      | off               | `agents:profile-adds-an-agent`              |
+| `agents-army agent settings <agent>` | none             | none                                      | none              | `agents:settings-are-only-printed`          |
+| `agents-army agent test <agent>`     | `--sandbox`      | the name of a sandbox profile             | `sandbox.default` | `agents:agent-is-tested`                    |
+| `agents-army event <kind>`           | none             | the event as the agent gives it, on stdin | none              | `agents:event-counts-for-its-own-session`   |
+| `agents-army whoami`                 | `--rules`        | none                                      | off               | `agents:session-gets-the-rules-of-its-rank` |
+| `agents-army doctor agents`          | `--json`         | none                                      | off               | `agents:gap-is-stated`                      |
+
+## File formats
+
+### An agent profile, `agents/<agent>.toml` in the configuration folder
+
+- Encoding and syntax: UTF-8 TOML
+- Rule: `agents:profile-adds-an-agent`
+
+```toml
+start = ["robin", "--name={name}", "--rules={rules}", "--", "{message}"]
+resume = ["robin", "--resume={conversation}", "--rules={rules}"]
+quiet = ["--no-notifications"]
+cannot = ["input_line"]
+
+[message]
+way = "command"
+command = ["robin", "queue", "{conversation}", "{message}"]
+
+[conversation]
+files = "~/.robin/sessions/{conversation}.jsonl"
+context_tokens = "usage.total_tokens"
+
+[events]
+turn_ended = "on_stop"
+needs_user = "on_permission"
+tool = "on_tool"
+
+[tools]
+edit = ["write_file", "edit_file"]
+menu = ["ask_user"]
+path = "input.path"
+deny = '{ "allow": false, "reason": "{reason}" }'
+
+[fields]
+conversation = "session_id"
+tool = "tool_name"
+
+[settings]
+file = "~/.robin/hooks.json"
+text = '''
+{
+  "on_stop": "agents-army event turn_ended",
+  "on_permission": "agents-army event needs_user",
+  "on_tool": "agents-army event tool"
+}
+'''
+```
+
+| Field                 | Required                                                | Meaning                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start`               | yes                                                     | the command that starts a session                                                                                                                                                                |
+| `resume`              | no                                                      | the command that continues a conversation                                                                                                                                                        |
+| `quiet`               | no                                                      | the arguments that turn its notifications off                                                                                                                                                    |
+| `version.lowest`      | no                                                      | the lowest version that works                                                                                                                                                                    |
+| `version.command`     | with `version.lowest`                                   | the command that prints the version                                                                                                                                                              |
+| `message.way`         | yes                                                     | `event`, `command`, or `terminal`: how a message arrives. `terminal` types a message only with `input_line`, the event `needs_user`, and the actions `screen` and `type` of the terminal profile |
+| `message.command`     | with the way `command`, or with `when_idle = "command"` | the command that gives the message to the agent                                                                                                                                                  |
+| `message.answers`     | with the way `event`. Allowed with each other way       | for each event whose answer can carry a text, the answer that adds this text to the context of the agent. `{message}` stands for the text                                                        |
+| `message.when_idle`   | no                                                      | `command` or `terminal`: how a message arrives with the way `event` while no turn runs. `terminal` has the conditions of the way `terminal`                                                      |
+| `conversation`        | no                                                      | the files of a conversation, and the field with the size of the context                                                                                                                          |
+| `input_line`          | no                                                      | the pattern of the text that the user did not send, on the screen of the agent                                                                                                                   |
+| `events`              | no                                                      | the name that the agent gives to each event of the program                                                                                                                                       |
+| `settings`            | no                                                      | the text that the agent needs, and its file                                                                                                                                                      |
+| `tools.edit`          | no                                                      | the names of the tools that edit a file. It needs the event `tool`                                                                                                                               |
+| `tools.path`          | with `tools.edit`                                       | the field of the event `tool` that holds the path of the file                                                                                                                                    |
+| `tools.menu`          | no                                                      | the names of the tools that open a menu for the user. It needs the event `tool`                                                                                                                  |
+| `tools.deny`          | with `tools.edit` or `tools.menu`                       | the text that denies a tool. `{reason}` stands for the reason                                                                                                                                    |
+| `fields.conversation` | no                                                      | the field of an event that holds the id of the conversation                                                                                                                                      |
+| `fields.tool`         | with `tools.edit` or `tools.menu`                       | the field of the event `tool` that holds the name of the tool                                                                                                                                    |
+| `skills`              | no                                                      | the folder where the agent looks for skills. Without it, `agents-army skill land` refuses and names `agents-army skill show`                                                                     |
+| `cannot`              | no                                                      | the abilities that the agent does not have                                                                                                                                                       |
+
+The words in braces are `{name}`, `{rules}`, `{message}`, `{conversation}`, `{dir}`, and `{reason}`. Each one stands for its value inside one argument. In `message.answers` and `tools.deny`, the program puts the value in as the content of a JSON string, escaped as JSON requires.
+
+An agent with the way `event` has a table such as this one:
+
+```toml
+[message]
+way = "event"
+when_idle = "terminal"
+
+[message.answers]
+prompt = '{ "context": "{message}" }'
+turn_ended = '{ "continue": true, "context": "{message}" }'
+```
+
+With the way `event`, the answers carry each text that the program gives to a session, such as a message, the notice of `refresh:size-gives-one-notice`, or the request of the user for a refresh. With each way, they carry the reminder of `questions:reminder-is-short` and the story of `refresh:compaction-gives-the-story-back`. Without an answer for these two, `agents-army pending` and `agents-army whoami` give the same text. Several texts at one event are one text, in the order of sending. With no `message.when_idle`, a message to an idle session waits for its next event, and `agents-army doctor agents` states this gap and each missing event.
+
+| Event        | The agent reports that                               |
+| ------------ | ---------------------------------------------------- |
+| `started`    | a conversation started or goes on                    |
+| `prompt`     | a turn starts                                        |
+| `tool`       | it wants to use a tool. The answer can deny it       |
+| `needs_user` | it waits at a permission prompt, a dialog, or a menu |
+| `turn_ended` | the turn ended                                       |
+| `ended`      | the conversation or the program ended                |
+| `compacted`  | it shortened its context                             |
+
+An ability is a field of the profile or an event. `cannot` takes the same names.
+
+## Configuration keys
+
+| Key                  | Type            | Default                                          | Allowed values                      | Rule                             |
+| -------------------- | --------------- | ------------------------------------------------ | ----------------------------------- | -------------------------------- |
+| `agents.default`     | string          | `claude`                                         | the name of a profile               | `agents:agents-mix-in-one-chain` |
+| `ranks.<rank>.agent` | string          | `agents.default`                                 | the name of a profile               | `agents:agents-mix-in-one-chain` |
+| `ranks.<rank>.args`  | list of strings | empty                                            | arguments of the agent of that rank | `agents:agents-mix-in-one-chain` |
+| `ranks.<rank>.quiet` | boolean         | `true` for `captain`, `lieutenant`, and `worker` | `true`, `false`                     | `agents:agents-stay-quiet`       |
+
+A section `projects."<path>"` can hold `agent`, and the same keys of `ranks` for that project.
+
+## Machine output
+
+### `agents-army agent test`
+
+- Stream: stdout
+- Format: one line for each ability, with `ok`, `failed`, or `cannot`, the ability, and the error of the agent
+- Rule: `agents:agent-is-tested`
+
+It ends with the exit code 1 when an ability has the result `failed`.
+
+### `agents-army event`
+
+- Stream: stdout
+- Format: nothing, the text of `tools.deny` when the program denies a tool, or the text of `message.answers` for this event when a text waits for the session. The exit code is 0 in each case
+- Rule: `chain:coordinators-delegate`, `questions:menus-only-where-the-user-works`, `messages:message-arrives-once`, `questions:reminder-is-short`, `refresh:compaction-gives-the-story-back`
+
+When both apply, the program prints `tools.deny`, and the text waits for the next event.
+
+At `turn_ended`, it prints nothing while an accepted refresh, a restart, or a retirement with its report waits for the end of the turn. A waiting text then goes to the new process. After a retirement, its sender learns that the session ended.

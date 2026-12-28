@@ -1,0 +1,163 @@
+# Service Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`service:changes-at-one-moment-both-land` — Two changes at the same moment both land](#servicechanges-at-one-moment-both-land--two-changes-at-the-same-moment-both-land)
+  - [`service:session-is-known-by-its-socket` — A session is known by its own socket](#servicesession-is-known-by-its-socket--a-session-is-known-by-its-own-socket)
+  - [`service:file-is-read-as-the-caller` — A file is read with the access of the caller](#servicefile-is-read-as-the-caller--a-file-is-read-with-the-access-of-the-caller)
+  - [`service:session-has-a-fixed-list` — A session has a fixed list of commands](#servicesession-has-a-fixed-list--a-session-has-a-fixed-list-of-commands)
+  - [`service:request-runs-to-its-end` — An accepted request runs to its end](#servicerequest-runs-to-its-end--an-accepted-request-runs-to-its-end)
+  - [`service:values-stay-values` — A value never becomes an option](#servicevalues-stay-values--a-value-never-becomes-an-option)
+  - [`service:failure-loses-nothing` — A failure of the service loses nothing](#servicefailure-loses-nothing--a-failure-of-the-service-loses-nothing)
+  - [`service:update-waits-for-the-scripts` — An update waits for the running scripts](#serviceupdate-waits-for-the-scripts--an-update-waits-for-the-running-scripts)
+  - [`service:missing-service-is-named` — A missing service is named at once](#servicemissing-service-is-named--a-missing-service-is-named-at-once)
+  - [`service:state-is-private` — The state belongs to the user alone](#servicestate-is-private--the-state-belongs-to-the-user-alone)
+  - [`service:damaged-file-stops-only-itself` — A damaged file stops only its own part](#servicedamaged-file-stops-only-itself--a-damaged-file-stops-only-its-own-part)
+
+<!--TOC-->
+
+## Purpose
+
+The one background process that holds the state of the program, serves the commands, keeps the scripts running, and sends the notifications. How it is installed belongs to `SPEC-setup.md`. The sockets and the commands of a session are in [the interface contract](./SPEC-service/interface-contract.md).
+
+## Requirements
+
+### `service:changes-at-one-moment-both-land` — Two changes at the same moment both land
+
+When two commands change the state at the same moment, the program MUST keep both changes, or refuse one of them with its cause.
+
+#### Scenario: Two captains at the same moment
+
+- GIVEN two captains that each add a task in the same second
+- WHEN both commands end
+- THEN both tasks exist, and neither command failed
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::changes_at_one_moment_both_land)'`
+
+### `service:session-is-known-by-its-socket` — A session is known by its own socket
+
+When a request arrives on the socket of a session, the program MUST treat it as a request of that session, whatever else the request says.
+
+Each session has its own socket, which `AGENTS_ARMY_SOCKET` names, and a sandbox opens only that one. The socket is the only identity of a session.
+
+#### Scenario: A worker claims to be the general
+
+- GIVEN a worker inside a sandbox
+- WHEN it sets `AGENTS_ARMY_SOCKET` to the path of the general and runs `agents-army retire captain-shop`
+- THEN the command fails, because that socket is not open to the worker
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::session_is_known_by_its_socket)'`
+
+### `service:file-is-read-as-the-caller` — A file is read with the access of the caller
+
+When a command takes a file, the program MUST read it with the access of the caller, and refuse a file that the caller cannot read.
+
+#### Scenario: A brief with a private key
+
+- GIVEN a session in a sandbox that closes `~/.ssh`
+- WHEN it adds `~/.ssh/id_ed25519` to a handoff
+- THEN the command fails, and no copy exists
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_the_caller)'`
+
+### `service:session-has-a-fixed-list` — A session has a fixed list of commands
+
+If a session asks for a command outside the list of the contract, then the program MUST refuse it and run nothing.
+
+#### Scenario: A session starts a script
+
+- GIVEN a waiting script
+- WHEN a session sends the command `run` on its socket
+- THEN the script waits on, and the error says that only the user can do this
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::session_has_a_fixed_list)'`
+
+### `service:request-runs-to-its-end` — An accepted request runs to its end
+
+When a caller goes away after its request was accepted, the program MUST finish the request.
+
+#### Scenario: A captain restarts itself through its superior
+
+- GIVEN the general restarts a captain, and the terminal of the general closes
+- WHEN the restart is half done
+- THEN the captain runs again in its new process
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::request_runs_to_its_end)'`
+
+### `service:values-stay-values` — A value never becomes an option
+
+When a request holds a value that starts with `-`, the program MUST treat it as that value in each program that it starts.
+
+#### Scenario: A scope that looks like an option
+
+- GIVEN a session that opens an aide with the scope `--dangerous`
+- WHEN the program starts the agent
+- THEN the agent gets no option `--dangerous`, and the list shows it as the scope
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_values)'`
+
+### `service:failure-loses-nothing` — A failure of the service loses nothing
+
+If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
+
+The sessions of the agents run on in the meantime, and their commands wait up to ten seconds for the service.
+
+#### Scenario: The service is killed
+
+- GIVEN a captain that added a task, and the service is killed a moment later
+- WHEN the captain lists its tasks
+- THEN the command waits for the new service, and the task is in the list
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::failure_loses_nothing)'`
+
+### `service:update-waits-for-the-scripts` — An update waits for the running scripts
+
+When the user restarts the service for a new version, the program MUST start no other script, wait until the running scripts end, and then restart.
+
+A command of another version than the service names `agents-army service restart`.
+
+#### Scenario: A long backup runs
+
+- GIVEN a new version, and a script that copies a disk
+- WHEN the user restarts the service
+- THEN the output names the script that it waits for, and the copy ends first
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::update_waits_for_the_scripts)'`
+
+### `service:missing-service-is-named` — A missing service is named at once
+
+If the service does not run and does not start, then the program MUST end each command with the cause and the next step.
+
+#### Scenario: The unit is not installed
+
+- GIVEN a host where the user did not run the setup
+- WHEN the user runs `agents-army list`
+- THEN the command ends within ten seconds, and names `agents-army setup`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::missing_service_is_named)'`
+
+### `service:state-is-private` — The state belongs to the user alone
+
+The program MUST create each file and folder of its state and each socket so that no other user of the host can read them.
+
+#### Scenario: A host with two users
+
+- GIVEN a second user on the host
+- WHEN that user opens the folder of the state or a socket
+- THEN the system refuses the access
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::state_is_private)'`
+
+### `service:damaged-file-stops-only-itself` — A damaged file stops only its own part
+
+If one file of the state cannot be read, then the program MUST name it, leave it unchanged, and keep the rest usable.
+
+#### Scenario: One broken task file
+
+- GIVEN two captains, and the task file of the first one is cut in the middle
+- WHEN the second captain lists its tasks
+- THEN the list shows, and `agents-army doctor service` names the broken file
+
+Verify: `cargo nextest run --test acceptance -E 'test(=service::damaged_file_stops_only_itself)'`

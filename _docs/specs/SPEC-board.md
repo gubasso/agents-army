@@ -1,0 +1,100 @@
+# Board Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`board:start-is-one-key` — One key starts a script](#boardstart-is-one-key--one-key-starts-a-script)
+  - [`board:queue-shows-the-order` — The queue shows what runs and what comes next](#boardqueue-shows-the-order--the-queue-shows-what-runs-and-what-comes-next)
+  - [`board:screen-never-moves-while-typing` — The screen never moves while the user types](#boardscreen-never-moves-while-typing--the-screen-never-moves-while-the-user-types)
+  - [`board:keys-reach-only-one-target` — Keys go either to the script or to the dashboard](#boardkeys-reach-only-one-target--keys-go-either-to-the-script-or-to-the-dashboard)
+  - [`board:leaving-asks-about-running-scripts` — Leaving asks what happens to running scripts](#boardleaving-asks-about-running-scripts--leaving-asks-what-happens-to-running-scripts)
+  - [`board:summary-names-each-result` — A summary names each result](#boardsummary-names-each-result--a-summary-names-each-result)
+
+<!--TOC-->
+
+## Purpose
+
+The part of the dashboard where the user starts scripts and follows them. The list of everything that waits belongs to `SPEC-inbox.md`, the order and the run belong to `SPEC-queue.md`, and the prompts belong to `SPEC-prompts.md`. The keys are in [the interface contract](./SPEC-board/interface-contract.md).
+
+## Requirements
+
+### `board:start-is-one-key` — One key starts a script
+
+When the user presses the start key on a script, the program MUST start it and show it in the box `Queue`, with no other command.
+
+A second key starts every script of the list, after one confirmation that names them. The rules of `SPEC-queue.md` decide what else needs a confirmation. Enter means no at each confirmation of the dashboard, except at the question of what happens to running scripts.
+
+#### Scenario: Three scripts, one after the other
+
+- GIVEN three waiting scripts
+- WHEN the user presses the start key on two of them
+- THEN those two are in `Queue`, and the third one is in `Inbox`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::start_is_one_key)'`
+
+### `board:queue-shows-the-order` — The queue shows what runs and what comes next
+
+While the box `Queue` is open, the program MUST show each script below the script that it needs, with its state, its place in the order, and what it waits for.
+
+A running script shows its live output. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`.
+
+#### Scenario: Two scripts run and two wait
+
+- GIVEN `run.jobs` is 2, two running scripts, `docs` that needs nothing, and `deploy` that needs the running `push`
+- WHEN the user opens `Queue`
+- THEN `docs` shows that it waits for a free place, and `deploy` stands below `push` and waits for it
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_order)'`
+
+### `board:screen-never-moves-while-typing` — The screen never moves while the user types
+
+While the selected script needs input, the program MUST keep it selected.
+
+When the selected script needs no input and another one starts to need it, the program selects that one. The terminal rings once, and its title names the script.
+
+#### Scenario: A second script asks at the wrong moment
+
+- GIVEN the user types a password for `deploy`
+- WHEN `rotate-token` starts to need input
+- THEN `deploy` stays on the screen, and `rotate-token` is selected after the user finished
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::screen_never_moves_while_typing)'`
+
+### `board:keys-reach-only-one-target` — Keys go either to the script or to the dashboard
+
+While a script shows its live output, the program MUST send each key to that script, except the prefix key and the key after it.
+
+#### Scenario: The letter that also stops a script
+
+- GIVEN a script that asks for a name, and `x` is the stop key of the dashboard
+- WHEN the user types `x`
+- THEN the letter is in the name, and the script runs on
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::keys_reach_only_one_target)'`
+
+### `board:leaving-asks-about-running-scripts` — Leaving asks what happens to running scripts
+
+When the user leaves the dashboard while scripts run, the program MUST ask whether the running scripts and the queue go on or stop, with going on as the default.
+
+#### Scenario: The user presses Enter
+
+- GIVEN two running scripts
+- WHEN the user leaves and presses Enter at the question
+- THEN the dashboard closes, and both scripts run on
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::leaving_asks_about_running_scripts)'`
+
+### `board:summary-names-each-result` — A summary names each result
+
+When the execution queue is empty again, the program MUST show one summary with each script that ended since its first start, its result, and each held script with its reason.
+
+When no dashboard is open at that moment, the summary shows at the next opening.
+
+#### Scenario: One of five failed
+
+- GIVEN five started scripts, one of which failed
+- WHEN the last one ends
+- THEN the summary shows four `ok`, one `failed`, and the last output line of that one
+
+Verify: `cargo nextest run --test acceptance -E 'test(=board::summary_names_each_result)'`

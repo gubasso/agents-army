@@ -1,0 +1,238 @@
+# Inbox Specification
+
+<!--TOC-->
+
+- [Purpose](#purpose)
+- [Requirements](#requirements)
+  - [`inbox:one-place-for-everything` — Everything that waits is in one place](#inboxone-place-for-everything--everything-that-waits-is-in-one-place)
+  - [`inbox:tabs-split-the-kinds` — A tab shows one kind of item](#inboxtabs-split-the-kinds--a-tab-shows-one-kind-of-item)
+  - [`inbox:boxes-follow-the-state` — An item is in one of five boxes](#inboxboxes-follow-the-state--an-item-is-in-one-of-five-boxes)
+  - [`inbox:item-opens-beside-the-list` — The selected item shows in full](#inboxitem-opens-beside-the-list--the-selected-item-shows-in-full)
+  - [`inbox:filter-narrows-the-list` — A filter narrows the list](#inboxfilter-narrows-the-list--a-filter-narrows-the-list)
+  - [`inbox:item-opens-in-the-editor` — An item opens in the editor of the user](#inboxitem-opens-in-the-editor--an-item-opens-in-the-editor-of-the-user)
+  - [`inbox:edit-can-be-the-answer` — An edit of the file is an answer](#inboxedit-can-be-the-answer--an-edit-of-the-file-is-an-answer)
+  - [`inbox:message-keeps-the-item-open` — A message keeps the item open](#inboxmessage-keeps-the-item-open--a-message-keeps-the-item-open)
+  - [`inbox:history-is-kept` — Each change of an item is kept](#inboxhistory-is-kept--each-change-of-an-item-is-kept)
+  - [`inbox:go-to-a-stuck-session` — One key goes to a stuck session](#inboxgo-to-a-stuck-session--one-key-goes-to-a-stuck-session)
+  - [`inbox:help-finds-and-runs` — The help finds an action and runs it](#inboxhelp-finds-and-runs--the-help-finds-an-action-and-runs-it)
+  - [`inbox:main-keys-stay-visible` — The main keys stay visible](#inboxmain-keys-stay-visible--the-main-keys-stay-visible)
+  - [`inbox:one-notification-for-all` — One notification covers everything](#inboxone-notification-for-all--one-notification-covers-everything)
+  - [`inbox:focus-stays-with-the-user` — The focus stays where the user left it](#inboxfocus-stays-with-the-user--the-focus-stays-where-the-user-left-it)
+  - [`inbox:text-is-shown-safely` — Text of a session cannot disturb the screen](#inboxtext-is-shown-safely--text-of-a-session-cannot-disturb-the-screen)
+  - [`inbox:marks-work-without-color` — Each mark is readable with no color](#inboxmarks-work-without-color--each-mark-is-readable-with-no-color)
+
+<!--TOC-->
+
+## Purpose
+
+The dashboard of everything that waits for the user: decisions, scripts, stuck sessions, work after a reboot, and messages, in one full-screen terminal program. How a session asks belongs to `SPEC-questions.md`, and the part where scripts run belongs to `SPEC-board.md`. The keys, the item file, and the machine output are in [the interface contract](./SPEC-inbox/interface-contract.md).
+
+## Requirements
+
+### `inbox:one-place-for-everything` — Everything that waits is in one place
+
+While the dashboard is open, the program MUST show every item that waits for the user, and show each change within one second.
+
+#### Scenario: A session asks while the dashboard is open
+
+- GIVEN the open dashboard with two items
+- WHEN a worker asks a question
+- THEN the third item shows within one second, and the selected item stays the same
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::one_place_for_everything)'`
+
+### `inbox:tabs-split-the-kinds` — A tab shows one kind of item
+
+The program MUST show a tab for all items, and one tab each for decisions, scripts, stuck sessions, work after a reboot, and messages, with the count of each.
+
+#### Scenario: Many scripts wait
+
+- GIVEN twelve waiting scripts and one decision
+- WHEN the user opens the tab of the decisions
+- THEN the list holds that one decision
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::tabs_split_the_kinds)'`
+
+### `inbox:boxes-follow-the-state` — An item is in one of five boxes
+
+The program MUST show each item in exactly one box, by the table.
+
+| Box      | Holds                                                                                                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Inbox`  | items that wait for the user, a new reply, a stuck session, a message, a failure of the service, and a handoff that is ready |
+| `Drafts` | items that the user edited and did not submit                                                                                |
+| `Queue`  | scripts that the user started, which run or wait for their turn                                                              |
+| `Sent`   | items that wait for the session, held scripts, and a handoff that waits for the restart of the host                          |
+| `Done`   | closed items, ended scripts, and blocked scripts, with their history                                                         |
+
+#### Scenario: A session replies to a message
+
+- GIVEN an item in `Sent`, because the user asked its session something
+- WHEN the session replies
+- THEN the item is in `Inbox` again, with the reply at its end
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::boxes_follow_the_state)'`
+
+### `inbox:item-opens-beside-the-list` — The selected item shows in full
+
+When the user selects an item, the program MUST show its whole text beside the list: the question, the context, the options, the notes, and the messages.
+
+#### Scenario: The user reads without another window
+
+- GIVEN a decision with a context of forty lines
+- WHEN the user selects it
+- THEN the text shows beside the list, and the user scrolls it there
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::item_opens_beside_the_list)'`
+
+### `inbox:filter-narrows-the-list` — A filter narrows the list
+
+When the user presses `/` and types, the program MUST show only the items whose id, session, or title holds the text, until the user clears it.
+
+#### Scenario: The items of one captain
+
+- GIVEN twenty items of six sessions
+- WHEN the user presses `/` and types `shop`
+- THEN only the items of `captain-shop` and those with `shop` in the title show
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::filter_narrows_the_list)'`
+
+### `inbox:item-opens-in-the-editor` — An item opens in the editor of the user
+
+When the user presses the edit key, the program MUST open the file of the item in `$VISUAL`, else `$EDITOR`, and show the dashboard again when the editor ends.
+
+While the editor is open, a change by a session waits and lands after it.
+
+#### Scenario: A session replies during the edit
+
+- GIVEN the user has the item `d12` open in the editor
+- WHEN its session sends a reply
+- THEN the text of the user is unchanged, and the reply stands below it after the editor ends
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::item_opens_in_the_editor)'`
+
+### `inbox:edit-can-be-the-answer` — An edit of the file is an answer
+
+When the user submits an edited item, the program MUST send the session the exact difference that the user made, as the final answer, after one confirmation that shows it.
+
+#### Scenario: The user writes the answer into the text
+
+- GIVEN the user changed option 1 and added a note in the file of `d12`
+- WHEN the user submits it and confirms
+- THEN the session gets both changes, and the item is in `Sent`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::edit_can_be_the_answer)'`
+
+### `inbox:message-keeps-the-item-open` — A message keeps the item open
+
+When the user sends an edit as a message, the program MUST send it to the session and leave the question unanswered.
+
+#### Scenario: The user needs a number first
+
+- GIVEN the decision `d12`
+- WHEN the user sends the message `What does option 1 cost?`
+- THEN the session gets it, the task that waits for `d12` stays blocked, and the item is in `Sent`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::message_keeps_the_item_open)'`
+
+### `inbox:history-is-kept` — Each change of an item is kept
+
+When the user or a session changes an item, the program MUST record the change with its author and its time, and show the history on request.
+
+The items are files in a git repository that the program owns.
+
+#### Scenario: Who changed the options
+
+- GIVEN an item that its session changed after a message of the user
+- WHEN the user opens the history
+- THEN it shows both versions, their authors, and their times
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::history_is_kept)'`
+
+### `inbox:go-to-a-stuck-session` — One key goes to a stuck session
+
+When the user presses the go key on a stuck session, the program MUST show the terminal of that session.
+
+A session is stuck when it waits at a permission prompt, a dialog, a menu, or an unsent draft.
+
+#### Scenario: A worker waits for a permission
+
+- GIVEN a worker at a permission prompt
+- WHEN the user presses the go key on its item
+- THEN the tab of the worker is in front, and the item goes away when the user has answered the prompt
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::go_to_a_stuck_session)'`
+
+### `inbox:help-finds-and-runs` — The help finds an action and runs it
+
+When the user presses `?`, the program MUST show every action of the current view with its key, narrow the list as the user types, and run the selected action on Enter.
+
+#### Scenario: The user forgot the key of the history
+
+- GIVEN a selected decision
+- WHEN the user presses `?`, types `hist`, and presses Enter
+- THEN the history of that decision shows
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::help_finds_and_runs)'`
+
+### `inbox:main-keys-stay-visible` — The main keys stay visible
+
+The program MUST show the main keys of the current view in the last line of the screen.
+
+#### Scenario: Another view, other keys
+
+- GIVEN the tab of the decisions
+- WHEN the user changes to the tab of the scripts
+- THEN the last line shows the keys of the scripts
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::main_keys_stay_visible)'`
+
+### `inbox:one-notification-for-all` — One notification covers everything
+
+While items wait, the program MUST keep at most one desktop notification, with the count and a button that opens the dashboard, and remove it when nothing waits.
+
+While the dashboard has the focus, no notification shows.
+
+#### Scenario: Three questions within a minute
+
+- GIVEN a closed dashboard
+- WHEN three sessions ask one question each
+- THEN one notification shows the count 3, and its button opens the dashboard
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::one_notification_for_all)'`
+
+### `inbox:focus-stays-with-the-user` — The focus stays where the user left it
+
+When an item arrives or a session changes, the program MUST keep the window, the tab, and the desktop that the user has in front.
+
+#### Scenario: The user writes in another window
+
+- GIVEN the user types in a browser
+- WHEN a script needs input
+- THEN the browser keeps the focus
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::focus_stays_with_the_user)'`
+
+### `inbox:text-is-shown-safely` — Text of a session cannot disturb the screen
+
+When the program shows text that a session wrote, it MUST print each control character in a visible form.
+
+#### Scenario: A reason with an escape code
+
+- GIVEN a script whose reason holds a code that clears the screen
+- WHEN the user selects it
+- THEN the code shows as text, and the screen stays as it is
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::text_is_shown_safely)'`
+
+### `inbox:marks-work-without-color` — Each mark is readable with no color
+
+When the program shows a state, it MUST use a word or a sign for it, and color only as an addition that `NO_COLOR` turns off.
+
+#### Scenario: A terminal with no color
+
+- GIVEN `NO_COLOR` is set
+- WHEN the user looks at a failed and a running script
+- THEN each one has its own sign and word
+
+Verify: `cargo nextest run --test acceptance -E 'test(=inbox::marks_work_without_color)'`

@@ -1,0 +1,104 @@
+# Places interface contract
+
+The public interface of `SPEC-places.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command                                  | Flag or argument | Value                 | Default                | Rule                                           |
+| ---------------------------------------- | ---------------- | --------------------- | ---------------------- | ---------------------------------------------- |
+| `agents-army focus <session>`            | none             | none                  | none                   | `places:focus-command-moves-only-for-the-user` |
+| `agents-army open`, `agents-army resume` | `--desktop`      | the name of a desktop | from the configuration | `places:desktop-by-the-first-match`            |
+
+An aide and a colonel take no `--desktop`, because they open beside their superior.
+
+## File formats
+
+### A terminal profile, `terminals/<terminal>.toml`, and a desktop profile, `desktops/<desktop>.toml`
+
+- Encoding and syntax: UTF-8 TOML, with one table `actions`, whose values are commands
+- Rule: `places:profile-adds-a-terminal`
+
+The program starts the command of an action, gives it one JSON object on stdin, and reads one JSON object from its stdout. An action that a profile leaves out is an ability that the program does not use.
+
+| Action     | Of the profile | Gets                                                               | Gives                             |
+| ---------- | -------------- | ------------------------------------------------------------------ | --------------------------------- |
+| `list`     | terminal       | nothing more                                                       | `windows`                         |
+| `open`     | terminal       | `window`, `position`, `title`, `session`, `dir`, `commands`, `env` | `window`, `tab`, `desktop_window` |
+| `focus`    | terminal       | `window`, `tab`                                                    | nothing                           |
+| `close`    | terminal       | `window`, `tab`                                                    | nothing                           |
+| `screen`   | terminal       | `window`, `tab`, `pid`                                             | `text`                            |
+| `type`     | terminal       | `window`, `tab`, `pid`, `text`                                     | nothing                           |
+| `desktops` | desktop        | nothing more                                                       | `desktops`, `windows`             |
+| `place`    | desktop        | `window`, `desktop`                                                | nothing                           |
+| `focus`    | desktop        | `window`                                                           | nothing                           |
+
+Each object that an action gets also holds `schema_version`, which is 1. An action that gives nothing can print nothing.
+
+| Field            | Type             | Meaning                                                                                                                                                                                                |
+| ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `window`         | string or null   | the id of a window. In a desktop profile, it is the id that the desktop knows. In `open`, null asks for a new window                                                                                   |
+| `tab`            | string           | the id of a tab                                                                                                                                                                                        |
+| `desktop_window` | string or null   | the id that the desktop knows for this window, or null where the terminal cannot tell it                                                                                                               |
+| `position`       | integer or null  | the place of the new tab, counted from 0, or null for the end. A terminal that cannot order its tabs ignores it                                                                                        |
+| `title`          | string           | the title of the tab. It stays when a program in the tab sets another one                                                                                                                              |
+| `session`        | string or null   | the name that `open` got for the tab, or null for each other tab                                                                                                                                       |
+| `dir`            | string           | the full path of the folder where each command starts                                                                                                                                                  |
+| `commands`       | list of commands | each command is a list of strings, the program and its arguments. The first one is the main program of the tab, and each other one opens beside it in the same tab. A tab of a session has one command |
+| `processes`      | list of objects  | each program that runs in the tab, with `pid`, an integer, and `command`, a list of strings                                                                                                            |
+| `pid`            | integer          | one process of `processes`. The action works on the part of the tab where this process runs                                                                                                            |
+| `env`            | object           | the complete environment of each command                                                                                                                                                               |
+| `text`           | string           | the text on the screen of that part of the tab, or the text to type. The text to type holds no control character except a line end and a tab, and the program shows each other one in a visible form   |
+| `desktops`       | list of strings  | the names of the desktops, in their order                                                                                                                                                              |
+| `desktop`        | string or null   | the name of a desktop. For a window on several desktops, it is the first one, and for a window on every desktop, it is null                                                                            |
+
+The two `windows` lists have these forms, first the one of `list`, then the one of `desktops`. The windows stand from the oldest to the newest, and the tabs from the first to the last:
+
+```json
+{
+  "windows": [
+    {
+      "window": "w1",
+      "desktop_window": "71303175",
+      "tabs": [
+        {
+          "tab": "t1",
+          "title": "editor",
+          "session": null,
+          "processes": [{ "pid": 4101, "command": ["nvim"] }, { "pid": 4102, "command": ["bash"] }]
+        },
+        {
+          "tab": "t2",
+          "title": "captain-shop",
+          "session": "captain-shop",
+          "processes": [{ "pid": 4120, "command": ["robin", "--name=captain-shop"] }]
+        }
+      ]
+    }
+  ]
+}
+```
+
+```json
+{
+  "desktops": ["1", "2"],
+  "windows": [{ "window": "71303175", "desktop": "1" }]
+}
+```
+
+`open` keeps the name of the session with the tab, so that `list` can give it back. For a session that the user started in a terminal, the program finds the tab through the process of its agent in `processes`. The same field shows what runs in an empty window, for `closing:empty-window-is-kept`. The editor of the program counts as empty only while its `screen` shows the same text as after its start. In each other case, and where the profile has no action `screen`, it counts as in use. `type` enters the text as one paste, so that a line end in it submits nothing, and then submits it with Enter. The program uses `close` only for a tab that `open` created for a session, and for the tabs of an empty window that the user agreed to close. It ends each other session through its process, and the tab stays. The new process of such a session opens in a new tab directly after the old one.
+
+`open`, `place`, and `type` leave the focus of the user where it is. An action that fails ends with another exit code than 0, and the program shows its stderr as the cause. A window whose `desktop_window` is null is not placed, and `agents-army doctor places` says so.
+
+The program ships the terminal profile `kitty` and the desktop profile `dwm`.
+
+## Configuration keys
+
+| Key                         | Type            | Default                                                                                     | Allowed values                                                   | Rule                                |
+| --------------------------- | --------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------- |
+| `places.terminal`           | string          | the first profile, in the order of the alphabet, whose action `list` ends with 0, else none | the name of a profile                                            | `places:any-terminal-works`         |
+| `places.desktop`            | string          | none                                                                                        | the name of a profile                                            | `places:desktop-by-the-first-match` |
+| `places.first_tab`          | list of strings | `editor`, `shell`                                                                           | `editor`, `shell`, or a command. An empty list opens no such tab | `places:first-tab-is-the-users`     |
+| `places.default`            | string          | none                                                                                        | the name of a desktop                                            | `places:desktop-by-the-first-match` |
+| `places.sessions.<session>` | string          | none                                                                                        | the name of a desktop                                            | `places:desktop-by-the-first-match` |
+| `places.ranks.<rank>`       | string          | none                                                                                        | the name of a desktop                                            | `places:desktop-by-the-first-match` |
+| `places.projects."<path>"`  | string          | none                                                                                        | the name of a desktop. The path can hold `*`                     | `places:desktop-by-the-first-match` |

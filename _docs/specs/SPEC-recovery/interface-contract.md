@@ -1,0 +1,26 @@
+# Recovery interface contract
+
+The public interface of `SPEC-recovery.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+
+## Commands and flags
+
+| Command               | Flag or argument | Value                | Default                         | Rule                                    |
+| --------------------- | ---------------- | -------------------- | ------------------------------- | --------------------------------------- |
+| `agents-army recover` | `--list`         | none                 | off                             | `recovery:restart-is-detected`          |
+| `agents-army recover` | `<session>`      | an owner, repeatable | the owner of each ready handoff | `recovery:user-starts-the-recovery`     |
+| `agents-army recover` | `--unplanned`    | none                 | off                             | `recovery:unplanned-restart-is-offered` |
+
+## Machine output
+
+### `agents-army recover`
+
+- Stream: stdout
+- Format: one line for each session, with one of the words below, the name, and the cause where one exists
+- Rule: `recovery:superior-comes-first`
+
+| Word      | Meaning                                                 |
+| --------- | ------------------------------------------------------- |
+| `resumed` | the session runs again                                  |
+| `running` | it ran already, and got its handoff                     |
+| `skipped` | its superior did not come back                          |
+| `failed`  | it did not start. The command ends with the exit code 1 |
