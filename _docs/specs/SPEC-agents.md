@@ -200,7 +200,7 @@ If a profile is not valid or its agent is missing on the host, then the program 
 
 #### Scenario: A field with a wrong name
 
-- GIVEN an entry `robin`, and `agents/robin.toml` with the unknown field `program`
+- GIVEN an entry `robin`, and `agents/robin.toml` with the unknown field `processes`
 - WHEN a captain opens a worker with `--agent robin`
 - THEN no session opens, and the error names the file, the line, and the field `process`
 
