@@ -28,11 +28,12 @@ The public interface of `SPEC-sessions.md`. Each entry serves the rule that its 
 
 Where `open` starts nothing, its exit code tells whether an order got lost. A call of a session with no brief is refused with 1 in each case. For a fitting session, the exit code is 0 when the user gives no brief, and 1 when the call has one, because nobody got that brief. For agents outside the chain, it is 1. With the exit code 1, the name of the session and each `agents-army adopt` line stand on stderr.
 
-| The session comes from | Its name                                                       |
-| ---------------------- | -------------------------------------------------------------- |
-| a task                 | `worker-<task id>`, or `lieutenant-<task id>`                  |
-| a scope                | `aide-<scope>`, `aide-<captain>-<scope>`, or `colonel-<scope>` |
-| a project              | `<rank>-<folder of the main checkout>`                         |
+| The session comes from     | Its name                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| a task                     | `worker-<task id>`, or `lieutenant-<task id>`                                        |
+| a scope                    | `aide-<scope>`, `aide-<captain>-<scope>`, or `colonel-<scope>`                       |
+| a project                  | `<rank>-<folder of the main checkout>`                                               |
+| an agent outside the chain | `agent-<folder of the main checkout>`, or `agent-<its folder>` outside every project |
 
 A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user` and `agents-army` are no session names, and only the general has the name `general`. A command that would give one of these three names to another session ends with 2. The name of an aide of a captain starts with `aide-<captain>-`.
 

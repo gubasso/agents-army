@@ -63,6 +63,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::rank_has_allowed_s
 
 If a command would create a cycle, a second general, or a session under a superior that does not exist, then the program MUST refuse and change nothing.
 
+A command that names a session as the superior needs one that runs. An ended session keeps its subordinates, by `chain:orphan-moves-to-allowed-superior`, and gets no new one.
+
 #### Scenario: An earlier general comes back
 
 - GIVEN a general runs, and an earlier general is retired
