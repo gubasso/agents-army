@@ -1,0 +1,378 @@
+//! The rules of `_docs/specs/SPEC-doctor.md`.
+
+use serde_json::Value;
+
+use crate::support::{Notifications, Output, World};
+
+/// The categories in the order of the contract.
+const CATEGORIES: [&str; 6] = [
+    "service", "config", "agents", "sandbox", "places", "scripts",
+];
+const MISTAKE: &str = "[run]\nheron = 7\n";
+/// Without these lines, no missing terminal and no missing desktop is a problem.
+const PLACES: &str = "[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n";
+
+/// The ways to say that a program is not there.
+const MISSING: [&str; 3] = ["missing", "not installed", "not found"];
+
+/// A host where nothing is wrong, and where the service runs.
+#[track_caller]
+fn healthy_host() -> (World, Notifications) {
+    let world = World::without_service();
+    let notifications = world.notifications();
+    let _ = world.install_python_scripts();
+    world.configure(PLACES);
+    world.start_service();
+    (world, notifications)
+}
+
+/// The checks of every category, with the fields of the contract.
+#[track_caller]
+fn checks(world: &World) -> Vec<Value> {
+    let result = world.user(&["doctor", "--json"]).json();
+    assert_eq!(result["schema_version"], 1);
+    let checks = result["checks"].as_array().unwrap().clone();
+    for check in &checks {
+        assert!(CATEGORIES.contains(&check["category"].as_str().unwrap()));
+        assert!(!check["check"].as_str().unwrap().is_empty(), "{check}");
+        assert!(!check["text"].as_str().unwrap().is_empty(), "{check}");
+        let next = check["next"].as_str();
+        assert!(next.is_some() || check["next"].is_null(), "{check}");
+        match check["result"].as_str().unwrap() {
+            "ok" | "note" | "skipped" => {}
+            "failed" => assert!(next.is_some_and(|next| !next.is_empty()), "{check}"),
+            other => panic!("the result `{other}` in {check}"),
+        }
+    }
+    checks
+}
+
+/// The name and the result of each check of a category.
+fn results(checks: &[Value], category: &str) -> Vec<(String, String)> {
+    let word = |check: &Value, field: &str| check[field].as_str().unwrap().to_owned();
+    checks
+        .iter()
+        .filter(|check| check["category"] == category)
+        .map(|check| (word(check, "check"), word(check, "result")))
+        .collect()
+}
+
+/// The checks of a category with this result.
+fn with_result<'a>(checks: &'a [Value], category: &str, result: &str) -> Vec<&'a Value> {
+    checks
+        .iter()
+        .filter(|check| check["category"] == category && check["result"] == result)
+        .collect()
+}
+
+/// The one failed check of a category whose text holds each word.
+#[track_caller]
+fn failure<'a>(checks: &'a [Value], category: &str, words: &[&str]) -> &'a Value {
+    let failed = with_result(checks, category, "failed");
+    let found = failed.iter().find(|check| {
+        let text = check["text"].as_str().unwrap();
+        words.iter().all(|word| text.contains(word))
+    });
+    found.unwrap_or_else(|| panic!("no failure of {category} with {words:?} in {checks:#?}"))
+}
+
+/// The output for a person shows a problem and its next step.
+#[track_caller]
+fn shows(output: &Output, check: &Value) {
+    for field in ["text", "next"] {
+        let text = check[field].as_str().unwrap();
+        assert!(output.stdout.contains(text), "no `{text}` in {output}");
+    }
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn each_problem_has_a_next_step() {
+    let (world, _notifications) = healthy_host();
+    for category in CATEGORIES {
+        assert_eq!(with_result(&checks(&world), category, "failed").len(), 0);
+    }
+
+    // Each problem names what is wrong and the cause.
+    let problem = |category: &str, words: &[&str]| {
+        let checks = checks(&world);
+        let check = failure(&checks, category, words);
+        shows(&world.user(&["doctor"]).failed(), check);
+    };
+    world.uninstall("claude");
+    problem("agents", &["claude"]);
+    world.install_agent_program("claude");
+
+    world.uninstall("lark");
+    problem("places", &["lark"]);
+
+    world.install_cage(&[]);
+    world.configure(&format!("{PLACES}[sandbox]\ndefault = \"cage\"\n"));
+    world.uninstall("cage");
+    problem("sandbox", &["cage"]);
+
+    world.configure(&format!("{MISTAKE}{PLACES}"));
+    problem("config", &["config.toml", "heron"]);
+    world.configure(PLACES);
+
+    world.service.stop();
+    problem("service", &["service"]);
+    world.start_service();
+
+    world.uninstall("uv");
+    problem("scripts", &["uv", "Python"]);
+    let output = world.user(&["doctor", "scripts"]).refused();
+    let checks = checks(&world);
+    let next = failure(&checks, "scripts", &["uv"])["next"]
+        .as_str()
+        .unwrap();
+    let line = output.stdout.lines().find(|line| {
+        ["Python", "uv", next]
+            .iter()
+            .all(|word| line.contains(word))
+            && MISSING.iter().any(|word| line.contains(word))
+    });
+    assert!(line.is_some(), "no line with `{next}` in {output}");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn category_runs_alone() {
+    let (world, _notifications) = healthy_host();
+    world.configure(&format!("{MISTAKE}{PLACES}"));
+    world.service.stop();
+    let all = checks(&world);
+    let mut order: Vec<&str> = all
+        .iter()
+        .map(|check| check["category"].as_str().unwrap())
+        .collect();
+    order.dedup();
+    assert_eq!(order, CATEGORIES);
+
+    for category in CATEGORIES.iter().filter(|one| **one != "config") {
+        let result = world.user(&["doctor", category, "--json"]).json();
+        let own = result["checks"].as_array().unwrap();
+        assert!(own.iter().all(|check| check["category"] == *category));
+        assert_eq!(results(own, category), results(&all, category));
+        let output = world.user(&["doctor", category]);
+        for check in &all {
+            let text = check["text"].as_str().unwrap();
+            let here = check["category"] == *category;
+            // Two categories can give the same cause.
+            let shared = own
+                .iter()
+                .any(|own| own["text"].as_str().unwrap().contains(text));
+            if here || !shared {
+                assert_eq!(output.stdout.contains(text), here, "`{text}` in {output}");
+            }
+        }
+    }
+
+    let service = failure(&all, "service", &["service"]);
+    let _ = world
+        .user(&["doctor", "config"])
+        .ends_with(78)
+        .says("config.toml:2")
+        .says("heron")
+        .never_says(service["text"].as_str().unwrap())
+        .never_says("systemctl");
+    let _ = world.user(&["doctor", "herons"]).ends_with(2);
+}
+
+// VERIFIES doctor:doctor-changes-nothing
+#[test]
+fn doctor_changes_nothing() {
+    let (world, _notifications) = healthy_host();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.wait_until_idle();
+    // After this command, the agent wrote its whole conversation.
+    let _ = worker.run(&["whoami"]).ok();
+    // The service can write its log while it runs.
+    let files = |world: &World| {
+        let mut files = world.snapshot("~");
+        files.retain(|path, _| !path.starts_with(world.state_dir().join("log")));
+        files
+    };
+    let check_all = |world: &World| {
+        let before = files(world);
+        let output = world.user(&["doctor"]);
+        for category in CATEGORIES {
+            let _ = world.user(&["doctor", category]);
+        }
+        let _ = world.user(&["doctor", "--json"]);
+        assert_eq!(files(world), before);
+        output
+    };
+    let list = world.sessions();
+    let service = world.service.pid();
+    let _ = check_all(&world);
+    assert_eq!(world.sessions(), list);
+    assert_eq!(world.service.pid(), service);
+    assert!(worker.runs());
+    assert_eq!(world.agents().len(), 1);
+
+    // It starts no service, not even one that is not enabled.
+    world.service.stop();
+    let output = check_all(&world);
+    assert!(!world.service.is_active());
+    assert!(world.service.is_enabled());
+    assert!(worker.runs());
+    let checks = checks(&world);
+    let next = with_result(&checks, "service", "failed")
+        .iter()
+        .map(|check| check["next"].as_str().unwrap())
+        .find(|next| {
+            ["systemctl", "agents-army service", "agents-army setup"]
+                .iter()
+                .any(|command| next.contains(command))
+        })
+        .expect("a command that starts the service");
+    let _ = output.says(next);
+    assert!(!world.service.is_active());
+}
+
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn doctor_runs_on_a_broken_host() {
+    let (world, _notifications) = healthy_host();
+    let healthy = checks(&world);
+    let same = |broken: &[Value], categories: &[&str]| {
+        for category in categories {
+            assert_eq!(
+                results(broken, category),
+                results(&healthy, category),
+                "{category}"
+            );
+        }
+    };
+    let skipped = |category: &str, cause: &str| {
+        let broken = checks(&world);
+        let skipped = with_result(&broken, category, "skipped");
+        let named = skipped
+            .iter()
+            .any(|check| check["text"].as_str().unwrap().contains(cause));
+        assert!(named, "no skipped check with `{cause}` in {broken:#?}");
+        let output = world.user(&["doctor", category]).failed();
+        let mut lines = output.stdout.lines();
+        let line = lines.any(|line| line.contains("skipped") && line.contains(cause));
+        assert!(line, "{output}");
+    };
+
+    // The service does not start.
+    world.service.stop();
+    let broken = checks(&world);
+    same(&broken, &["config", "places", "scripts"]);
+    skipped("service", "service");
+    let output = world.user(&["doctor"]).refused();
+    let _ = output.says("run.jobs");
+    let agents = with_result(&broken, "agents", "ok");
+    let claude = agents
+        .iter()
+        .any(|check| check["text"].as_str().unwrap().contains("claude"));
+    assert!(claude, "{broken:#?}");
+    world.start_service();
+
+    // Without the folder of the sockets, nobody can ask the service.
+    let output = world
+        .command(&["doctor", "--json"])
+        .without_env("XDG_RUNTIME_DIR")
+        .run()
+        .refused();
+    let result = output.json();
+    let broken = result["checks"].as_array().unwrap();
+    assert!(!with_result(broken, "service", "failed").is_empty());
+    same(broken, &["config", "places", "scripts"]);
+
+    // No file of the configuration can be read.
+    world.configure("[run\n");
+    let broken = checks(&world);
+    same(&broken, &["service"]);
+    let _ = failure(&broken, "config", &["config.toml"]);
+    for category in CATEGORIES {
+        assert!(!results(&broken, category).is_empty(), "{category}");
+    }
+    // The agents and the sandboxes in use stand in the configuration.
+    skipped("agents", "config");
+    skipped("sandbox", "config");
+    world.configure(PLACES);
+
+    // Outside tools are missing or fail.
+    world.uninstall("lark");
+    world.uninstall("uv");
+    world.uninstall("claude");
+    let broken = checks(&world);
+    same(&broken, &["service", "config", "sandbox"]);
+    for (category, tool) in [("places", "lark"), ("scripts", "uv"), ("agents", "claude")] {
+        let _ = failure(&broken, category, &[tool]);
+    }
+    // The desktop does not need the terminal.
+    let desktop = |checks: &[Value]| {
+        let mut places = checks.iter().filter(|check| check["category"] == "places");
+        places.any(|check| {
+            check["result"] == "ok" && check["text"].as_str().unwrap().contains("roost")
+        })
+    };
+    assert!(desktop(&healthy) && desktop(&broken), "{broken:#?}");
+}
+
+// VERIFIES doctor:failure-shows-in-the-exit-code
+#[test]
+fn failure_shows_in_the_exit_code() {
+    let (world, _notifications) = healthy_host();
+    // The check of the needs runs only inside a sandbox, and the first script in
+    // Python makes the script environment.
+    let healthy = checks(&world);
+    assert!(!with_result(&healthy, "sandbox", "skipped").is_empty());
+    assert!(!with_result(&healthy, "scripts", "note").is_empty());
+    // Nothing uses `pi`, so its line is only a note.
+    let _ = world.user(&["doctor"]).ok();
+    let _ = world.user(&["doctor", "--json"]).ok();
+    for category in CATEGORIES {
+        let _ = world.user(&["doctor", category]).ok();
+    }
+    let of_pi = || {
+        let checks = checks(&world);
+        let agents = checks.iter().filter(|check| check["category"] == "agents");
+        let mut results: Vec<String> = agents
+            .filter(|check| {
+                let text = check["text"].as_str().unwrap();
+                text.split(|one: char| !one.is_alphanumeric())
+                    .any(|word| word == "pi")
+            })
+            .map(|check| check["result"].as_str().unwrap().to_owned())
+            .collect();
+        results.dedup();
+        results
+    };
+    assert_eq!(of_pi(), ["note"]);
+    world.configure(&format!("{PLACES}[ranks.aide]\nagent = \"pi\"\n"));
+    assert!(of_pi().contains(&"failed".to_owned()));
+    let _ = world.user(&["doctor", "agents"]).ends_with(1);
+    let _ = world.user(&["doctor"]).ends_with(1);
+    let _ = world.user(&["doctor", "places"]).ok();
+
+    // Only the configuration has a problem, then the service too.
+    world.configure(&format!("{MISTAKE}{PLACES}"));
+    for more in [&[][..], &["--json"], &["config"], &["config", "--json"]] {
+        let words = [&["doctor"][..], more].concat();
+        let _ = world.user(&words).ends_with(78);
+    }
+    let _ = world.user(&["doctor", "service"]).ok();
+    world.service.stop();
+    let _ = world.user(&["doctor"]).ends_with(1);
+    let _ = world.user(&["doctor", "--json"]).ends_with(1);
+    let _ = world.user(&["doctor", "service"]).ends_with(1);
+    let _ = world.user(&["doctor", "config"]).ends_with(78);
+    world.configure(PLACES);
+    let _ = world.user(&["doctor", "config"]).ok();
+    let _ = world.user(&["doctor"]).ends_with(1);
+    world.start_service();
+    let _ = world.user(&["doctor"]).ok();
+
+    // A desktop with no notifications is a note too.
+    let silent = World::new();
+    let note = checks(&silent);
+    assert!(!with_result(&note, "service", "note").is_empty());
+    let _ = silent.user(&["doctor", "service"]).ok();
+}
