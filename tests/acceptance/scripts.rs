@@ -1,0 +1,1011 @@
+//! The rules of `_docs/specs/SPEC-scripts.md`.
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::support::{
+    Agent, CommandRun, Output, Project, Pty, World, never_within, processes, wait_for, wait_up_to,
+};
+
+const HEAD: &str = "version: 1\nreason: \"The test.\"\nsteps:\n";
+
+/// One `run` step for each command.
+fn steps(commands: &[&[&str]]) -> String {
+    let lines: Vec<String> = commands
+        .iter()
+        .map(|command| format!("  - run: {command:?}\n"))
+        .collect();
+    format!("{HEAD}{}", lines.concat())
+}
+
+/// The project `shop` and a worker in it.
+#[track_caller]
+fn shop(world: &World) -> (Project, Agent) {
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    (shop, worker)
+}
+
+/// Send a script of steps with more options.
+#[track_caller]
+fn send(agent: &Agent, slug: &str, options: &[&str], text: &str) -> Output {
+    let words = [&["script", "new", slug, "-"][..], options].concat();
+    agent.run_with_stdin(&words, text)
+}
+
+#[track_caller]
+fn record(world: &World, slug: &str) -> Value {
+    world.user(&["script", "show", slug, "--json"]).ok().json()
+}
+
+#[track_caller]
+fn state(world: &World, slug: &str) -> String {
+    let script = record(world, slug);
+    script["state"].as_str().unwrap_or_default().to_owned()
+}
+
+#[track_caller]
+fn wait_for_state(world: &World, slug: &str, wanted: &str) {
+    wait_for(&format!("state `{wanted}` of `{slug}`"), || {
+        // After a crash, the service needs a moment before it answers.
+        let script = world.user(&["script", "show", slug, "--json"]);
+        (script.code == 0 && script.json()["state"] == wanted).then_some(())
+    });
+}
+
+/// The user starts one script and waits for its end.
+#[track_caller]
+fn run(world: &World, slug: &str) -> Output {
+    world.user(&["run", slug, "--yes"])
+}
+
+/// How many messages of an agent hold a text.
+fn messages_with(agent: &Agent, text: &str) -> usize {
+    let messages = agent.messages();
+    messages.iter().filter(|one| one.contains(text)).count()
+}
+
+/// Whether one line shows all of these words. The specs leave open how a line
+/// shows a command, so each argument counts alone.
+fn on_one_line(text: &str, words: &[&str]) -> bool {
+    text.lines()
+        .any(|line| words.iter().all(|word| line.contains(word)))
+}
+
+/// Whether a text holds this word, and not only a longer one around it.
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|sign: char| !sign.is_alphanumeric())
+        .any(|part| part == word)
+}
+
+/// Confirm a question of the dashboard with its one key.
+#[track_caller]
+fn confirm(dashboard: &Pty, what: &str, mut happened: impl FnMut() -> bool) {
+    dashboard.keys("y");
+    wait_for(what, || happened().then_some(()));
+}
+
+/// Wait until a script asks this in the terminal. The list before the start can
+/// hold the text too, so the mark of the script shows when the prompt is there.
+#[track_caller]
+fn wait_for_the_prompt(world: &World, terminal: &Pty, text: &str) {
+    terminal.shows(text);
+    wait_for("mark of the prompt", || {
+        let output = world.user(&["pending"]).ok();
+        output.stdout.contains("needs input").then_some(())
+    });
+}
+
+/// The id of the item of a script of this session.
+#[track_caller]
+fn item_of(world: &World, session: &str) -> String {
+    let item = world.wait_for_item("script", Some(session));
+    item["id"].as_str().unwrap().to_owned()
+}
+
+/// Open the dashboard with this item.
+#[track_caller]
+fn dashboard(world: &World, item: &str) -> Pty {
+    world.in_terminal(&["agents-army", "inbox", item, "--tab", "scripts"])
+}
+
+// VERIFIES scripts:runs-exactly-as-checked
+#[test]
+fn runs_exactly_as_checked() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    world.install_command_that_ends("destroy", 0);
+    let (shop, worker) = shop(&world);
+    let nothing_ran = || {
+        assert_eq!(world.command_starts("push").len(), 0);
+        assert_eq!(world.command_starts("destroy").len(), 0);
+    };
+    let file = shop.dir.join("push.yaml");
+    fs::write(&file, steps(&[&["push", "origin"]])).unwrap();
+    let _ = worker
+        .run(&["script", "new", "push-login", "push.yaml"])
+        .ok();
+    let list = world.user(&["run", "--list"]).ok().stdout;
+    assert!(on_one_line(&list, &["push", "origin"]), "{list}");
+    fs::write(&file, steps(&[&["destroy"], &["push", "origin"]])).unwrap();
+    let _ = run(&world, "push-login").refused();
+    let held = record(&world, "push-login");
+    assert_eq!(held["state"], "held", "{held}");
+    let reason = held["reason"].as_str().unwrap();
+    assert!(reason.contains("integrity/changed"), "{held}");
+    nothing_ran();
+    let message = worker.wait_for_message("integrity/changed");
+    assert!(message.contains("push-login"), "{message}");
+
+    // The session sends another version while the user reads this one.
+    let _ = send(&worker, "read-first", &[], &steps(&[&["push", "docs"]])).ok();
+    let terminal = world.in_terminal(&["agents-army", "run", "read-first"]);
+    terminal.shows("[y/N]");
+    let screen = terminal.screen();
+    assert!(on_one_line(&screen, &["push", "docs"]), "{screen}");
+    let _ = send(&worker, "read-first", &[], &steps(&[&["destroy"]])).ok();
+    terminal.keys("y\r");
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    assert_eq!(state(&world, "read-first"), "held");
+    nothing_ran();
+
+    // The checks run again, so a stricter configuration holds the script.
+    let force: &[&str] = &["git", "push", "--force", "origin", "HEAD:refs/heads/login"];
+    world.configure("[scripts.checks]\n\"safety/force-push\" = \"off\"\n");
+    let _ = send(&worker, "push-by-force", &[], &steps(&[force])).ok();
+    world.configure("");
+    let _ = run(&world, "push-by-force").refused();
+    let held = record(&world, "push-by-force");
+    assert_eq!(held["state"], "held", "{held}");
+    let reason = held["reason"].as_str().unwrap();
+    assert!(reason.contains("safety/force-push"), "{held}");
+    assert_eq!(shop.git(&["ls-remote", "origin", "refs/heads/login"]), "");
+
+    let _ = worker.wait_for_message("safety/force-push");
+    let _ = run(&world, "push-login").refused();
+    let _ = worker.wait_for_message("read-first");
+    never_within(Duration::from_secs(1), "second message of a hold", || {
+        ["push-login", "read-first", "push-by-force"]
+            .into_iter()
+            .find(|slug| messages_with(&worker, slug) != 1)
+    });
+}
+
+// VERIFIES scripts:script-environment-is-stated
+#[test]
+fn script_environment_is_stated() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    let (shop, worker) = shop(&world);
+    shop.commit(".envrc", "export FROM_THE_FOLDER=1\n");
+    shop.git(&["push", "--quiet"]);
+    // The login shell starts for the script, so it reads this change.
+    for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
+        let text = world.read(file);
+        world.write(file, &format!("{text}export FROM_THE_LOGIN='two words'\n"));
+    }
+    let push = |slug: &str| {
+        let _ = send(&worker, slug, &[], &steps(&[&["push"]])).ok();
+        let _ = world
+            .command(&["run", slug, "--yes"])
+            .dir(&shop.dir)
+            .env("FROM_THE_CALLER", "1")
+            .run()
+            .ok();
+        world.command_starts("push").pop().unwrap()
+    };
+    let of_the_desktop = |name: &str| Some(world.env()[name].clone());
+    let has = |push: &CommandRun, name: &str| push.env(name).map(str::to_owned);
+
+    let first = push("push-login");
+    for name in [
+        "SSH_AUTH_SOCK",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        assert_eq!(has(&first, name), of_the_desktop(name), "{name}");
+    }
+    assert_eq!(first.env("FROM_THE_LOGIN"), Some("two words"));
+    assert_eq!(first.env("HOME"), Some(world.env()["HOME"].as_str()));
+    for name in [
+        "AGENTS_ARMY_SOCKET",
+        "AGENTS_ARMY_SCRATCH",
+        "FROM_THE_FOLDER",
+        "FROM_THE_CALLER",
+    ] {
+        assert_eq!(first.env(name), None, "{name}");
+    }
+
+    world.configure("[run]\nvariables = [\"DBUS_SESSION_BUS_ADDRESS\"]\n");
+    let second = push("push-cart");
+    for name in ["SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"] {
+        assert_eq!(second.env(name), None, "{name}");
+    }
+    let name = "DBUS_SESSION_BUS_ADDRESS";
+    assert_eq!(has(&second, name), of_the_desktop(name));
+}
+
+// VERIFIES scripts:only-the-user-starts-a-script
+#[test]
+fn only_the_user_starts_a_script() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    let caged = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    caged.send_script("push-login", &["push"]);
+    for agent in [&caged, &captain] {
+        for words in [
+            &["run", "--yes"][..],
+            &["run", "push-login", "--yes"],
+            &["run", "worker-shop/push-login", "--yes"],
+            &["run"],
+        ] {
+            let _ = agent.run(words).refused().says("user");
+            assert_eq!(state(&world, "push-login"), "waiting");
+        }
+    }
+    assert_eq!(world.command_starts("push").len(), 0);
+    let _ = run(&world, "push-login").ok();
+    assert_eq!(world.command_starts("push").len(), 1);
+}
+
+/// The part of a list that belongs to one script, from its name to the next one
+/// of these names.
+#[track_caller]
+fn part_of<'a>(text: &'a str, slug: &str, others: &[&str]) -> &'a str {
+    let start = text.find(slug);
+    let start = start.unwrap_or_else(|| panic!("no `{slug}` in {text}"));
+    let rest = &text[start + slug.len()..];
+    let end = others.iter().filter_map(|other| rest.find(other)).min();
+    &rest[..end.unwrap_or(rest.len())]
+}
+
+// VERIFIES scripts:script-is-shown-before-the-start
+#[test]
+fn script_is_shown_before_the_start() {
+    let world = World::without_service();
+    let _packages = world.install_python_scripts();
+    world.install_command_that_ends("send", 0);
+    world.start_service();
+    let (shop, worker) = shop(&world);
+    let login = shop.worktree("login");
+    let other = world.open("worker-login", "worker", &login);
+
+    let rotate = format!(
+        "{HEAD}  - secret: {{ save: token, text: \"A new token.\" }}\n  \
+         - run: [send, --stdin]\n    input: token\n"
+    );
+    let _ = send(&other, "rotate-token", &[], &rotate).ok();
+    let push = "# agents-army: allow safety/no-verify the hooks ran by hand";
+    let text = steps(&[&["git", "push", "--no-verify"]]);
+    let text = text.replace("steps:\n", &format!("steps:\n  {push}\n"));
+    let _ = send(&worker, "push", &["--reason", "Push the cart."], &text).ok();
+    let needs = ["--needs", "push"];
+    let _ = send(&worker, "deploy", &needs, &steps(&[&["send", "a site"]])).ok();
+    fs::write(
+        shop.dir.join("count.py"),
+        "# /// script\n# requires-python = \">=3.14\"\n# dependencies = []\n# ///\n\
+         from agents_army import run, script\n\n\n@script(reason=\"Count the birds.\")\n\
+         def main() -> None:\n    run([\"send\", \"heron\"])\n",
+    )
+    .unwrap();
+    let _ = worker.run(&["script", "new", "count", "count.py"]).ok();
+
+    let list = world.user(&["run", "--list"]).ok().stdout;
+    // `push` is a word of its script too, so the names carry their sessions.
+    let names = [
+        "worker-shop/push",
+        "worker-shop/deploy",
+        "worker-shop/count",
+        "worker-login/rotate-token",
+    ];
+    let by_parts = |text: &str| {
+        assert!(text.contains("worker-shop"), "{text}");
+        assert!(text.contains("worker-login"), "{text}");
+        let place = |slug: &str| text.find(slug).unwrap_or_else(|| panic!("{slug}: {text}"));
+        assert!(place("deploy") > place("push"), "{text}");
+        for part in [
+            "Push the cart.",
+            "safety/no-verify",
+            "the hooks ran by hand",
+            "Count the birds.",
+        ] {
+            assert!(text.contains(part), "no `{part}` in {text}");
+        }
+        for command in [
+            &["git", "push", "--no-verify"][..],
+            &["send", "a site"],
+            &["send", "heron"],
+            &["send", "--stdin"],
+        ] {
+            assert!(on_one_line(text, command), "no {command:?} in {text}");
+        }
+        assert!(text.contains(&login.display().to_string()), "{text}");
+        assert!(text.contains(&shop.dir.display().to_string()), "{text}");
+    };
+    by_parts(&list);
+    if names.iter().all(|name| list.contains(name)) {
+        let rotate = part_of(&list, names[3], &names).to_lowercase();
+        assert!(rotate.contains("one secret") || rotate.contains("1 secret"));
+        assert!(part_of(&list, names[1], &names).contains("push"));
+        assert!(!part_of(&list, names[0], &names).contains("secret"));
+    } else {
+        let list = list.to_lowercase();
+        assert!(list.contains("one secret") || list.contains("1 secret"));
+    }
+
+    // The question comes after the same content.
+    let size = (200, 140);
+    let terminal = world.in_terminal_with(&["agents-army", "run"], &shop.dir, size, &[]);
+    terminal.shows("[y/N]");
+    by_parts(&terminal.screen());
+    terminal.keys("n\r");
+    let _ = terminal.wait_for_the_end();
+    assert_eq!(state(&world, "push"), "waiting");
+
+    a_slug_names_one_script(&world, &worker, &other);
+}
+
+#[track_caller]
+fn a_slug_names_one_script(world: &World, worker: &Agent, other: &Agent) {
+    let text = |bird: &str| steps(&[&["send", bird]]);
+    let _ = send(worker, "same", &[], &text("wren")).ok();
+    let _ = send(other, "same", &[], &text("swan")).ok();
+    for words in [
+        &["script", "show", "same"][..],
+        &["run", "same", "--yes"],
+        &["run", "same", "--list"],
+    ] {
+        let _ = world
+            .user(words)
+            .refused()
+            .says("worker-shop")
+            .says("worker-login");
+    }
+    assert_eq!(world.command_starts("send").len(), 0);
+    let _ = run(world, "worker-login/same").ok();
+    let sent = world.command_starts("send").pop().unwrap();
+    assert_eq!(sent.argv()[1..], ["swan"]);
+    assert_eq!(state(world, "worker-login/same"), "ok");
+    assert_eq!(state(world, "worker-shop/same"), "waiting");
+    // The slug of a session is its own one.
+    let own = worker.run(&["script", "show", "same", "--json"]).ok();
+    assert_eq!(own.json()["session"], "worker-shop");
+
+    let long = "a".repeat(65);
+    for slug in ["Same", "the_same", "the same", "sämtlich", "a.b", "", &long] {
+        let _ = send(worker, slug, &[], &text("wren")).failed();
+    }
+    for slug in ["7-birds", &long[1..]] {
+        let _ = send(worker, slug, &[], &text("wren")).ok();
+        assert_eq!(state(world, slug), "waiting");
+    }
+}
+
+/// The list of the scripts holds one waiting script. The text of the list.
+#[track_caller]
+fn list_of_one(world: &World, slug: &str) -> String {
+    world.user(&["run", slug, "--list"]).ok().says(slug).stdout
+}
+
+// VERIFIES scripts:changed-tools-show-first
+#[test]
+fn changed_tools_show_first() {
+    let world = World::new();
+    world.install_command_that_ends("deploy", 0);
+    let shop = world.project("shop");
+    shop.commit("justfile", "deploy:\n    ship the-site\n");
+    shop.commit("tools.mk", "all:\n");
+    shop.git(&["push", "--quiet"]);
+    let login = shop.worktree("login");
+    let worker = world.open("worker-login", "worker", &login);
+    let _ = send(&worker, "same-tools", &[], &steps(&[&["deploy", "one"]])).ok();
+    let list = list_of_one(&world, "same-tools");
+    assert!(!list.contains("justfile"), "{list}");
+
+    // A script with no change starts with one key.
+    let item = item_of(&world, "worker-login");
+    let inbox = dashboard(&world, &item);
+    inbox.shows("same-tools").keys("r");
+    wait_for_state(&world, "same-tools", "ok");
+    inbox.close();
+
+    shop.commit_in(&login, "justfile", "deploy:\n    ship the-crown-jewels\n");
+    fs::write(login.join("scripts.txt"), "not watched").unwrap();
+    let _ = send(&worker, "new-tools", &[], &steps(&[&["deploy", "two"]])).ok();
+    let list = list_of_one(&world, "new-tools");
+    for part in ["justfile", "ship the-crown-jewels", "ship the-site"] {
+        assert!(list.contains(part), "no `{part}` in {list}");
+    }
+    assert!(!list.contains("scripts.txt"), "{list}");
+    let item = item_of(&world, "worker-login");
+    let inbox = dashboard(&world, &item);
+    inbox.shows("new-tools").shows("ship the-crown-jewels");
+    // Enter at the confirmation means no.
+    inbox.keys("r");
+    inbox.keys("\r");
+    never_within(Duration::from_secs(1), "start with no confirmation", || {
+        (state(&world, "new-tools") != "waiting").then_some(())
+    });
+    inbox.keys("r");
+    confirm(&inbox, "start of the script", || {
+        state(&world, "new-tools") == "ok"
+    });
+    assert_eq!(world.command_starts("deploy").len(), 2);
+
+    // A change that nobody committed counts too, and so does another list.
+    world.configure("[run]\nwatch = [\"tools.mk\"]\n");
+    fs::write(login.join("tools.mk"), "all:\n\tship everything\n").unwrap();
+    let _ = send(&worker, "own-list", &[], &steps(&[&["deploy", "three"]])).ok();
+    let list = list_of_one(&world, "own-list");
+    assert!(list.contains("ship everything"), "{list}");
+    assert!(!list.contains("ship the-crown-jewels"), "{list}");
+
+    a_long_change_is_cut(&world, &login, &worker);
+    a_repository_with_no_remote_has_a_default_branch(&world, &worker);
+    a_folder_with_no_possible_check_says_so(&world, &shop, &worker);
+}
+
+#[track_caller]
+fn a_long_change_is_cut(world: &World, login: &Path, worker: &Agent) {
+    // The lines hold no digit, so that each number belongs to the program.
+    let row = |number: u32| -> String {
+        let digits = number.to_string();
+        let letters = digits.bytes().map(|digit| char::from(digit + 49));
+        format!("row-{}\n", letters.collect::<String>())
+    };
+    let rows: Vec<String> = (0..300).map(row).collect();
+    fs::write(login.join("tools.mk"), rows.concat()).unwrap();
+    let _ = send(worker, "long-change", &[], &steps(&[&["deploy", "four"]])).ok();
+    let list = list_of_one(world, "long-change");
+    let shown = list.lines().filter(|line| line.contains("row-")).count();
+    assert!((190..=200).contains(&shown), "{shown} lines in {list}");
+    let mut numbers = list.split(|sign: char| !sign.is_ascii_digit());
+    // The difference has a few more lines, such as the name of the file.
+    let rest = 300 - shown..=310 - shown;
+    let counts = numbers.any(|number| number.parse().is_ok_and(|n| rest.contains(&n)));
+    assert!(counts, "no count of the rest in {list}");
+}
+
+/// Send a script with one `deploy` from another folder than the one of the session.
+#[track_caller]
+fn deploy_from(worker: &Agent, slug: &str, dir: &Path) {
+    let file = dir.join("deploy.yaml");
+    fs::write(&file, steps(&[&["deploy", slug]])).unwrap();
+    let dir = dir.display().to_string();
+    let new = ["agents-army", "script", "new", slug, "deploy.yaml"];
+    let words = [&["env", "-C", &dir][..], &new].concat();
+    let _ = worker.run_program(&words).ok();
+}
+
+#[track_caller]
+fn a_repository_with_no_remote_has_a_default_branch(world: &World, worker: &Agent) {
+    world.configure("");
+    let birds = world.project("birds");
+    birds.git(&["remote", "remove", "origin"]);
+    // Each branch is one change behind the next one.
+    birds.commit("justfile", "fly:\n    of-master\n");
+    birds.git(&["branch", "master"]);
+    birds.commit("justfile", "fly:\n    of-main\n");
+    let nest = birds.worktree("trunk");
+    birds.commit_in(&nest, "justfile", "fly:\n    of-trunk\n");
+    birds.git_in(&nest, &["switch", "--quiet", "-c", "own"]);
+    birds.commit_in(&nest, "justfile", "fly:\n    of-its-own\n");
+    let shows_the_change_from = |slug: &str, branch: &str| {
+        deploy_from(worker, slug, &nest);
+        let list = list_of_one(world, slug);
+        assert!(list.contains("of-its-own"), "{list}");
+        for one in ["of-master", "of-main", "of-trunk"] {
+            assert_eq!(list.contains(one), one == branch, "`{one}` in {list}");
+        }
+    };
+    birds.git(&["config", "init.defaultBranch", "trunk"]);
+    shows_the_change_from("from-the-configuration", "of-trunk");
+    birds.git(&["config", "init.defaultBranch", "no-such-branch"]);
+    shows_the_change_from("from-the-first-name", "of-main");
+    birds.git(&["switch", "--quiet", "--detach"]);
+    birds.git(&["branch", "-D", "main"]);
+    shows_the_change_from("from-the-second-name", "of-master");
+}
+
+#[track_caller]
+fn a_folder_with_no_possible_check_says_so(world: &World, shop: &Project, worker: &Agent) {
+    world.configure("");
+    let outside = world.path("~/outside");
+    fs::create_dir_all(&outside).unwrap();
+    let lonely = shop.dir.with_file_name("shop@lonely");
+    let folder = lonely.display().to_string();
+    shop.git(&[
+        "worktree", "add", "--quiet", "--orphan", "-b", "lonely", &folder,
+    ]);
+    shop.commit_in(&lonely, "README.md", "Nothing in common.\n");
+    let blog = world.project("blog");
+    blog.git(&["branch", "-m", "main", "trunk"]);
+    blog.git(&["remote", "remove", "origin"]);
+    // The list of a script whose check was possible, to compare with.
+    let list_from = |slug: &str, dir: &Path| {
+        deploy_from(worker, slug, dir);
+        let list = list_of_one(world, slug);
+        let list = list.replace(&dir.display().to_string(), "<dir>");
+        list.replace(slug, "<slug>").to_lowercase()
+    };
+    let possible = list_from("in-the-shop", &shop.dir);
+    for (slug, dir) in [
+        ("outside-of-git", &outside),
+        ("nothing-in-common", &lonely),
+        ("no-default-branch", &blog.dir),
+    ] {
+        let list = list_from(slug, dir);
+        let says_so = list
+            .lines()
+            .any(|line| line.contains("check") && !possible.contains(line));
+        assert!(says_so, "no word about it in {list}");
+        let terminal = world.in_terminal(&["agents-army", "run", slug]);
+        terminal.shows("[y/N]").keys("\r");
+        assert_eq!(terminal.wait_for_the_end(), 1);
+        assert_eq!(state(world, slug), "waiting");
+        // A run with no question starts no such script.
+        let _ = run(world, slug).refused();
+        assert_eq!(state(world, slug), "waiting");
+    }
+}
+
+// VERIFIES scripts:each-script-runs-once
+#[test]
+fn each_script_runs_once() {
+    let mut world = World::new();
+    world.install_command("copy");
+    world.install_command("push");
+    let (_shop, worker) = shop(&world);
+    let conversation = worker.conversation();
+
+    // Two terminals start it together.
+    worker.send_script("push", &["push"]);
+    let first = world.command(&["run", "push", "--yes"]).start();
+    let second = world.command(&["run", "push", "--yes"]).start();
+    world.running_command("push").end(0);
+    let (_, _) = (first.wait(), second.wait());
+    assert_eq!(state(&world, "push"), "ok");
+    assert_eq!(world.command_starts("push").len(), 1);
+
+    // The service fails during the script.
+    worker.send_script("copy-one", &["copy", "one"]);
+    let view = world.command(&["run", "copy-one", "--yes"]).start();
+    let copy = world.running_command("copy");
+    world.service.crash();
+    wait_for_state(&world, "copy-one", "interrupted");
+    let _ = worker.wait_for_message("copy-one");
+    let _ = view.wait().refused();
+    copy.kill();
+    assert_eq!(world.command_starts("copy").len(), 1);
+
+    // The host loses its power.
+    worker.send_script("copy-two", &["copy", "two"]);
+    let view = world.command(&["run", "copy-two", "--yes"]).start();
+    wait_for("second copy", || {
+        (world.command_starts("copy").len() == 2).then_some(())
+    });
+    world.restart_the_host();
+    drop(view);
+    assert_eq!(state(&world, "copy-two"), "interrupted");
+    let _ = world.user(&["resume", "worker-shop"]).ok();
+    let back = world.agent("worker-shop");
+    assert_eq!(back.conversation(), conversation);
+    let message = back.wait_for_message("copy-two");
+    assert!(message.contains("interrupted"), "{message}");
+    let _ = run(&world, "copy-two").refused();
+    assert_eq!(world.command_starts("copy").len(), 2);
+    assert_eq!(state(&world, "copy-two"), "interrupted");
+}
+
+/// The processes whose command line ends with this word.
+fn running_with(word: &str) -> usize {
+    processes()
+        .iter()
+        .filter(|process| process.argv.last().is_some_and(|last| last == word))
+        .count()
+}
+
+// VERIFIES scripts:stop-ends-only-one-script
+#[test]
+fn stop_ends_only_one_script() {
+    let world = World::new();
+    world.install_command("serve");
+    world.install_shell_program(
+        "stubborn",
+        "trap 'echo asked >> \"$HOME/asked\"' TERM\ntrap '' INT HUP\nsleep 7001 &\n\
+         echo it goes on\nwhile :; do sleep 1; done\n",
+    );
+    // The end of the terminal alone does not end what it leaves behind.
+    world.install_shell_program(
+        "leave",
+        "trap '' HUP\nsleep 7002 > /dev/null 2>&1 &\necho done\n",
+    );
+    let (shop, worker) = shop(&world);
+    let other = world.open("worker-other", "worker", &shop.dir);
+    worker.send_script("stubborn", &["stubborn"]);
+    other.send_script("serve", &["serve"]);
+    let view = world.command(&["run", "--yes"]).start();
+    let serve = world.running_command("serve");
+    wait_for("child of the script", || {
+        (running_with("7001") == 1).then_some(())
+    });
+
+    let inbox = dashboard(&world, &item_of(&world, "worker-shop"));
+    inbox.shows("it goes on");
+    inbox.keys("\x02x");
+    let mut since = Instant::now();
+    confirm(&inbox, "request to end", || {
+        let asked = world.path("~/asked").exists();
+        if !asked {
+            since = Instant::now();
+        }
+        asked
+    });
+    // The force comes after two seconds, and not before.
+    wait_up_to(Duration::from_secs(4), "end of the script", || {
+        let script = processes()
+            .iter()
+            .any(|process| process.argv.iter().any(|word| word.ends_with("/stubborn")));
+        (!script && running_with("7001") == 0).then_some(())
+    });
+    assert!(since.elapsed() >= Duration::from_millis(1500));
+    wait_for_state(&world, "stubborn", "interrupted");
+    let _ = world
+        .user(&["script", "show", "stubborn", "--output", "1"])
+        .ok()
+        .says("it goes on");
+    let _ = worker.wait_for_message("interrupted");
+    assert!(serve.runs());
+    assert_eq!(state(&world, "serve"), "running");
+    serve.end(0);
+    let _ = view.wait().refused();
+    assert_eq!(state(&world, "serve"), "ok");
+
+    // A script that ends by itself takes along what it left behind.
+    worker.send_script("leave", &["leave"]);
+    let _ = run(&world, "leave").ok();
+    wait_for("end of what the script left behind", || {
+        (running_with("7002") == 0).then_some(())
+    });
+}
+
+// VERIFIES scripts:time-limit-ends-a-script
+#[test]
+fn time_limit_ends_a_script() {
+    let world = World::new();
+    world.install_command("wait");
+    world.install_command_that_ends("tell", 0);
+    let (_shop, worker) = shop(&world);
+    let text = steps(&[&["wait"], &["tell"]]);
+    let limit = |time: &str| text.replace("steps:", &format!("timeout: {time}\nsteps:"));
+    // Each limit is a number that nothing else of the script has.
+    let scripts = [
+        ("in-the-file", &[][..], limit("7s"), "7"),
+        ("as-an-option", &["--timeout", "8s"], text.clone(), "8"),
+        ("both", &["--timeout", "9s"], limit("1h"), "9"),
+    ];
+    for (slug, options, text, _) in &scripts {
+        let _ = send(&worker, slug, options, text).ok();
+    }
+    let _ = world.user(&["run", "--yes"]).refused();
+    for (slug, _, _, number) in &scripts {
+        let script = record(&world, slug);
+        assert_eq!(script["state"], "failed", "{script}");
+        let reason = script["reason"].as_str().unwrap();
+        let mut numbers = reason.split(|sign: char| !sign.is_ascii_digit());
+        assert!(numbers.any(|one| one == *number), "{script}");
+        let message = worker.wait_for_message(slug);
+        assert!(message.contains("failed"), "{message}");
+    }
+    let waits = world.command_starts("wait");
+    assert_eq!(waits.len(), 3);
+    assert!(waits.iter().all(|wait| !wait.runs()));
+    assert_eq!(world.command_starts("tell").len(), 0);
+
+    // The limit counts for all steps together.
+    let twice = steps(&[&["wait"], &["wait"], &["tell"]]);
+    let _ = send(&worker, "all-steps", &["--timeout", "3s"], &twice).ok();
+    let view = world.command(&["run", "all-steps", "--yes"]).start();
+    let first = wait_for("first step", || {
+        world.command_starts("wait").into_iter().nth(3)
+    });
+    never_within(Duration::from_secs(2), "end of the first step", || {
+        (!first.runs()).then_some(())
+    });
+    first.end(0);
+    let start = Instant::now();
+    let _ = view.wait().refused();
+    assert!(start.elapsed() < Duration::from_millis(2500));
+    assert_eq!(state(&world, "all-steps"), "failed");
+
+    // The time that it waits for the user does not count.
+    let asks = format!(
+        "{HEAD}  - ask: {{ save: word, text: \"Which word?\" }}\n  - run: [tell, \"{{word}}\"]\n"
+    );
+    let _ = send(&worker, "asks", &["--timeout", "2s"], &asks).ok();
+    let terminal = world.in_terminal(&["agents-army", "run", "asks", "--yes"]);
+    wait_for_the_prompt(&world, &terminal, "Which word?");
+    never_within(Duration::from_secs(3), "end of the script", || {
+        terminal.end()
+    });
+    terminal.keys("heron\r");
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    assert_eq!(world.command_starts("tell").len(), 1);
+
+    let zero = ["--timeout", "0s"];
+    let _ = send(&worker, "zero", &zero, &text).ends_with(2);
+}
+
+// VERIFIES scripts:result-reaches-its-session-once
+#[test]
+fn result_reaches_its_session_once() {
+    let world = World::new();
+    world.install_command("push");
+    let (_shop, worker) = shop(&world);
+    worker.send_script("push-login", &["push", "origin"]);
+    let view = world.command(&["run", "push-login", "--yes"]).start();
+    let push = world.running_command("push");
+    push.print("the branch is new\n");
+    push.print_error("rejected: no access\n");
+    push.end(3);
+    let message = worker.wait_for_message("push-login");
+    for part in [
+        "failed",
+        "1",
+        "3",
+        "the branch is new",
+        "rejected: no access",
+    ] {
+        assert!(message.contains(part), "no `{part}` in {message}");
+    }
+    assert!(on_one_line(&message, &["push", "origin"]), "{message}");
+    let _ = view.wait().refused();
+
+    // The record holds the start of a long output, and a command all of it.
+    worker.send_script("push-long", &["push", "long"]);
+    let view = world.command(&["run", "push-long", "--yes"]).start();
+    let push = world.running_command("push");
+    let line = format!("{}\n", "x".repeat(99));
+    push.print(&line.repeat(1000));
+    push.end(0);
+    let _ = view.wait().ok();
+    let message = worker.wait_for_message("push-long");
+    assert!(message.contains("ok"), "{message}");
+    let shown = worker
+        .run(&["script", "show", "push-long", "--json"])
+        .ok()
+        .json();
+    let start = shown["steps"][0]["stdout"].as_str().unwrap();
+    assert!((65_000..=65_536).contains(&start.len()), "{}", start.len());
+    let whole = worker
+        .run(&["script", "show", "push-long", "--output", "1"])
+        .ok();
+    let count = whole.stdout.matches(line.trim_end()).count();
+    assert_eq!(count, 1000);
+
+    // The session is away at the end of the script.
+    worker.send_script("push-cart", &["push", "cart"]);
+    let view = world.command(&["run", "push-cart", "--yes"]).start();
+    let push = world.running_command("push");
+    worker.kill();
+    world.wait_for_session("worker-shop", "state", "ended");
+    push.end(0);
+    let _ = view.wait().ok();
+    let _ = world.user(&["resume", "worker-shop"]).ok();
+    let back = world.agent("worker-shop");
+    let message = back.wait_for_message("push-cart");
+    assert!(message.contains("ok"), "{message}");
+
+    world.wait_for_session("worker-shop", "state", "idle");
+    let _ = world.user(&["restart", "worker-shop"]).ok();
+    world.wait_for_session("worker-shop", "state", "idle");
+    let again = world.agent("worker-shop");
+    again.start_turn("Go on.");
+    again.end_turn();
+    for slug in ["push-login", "push-long", "push-cart"] {
+        assert_eq!(messages_with(&again, slug), 1, "messages about `{slug}`");
+    }
+}
+
+/// The slug of a script in this state. It holds no word of a state, so that a
+/// text about the state is no echo of the slug.
+fn bird(state: &str, number: u32) -> String {
+    let bird = match state {
+        "waiting" => "heron",
+        "queued" => "crow",
+        "held" => "wren",
+        "running" => "robin",
+        "ok" => "finch",
+        "failed" => "swan",
+        "interrupted" => "stork",
+        "blocked" => "gull",
+        "withdrawn" => "dove",
+        _ => panic!("no state `{state}`"),
+    };
+    format!("{bird}-{number}")
+}
+
+/// The start of the command `wait` with this word.
+#[track_caller]
+fn wait_with(world: &World, bird: &str) -> CommandRun {
+    wait_for(&format!("start of `wait {bird}`"), || {
+        let mut starts = world.command_starts("wait").into_iter();
+        starts.find(|start| start.argv()[1] == bird)
+    })
+}
+
+/// A script that ran while the service failed.
+#[track_caller]
+fn an_interrupted_one(world: &World, worker: &Agent, slug: &str) {
+    worker.send_script(slug, &["wait", slug]);
+    let view = world.command(&["run", slug, "--yes"]).start();
+    let command = wait_with(world, slug);
+    world.service.crash();
+    let _ = view.wait();
+    wait_for_state(world, slug, "interrupted");
+    // The command can outlive the service.
+    command.kill();
+}
+
+/// A script in each other state of the table.
+#[track_caller]
+fn one_of_each_state(world: &World, worker: &Agent, number: u32) {
+    let name = |state: &str| bird(state, number);
+    let good = steps(&[&["good"]]);
+    let need = |slug: &str| ["--needs".to_owned(), slug.to_owned()];
+    let send_with = |slug: &str, needs: &[String], text: &str| {
+        let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
+        let _ = send(worker, slug, &needs, text).ok();
+    };
+    send_with(&name("ok"), &[], &good);
+    let _ = run(world, &name("ok")).ok();
+    let bad = name("failed");
+    send_with(&bad, &[], &steps(&[&["bad"]]));
+    send_with(&name("blocked"), &need(&bad), &good);
+    let _ = run(world, &bad).refused();
+    send_with(&name("withdrawn"), &[], &good);
+    let _ = worker.run(&["script", "withdraw", &name("withdrawn")]).ok();
+    let held = name("held");
+    world.configure("[scripts.checks]\n\"safety/no-verify\" = \"off\"\n");
+    send_with(&held, &[], &steps(&[&["git", "commit", "--no-verify"]]));
+    world.configure("");
+    let _ = run(world, &held).refused();
+    let running = name("running");
+    send_with(&running, &[], &steps(&[&["wait", &running]]));
+    let _ = world.command(&["run", &running, "--yes"]).start();
+    let _ = wait_with(world, &running);
+    let queued = name("queued");
+    send_with(&queued, &need(&running), &good);
+    let _ = world.command(&["run", &queued, "--yes"]).start();
+    wait_for_state(world, &queued, "queued");
+    send_with(&name("waiting"), &[], &good);
+}
+
+// VERIFIES scripts:withdrawn-script-is-skipped
+#[test]
+fn withdrawn_script_is_skipped() {
+    let world = World::new();
+    world.install_command("wait");
+    world.install_command_that_ends("good", 0);
+    world.install_command_that_ends("bad", 1);
+    world.install_command_that_ends("new", 0);
+    let (_shop, worker) = shop(&world);
+    let new = steps(&[&["new"]]);
+    // The state, then whether `new`, `withdraw`, and `done` are possible.
+    let table = [
+        ("waiting", true, true, false),
+        ("queued", true, true, false),
+        ("held", true, true, false),
+        ("running", false, false, false),
+        ("ok", false, false, true),
+        ("failed", true, false, true),
+        ("interrupted", true, false, true),
+        ("blocked", true, false, true),
+        ("withdrawn", true, false, true),
+    ];
+    // The first script of each state gets each `no` and then a new version, and
+    // the second one is withdrawn or removed.
+    for number in [1, 2] {
+        an_interrupted_one(&world, &worker, &bird("interrupted", number));
+    }
+    for number in [1, 2] {
+        one_of_each_state(&world, &worker, number);
+    }
+    for (name, sends, withdraws, removes) in table {
+        let first = bird(name, 1);
+        assert_eq!(state(&world, &first), name);
+        for (possible, verb) in [(withdraws, "withdraw"), (removes, "done")] {
+            if !possible {
+                let output = worker.run(&["script", verb, &first]).refused();
+                assert!(has_word(&output.text(), name), "{output}");
+            }
+        }
+        let output = send(&worker, &first, &[], &new);
+        if sends {
+            let _ = output.ok();
+            assert_eq!(state(&world, &first), "waiting", "{first}");
+        } else {
+            let output = output.refused();
+            assert!(has_word(&output.text(), name), "{output}");
+            assert_eq!(state(&world, &first), name, "{first}");
+        }
+        let second = bird(name, 2);
+        if withdraws {
+            let _ = worker.run(&["script", "withdraw", &second]).ok();
+            assert_eq!(state(&world, &second), "withdrawn", "{second}");
+        }
+        if removes {
+            let _ = worker.run(&["script", "done", &second]).ok();
+            let _ = world.user(&["script", "show", &second]).refused();
+        }
+    }
+    // Only a new start runs a new version, and none runs a withdrawn script.
+    assert_eq!(world.command_starts("new").len(), 0);
+    let good = world.command_starts("good").len();
+    for number in [1, 2] {
+        let running = bird("running", number);
+        wait_with(&world, &running).end(0);
+        wait_for_state(&world, &running, "ok");
+    }
+    let _ = world.user(&["run", "--yes"]).ok();
+    assert_eq!(world.command_starts("good").len(), good);
+    assert_eq!(world.command_starts("new").len(), 7);
+
+    a_new_version_keeps_the_scripts_that_need_it(&world, &worker);
+}
+
+#[track_caller]
+fn a_new_version_keeps_the_scripts_that_need_it(world: &World, worker: &Agent) {
+    let good = world.command_starts("good").len();
+    let _ = send(worker, "push", &[], &steps(&[&["wait", "first"]])).ok();
+    let needs = ["--needs", "push"];
+    let _ = send(worker, "deploy", &needs, &steps(&[&["good", "old"]])).ok();
+    let _ = send(worker, "push", &[], &steps(&[&["wait", "again"]])).ok();
+    let view = world.command(&["run", "deploy", "push", "--yes"]).start();
+    let push = wait_with(world, "again");
+    assert_eq!(state(world, "deploy"), "queued");
+
+    let _ = send(worker, "deploy", &needs, &steps(&[&["good", "new"]])).ok();
+    assert_eq!(state(world, "deploy"), "waiting");
+    push.end(0);
+    let _ = view.wait();
+    assert_eq!(state(world, "push"), "ok");
+    assert_eq!(world.command_starts("good").len(), good);
+    let _ = run(world, "deploy").ok();
+    let last = world.command_starts("good").pop().unwrap();
+    assert_eq!(last.argv()[1..], ["new"]);
+}
+
+// VERIFIES scripts:done-keeps-a-needed-script
+#[test]
+fn done_keeps_a_needed_script() {
+    let world = World::new();
+    world.install_command_that_ends("tell", 0);
+    let (shop, worker) = shop(&world);
+    let other = world.open("worker-other", "worker", &shop.dir);
+    let _ = send(&worker, "push", &[], &steps(&[&["tell", "push"]])).ok();
+    let needs = ["--needs", "worker-shop/push"];
+    let _ = send(&other, "deploy", &needs, &steps(&[&["tell", "deploy"]])).ok();
+    let _ = run(&world, "push").ok();
+
+    let _ = worker
+        .run(&["script", "done", "push"])
+        .refused()
+        .says("deploy");
+    assert_eq!(state(&world, "push"), "ok");
+    assert_eq!(state(&world, "deploy"), "waiting");
+
+    let _ = run(&world, "deploy").ok();
+    let _ = worker.run(&["script", "done", "push"]).ok();
+    let _ = world.user(&["script", "show", "push"]).refused();
+    assert_eq!(state(&world, "deploy"), "ok");
+}
