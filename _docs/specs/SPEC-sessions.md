@@ -61,7 +61,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::fitting_session
 
 If the user opens a session in a project where agents outside the chain run, then the program MUST open nothing, and print the command that adopts each of them.
 
-The option `--new` opens a new one.
+The option `--new` opens a new one. Where the program does not take the agent by itself, by `sessions:adoption-keeps-the-conversation`, it prints one line with `--agent` for each entry whose profile counts. Where no entry has such a profile, it names the agent, its profile, and `agents.list` in place of the line.
 
 #### Scenario: The user worked by hand before
 
@@ -212,7 +212,7 @@ When a session that the program did not start joins the chain, the program MUST 
 
 It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn.
 
-The program takes the agent by itself only when one profile fits the process, and one entry of `agents.list` has this profile. In each other case it adopts nothing, and names each entry whose profile fits, with its command. The call then gives one of these ids with `--agent`. If no entry fits, the error names the profile and `agents.list`. The output of an adoption names the id and the command, with each secret hidden.
+The program takes the agent by itself only when one profile counts for the process, by the contract of `SPEC-agents.md`, and one entry of `agents.list` has this profile. In each other case it adopts nothing, and names each entry whose profile counts, with its command. The call then gives one of these ids with `--agent`. If no entry has such a profile, the error names the profile and `agents.list`. The output of an adoption names the id and the command, with each secret hidden.
 
 #### Scenario: The user started an agent by hand
 

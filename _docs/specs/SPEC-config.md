@@ -98,7 +98,7 @@ The context is the project of the current folder. An option picks the general co
 
 #### Scenario: Why does this worker run in codex
 
-- GIVEN the section of `shop` sets the agent in line 12
+- GIVEN a list with `claude` and `codex`, and the section of `shop` sets the agent in line 12
 - WHEN the user runs `agents-army config list` in `shop`
 - THEN the line of `agents.default` shows `project`, the file with `:12`, and `codex`
 

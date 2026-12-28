@@ -48,7 +48,7 @@ The command can start any tool around the agent, such as a container or a sandbo
 
 Each session can use each entry of the list. A user who wants no agent outside a tool leaves that entry out.
 
-A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. The keys of the rank and of the project count only for a new session. If the entry is gone, the program starts nothing, ends no process, and names the id and `agents.list`.
+A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. The keys that name an agent count only for a new session: `agents.default`, `ranks.<rank>.agent`, and `agent` of a project. Each other key counts for each new process. If the entry is gone, the program starts nothing, ends no process, and names the id and `agents.list`.
 
 #### Scenario: An agent inside a tool of the user
 
@@ -168,7 +168,7 @@ The trial session works in a new empty folder of the program.
 
 #### Scenario: A new version changed an option
 
-- GIVEN a profile whose resume option no longer exists in the installed agent
+- GIVEN an entry `codex`, whose profile has a resume option that no longer exists in the installed agent
 - WHEN the user runs `agents-army agent test codex`
 - THEN the line for the resume fails and shows the error of the agent, and the other abilities have their own results
 

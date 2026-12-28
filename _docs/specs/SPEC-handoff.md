@@ -98,7 +98,7 @@ When a session starts from a handoff, the program MUST give it the story, the la
 
 `agents-army handoff show` adds the new commits and the uncommitted changes, and the first message names that command.
 
-It opens each other file when it needs it. The last exchange holds at most 4 KiB of each side. The program refuses a story above the limit of the contract, because its details belong in files.
+The session opens each other file when it needs it. The last exchange holds at most 4 KiB of each side. The program refuses a story above the limit of the contract, because its details belong in files.
 
 #### Scenario: Two commits arrived in the meantime
 

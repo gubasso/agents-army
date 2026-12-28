@@ -21,6 +21,8 @@ What a session needs when its agent runs inside a tool that limits what it can r
 
 While a session runs inside a sandbox, the program MUST give each command of a session the same result as outside one, when the sandbox opens the needs of that command.
 
+A file or a worktree that the sandbox closes stays closed for the command, by `service:file-is-read-as-the-caller` and `handoff:state-is-recorded`.
+
 #### Scenario: A worker reports from the inside
 
 - GIVEN a worker whose agent runs inside a sandbox

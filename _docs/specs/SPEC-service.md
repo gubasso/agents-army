@@ -55,7 +55,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::session_is_known
 
 When a command takes a file, the program MUST read it with the access of the caller, and refuse a file that the caller cannot read.
 
-The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. In the same way, it writes each file that it makes in a folder of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
+The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. The command also writes each file that the program makes in a folder of the caller, with the access of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
 
 The file of a conversation counts only when it is a plain file below the folder that `conversation.files` names before its first `*` or `{conversation}`, with no link on the way from there. An id of a conversation with a `/` or a `*` is refused.
 
