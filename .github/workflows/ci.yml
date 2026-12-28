@@ -1,0 +1,61 @@
+# CI holds no check of its own. It runs the two hook stages in the devshell, so
+# a push that passed its hooks passes CI.
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gitleaks reads the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
+        with:
+          install-only: true
+      - name: Install the exobrain CLI of the pinned exobrain-tech tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(yq '.repos[] | select(.repo | test("/exobrain-tech(\.git)?/?$")) | .rev' .pre-commit-config.yaml)
+          asset=exobrain-x86_64-unknown-linux-gnu.tar.xz
+          gh release download "$tag" --repo gubasso/exobrain-tech --pattern "$asset" --dir "$RUNNER_TEMP"
+          gh attestation verify "$RUNNER_TEMP/$asset" --repo gubasso/exobrain-tech
+          mkdir -p "$RUNNER_TEMP/exobrain"
+          tar -xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/exobrain" --strip-components=1
+          echo "$RUNNER_TEMP/exobrain" >> "$GITHUB_PATH"
+      # Each step names its stage, because a group filter alone also runs the
+      # manual hooks.
+      - run: nix develop --command prek run --all-files --stage pre-commit --no-group local-only
+      - run: nix develop --command prek run --all-files --stage pre-push --no-group local-only
+
+  # The one check that the protection of the trunk names.
+  gate:
+    if: always()
+    needs: [hooks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: every job succeeded
+        env:
+          RESULTS: ${{ toJson(needs) }}
+        run: |
+          set -eu
+          bad="$(printf '%s' "$RESULTS" |
+            jq -r 'to_entries[] | select(.value.result != "success") | "\(.key) reported \(.value.result)"')"
+          [ -z "$bad" ] || { echo "$bad"; exit 1; }

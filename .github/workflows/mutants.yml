@@ -1,0 +1,42 @@
+# A scheduled report on the tests of src/domain/. It blocks nothing: a mutant
+# that no test notices is a finding of the report and fails no job.
+name: mutants
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # cargo mutants exits with 2 for a missed mutant and with 3 for a timeout.
+      - name: test the mutants
+        run: |
+          status=0
+          nix develop --command cargo mutants --test-tool nextest --file 'src/domain/**' --file src/domain.rs --output target || status=$?
+          case "$status" in
+            0 | 2 | 3) ;;
+            *) exit "$status" ;;
+          esac
+      - name: summarize the mutants that no test noticed
+        run: |
+          {
+            echo '## Mutants that no test noticed'
+            echo '```text'
+            cat target/mutants.out/missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants
+          path: target/mutants.out/
