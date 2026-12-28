@@ -59,7 +59,9 @@ fn focus_the_first_window(stage: &Stage) -> Value {
 // VERIFIES places:desktop-by-the-first-match
 #[test]
 fn a_tab_opens_and_its_window_moves_to_another_desktop() {
-    let stage = Stage::new();
+    let mut stage = Stage::new();
+    stage.open_the_first_window();
+    let stage = stage;
     let before = focus_the_first_window(&stage);
     let first = open(&stage, None, None, "host-test-1");
     assert_ne!(first["desktop_window"], before);

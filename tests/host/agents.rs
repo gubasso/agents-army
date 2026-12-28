@@ -15,7 +15,8 @@ use std::{env, fs, thread};
 
 use serde_json::{Value, json};
 
-use crate::stage::{Stage, program};
+use crate::real_places::some_profile_has_the_layer;
+use crate::stage::{Stage, home, program};
 
 /// The start of an agent, or one short answer.
 const LIMIT: Duration = Duration::from_secs(70);
@@ -40,11 +41,15 @@ fn profile_of(agent: &str) -> toml::Table {
     text.parse().unwrap()
 }
 
-/// The agent must report its events to the program of the test.
-fn write_the_project(stage: &Stage) {
-    let project = stage.path("project");
-    fs::create_dir_all(project.join(".claude")).unwrap();
-    let profile = profile_of("claude");
+/// The path of a profile that starts in the home of the user.
+fn in_the_home(path: &str) -> PathBuf {
+    home().join(path.strip_prefix("~/").unwrap())
+}
+
+/// The settings of the profile. The agent must report its events to the program of
+/// the test, which is on no `PATH`.
+fn settings_for_the_test(agent: &str) -> Value {
+    let profile = profile_of(agent);
     let settings = profile["settings"]["text"].as_str().unwrap();
     let mut settings: Value = serde_json::from_str(settings).unwrap();
     let program = program().display().to_string();
@@ -55,6 +60,23 @@ fn write_the_project(stage: &Stage) {
         let event = command.strip_prefix("agents-army").unwrap();
         hook["command"] = json!(format!("'{program}'{event}"));
     }
+    settings
+}
+
+fn write_the_project(stage: &Stage, mut settings: Value) {
+    let project = stage.path("project");
+    fs::create_dir_all(project.join(".claude")).unwrap();
+    // The project stands inside this repository. Claude Code reads the instructions of
+    // each folder above, and asks about an import in them.
+    let names = [
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "AGENTS.md",
+        ".claude/CLAUDE.md",
+    ];
+    let above = project.ancestors().skip(1);
+    let files = above.flat_map(|folder| names.map(|name| json!(folder.join(name))));
+    settings["claudeMdExcludes"] = files.collect();
     let file = project.join(".claude/settings.json");
     fs::write(file, settings.to_string()).unwrap();
     let mut git = Command::new("git");
@@ -76,13 +98,15 @@ impl Conversations {
         let profile = profile_of(agent);
         let files = profile["conversation"]["files"].as_str().unwrap();
         let projects = files.strip_suffix("/*/{conversation}.jsonl").unwrap();
-        let home = PathBuf::from(env::var_os("HOME").unwrap());
         // Claude Code names the folder by the path, with a `-` for each other sign.
+        // A longer name ends with a hash, which this test does not know.
         let project = project.canonicalize().unwrap();
         let project = project.to_str().unwrap();
+        let own = project.replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
+        assert!(own.len() <= 200, "the path of the build is too long: {own}");
         Self {
-            projects: home.join(projects.strip_prefix("~/").unwrap()),
-            own: project.replace(|sign: char| !sign.is_ascii_alphanumeric(), "-"),
+            projects: in_the_home(projects),
+            own,
         }
     }
 
@@ -125,8 +149,8 @@ fn environment(stage: &Stage) -> BTreeMap<String, String> {
             command.env(name, value);
         }
     }
-    command.env("XDG_RUNTIME_DIR", stage.path("run"));
-    command.current_dir(env::var_os("HOME").unwrap());
+    command.env("XDG_RUNTIME_DIR", stage.home_of("XDG_RUNTIME_DIR"));
+    command.current_dir(home());
     let text = format!("echo '{MARK}'; exec cat /proc/self/environ");
     let done = command.args(["-l", "-c", &text]).stdin(Stdio::null());
     let done = done.output().unwrap();
@@ -174,6 +198,8 @@ fn the_program_must_start(stage: &Stage, agent: &str) {
 /// The session of the test in its tab.
 struct Watched<'a> {
     stage: &'a Stage,
+    /// The file with the settings that report the events.
+    settings: &'a Path,
     /// The last text on its screen. It stays when the tab is gone.
     last: RefCell<String>,
 }
@@ -212,7 +238,27 @@ impl Watched<'_> {
     /// What a failure tells.
     fn seen(&self) -> String {
         let (state, last) = (self.state(), self.last.borrow());
-        format!("`list` gives the state `{state}`. The last text on the screen:\n{last}")
+        format!(
+            "`list` gives the state `{state}`. {} The last text on the screen:\n{last}",
+            self.settings()
+        )
+    }
+
+    /// Whether the settings name a program that exists. It can still be missing inside
+    /// the sandbox of an agent.
+    fn settings(&self) -> String {
+        let settings = fs::read(self.settings).unwrap_or_default();
+        let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
+        let command = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
+        let program = command.as_str().and_then(|text| text.split('\'').nth(1));
+        let program = program.unwrap_or("");
+        let is_there = if Path::new(program).is_file() {
+            "exists"
+        } else {
+            "does not exist"
+        };
+        let file = self.settings.display();
+        format!("`{file}` names the program `{program}`, which {is_there} outside a sandbox.")
     }
 
     fn state(&self) -> String {
@@ -224,7 +270,8 @@ impl Watched<'_> {
     }
 
     fn conversation(&self) -> Option<String> {
-        let folder = fs::read_dir(self.stage.path("state/agents-army/sessions")).ok()?;
+        let state = self.stage.home_of("XDG_STATE_HOME");
+        let folder = fs::read_dir(state.join("agents-army/sessions")).ok()?;
         let mut texts = folder
             .flatten()
             .filter_map(|file| fs::read(file.path().join("session.json")).ok());
@@ -245,7 +292,9 @@ impl Watched<'_> {
             let screen = self.screen();
             assert!(
                 start.elapsed() < LIMIT,
-                "no event of the start. {}",
+                "no event of the start. If the agent runs in a sandbox, its program or its \
+                 socket can be out of reach there, which this test cannot see from outside. \
+                 If the agent has profiles, the one in use can leave these settings out. {}",
                 self.seen()
             );
             if let Some((pid, text)) = screen
@@ -271,7 +320,22 @@ fn one_answer_of(agent: &str) {
     // The first value drops last.
     let conversations = OnceCell::new();
     let mut stage = Stage::new();
-    write_the_project(&stage);
+    let profile = profile_of(agent);
+    let settings = settings_for_the_test(agent);
+    let file = if agent == "claude-session" {
+        let file = in_the_home(profile["settings"]["file"].as_str().unwrap());
+        // The settings count only in a profile beside their folder.
+        let profiles = file.parent().unwrap().with_file_name("profiles");
+        some_profile_has_the_layer(&profiles).unwrap_or_else(|why| panic!("{why}"));
+        stage.use_the_real_places();
+        let created = stage.created.file(&file, &settings.to_string());
+        created.unwrap_or_else(|why| panic!("{why}"));
+        write_the_project(&stage, json!({}));
+        file
+    } else {
+        write_the_project(&stage, settings);
+        stage.path("project/.claude/settings.json")
+    };
     let own = Conversations::of(agent, &stage.path("project"));
     let conversations = conversations.get_or_init(|| own);
     let folder = stage.path("config/agents-army");
@@ -281,8 +345,12 @@ fn one_answer_of(agent: &str) {
     fs::write(folder.join("config.toml"), text).unwrap();
     let brief = stage.path("brief.md");
     fs::write(&brief, BRIEF).unwrap();
+    // The service takes the kitty of the test from its start, so it starts again.
     stage.start_the_service();
     the_program_must_start(&stage, agent);
+    stage.stop_the_service();
+    stage.open_the_first_window();
+    stage.start_the_service();
 
     let mut open = stage.program();
     open.args([
@@ -301,6 +369,7 @@ fn one_answer_of(agent: &str) {
 
     let watched = Watched {
         stage: &stage,
+        settings: &file,
         last: RefCell::default(),
     };
     let id = watched.wait_for_the_start();

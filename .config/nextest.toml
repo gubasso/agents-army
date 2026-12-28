@@ -28,6 +28,12 @@ setup = "tools-of-the-checks"
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 3 }
 
+# A test of the host waits for windows and for a paid agent. It must reach its own
+# end, because it then removes what it created.
+[[profile.default.overrides]]
+filter = "binary(host)"
+slow-timeout = { period = "60s", terminate-after = 6 }
+
 # The unit tests, at the commit stage.
 [profile.pre-commit]
 default-filter = "kind(bin)"
@@ -37,9 +43,10 @@ final-status-level = "fail"
 failure-output = "immediate-final"
 
 # The tests of the real binary, at the push stage. The acceptance tests and the
-# host tests are test binaries too, and each has its own recipe.
+# host tests are test binaries too, and each has its own recipe. The tests of
+# `real_places` need no desktop.
 [profile.pre-push]
-default-filter = "kind(test) - binary(acceptance) - binary(host)"
+default-filter = "kind(test) - binary(acceptance) - (binary(host) - test(/^real_places::tests::/))"
 fail-fast = false
 status-level = "fail"
 final-status-level = "fail"
