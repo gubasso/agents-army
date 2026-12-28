@@ -33,7 +33,7 @@ How a session of a coding agent opens, gets its name and its order, comes back, 
 
 ### `sessions:bare-command-opens-the-general` — The command alone opens the general
 
-When the user runs `agents-army` with no argument, the program MUST show the general that runs, or open one. If the general ended and did not retire, the command resumes it, as `agents-army resume` does, and opens no other one. `agents-army open general` then opens nothing and names that command, except with `--new`. When a session runs `agents-army` alone, the program prints the help and opens nothing.
+When the user runs `agents-army` with no argument, the program MUST show the general that runs, or open one. If the general ended and did not retire, the command resumes it, as `agents-army resume` does, and opens no other one. `agents-army open general` then opens nothing and names that command, except with `--new`. While another call opens the general, the command waits for the end of that opening, and then shows the general, or says why it did not start and ends with 1. If the general waits for a terminal of the user, the command starts it in this one, as `agents-army resume` does. When a session runs `agents-army` alone, the program prints the help and opens nothing.
 
 #### Scenario: The general runs already
 
