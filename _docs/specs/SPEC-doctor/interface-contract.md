@@ -11,14 +11,14 @@ The public interface of `SPEC-doctor.md`. Each entry serves the rule that its `R
 
 ## Categories
 
-| Category  | Checks                                                                        | Rule                         |
-| --------- | ----------------------------------------------------------------------------- | ---------------------------- |
-| `service` | the unit, the sockets, the version, and the files of the state                | `doctor:category-runs-alone` |
-| `config`  | each file, key, value, and rule                                               | `doctor:category-runs-alone` |
-| `agents`  | each agent in use: the program, its version, its settings, and its gaps       | `doctor:category-runs-alone` |
-| `sandbox` | each sandbox in use, and inside of one, each need                             | `doctor:category-runs-alone` |
-| `places`  | the terminal, the desktop, and the names of the desktops in the configuration | `doctor:category-runs-alone` |
-| `scripts` | `uv`, the script environment, and the tools of the checks                     | `doctor:category-runs-alone` |
+| Category  | Checks                                                                                                  | Rule                         |
+| --------- | ------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `service` | the unit, the sockets, the version, the files of the state, and the service of the desktop notification | `doctor:category-runs-alone` |
+| `config`  | each file, key, value, and rule                                                                         | `doctor:category-runs-alone` |
+| `agents`  | each agent in use: the program, its version, its settings, and its gaps                                 | `doctor:category-runs-alone` |
+| `sandbox` | each sandbox in use, and inside of one, each need                                                       | `doctor:category-runs-alone` |
+| `places`  | the terminal, the desktop, and the names of the desktops in the configuration                           | `doctor:category-runs-alone` |
+| `scripts` | `uv`, the script environment, and the tools of the checks                                               | `doctor:category-runs-alone` |
 
 ## Machine output
 

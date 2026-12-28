@@ -26,6 +26,8 @@ The public interface of `SPEC-sessions.md`. Each entry serves the rule that its 
 | `agents-army list`              | `--live`                          | none                                                       | off                                                                                         | `sessions:list-shows-the-real-state`        |
 | `agents-army list`              | `--dir`                           | a folder, which stands for its project with every worktree | every project                                                                               | `sessions:list-shows-the-real-state`        |
 
+Where `open` starts nothing, its exit code tells whether an order got lost. A call of a session with no brief is refused with 1 in each case. For a fitting session, the exit code is 0 when the user gives no brief, and 1 when the call has one, because nobody got that brief. For agents outside the chain, it is 1. With the exit code 1, the name of the session and each `agents-army adopt` line stand on stderr.
+
 | The session comes from | Its name                                                       |
 | ---------------------- | -------------------------------------------------------------- |
 | a task                 | `worker-<task id>`, or `lieutenant-<task id>`                  |

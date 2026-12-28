@@ -65,3 +65,7 @@ A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the
 | `failed`      | it ended with another exit code, or passed its time limit        |
 | `interrupted` | the user stopped it, a signal ended it, or its run ended early   |
 | `withdrawn`   | its session took it back before it ran                           |
+
+## The default branch
+
+The default branch of a repository is the remote-tracking branch that `origin/HEAD` names, such as `origin/main`. If `origin/HEAD` is missing or its branch does not exist, it is the local branch that `init.defaultBranch` names, else the local `main`, else the local `master`. If none of them exists, the repository has no default branch, by `scripts:changed-tools-show-first`.

@@ -72,7 +72,7 @@ default<TAB>-<TAB>sandbox.default="none"
 | `user`    | the general part of `config.toml`           | the file and the line |
 | `default` | the program                                 | `-`                   |
 
-The order is the one of `config options`. With `--all-levels`, the value in use comes first. A key with no value and no default prints `<unset>`, and a hidden value prints `<set>`. An option of another command is in no context, so it does not show. An unknown key is a wrong use.
+The order is the one of `config options`. With `--all-levels`, the value in use comes first. A key with no value and no default prints `<unset>`, and a hidden value prints `<set>`. An option of another command is in no context, so it does not show. An unknown key is a wrong use. The values of `ranks.<rank>.agent` and `ranks.<rank>.sandbox` are the ones that a session of that rank gets in the context, by `agents:agents-mix-in-one-chain` and `sandbox:sandbox-comes-from-the-configuration`. Where another key gives the value, such as the `agent` of the project or `agents.default`, the line shows the level and the place of that key. With `--all-levels`, each place that gives a value has its own line, in the order of these rules.
 
 With `--json`, the object holds `schema_version`, `context` with the field `project`, which is the root of the project or null, and `settings`, a list with these fields:
 
@@ -91,7 +91,16 @@ With `--json`, the object holds `schema_version`, `context` with the field `proj
 - Format: one line for each key, with a tab between the key, the type, the accepted values, the default, and the meaning. An empty field is `-`
 - Rule: `config:options-show-what-exists`
 
-With `--json`, the object holds `schema_version` and `options`, a list with the fields `key`, `type`, `accepted`, `default`, `description`, and `secret`.
+With `--json`, the object holds `schema_version` and `options`, a list with these fields:
+
+| Field         | Type           | Always present | Meaning                                                                                                                     |
+| ------------- | -------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `key`         | string         | yes            | the full key, with a word such as `<rank>` for a part that varies                                                           |
+| `type`        | string         | yes            | the type                                                                                                                    |
+| `accepted`    | string or null | yes            | the accepted values, in the text of the line form, or null                                                                  |
+| `default`     | any            | yes            | the default value. Where it is no fixed value, the text of the line form, such as `agents.default`. Without a default, null |
+| `description` | string         | yes            | the meaning                                                                                                                 |
+| `secret`      | boolean        | yes            | whether the key takes a secret. It is `false` for each key, by `config:secret-is-no-value`                                  |
 
 ### `agents-army doctor config`
 
@@ -99,4 +108,4 @@ With `--json`, the object holds `schema_version` and `options`, a list with the 
 - Format: the context, the lines of `config list`, and each problem with its next step
 - Rule: `config:mistake-is-found-before-the-start`
 
-With `--json`, the object is the one of `config list` with one more field, `problems`, a list with the fields `origin`, `line`, `message`, and `next`.
+With `--json`, the object is the one of `config list` with one more field, `problems`, a list with the fields `origin`, `line`, `message`, `next`, and `stops`. The field `stops` is `everything`, or the path of the file whose users the mistake stops, in the form of `origin`. While a mistake stops every session and script, the output without `--json` holds the line `Nothing new uses these values until the mistake is gone.`

@@ -65,6 +65,13 @@ The user can edit every part of the file.
 | `EDITOR`   | the user edits an item, and `VISUAL` is not set | `vi`               | `inbox:item-opens-in-the-editor` |
 | `NO_COLOR` | the dashboard starts                            | color is on        | `inbox:marks-work-without-color` |
 
+## Desktop notification
+
+- Way: the D-Bus service `org.freedesktop.Notifications` on the session bus
+- Rule: `inbox:one-notification-for-all`
+
+A changed count replaces the notification, with `replaces_id`. The button is an action of the notification. When nothing waits or the dashboard gets the focus, the program removes the notification with `CloseNotification`. If no such service runs, nothing shows, and `agents-army doctor service` prints a note.
+
 ## Machine output
 
 ### `agents-army pending --json`

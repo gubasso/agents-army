@@ -4,12 +4,12 @@ The public interface of `SPEC-program.md`. Each entry serves the rule that its `
 
 ## Exit codes
 
-| Code | Meaning                                                                   | Rule                                   |
-| ---- | ------------------------------------------------------------------------- | -------------------------------------- |
-| 0    | the command did its work                                                  | `program:exit-code-says-what-happened` |
-| 1    | the command refused or failed                                             | `program:exit-code-says-what-happened` |
-| 2    | the command got a wrong use, such as an unknown option or a missing value | `program:exit-code-says-what-happened` |
-| 78   | the configuration holds a mistake                                         | `program:exit-code-says-what-happened` |
+| Code | Meaning                                                                                                                                                                       | Rule                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 0    | the command did its work                                                                                                                                                      | `program:exit-code-says-what-happened` |
+| 1    | the command refused or failed, such as for an unknown session, an incomplete brief, or a folder that does not fit                                                             | `program:exit-code-says-what-happened` |
+| 2    | the command got a wrong use, such as an unknown option, a missing value, or a value that the option never accepts, such as an unknown rank or a session name outside its form | `program:exit-code-says-what-happened` |
+| 78   | the configuration holds a mistake                                                                                                                                             | `program:exit-code-says-what-happened` |
 
 ## Commands and flags
 

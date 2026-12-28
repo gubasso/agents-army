@@ -72,6 +72,19 @@ A step can also be a prompt: `pause`, `ask`, `secret`, `confirm`, or `choose`. T
 
 It holds `requires-python`, the exact versions of `ruff`, `mypy`, and `pytest`, and the tables `tool.ruff` and `tool.mypy`. The table `tool.uv.index` can name one other package index, which replaces PyPI. More than one entry is a mistake. A mistake in this file stops only the scripts in Python, and `agents-army doctor config` names it. No variable and no other file of `uv` changes the index.
 
+### The templates, `scripts/templates/` in the configuration folder
+
+- Encoding and syntax: UTF-8, in the form of the script
+- Rule: `script-files:new-script-starts-from-a-template`
+
+| File             | `agents-army script template <name>` writes it as |
+| ---------------- | ------------------------------------------------- |
+| `steps.yaml`     | `<name>.yaml`                                     |
+| `script.py`      | `<name>.py`, with `--python`                      |
+| `test_script.py` | `test_<name>.py` beside it, with `--python`       |
+
+The program ships these three. A file of the user with the same name replaces the shipped one. In both Python files and in their names, each `-` of `<name>` becomes `_`, so that the test can import the script. For example, `clean-up` gives `clean_up.py` and `test_clean_up.py`. In each template, `SCRIPT_NAME` stands for the name of the written script without its ending.
+
 ## Configuration keys
 
 | Key                     | Type   | Default         | Allowed values            | Rule                                 |
@@ -154,3 +167,10 @@ Each code is the `id` of a finding, on stdout. A finding with the level `error` 
 | `allow/rule`              | error   | a comment names an unknown finding, or one that no comment accepts                                                                                                                                                  | `script-files:one-finding-can-be-accepted`        |
 | `integrity/changed`       | error   | a queued script changed after its check                                                                                                                                                                             | `script-files:secret-checks-stay-on`              |
 | `integrity/folder`        | error   | the folder of a queued script is a link or not its own                                                                                                                                                              | `script-files:secret-checks-stay-on`              |
+
+## Files
+
+| Path                                                    | Holds                                                                      | Rule                                         |
+| ------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------- |
+| `$XDG_DATA_HOME/agents-army/python/envs/<id>/`          | one package environment                                                    | `script-files:unused-environment-is-deleted` |
+| `$XDG_DATA_HOME/agents-army/python/envs/<id>/last-used` | nothing. Its modification time is the last use of that package environment | `script-files:unused-environment-is-deleted` |
