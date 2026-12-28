@@ -47,7 +47,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, one in the given folder comes first, then an idle one, and then the one that started first. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, one in the given folder comes first, then an idle one, and then the one that started first. When the program cannot show the session, for example because a desktop profile holds a mistake, it says so on stderr with the reason, and the exit code stays the same. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
 
 #### Scenario: A second worker for the same folder
 
