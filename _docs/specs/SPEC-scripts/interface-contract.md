@@ -19,6 +19,12 @@ When it queues a script, `agents-army script new` prints only the line `id=s<num
 
 A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
 
+## Files
+
+| Path                                        | Holds                                                                                             | Rule                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `$XDG_STATE_HOME/agents-army/scripts/<id>/` | the copy of a queued script, with the same bytes as the sent text, in `steps.yaml` or `script.py` | `scripts:runs-exactly-as-checked` |
+
 ## Configuration keys
 
 | Key                   | Type            | Default                                                                                 | Allowed values                      | Rule                                           |

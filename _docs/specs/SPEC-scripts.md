@@ -28,7 +28,7 @@ The commands that a session sends to the user because only the user can run them
 
 If the file that the session sent, or the copy that the program keeps, differs from the text that passed its checks, then the program MUST hold the script, run nothing of it, and tell its session the reason once.
 
-The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its session sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
+The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its session sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. `agents-army run` then ends with 1. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
 
 A script from stdin has only the copy. A file that is gone changes nothing, because the program runs its copy.
 
