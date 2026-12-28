@@ -16,6 +16,12 @@ The public interface of `SPEC-chain.md`. Each entry serves the rule that its `Ru
 | `agents-army prune`             | `--dry-run`      | none                      | off                                                                                  | `closing:prune-archives-ended-sessions`   |
 | `agents-army list`              | `--json`         | none                      | off                                                                                  | `chain:unknown-session-stands-under-user` |
 
+## Configuration keys
+
+| Key                                             | Type    | Default | Allowed values  | Rule                          |
+| ----------------------------------------------- | ------- | ------- | --------------- | ----------------------------- |
+| `ranks.captain.edits`, `ranks.lieutenant.edits` | boolean | `false` | `true`, `false` | `chain:coordinators-delegate` |
+
 ## Machine output
 
 ### `agents-army list --json`

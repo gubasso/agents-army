@@ -26,9 +26,9 @@ The tree of sessions: the ranks, which rank stands under which, who commands a s
 
 ### `chain:coordinators-delegate` — A captain and a lieutenant only coordinate
 
-When a session of rank captain or lieutenant asks to edit a file of its project through a tool of its agent, the program MUST deny the edit and name `agents-army task start`.
+When a session of rank captain or lieutenant asks to edit a file of its project through a tool of its agent, and the configuration does not allow it, the program MUST deny the edit and name `agents-army task start`.
 
-The two ranks read, run checks, merge branches, and check results. A profile states whether its agent reports a tool before it runs. Where it does not, the rule text of the rank is the only guard, and `agents-army doctor agents` says so.
+The two ranks read, run checks, merge branches, and check results. The user can allow the edits for one of the two ranks, for every project or for one, and a change counts from the next edit. The rule text of the rank stays as it is, until the user changes it by `SPEC-rules.md`. A profile states whether its agent reports a tool before it runs. Where it does not, the rule text of the rank is the only guard, and `agents-army doctor agents` says so.
 
 #### Scenario: A captain fixes a typing error itself
 
