@@ -1,0 +1,516 @@
+//! The rules of `_docs/specs/SPEC-questions.md`.
+
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::dashboard;
+use crate::support::{Agent, BRIEF, Doing, Output, World, never_within};
+
+const A_MOMENT: Duration = Duration::from_millis(500);
+
+/// How often a text reached the agent.
+fn count(agent: &Agent, text: &str) -> usize {
+    agent.messages().join("\n").matches(text).count()
+}
+
+/// The id that `agents-army ask` prints.
+#[track_caller]
+fn id_of(output: &Output) -> String {
+    let id = output.stdout.trim_end().strip_prefix("id=").unwrap_or("");
+    let number = id.strip_prefix('d').unwrap_or("");
+    let is_a_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    assert!(is_a_number, "no line `id=d<number>` alone in {output}");
+    id.to_owned()
+}
+
+/// The question that waits, or nothing after its end.
+#[track_caller]
+fn item(world: &World, id: &str) -> Option<Value> {
+    world.pending().into_iter().find(|item| item["id"] == id)
+}
+
+#[track_caller]
+fn box_of(world: &World, id: &str) -> Value {
+    item(world, id).map_or(Value::Null, |item| item["box"].clone())
+}
+
+/// Ask an open question.
+#[track_caller]
+fn ask_openly(agent: &Agent, question: &str) -> String {
+    let words = ["ask", question, "--context", "Any word works.", "--open"];
+    id_of(&agent.run(&words).ok())
+}
+
+// VERIFIES questions:answer-goes-to-the-asker
+#[test]
+fn answer_goes_to_the_asker() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let question = worker.ask("Which way?");
+
+    let _ = world.user(&["answer", &question, "2"]).ok();
+    let _ = worker.wait_for_message("the second way");
+    never_within(A_MOMENT, "another message", || {
+        let again = count(&worker, "the second way") != 1;
+        let above = count(&captain, "the second way") + count(&general, "the second way");
+        (again || above > 0).then_some(())
+    });
+    assert_eq!(captain.messages().len(), 1, "only its brief");
+    assert_eq!(general.messages().len(), 1, "only its brief");
+}
+
+// VERIFIES questions:only-the-user-answers
+#[test]
+fn only_the_user_answers() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let question = ask_openly(&captain, "Which bird?");
+
+    let _ = captain.run(&["answer", &question, "a swan"]).refused();
+    let _ = worker.run(&["answer", &question, "a swan"]).refused();
+    assert_eq!(box_of(&world, &question), "inbox");
+
+    let _ = world.user(&["answer", &question, "a heron"]).ok();
+    let second = world
+        .user(&["answer", &question, "a robin"])
+        .refused()
+        .says("a heron");
+    assert!(dashboard::holds_a_time(&second.text()), "{second}");
+    let _ = captain.wait_for_message("a heron");
+    never_within(A_MOMENT, "another answer", || {
+        let refused = count(&captain, "a swan") + count(&captain, "a robin");
+        (refused > 0 || count(&captain, "a heron") != 1).then_some(())
+    });
+}
+
+// VERIFIES questions:question-carries-its-context
+#[test]
+fn question_carries_its_context() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let context = ["--context", "The shop has two doors."];
+    let left = ["--option", "the left one"];
+    let right = ["--option", "the right one"];
+
+    let refused = |words: &[&[&str]], missing: &str| {
+        let output = captain.run(&[&["ask"], &words.concat()[..]].concat());
+        let output = output.failed();
+        let text = output.text().to_lowercase();
+        assert!(text.contains(missing), "no `{missing}` in {output}");
+        assert!(world.pending().is_empty(), "after {output}");
+    };
+    refused(&[&["Which one?"]], "context");
+    refused(&[&["Which one?"], &left, &right], "context");
+    refused(&[&["Which one?"], &context], "option");
+    refused(&[&["Which one?"], &context, &left], "option");
+    let third = ["--recommend", "3"];
+    refused(&[&["Which one?"], &context, &left, &right, &third], "3");
+    refused(&[&context, &left, &right], "question");
+    // The question and each option have one line.
+    refused(
+        &[&["Which one?\nThis one?"], &context, &left, &right],
+        "line",
+    );
+    let two_lines = ["--option", "the left one\nor the right one"];
+    refused(&[&["Which one?"], &context, &left, &two_lines], "line");
+
+    let words = [
+        &["ask", "Which one?"][..],
+        &context,
+        &left,
+        &right,
+        &["--recommend", "2"],
+    ];
+    let with_options = id_of(&captain.run(&words.concat()).ok());
+    let inbox = dashboard::open_item(&world, &with_options, "Which one?");
+    inbox.shows("The shop has two doors.").shows("the left one");
+    let marked: Vec<String> = inbox
+        .lines()
+        .into_iter()
+        .filter(|line| line.to_lowercase().contains("recommend"))
+        .collect();
+    assert_eq!(marked.len(), 1, "{marked:#?}");
+    assert!(marked[0].contains("the right one"), "{marked:#?}");
+    dashboard::leave(&inbox);
+
+    let words = ["ask", "Which name?", "--context", "-", "--open"];
+    let context = "The shop needs a name.\nIt sells tea.\n";
+    let openly = id_of(&captain.run_with_stdin(&words, context).ok());
+    let inbox = dashboard::open_item(&world, &openly, "Which name?");
+    inbox.shows("The shop needs a name.").shows("It sells tea.");
+}
+
+// VERIFIES questions:session-corrects-its-question
+#[test]
+fn session_corrects_its_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let title = "Which way?";
+    let id = captain.ask(title);
+    dashboard::send_a_message(&world, &id, title, "What does option 1 cost?", &captain);
+    assert_eq!(box_of(&world, &id), "sent");
+
+    let words = [
+        "reply",
+        &id,
+        "It costs five coins.",
+        "--option",
+        "the way for five coins",
+        "--option",
+        "the second way",
+    ];
+    let _ = captain.run(&words).ok();
+    assert_eq!(box_of(&world, &id), "inbox");
+    let inbox = dashboard::open_item(&world, &id, title);
+    inbox
+        .shows("the way for five coins")
+        .shows("Both ways work.")
+        .hides("the first way");
+    inbox.keys("h");
+    inbox.shows("the first way");
+    inbox.close();
+
+    // A draft of the user stays, and the new version shows beside it.
+    let inbox = dashboard::open_item(&world, &id, title);
+    dashboard::edit(&world, &inbox, title, |text| {
+        text.replace("## Notes", "## Notes\n\nI like the heron.")
+            .replace("the second way", "the second way, by boat")
+    });
+    assert_eq!(box_of(&world, &id), "drafts");
+    let words = [
+        "reply",
+        &id,
+        "One more fact.",
+        "--context",
+        "A bridge is new.",
+    ];
+    let _ = captain.run(&words).ok();
+    inbox.shows("A bridge is new.").shows("I like the heron.");
+    inbox.shows("the second way, by boat");
+    inbox.keys("e");
+    let editor = world.editor();
+    let draft = editor.read();
+    assert!(draft.contains("I like the heron."), "{draft}");
+    assert!(draft.contains("the second way, by boat"), "{draft}");
+    editor.close();
+    inbox.shows(title);
+
+    // Only the named part changed, so the options are the ones from before.
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    let _ = captain.wait_for_message("the way for five coins");
+}
+
+/// Add a task to the file of a session.
+#[track_caller]
+fn add_task(owner: &Agent, id: &str) {
+    let words = [
+        "task",
+        "add",
+        id,
+        "--summary",
+        "One part of the work.",
+        "--order",
+        "Build that part.",
+        "--done-when",
+        "The part works.",
+    ];
+    let _ = owner.run(&words).ok();
+}
+
+#[track_caller]
+fn task(owner: &Agent, id: &str) -> Value {
+    let task = owner.run(&["task", "show", id, "--json"]).ok().json();
+    task["task"].clone()
+}
+
+// VERIFIES questions:waiting-task-is-blocked
+#[test]
+fn waiting_task_is_blocked() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_task(&captain, "add-login");
+    add_task(&captain, "add-cart");
+    let ready = || captain.run(&["task", "ready", "--json"]).ok().json();
+    // The specs give no order for the ready tasks with no track.
+    let mut both = ready()["no_track"].as_array().unwrap().clone();
+    both.sort_by_key(ToString::to_string);
+    assert_eq!(both, ["add-cart", "add-login"]);
+    let ask = |agent: &Agent, task: &str| {
+        let words = [
+            "ask",
+            "Which method?",
+            "--context",
+            "Both work.",
+            "--open",
+            "--task",
+            task,
+        ];
+        agent.run(&words)
+    };
+
+    let question = id_of(&ask(&captain, "add-login").ok());
+    let entry = format!("decision:{question}");
+    let waits = serde_json::json!([entry]);
+    assert_eq!(task(&captain, "add-login")["waits_for"], waits);
+    let now = ready();
+    assert_eq!(now["no_track"], serde_json::json!(["add-cart"]));
+    assert_eq!(now["blocked"][0]["id"], "add-login");
+    assert_eq!(now["blocked"][0]["by"], waits);
+
+    // A task in `doing` stays there. Its worker names no other task.
+    let _ = captain.run(&["task", "start", "add-cart"]).ok();
+    let worker = world.agent("worker-add-cart");
+    worker.wait_until_idle();
+    let of_the_worker = id_of(&ask(&worker, "add-cart").ok());
+    let _ = ask(&worker, "add-login").refused();
+    assert_eq!(world.pending().len(), 2);
+    assert_eq!(task(&captain, "add-login")["waits_for"], waits);
+    assert_eq!(task(&captain, "add-cart")["status"], "doing");
+    let _ = captain
+        .run(&["task", "show", "add-cart"])
+        .ok()
+        .says(&of_the_worker);
+
+    // One message can name the task more than once.
+    let news = |agent: &Agent| {
+        let messages = agent.messages().into_iter();
+        messages.filter(|text| text.contains("add-login")).count()
+    };
+    assert_eq!(news(&captain), 0);
+    let _ = world.user(&["answer", &question, "the magic link"]).ok();
+    assert_eq!(ready()["no_track"], serde_json::json!(["add-login"]));
+    let _ = captain.wait_for_message("add-login");
+    never_within(A_MOMENT, "the news again", || {
+        (news(&captain) != 1 || news(&worker) > 0).then_some(())
+    });
+}
+
+// VERIFIES questions:authorization-names-one-action
+#[test]
+fn authorization_names_one_action() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let _ = world.open("colonel-move", "colonel", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let blog = world.project("blog");
+    let _ = world.open_under(&general, "captain-blog", "captain", &blog.dir);
+    let authorize = |action: &str, words: &[&str]| {
+        let order = id_of(&general.run(&["ask", "--authorize", action]).ok());
+        let title = item(&world, &order).unwrap()["title"].clone();
+        for word in words {
+            assert!(title.as_str().unwrap().contains(word), "{title}");
+        }
+        order
+    };
+    let _ = general
+        .run(&["ask", "--authorize", "praise captain-shop"])
+        .failed();
+
+    let retire = authorize(
+        "retire captain-shop",
+        &["retire", "captain-shop", "general"],
+    );
+    for wrong in ["later", "3"] {
+        let output = world.user(&["answer", &retire, wrong]).failed();
+        let text = output.text().to_lowercase();
+        for choice in ["1", "yes", "2", "no"] {
+            assert!(text.contains(choice), "no `{choice}` in {output}");
+        }
+        assert_eq!(box_of(&world, &retire), "inbox");
+    }
+    let _ = world.user(&["answer", &retire, "2"]).ok();
+    let words = ["retire", "captain-shop", "--order", &retire];
+    let _ = general.run(&words).refused();
+    assert!(captain.runs());
+    let _ = authorize(
+        "move captain-shop colonel-move",
+        &["move", "captain-shop", "colonel-move"],
+    );
+
+    let _ = authorize(
+        "promote captain-shop lieutenant captain-blog",
+        &["promote", "captain-shop", "lieutenant", "captain-blog"],
+    );
+    let _ = world.in_lark(&shop.dir, &["claude"]);
+    let unknown = world.unknown_session(&shop.dir);
+    let _ = authorize(
+        &format!("adopt {unknown} worker captain-blog"),
+        &["adopt", &unknown, "worker", "captain-blog"],
+    );
+
+    // An action that failed does not use the authorization up.
+    let order = authorize(
+        "restart captain-shop",
+        &["restart", "captain-shop", "general"],
+    );
+    let _ = world.user(&["answer", &order, "1"]).ok();
+    let restart = ["restart", "captain-shop", "--order", &order];
+    world.program_fails("claude", "Please log in");
+    let _ = general.run(&restart).failed();
+    world.program_works("claude");
+    let _ = general.run(&["resume", "captain-shop"]).ok();
+    world.wait_for_session("captain-shop", "state", "idle");
+    let _ = general.run(&restart).ok();
+    world.wait_for_session("captain-shop", "state", "idle");
+    let again = world.agent("captain-shop");
+    let _ = general.run(&restart).refused();
+    assert!(again.runs());
+}
+
+// VERIFIES questions:asker-closes-its-question
+#[test]
+fn asker_closes_its_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let question = captain.ask("Which way?");
+    let _ = world.user(&["answer", &question, "2"]).ok();
+    let _ = captain.wait_for_message("the second way");
+    assert_eq!(box_of(&world, &question), "sent");
+
+    let close = ["close", &question, "--result", "The bridge stands."];
+    let _ = worker.run(&close).refused();
+    let _ = captain.run(&close[..2]).ends_with(2);
+    assert_eq!(box_of(&world, &question), "sent");
+    let _ = captain.run(&close).ok();
+    assert!(item(&world, &question).is_none());
+
+    // Nobody answered this one, so the session takes it back.
+    let second = captain.ask("Which bird?");
+    let words = ["close", &second, "--result", "The heron left."];
+    let _ = captain.run(&words).ok();
+    assert!(item(&world, &second).is_none());
+    let _ = world.user(&["answer", &second, "1"]).refused();
+
+    for (title, result) in [
+        ("Which way?", "The bridge stands."),
+        ("Which bird?", "The heron left."),
+    ] {
+        let done = dashboard::open(&world, &["--tab", "decisions"]);
+        dashboard::go_to_box(&done, "Done");
+        done.shows("Which way?").shows("Which bird?");
+        done.keys("/");
+        done.keys(title);
+        done.keys("\r");
+        done.shows(title).shows(result);
+        dashboard::leave(&done);
+    }
+}
+
+// VERIFIES questions:helper-takes-a-question
+#[test]
+fn helper_takes_a_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let aide = world.open_under(&captain, "aide-captain-shop-login", "aide", &shop.dir);
+    let whole_item = |title: &str| {
+        let text = aide.wait_for_message(title);
+        for part in ["Both ways work.", "the first way", "the second way"] {
+            assert!(text.contains(part), "no `{part}` in {text}");
+        }
+    };
+
+    let first = worker.ask("Which way to the shop?");
+    let words = ["assign", &first, "aide-captain-shop-login"];
+    let _ = worker.run(&words).refused();
+    let _ = world.user(&["assign", &first, "worker-shop"]).refused();
+    let _ = world.user(&words).ok();
+    whole_item("Which way to the shop?");
+    let second = worker.ask("Which way to the sea?");
+    let words = ["assign", &second, "aide-captain-shop-login"];
+    let _ = captain.run(&words).ok();
+    whole_item("Which way to the sea?");
+
+    let of_the_aide = aide.messages().len();
+    let _ = world.user(&["answer", &first, "1"]).ok();
+    let _ = worker.wait_for_message("the first way");
+    let _ = world.user(&["answer", &second, "2"]).ok();
+    let _ = worker.wait_for_message("the second way");
+    never_within(A_MOMENT, "an answer for the aide", || {
+        (aide.messages().len() != of_the_aide).then_some(())
+    });
+}
+
+// VERIFIES questions:menus-only-where-the-user-works
+#[test]
+fn menus_only_where_the_user_works() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let of_the_captain = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    for agent in [&captain, &lieutenant, &of_the_captain, &worker] {
+        agent.start_turn("Choose a color.");
+        let reason = agent.open_menu();
+        let reason = reason.expect("the reason of the refusal");
+        assert!(reason.contains("agents-army ask"), "{reason}");
+        assert_eq!(agent.doing(), Doing::Working);
+        agent.end_turn();
+    }
+
+    let aide = world.open("aide-news", "aide", &shop.dir);
+    let colonel = world.open("colonel-move", "colonel", &shop.dir);
+    let of_the_user = world.open("captain-blog", "captain", &blog.dir);
+    let direct = world.open("worker-blog", "worker", &blog.dir);
+    for agent in [&general, &aide, &colonel, &of_the_user, &direct] {
+        assert_eq!(agent.open_menu(), None, "{:?}", agent.session());
+        assert_eq!(agent.doing(), Doing::WaitingForTheUser);
+    }
+}
+
+// VERIFIES questions:reminder-is-short
+#[test]
+fn reminder_is_short() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let folder = shop.dir.display().to_string();
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "second", "--brief", "-",
+    ];
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let second = world.agent("second");
+    let new_lines = |agent: &Agent| {
+        let before = agent.messages().len();
+        agent.start_turn("How does it go?");
+        agent.end_turn();
+        agent.messages().split_off(before)
+    };
+    assert_eq!(new_lines(&general), Vec::<String>::new());
+
+    let questions = ["Which heron?", "Which robin?", "Which swan?", "Which wren?"];
+    for (agent, question) in [&captain, &worker, &worker, &second].iter().zip(questions) {
+        let _ = agent.ask(question);
+    }
+    let new = new_lines(&general);
+    assert_eq!(new.len(), 1, "{new:#?}");
+    let line = new[0].trim();
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert!(
+        line.contains('4') && line.contains("agents-army inbox"),
+        "{line}"
+    );
+    for question in questions {
+        assert!(!line.contains(question), "{line}");
+    }
+    // The user does not work with this one.
+    assert_eq!(new_lines(&worker), Vec::<String>::new());
+}
