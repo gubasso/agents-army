@@ -129,3 +129,27 @@ fn each_shell_completes_a_word() {
         terminal.shows("focus worker-login");
     }
 }
+
+#[test]
+fn the_service_and_a_tab_get_the_variables_of_the_desktop() {
+    let world = World::without_service();
+    world.install_command("serve");
+    let unit = format!("[Service]\nExecStart={}/serve run\n", world.env()["PATH"]);
+    world.write(UNIT, &unit);
+    assert_eq!(systemctl(&world, "start agents-army.service").0, 0);
+    let service = world.running_command("serve");
+    world.install_command("look");
+    let _tab = world.in_lark(&world.path("~/"), &["look"]);
+    let tab = world.running_command("look");
+    for name in [
+        "SSH_AUTH_SOCK",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        let value = Some(world.env()[name].as_str());
+        assert_eq!(service.env(name), value, "{name}");
+        assert_eq!(tab.env(name), value, "{name}");
+    }
+}

@@ -149,6 +149,10 @@ impl World {
             ("XDG_CACHE_HOME", word(home.join(".cache"))),
             ("XDG_RUNTIME_DIR", word(path.join("run"))),
             ("SSH_AUTH_SOCK", word(path.join("run/ssh-agent"))),
+            // The desktop session. Nothing listens at these places.
+            ("DISPLAY", ":90".to_owned()),
+            ("WAYLAND_DISPLAY", "wayland-90".to_owned()),
+            ("XAUTHORITY", word(path.join("run/xauthority"))),
             (
                 "DBUS_SESSION_BUS_ADDRESS",
                 format!("unix:path={}", word(path.join("bus"))),
