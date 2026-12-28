@@ -4,11 +4,14 @@ The public interface of `SPEC-messages.md`. Each entry serves the rule that its 
 
 ## Commands and flags
 
-| Command                                                    | Flag or argument | Value                  | Default  | Rule                                     |
-| ---------------------------------------------------------- | ---------------- | ---------------------- | -------- | ---------------------------------------- |
-| `agents-army message <session>`, or `user` as the receiver | `<text>`         | text, or `-` for stdin | required | `messages:message-arrives-once`          |
-| `agents-army message show <id>`                            | none             | none                   | none     | `messages:message-starts-with-its-state` |
-| `agents-army message list`                                 | `--json`         | none                   | off      | `messages:message-arrives-once`          |
+| Command                                                    | Flag or argument | Value                                              | Default  | Rule                                     |
+| ---------------------------------------------------------- | ---------------- | -------------------------------------------------- | -------- | ---------------------------------------- |
+| `agents-army message <session>`, or `user` as the receiver | `<text>`         | text, or `-` for stdin                             | required | `messages:message-arrives-once`          |
+| `agents-army message show <id>`                            | none             | none                                               | none     | `messages:message-starts-with-its-state` |
+| `agents-army message list`                                 | `--json`         | none                                               | off      | `messages:message-arrives-once`          |
+| `agents-army message wait`                                 | `--exit-code`    | the exit code when it prints a text, from 0 to 255 | 0        | `messages:idle-session-wakes-up`         |
+
+`agents-army message wait` is for an agent that wakes up when a command in the background ends. It waits until a text of the program is there for its own session and no turn runs. Then it prints each waiting text on stdout, in the form below, and these texts count as delivered. It prints nothing and ends with 0 when a turn starts, when the session ends or gets a new process, or when a newer `message wait` of the same session starts. It uses no processor time while it waits, and it goes on when the service starts again. While it cannot reach the service, it tries again.
 
 ## File formats
 

@@ -6,6 +6,7 @@
 - [Requirements](#requirements)
   - [`messages:message-arrives-once` — A message arrives once](#messagesmessage-arrives-once--a-message-arrives-once)
   - [`messages:message-never-answers-a-prompt` — A message never reaches a prompt](#messagesmessage-never-answers-a-prompt--a-message-never-reaches-a-prompt)
+  - [`messages:idle-session-wakes-up` — A message wakes an idle session](#messagesidle-session-wakes-up--a-message-wakes-an-idle-session)
   - [`messages:change-of-the-chain-is-told` — A change of the chain is told to the sessions that it touches](#messageschange-of-the-chain-is-told--a-change-of-the-chain-is-told-to-the-sessions-that-it-touches)
   - [`messages:any-session-reaches-any` — Any session can write to any other](#messagesany-session-reaches-any--any-session-can-write-to-any-other)
   - [`messages:sender-is-shown` — A message shows who sent it and what they are](#messagessender-is-shown--a-message-shows-who-sent-it-and-what-they-are)
@@ -50,6 +51,20 @@ The program types a message only where three conditions hold: the profile of the
 - THEN the permission is still open, and the message arrives after the user answered it
 
 Verify: `cargo nextest run --test acceptance -E 'test(=messages::message_never_answers_a_prompt)'`
+
+### `messages:idle-session-wakes-up` — A message wakes an idle session
+
+When a text of the program arrives for an idle session, and the profile of its agent names a way to wake it, the program MUST start a turn of that agent with this text.
+
+So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. The user sees no typed text, and the unsent text of the input line stays, except with the way `terminal`.
+
+#### Scenario: The last worker reports
+
+- GIVEN an idle captain in an agent that starts a command in the background at the end of each turn, and wakes up when this command ends
+- WHEN its worker runs `agents-army task report --result -`
+- THEN the captain starts a turn with the message about this report, and nobody touched its tab
+
+Verify: `cargo nextest run --test acceptance -E 'test(=messages::idle_session_wakes_up)'`
 
 ### `messages:change-of-the-chain-is-told` — A change of the chain is told to the sessions that it touches
 
