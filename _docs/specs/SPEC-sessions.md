@@ -47,7 +47,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, one in the given folder comes first, then an idle one, and then the one that started first. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, one in the given folder comes first, then an idle one, and then the one that started first. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
 
 #### Scenario: A second worker for the same folder
 
@@ -75,7 +75,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::unknown_session
 
 The program MUST give each live session a name that no other live session has, and refuse a name outside the form of the contract.
 
-Without a given name, the name comes from the rank and the project, or from the task, with a number when the name is in use.
+Without a given name, the name comes from the rank and the project, or from the task, with a number when the name is in use. The name of an ended session stays in use until that session retires.
 
 #### Scenario: Two captains of projects with the same folder name
 
@@ -138,7 +138,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_only_t
 
 When the program opens a session, it MUST report success only after the agent runs, and otherwise report the last output of the agent within 60 seconds.
 
-A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it.
+A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one.
 
 #### Scenario: The agent is not logged in
 
@@ -151,6 +151,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::start_is_confir
 ### `sessions:environment-is-clean` — A session starts with a clean environment
 
 When a session opens, the program MUST start it with the environment of a new login shell of the user, with the variables of `run.variables` from the desktop session, and no variable of the development environment of its caller.
+
+The terminal adds the variables that describe the terminal itself, such as `TERM`.
 
 #### Scenario: A captain works in a development shell
 
@@ -194,7 +196,7 @@ When the user or the superior resumes an ended or retired session, the program M
 
 The option `--desktop` gives it another desktop, which stays. For a session in the state `starting`, `agents-army resume` starts it in the terminal of the user, with its brief as the first message.
 
-If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
+If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
 #### Scenario: A terminal closed by mistake
 
