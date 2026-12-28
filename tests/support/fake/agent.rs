@@ -231,6 +231,15 @@ impl Agent {
                 self.start_turn("user", &text)?;
             }
             Order::EndTurn => self.end_turn()?,
+            Order::Say { parts } => {
+                let text = if let [text] = parts.as_slice() {
+                    json!(text)
+                } else {
+                    let part = |text: &String| json!({ "type": "text", "text": text });
+                    parts.iter().map(part).collect()
+                };
+                self.write(&json!({ "role": "agent", "text": text }))?;
+            }
             Order::Deliver { text } => {
                 self.sender.done(id, Value::Null)?;
                 return self.receive("message", &text);
@@ -254,7 +263,11 @@ impl Agent {
                 self.take_context(&context)?;
             }
             Order::SetContextTokens { tokens } => {
-                self.write(&json!({ "role": "usage", "usage": { "total_tokens": tokens } }))?;
+                self.write(&json!({ "role": "usage", "usage": {
+                    "total_tokens": tokens,
+                    "new_tokens": tokens / 3,
+                    "known_tokens": tokens - tokens / 3,
+                } }))?;
             }
             Order::LongTurns { on } => self.long_turns = on,
             Order::OnNextMessage { argv } => self.next.push_back(argv),

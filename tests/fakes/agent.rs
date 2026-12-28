@@ -296,3 +296,73 @@ fn an_agent_notifies_unless_its_profile_says_no() {
     quiet.end_turn();
     assert_eq!(quiet.notifications(), 0);
 }
+
+#[test]
+fn the_profile_tells_who_wrote_an_entry_of_the_conversation() {
+    let world = World::before_setup();
+    let profile = AgentProfile::new("claude").tokens_in_two_fields();
+    world.install_agent(&profile);
+    let (_terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+    agent.start_turn("The word is heron.");
+    agent.says_to_the_user("The form is ready.");
+    agent.says_in_parts(&["The button ", "is next."]);
+    agent.set_context_tokens(1000);
+    agent.end_turn();
+    let context = agent.context();
+    let texts: Vec<&str> = context
+        .iter()
+        .filter(|entry| entry.role == "agent")
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["The form is ready.", "The button is next."]);
+
+    // Read the file only through the fields of the profile.
+    let profile: toml::Table = profile.toml().parse().unwrap();
+    let fields = &profile["conversation"];
+    let field_of = |field: &str| fields[field].as_str().unwrap();
+    let file = field_of("files").replace("{conversation}", &agent.conversation());
+    let file = world.read(&file);
+    let lines: Vec<Value> = file
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let written_by = |who: &str| -> Vec<&Value> {
+        let names = fields[who].as_array().unwrap();
+        lines
+            .iter()
+            .filter(|line| {
+                names
+                    .iter()
+                    .any(|name| line[field_of("author")].as_str() == name.as_str())
+            })
+            .map(|line| &line[field_of("text")])
+            .collect()
+    };
+    // The first text came from the program, and the profile does not tell so.
+    assert_eq!(
+        written_by("user"),
+        [&json!("one"), &json!("The word is heron.")]
+    );
+    let of_the_agent = written_by("agent");
+    assert_eq!(*of_the_agent[0], "The form is ready.");
+    assert_eq!(of_the_agent[1][1]["text"], "is next.");
+
+    let usage = lines.iter().find(|line| line["usage"].is_object()).unwrap();
+    let sum: u64 = fields["context_tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| {
+            let place = format!("/{}", field.as_str().unwrap().replace('.', "/"));
+            usage.pointer(&place).unwrap().as_u64().unwrap()
+        })
+        .sum();
+    assert_eq!(sum, 1000);
+
+    let less = AgentProfile::new("robin").without("conversation.author");
+    let less: toml::Table = less.toml().parse().unwrap();
+    for field in ["author", "user", "agent", "text"] {
+        assert!(less["conversation"].get(field).is_none(), "{field}");
+    }
+}

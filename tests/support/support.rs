@@ -97,6 +97,7 @@
 //! worker.send_script("push", &["push", "origin"]);
 //! worker.start_turn("Go on.");            // the user writes, and the turn runs
 //! assert_eq!(worker.edit_file(&file, "text"), None); // or the reason of a refusal
+//! worker.says_to_the_user("The form is ready.");
 //! worker.end_turn();
 //! worker.on_next_message(&["message", "captain-shop", "done: it works"]);
 //! let _ = captain.wait_for_message("done: it works");
@@ -105,6 +106,8 @@
 //!
 //! The agent has words of its own for the kinds of a wait, and only its profile
 //! maps them. [`AgentProfile::without`] with `waits` leaves this map out.
+//!
+//! The profile gives a text of the program the same author as a text of the user.
 //!
 //! After a restart, a session has another process, so take its agent again with
 //! [`World::agent`]. `context`, `messages`, and `rules` show what an agent knows,

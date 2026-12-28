@@ -151,6 +151,10 @@ pub enum Order {
         text: String,
     },
     EndTurn,
+    /// Write a text to the user. Several parts stand in one entry as a list.
+    Say {
+        parts: Vec<String>,
+    },
     Deliver {
         text: String,
     },

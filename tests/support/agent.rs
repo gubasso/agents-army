@@ -35,6 +35,7 @@ pub struct AgentProfile {
     way: Way,
     lacks: Vec<String>,
     settings_installed: bool,
+    tokens_in_two_fields: bool,
 }
 
 const EVENTS: [(&str, &str); 7] = [
@@ -55,6 +56,7 @@ impl AgentProfile {
             way: Way::Command,
             lacks: Vec::new(),
             settings_installed: true,
+            tokens_in_two_fields: false,
         }
     }
 
@@ -66,7 +68,8 @@ impl AgentProfile {
 
     /// Leave out an ability: a field of the profile, such as `resume`,
     /// `input_line`, `waits`, or `conversation`, or an event, such as
-    /// `turn_ended`.
+    /// `turn_ended`. The word `conversation.author` leaves out each field that
+    /// tells who wrote an entry and what it holds.
     #[must_use]
     pub fn without(mut self, ability: &str) -> Self {
         self.lacks.push(ability.to_owned());
@@ -77,6 +80,13 @@ impl AgentProfile {
     #[must_use]
     pub const fn without_its_settings(mut self) -> Self {
         self.settings_installed = false;
+        self
+    }
+
+    /// The profile names two fields that add up to the size of the context.
+    #[must_use]
+    pub const fn tokens_in_two_fields(mut self) -> Self {
+        self.tokens_in_two_fields = true;
         self
     }
 
@@ -153,7 +163,15 @@ impl AgentProfile {
                 "\n[conversation]\nfiles = \"~/.{name}/sessions/{{conversation}}.jsonl\""
             );
             if self.has("context_tokens") {
-                text += "context_tokens = \"usage.total_tokens\"\n";
+                text += if self.tokens_in_two_fields {
+                    "context_tokens = [\"usage.new_tokens\", \"usage.known_tokens\"]\n"
+                } else {
+                    "context_tokens = \"usage.total_tokens\"\n"
+                };
+            }
+            if self.has("conversation.author") {
+                text += "author = \"role\"\nuser = [\"user\", \"message\"]\n";
+                text += "agent = [\"agent\"]\ntext = \"text\"\n";
             }
         }
         text += "\n[events]\n";
@@ -194,9 +212,18 @@ impl AgentProfile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// `rules`, `message` for a text of the program, `user`, `answer`,
-    /// `refusal`, `command`, or `compacted`.
+    /// `agent` for a text to the user, `refusal`, `command`, or `compacted`.
     pub role: String,
     pub text: String,
+}
+
+/// A text, or the parts of one in a list.
+fn whole_text(text: &Value) -> Option<String> {
+    if let Some(text) = text.as_str() {
+        return Some(text.to_owned());
+    }
+    let parts = text.as_array()?.iter();
+    parts.map(|part| part["text"].as_str()).collect()
 }
 
 /// An agent that a test drives. It belongs to one process, so a session that
@@ -328,7 +355,7 @@ impl Agent {
             .filter_map(|line| {
                 Some(Entry {
                     role: line["role"].as_str()?.to_owned(),
-                    text: line["text"].as_str()?.to_owned(),
+                    text: whole_text(&line["text"])?,
                 })
             })
             .collect();
@@ -483,6 +510,21 @@ impl Agent {
             "the turn of `{}` did not end",
             self.argv().join(" ")
         );
+    }
+
+    /// The agent writes a text to the user in its turn.
+    #[track_caller]
+    pub fn says_to_the_user(&self, text: &str) {
+        self.says_in_parts(&[text]);
+    }
+
+    /// As [`Agent::says_to_the_user`]. Two or more parts stand in one entry of
+    /// the conversation as a list of objects.
+    #[track_caller]
+    pub fn says_in_parts(&self, parts: &[&str]) {
+        self.fake.order(Order::Say {
+            parts: parts.iter().map(|part| (*part).to_owned()).collect(),
+        });
     }
 
     /// Whether each turn that a message starts goes on until
