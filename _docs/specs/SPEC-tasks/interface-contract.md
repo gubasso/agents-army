@@ -50,7 +50,7 @@ Each command works on the task file of the caller. The user names another file w
 
 In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use.
 
-`agents-army task list` prints the domains in the order of the file. The filters `--status`, `--track`, and `--domain` change only the tasks that it prints, and never the domains or their numbers.
+`agents-army task list` prints the domains in the order of the file. The filters `--status`, `--track`, and `--domain` change only the tasks that it prints, and never the domains or their numbers. A `--track` or `--domain` that names no entry of the file is refused.
 
 ## File formats
 
