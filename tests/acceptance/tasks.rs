@@ -198,6 +198,10 @@ fn one_owner_per_file() {
 /// alone.
 #[track_caller]
 fn each_condition_counts(world: &World, owner: &Agent) {
+    for option in ["--depends-on", "--waits-for"] {
+        let _ = try_add(|words| owner.run(words), "wait-for-nothing", &[option, ""]).ends_with(2);
+        assert!(!ids(&tasks(owner, &[])).contains(&"wait-for-nothing"));
+    }
     let question = owner.ask("Which color?");
     let decision = format!("decision:{question}");
     add(owner, "count-the-words", &[]);
@@ -378,6 +382,7 @@ fn track_is_optional() {
     let _ = captain
         .run(&["track", "edit", "words", "--dir", &folder])
         .ok();
+    edits_of_a_track(&world, &captain);
     let ready = ready(&captain);
     assert_eq!(ready["tracks"][0]["id"], "words");
     assert_eq!(ready["tracks"][0]["dir"], folder);
@@ -386,6 +391,49 @@ fn track_is_optional() {
     let _ = captain.run(&cut).ok();
     let _ = captain.run(&["track", "remove", "words"]).ok();
     no_problem();
+}
+
+/// An empty value takes the branch away from the track `words`, and the track
+/// away from a task. No other field can be empty.
+#[track_caller]
+fn edits_of_a_track(world: &World, owner: &Agent) {
+    add(owner, "spell-the-form", &["--track", "words"]);
+    assert_eq!(field(owner, "spell-the-form", "track"), "words");
+    let _ = owner
+        .run(&["task", "edit", "spell-the-form", "--track", ""])
+        .ok();
+    assert_eq!(task(owner, "spell-the-form")["track"], Value::Null);
+    assert_eq!(waits_for(&ready(owner), "spell-the-form"), None);
+
+    let file = file_with(world, "spell-the-form");
+    let text = || fs::read_to_string(&file).unwrap();
+    assert_eq!(text().matches("branch:").count(), 1, "{}", text());
+    let _ = owner.run(&["track", "edit", "words", "--branch", ""]).ok();
+    let before = text();
+    assert_eq!(before.matches("branch:").count(), 0, "{before}");
+
+    let late = [
+        "track",
+        "add",
+        "late",
+        "--summary",
+        "Late.",
+        "--dir",
+        "/tmp",
+    ];
+    for words in [
+        &["track", "edit", "words", "--summary", ""][..],
+        &["track", "edit", "words", "--dir", ""],
+        &["track", "add", "late", "--summary", "", "--dir", "/tmp"],
+        &["track", "add", "late", "--summary", "Late.", "--dir", ""],
+        &[&late[..], &["--branch", ""]].concat(),
+    ] {
+        let output = owner.run(words).ends_with(2);
+        assert_eq!(text(), before, "after {output}");
+    }
+    let without = ["--track", ""];
+    let output = try_add(|words| owner.run(words), "late", &without).ends_with(2);
+    assert_eq!(text(), before, "after {output}");
 }
 
 const OF_CHECKOUT: &str = "The cart, the payment, and the order mail.";
@@ -405,12 +453,14 @@ fn add_domain(owner: &Agent, id: &str, summary: &str) {
 }
 
 /// `task list` prints each domain before the first task: its id, its text, and
-/// the number of its open tasks. The JSON holds the same. `domains` goes by id.
+/// the number of its open tasks. The JSON holds the same, in the same order.
+/// `domains` goes by id, because only a hand-written file has a known order.
 #[track_caller]
 fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&str, &str, usize)]) {
     let json = run(&[&["task", "list", "--json"], more].concat());
     let json = json.ok().json();
-    let mut listed = json["domains"].as_array().unwrap().clone();
+    let in_the_json = json["domains"].as_array().unwrap();
+    let mut listed = in_the_json.clone();
     listed.sort_by_key(|domain| domain["id"].to_string());
     let expected: Vec<Value> = domains
         .iter()
@@ -436,6 +486,10 @@ fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&st
         domains.iter().any(|(id, ..)| head.starts_with(id)),
         "{output}"
     );
+    let texts = in_the_json
+        .iter()
+        .map(|domain| head.find(domain["summary"].as_str().unwrap()));
+    assert!(texts.is_sorted(), "{json} and {output}");
     for (id, summary, open) in domains {
         let place = head.find(summary);
         let place = place.unwrap_or_else(|| panic!("no text of `{id}` in {output}"));
@@ -567,6 +621,14 @@ fn the_domain_of_the_task_counts_first(world: &World) {
     ]);
     let domains = [("checkout", OF_CHECKOUT, 1), ("search", OF_SEARCH, 2)];
     shows_domains(|words| captain.run(words), &[], &domains);
+    // A filter changes only the tasks.
+    for filter in [
+        ["--domain", "search"],
+        ["--track", "checkout"],
+        ["--status", "closed"],
+    ] {
+        shows_domains(|words| captain.run(words), &filter, &domains);
+    }
 
     // A new domain of the track counts for its tasks with none of their own.
     let words = ["track", "edit", "checkout", "--domain", "search"];
@@ -592,6 +654,25 @@ fn the_domain_of_the_task_counts_first(world: &World) {
         ("find-a-word", Some("search")),
         ("fix-a-typo", None),
     ]);
+
+    // An empty value takes the own domain away, so the one of the track counts,
+    // until the track has none too.
+    let domain_of = |id: &str| task(&captain, id)["domain"].clone();
+    let words = ["track", "edit", "checkout", "--domain", "search"];
+    let _ = captain.run(&words).ok();
+    for (id, domain) in [
+        ("index-the-cart", json!("search")),
+        ("find-a-word", Value::Null),
+    ] {
+        let _ = captain.run(&["task", "edit", id, "--domain", ""]).ok();
+        assert_eq!(domain_of(id), domain, "the domain of {id}");
+    }
+    let words = ["track", "edit", "checkout", "--domain", ""];
+    let _ = captain.run(&words).ok();
+    assert_eq!(domain_of("index-the-cart"), Value::Null);
+    has_no_problem(&captain);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(text.matches("domain:").count(), 0, "{text}");
 }
 
 #[track_caller]
@@ -616,18 +697,27 @@ fn domain_changes_are_checked_first(world: &World) {
     };
     for words in [
         &["domain", "add", "roof"][..],
-        &["domain", "add", "roof", "--summary", ""],
-        &["domain", "add", "Big Roof", "--summary", "The roof."],
         &["domain", "add", "search", "--summary", "Again."],
-        &["domain", "edit", "search", "--summary", ""],
         &["domain", "edit", "nowhere", "--summary", "The roof."],
         &["domain", "remove", "nowhere"],
         &["track", "edit", "cart", "--domain", "nowhere"],
         &["task", "edit", "index-it", "--domain", "nowhere"],
-        &["task", "list", "--domain", "nowhere"],
     ] {
         unchanged(&captain.run(words).failed());
     }
+    let words = ["task", "list", "--domain", "nowhere"];
+    unchanged(&captain.run(&words).refused());
+    // No command accepts these values.
+    for words in [
+        &["domain", "add", "roof", "--summary", ""][..],
+        &["domain", "add", "Big Roof", "--summary", "The roof."],
+        &["domain", "edit", "search", "--summary", ""],
+    ] {
+        unchanged(&captain.run(words).ends_with(2));
+    }
+    unchanged(&track("roof", "").ends_with(2));
+    let none = ["--domain", ""];
+    unchanged(&try_add(|words| captain.run(words), "roof", &none).ends_with(2));
     unchanged(&track("roof", "nowhere").failed());
     let unknown = ["--domain", "nowhere"];
     unchanged(&try_add(|words| captain.run(words), "roof", &unknown).failed());
@@ -727,6 +817,24 @@ fn validate_names_the_problems_of_domains(world: &World) {
         write(&parts);
         has_no_problem(&captain);
     }
+
+    // The list keeps the order of the file, and not the one of the ids.
+    let ids = ["leaves", "kettle", "sugar", "cups"];
+    let entries = ids.map(|id| format!("  - id: {id}\n    summary: \"All {id}.\"\n"));
+    let domains = "domains:\n".to_owned() + &entries.concat();
+    write(&[domains, track("kettle"), of_a_task("cups")]);
+    let list = captain.run(&["task", "list", "--json"]).ok().json();
+    let listed: Vec<&str> = list["domains"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|domain| domain["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ids);
+    let text = captain.run(&["task", "list"]).ok();
+    let texts = ids.map(|id| text.stdout.find(&format!("All {id}.")));
+    assert!(texts.iter().all(Option::is_some), "{text}");
+    assert!(texts.is_sorted(), "{text}");
 }
 
 // VERIFIES tasks:worker-stays-in-its-track
@@ -950,6 +1058,10 @@ fn list_shows_by_status() {
     assert_eq!(ids(&of_the_track), ["bravo", "kappa"]);
     let two = ["--status", "doing", "--status", "closed"];
     assert_eq!(ids(&tasks(&captain, &two)), ["delta", "kappa"]);
+    let _ = captain
+        .run(&["task", "list", "--track", "nowhere"])
+        .refused()
+        .says("nowhere");
 }
 
 // VERIFIES tasks:start-is-atomic
@@ -1018,6 +1130,9 @@ fn start_refuses_an_overlap() {
         "limit-words",
         &["--track", "search", "--touches", path],
     );
+    let nothing = ["--touches", ""];
+    let _ = try_add(|words| captain.run(words), "limit-nothing", &nothing).ends_with(2);
+    let _ = captain.run(&["task", "show", "limit-nothing"]).refused();
     let worker = start(&world, &captain, "limit-search", &[]);
     let before = world.session_names();
 
@@ -1349,6 +1464,92 @@ fn writes_are_checked_first() {
     let mut expected = added;
     expected["summary"] = json!("Another line.");
     assert_eq!(task(&captain, "west"), expected);
+
+    an_edit_replaces_a_value(&captain, &file);
+}
+
+/// An edit names the whole new value of a field. An empty value takes an
+/// optional field of the task `west` away, and leaves a list empty.
+#[track_caller]
+fn an_edit_replaces_a_value(owner: &Agent, file: &Path) {
+    let edit = |more: &[&str]| owner.run(&[&["task", "edit", "west"], more].concat());
+    let list = |field: &str| {
+        let task = task(owner, "west");
+        let mut list: Vec<String> = task[field]
+            .as_array()
+            .unwrap_or_else(|| panic!("no list `{field}` in {task}"))
+            .iter()
+            .map(|entry| entry.as_str().unwrap().to_owned())
+            .collect();
+        list.sort_unstable();
+        list
+    };
+    let _ = edit(&["--depends-on", "north", "--depends-on", "south"]).ok();
+    assert_eq!(list("depends_on"), ["north", "south"]);
+    let _ = edit(&["--depends-on", "south"]).ok();
+    assert_eq!(list("depends_on"), ["south"]);
+    let _ = edit(&["--touches", "src/a.rs", "--touches", "src/b.rs"]).ok();
+    assert_eq!(list("touches"), ["src/a.rs", "src/b.rs"]);
+    for _ in 0..2 {
+        let _ = edit(&["--waits-for", "reboot"]).ok();
+        assert_eq!(list("waits_for"), ["reboot"]);
+    }
+    let _ = edit(&["--agent", "claude"]).ok();
+
+    let mut expected = task(owner, "west");
+    for (option, field) in [
+        ("--branch", "branch"),
+        ("--note", "note"),
+        ("--agent", "agent"),
+    ] {
+        assert!(expected[field].is_string(), "{expected}");
+        let _ = edit(&[option, ""]).ok();
+        expected[field] = Value::Null;
+        same_task(&task(owner, "west"), &expected);
+    }
+    for (option, field) in [
+        ("--depends-on", "depends_on"),
+        ("--touches", "touches"),
+        ("--waits-for", "waits_for"),
+    ] {
+        let _ = edit(&[option, ""]).ok();
+        expected[field] = json!([]);
+        same_task(&task(owner, "west"), &expected);
+    }
+
+    let before = fs::read_to_string(file).unwrap();
+    let is_a_wrong_use = |output: Output| {
+        let output = output.ends_with(2);
+        assert_eq!(fs::read_to_string(file).unwrap(), before, "after {output}");
+    };
+    for option in ["--summary", "--order", "--done-when"] {
+        is_a_wrong_use(edit(&[option, ""]));
+        let with_nothing = |words: &[&str]| {
+            let mut words = words.to_vec();
+            let place = words.iter().position(|word| *word == option).unwrap();
+            words[place + 1] = "";
+            owner.run(&words)
+        };
+        is_a_wrong_use(try_add(with_nothing, "east", &[]));
+    }
+    for option in ["--branch", "--note"] {
+        is_a_wrong_use(try_add(|words| owner.run(words), "east", &[option, ""]));
+    }
+}
+
+/// The two hold the same fields. A field with no value can be null or missing,
+/// and only `waits_for` can also be an empty list.
+#[track_caller]
+fn same_task(task: &Value, expected: &Value) {
+    let [task, expected] = [task, expected].map(|task| {
+        let mut fields = task.as_object().unwrap().clone();
+        fields.retain(|name, value| {
+            let is_empty = name == "waits_for" && *value == json!([]);
+            !value.is_null() && !is_empty
+        });
+        fields
+    });
+    assert_eq!(task, expected);
 }
 
 /// The text of one task in a hand-written file, which has the lines of `more`

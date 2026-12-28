@@ -116,7 +116,7 @@ fn agents_mix_in_one_chain() {
     world.configure(shop_part);
     let captain = world.open("captain-shop", "captain", &shop.dir);
     assert_eq!(captain.program(), "claude");
-    let add = |id: &str, more: &[&str]| {
+    let try_add = |id: &str, more: &[&str]| {
         let words = [
             "task",
             "add",
@@ -128,7 +128,10 @@ fn agents_mix_in_one_chain() {
             "--done-when",
             "It works.",
         ];
-        let _ = captain.run(&[&words[..], more].concat()).ok();
+        captain.run(&[&words[..], more].concat())
+    };
+    let add = |id: &str, more: &[&str]| {
+        let _ = try_add(id, more).ok();
     };
     let start = |id: &str, more: &[&str]| -> String {
         let words = ["task", "start", id, "--new-worker"];
@@ -137,6 +140,7 @@ fn agents_mix_in_one_chain() {
         let name = task["task"]["session"].as_str().unwrap();
         world.session(name)["agent"].as_str().unwrap().to_owned()
     };
+    let _ = try_add("add-login", &["--agent", ""]).ends_with(2);
     add("add-login", &["--agent", "claude"]);
     add("fix-cart", &[]);
     add("fix-form", &["--agent", "claude"]);
