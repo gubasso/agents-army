@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, WIDE, Wait, World, is_running, wait_for,
+    Agent, AgentProfile, BRIEF, Doing, Output, Project, WIDE, Wait, World, is_running, wait_for,
 };
 
 /// The names of the sessions with a rank.
@@ -397,6 +397,19 @@ fn session_has_its_own_name() {
     assert_eq!(names.len(), count);
 }
 
+/// A clone of a project at `~/Projects/<name>`, with its git folder at another
+/// place.
+#[track_caller]
+fn with_a_separate_git_folder(world: &World, of: &Project, name: &str, git: &str) -> PathBuf {
+    let checkout = world.path(&format!("~/Projects/{name}"));
+    let git = world.path(git);
+    fs::create_dir_all(git.parent().unwrap()).unwrap();
+    let option = format!("--separate-git-dir={}", git.display());
+    let folder = checkout.display().to_string();
+    of.git(&["clone", "--quiet", &option, ".", &folder]);
+    checkout
+}
+
 // VERIFIES sessions:session-works-at-its-home
 #[test]
 fn session_works_at_its_home() {
@@ -419,6 +432,12 @@ fn session_works_at_its_home() {
     assert_eq!(given.dir(), login);
     let main = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
     assert_eq!(main.dir(), shop.dir);
+
+    // The home and the name follow the checkout, and not the git folder.
+    let apart = with_a_separate_git_folder(&world, &shop, "apart", "~/store/vault.git");
+    let of_apart = opened(&world, || world.user_in(&apart, &["open", "captain"]));
+    assert_eq!(of_apart, "captain-apart");
+    assert_eq!(world.agent("captain-apart").dir(), apart);
 
     // The home of the general has a default, and a key.
     let home = world.path("~/.local/share/agents-army/home");
@@ -905,6 +924,22 @@ fn adoption_keeps_the_conversation() {
         assert_eq!(chain(&world), ["captain-shop"]);
     }
     the_conversation_tells_the_agent(&world);
+    a_separate_git_folder_stops_no_adoption(&world, &shop);
+}
+
+/// The command runs in another folder, so only the session tells its checkout.
+#[track_caller]
+fn a_separate_git_folder_stops_no_adoption(world: &World, shop: &Project) {
+    world.configure("");
+    let aside = with_a_separate_git_folder(world, shop, "aside", "~/store/other.git");
+    let agent = by_hand(world, &aside);
+    let name = world.unknown_session(&aside);
+    let new = opened(world, || world.user(&["adopt", &name, "captain"]));
+    assert_eq!(new, "captain-aside");
+    let captain = world.agent("captain-aside");
+    assert_eq!(captain.dir(), aside);
+    assert_eq!(captain.conversation(), agent.conversation());
+    assert_eq!(world.session(&new)["dir"], aside.display().to_string());
 }
 
 /// Two profiles fit the process of an agent. Only the one that finds its
