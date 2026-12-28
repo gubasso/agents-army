@@ -95,7 +95,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::gap_is_stated)'`
 
 When an agent that a session started inside itself sends an event, the program MUST ignore it.
 
-Some programs start the agent as their child. An agent directly below another one, with another program, therefore counts as the same agent until the outer one sent an event.
+Some programs start the agent as their child. Where `process` of the profile names both programs, an agent directly below another one, with another program, therefore counts as the same agent until the outer one sent an event.
 
 #### Scenario: A worker starts an agent for a small question
 
