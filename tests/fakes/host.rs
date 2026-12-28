@@ -153,3 +153,32 @@ fn the_service_and_a_tab_get_the_variables_of_the_desktop() {
         assert_eq!(tab.env(name), value, "{name}");
     }
 }
+
+#[test]
+fn a_snapshot_tells_each_change_of_the_home_folder() {
+    let world = World::before_setup();
+    let home = std::path::PathBuf::from(&world.env()["HOME"]);
+    assert_eq!(world.path("~"), home);
+    assert_eq!(world.path("~/a/b"), home.join("a/b"));
+    assert_eq!(world.path("/tmp/~"), std::path::Path::new("/tmp/~"));
+
+    let before = world.snapshot("~");
+    assert!(!before.is_empty());
+    assert_eq!(world.snapshot("~"), before);
+    assert_eq!(world.snapshot_if_any("~/new"), None);
+    std::fs::create_dir(world.path("~/new")).unwrap();
+    assert_eq!(
+        world.snapshot_if_any("~/new").map(|files| files.len()),
+        Some(0)
+    );
+    let with_a_folder = world.snapshot("~");
+    assert_ne!(with_a_folder, before);
+    world.write("~/new/file", "text");
+    assert_ne!(world.snapshot("~"), with_a_folder);
+}
+
+#[test]
+#[should_panic(expected = "home/new")]
+fn a_snapshot_of_no_folder_fails_with_its_path() {
+    let _ = World::before_setup().snapshot("~/new");
+}

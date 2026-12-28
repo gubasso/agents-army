@@ -43,6 +43,19 @@ const HOST_TOOLS: [&str; 31] = [
     "sleep", "sort", "tail", "test", "touch", "tr", "true", "uname",
 ];
 
+/// Each path below a folder, with its mode and its content.
+pub type Snapshot = BTreeMap<PathBuf, (u32, Vec<u8>)>;
+
+/// The result of a look at a path, or `None` where nothing is there.
+#[track_caller]
+fn unless_gone<T>(path: &Path, result: std::io::Result<T>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{}: {error}", path.display()),
+    }
+}
+
 /// The fake program that cargo built for this run.
 pub(super) fn fake_program() -> PathBuf {
     std::env::var_os("FAKE_PROGRAM").map_or_else(
@@ -236,13 +249,16 @@ impl World {
 
     // --- Files ---------------------------------------------------------------
 
-    /// A path of the user. `~` stands for the home folder of the test.
+    /// A path of the user. `~` stands for the home folder of the test, alone or
+    /// before a `/`.
     #[must_use]
     pub fn path(&self, path: &str) -> PathBuf {
-        path.strip_prefix("~/").map_or_else(
-            || PathBuf::from(path),
-            |rest| self.root.path().join("home").join(rest),
-        )
+        let home = self.root.path().join("home");
+        if path == "~" {
+            return home;
+        }
+        path.strip_prefix("~/")
+            .map_or_else(|| PathBuf::from(path), |rest| home.join(rest))
     }
 
     #[track_caller]
@@ -268,29 +284,43 @@ impl World {
     }
 
     /// Each file below a folder with its mode and its content, to compare the
-    /// folder before and after an action.
+    /// folder before and after an action. The folder must exist, because two
+    /// snapshots of nothing are always equal.
+    #[track_caller]
     #[must_use]
-    pub fn snapshot(&self, path: &str) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
-        let mut files = BTreeMap::new();
-        let mut folders = vec![self.path(path)];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+    pub fn snapshot(&self, path: &str) -> Snapshot {
+        self.snapshot_if_any(path)
+            .unwrap_or_else(|| panic!("no folder for a snapshot: {}", self.path(path).display()))
+    }
+
+    /// As [`World::snapshot`], for a folder that possibly does not exist yet. The
+    /// result is `None` then, so a folder that comes into being is a difference.
+    #[track_caller]
+    #[must_use]
+    pub fn snapshot_if_any(&self, path: &str) -> Option<Snapshot> {
+        let top = self.path(path);
+        let mut files = Snapshot::new();
+        let mut entries = vec![unless_gone(&top, fs::read_dir(&top))?];
+        while let Some(folder) = entries.pop() {
+            for entry in folder.flatten() {
                 let path = entry.path();
-                let Ok(data) = fs::symlink_metadata(&path) else {
+                // The program can remove a file while this looks at its folder.
+                let Some(data) = unless_gone(&path, fs::symlink_metadata(&path)) else {
                     continue;
                 };
-                let content = if data.is_dir() {
-                    folders.push(path.clone());
-                    Vec::new()
+                let mut content = Vec::new();
+                if data.is_dir() {
+                    entries.extend(unless_gone(&path, fs::read_dir(&path)));
                 } else if data.is_file() {
-                    fs::read(&path).unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
+                    let Some(bytes) = unless_gone(&path, fs::read(&path)) else {
+                        continue;
+                    };
+                    content = bytes;
+                }
                 files.insert(path, (data.mode(), content));
             }
         }
-        files
+        Some(files)
     }
 
     /// The folder of the state of the program.

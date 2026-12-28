@@ -80,6 +80,15 @@
 //! shop.commit_in(&login, "justfile", "test:\n");
 //! ```
 //!
+//! The files below a folder, before and after an action. [`World::snapshot`] fails
+//! where no folder is, and [`World::snapshot_if_any`] gives `None` there:
+//!
+//! ```ignore
+//! let before = world.snapshot("~");
+//! let _ = world.user(&["setup"]).refused();
+//! assert_eq!(world.snapshot("~"), before);
+//! ```
+//!
 //! A session that the user opens, and one that a session opens. Both calls end
 //! when the session is idle:
 //!
@@ -266,4 +275,4 @@ pub use pty::{Pty, Size, WIDE};
 pub use service::Service;
 pub use terminal::{Tab, Terminal};
 pub use wait::{SOON, look_until, never_within, wait_for, wait_up_to};
-pub use world::{BRIEF, UserCommand, UserRun, World};
+pub use world::{BRIEF, Snapshot, UserCommand, UserRun, World};
