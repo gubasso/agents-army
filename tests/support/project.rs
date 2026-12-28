@@ -36,7 +36,13 @@ impl Project {
         ]);
         project.git(&["remote", "add", "origin", &origin]);
         project.git(&["push", "--quiet", "--set-upstream", "origin", "main"]);
-        project.git(&["remote", "set-head", "origin", "main"]);
+        // `git remote set-head` asks the network for the full name of this
+        // computer, and that takes seconds.
+        project.git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ]);
         project
     }
 
