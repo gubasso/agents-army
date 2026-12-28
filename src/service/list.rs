@@ -1,0 +1,61 @@
+//! The sessions as they are now.
+
+use std::path::Path;
+
+use super::Service;
+use super::sessions::failed;
+use crate::adapters::project::root_of;
+use crate::domain::name::USER;
+use crate::domain::session::{Session, Superior, top_of_the_chain};
+use crate::domain::text::visible;
+use crate::protocol::{Answer, Exit, Failure, Listed, Reply};
+
+const NOT_SHOWN: &str = "The sessions were not shown.";
+
+/// Every session, or the live ones, or the ones of one project.
+pub fn list(service: &Service, live: bool, dir: Option<&str>) -> Answer {
+    let project = dir.map(root_for_the_filter).transpose()?;
+    let sessions = service.sessions.all();
+    let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
+    let shown = sessions.iter().filter(|session| {
+        (!live || session.is_live()) && (project.is_none() || session.project == project)
+    });
+    let shown = shown.map(|session| listed(&sessions, session));
+    Ok(Reply::Sessions(shown.collect()))
+}
+
+fn root_for_the_filter(dir: &str) -> Result<std::path::PathBuf, Failure> {
+    let failure = |why: String| {
+        Failure::new(Exit::Failed, "sessions/no-project", NOT_SHOWN, why)
+            .next("Give `--dir` a folder of a git repository.")
+    };
+    root_of(Path::new(dir))
+        .map_err(|error| failure(format!("`{}` cannot be read: {error}", visible(dir))))?
+        .ok_or_else(|| failure(format!("`{}` is in no git repository", visible(dir))))
+}
+
+fn listed(all: &[Session], session: &Session) -> Listed {
+    Listed {
+        name: session.name.to_string(),
+        rank: Some(session.rank),
+        superior: superior_name(all, &session.superior),
+        task: None,
+        agent: session.agent.clone(),
+        state: session.state,
+        dir: session.dir.display().to_string(),
+        scope: session.scope.clone(),
+        generation: session.generation,
+        context_tokens: None,
+        chain: top_of_the_chain(all, session).name.to_string(),
+        older_rules: false,
+    }
+}
+
+/// The name of a superior. The user takes the place of one that is gone.
+fn superior_name(all: &[Session], superior: &Superior) -> String {
+    let found = match superior {
+        Superior::User => None,
+        Superior::Session(id) => all.iter().find(|session| session.id == *id),
+    };
+    found.map_or_else(|| USER.to_owned(), |session| session.name.to_string())
+}

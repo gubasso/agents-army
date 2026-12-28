@@ -1,0 +1,163 @@
+//! The records of the sessions in the state, and the socket of each one.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::mpsc;
+use tokio::task::{AbortHandle, spawn_local};
+use tokio::time::sleep;
+
+use super::{Caller, Connection};
+use crate::adapters::folders::session_socket;
+use crate::adapters::state::{Change, State, StateError};
+use crate::adapters::{files, socket};
+use crate::domain::session::{Session, SessionId};
+use crate::protocol::{Exit, Failure};
+
+/// The folder of the state with one folder for each session.
+const FOLDER: &str = "sessions";
+
+/// The pause after a caller that could not connect.
+const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
+
+/// Every session. No method waits, so each one sees and leaves whole records.
+pub struct Sessions {
+    state: RefCell<State>,
+    /// The folder of the sockets.
+    runtime: PathBuf,
+    sender: mpsc::Sender<Connection>,
+    listeners: RefCell<BTreeMap<SessionId, AbortHandle>>,
+}
+
+impl Sessions {
+    pub fn new(state: State, runtime: &Path, sender: mpsc::Sender<Connection>) -> Self {
+        Self {
+            state: RefCell::new(state),
+            runtime: runtime.to_owned(),
+            sender,
+            listeners: RefCell::default(),
+        }
+    }
+
+    /// Every session, from the oldest to the newest. A record that cannot be read
+    /// stops only its own session.
+    pub fn all(&self) -> Result<Vec<Session>, StateError> {
+        let mut state = self.state.borrow_mut();
+        let mut all = Vec::new();
+        for id in state.names_in(Path::new(FOLDER))? {
+            let file = file_of(&SessionId(id));
+            let Some(text) = state.read(&file)? else {
+                continue;
+            };
+            match serde_json::from_slice(&text) {
+                Ok(session) => all.push(session),
+                Err(error) => tracing::error!("`{}` is damaged: {error}", file.display()),
+            }
+        }
+        Ok(all)
+    }
+
+    pub fn save(&self, session: &Session) -> Result<(), StateError> {
+        let file = file_of(&session.id);
+        let text = serde_json::to_vec_pretty(session)
+            .map_err(|error| StateError::Damaged(file.clone(), error))?;
+        let change = Change::Write(file, text);
+        self.state.borrow_mut().commit(&[change])
+    }
+
+    /// Change the record as it is now, where the session still exists.
+    pub fn change(&self, id: &SessionId, change: impl FnOnce(&mut Session)) -> Result<(), Failure> {
+        let not_kept = |error: StateError| failed("The change was not kept.", &error);
+        let mut all = self.all().map_err(not_kept)?.into_iter();
+        let Some(old) = all.find(|session| session.id == *id) else {
+            return Ok(());
+        };
+        let mut new = old.clone();
+        change(&mut new);
+        if new == old {
+            return Ok(());
+        }
+        self.save(&new).map_err(not_kept)
+    }
+
+    /// Forget a session that never ran.
+    pub fn remove(&self, session: &Session) -> Result<(), StateError> {
+        if let Some(listener) = self.listeners.borrow_mut().remove(&session.id) {
+            listener.abort();
+        }
+        let socket = self.socket_of(session);
+        let folder = socket.parent().unwrap_or(&socket);
+        if let Err(error) = files::remove_folder(folder) {
+            tracing::warn!("`{}` stays: {error}", folder.display());
+        }
+        let change = Change::Remove(file_of(&session.id));
+        self.state.borrow_mut().commit(&[change])
+    }
+
+    /// An id that no session has, greater than each other one.
+    pub fn new_id(sessions: &[Session]) -> SessionId {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0));
+        let last = sessions.iter().map(|session| &session.id.0).max();
+        let last = last.and_then(|last| u64::from_str_radix(last, 16).ok());
+        let number = last.map_or(now, |last| now.max(last + 1));
+        SessionId(format!("{number:016x}"))
+    }
+
+    pub fn socket_of(&self, session: &Session) -> PathBuf {
+        session_socket(&self.runtime, session.name.as_str())
+    }
+
+    /// Open the socket of a session. Who connects there is that session.
+    pub fn listen(&self, session: &Session) -> std::io::Result<()> {
+        let listener = socket::listen(&self.socket_of(session))?;
+        let (id, sender) = (session.id.clone(), self.sender.clone());
+        let work = async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _)) => {
+                        let caller = Caller::Session(id.clone());
+                        if sender.send((caller, stream)).await.is_err() {
+                            // The service stops.
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!("a session did not connect: {error}");
+                        sleep(AFTER_A_FAILURE).await;
+                    }
+                }
+            }
+        };
+        let handle = spawn_local(work).abort_handle();
+        self.listeners
+            .borrow_mut()
+            .insert(session.id.clone(), handle);
+        Ok(())
+    }
+
+    /// Open the socket of each session, after a start of the service.
+    pub fn listen_for_each(&self) {
+        let all = self.all().unwrap_or_else(|error| {
+            tracing::error!("{error}");
+            Vec::new()
+        });
+        for session in all {
+            if let Err(error) = self.listen(&session) {
+                tracing::error!("the socket of `{}` does not open: {error}", session.name);
+            }
+        }
+    }
+}
+
+fn file_of(id: &SessionId) -> PathBuf {
+    Path::new(FOLDER).join(&id.0).join("session.json")
+}
+
+/// The failure of an action that the state did not take.
+pub fn failed(what: &str, error: &StateError) -> Failure {
+    Failure::new(Exit::Failed, "service/state", what, error.to_string())
+        .next("Make sure that this user can read and write there, and that the disk has space.")
+}

@@ -34,6 +34,15 @@ impl Rank {
         }
     }
 
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|rank| rank.name() == text)
+    }
+
+    /// Whether the session of this rank stands for one scope.
+    pub const fn needs_a_scope(self) -> bool {
+        matches!(self, Self::Aide | Self::Colonel)
+    }
+
     /// Whether the agent of this rank shows no notifications by default.
     pub const fn is_quiet(self) -> bool {
         matches!(self, Self::Captain | Self::Lieutenant | Self::Worker)

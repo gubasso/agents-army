@@ -1,0 +1,137 @@
+# Codex.
+
+start = ["codex", "--config=developer_instructions={rules}", "{message}"]
+resume = ["codex", "resume", "{conversation}", "--config=developer_instructions={rules}"]
+quiet = ["--config=tui.notifications=false"]
+process = ["codex", "codex.js"]
+skills = "~/.agents/skills"
+cannot = [
+  "input_line",
+  "conversation.context_tokens",
+  "conversation.author",
+  "conversation.skip",
+  "tools.edit",
+  "tools.menu",
+  "waits.dialog",
+  "waits.menu",
+  "message.answers.compacted",
+]
+
+[message]
+way = "command"
+command = ["codex", "queue", "--thread={conversation}", "--message={message}"]
+
+[message.answers]
+started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'
+prompt = '{ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "{message}" } }'
+tool = '{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": "{message}" } }'
+turn_ended = '{ "decision": "block", "reason": "{message}" }'
+
+[conversation]
+files = "~/.codex/sessions/*/*/*/rollout-*-{conversation}.jsonl"
+
+[events]
+started = "SessionStart"
+prompt = "UserPromptSubmit"
+tool = "PreToolUse"
+needs_user = "PermissionRequest"
+turn_ended = "Stop"
+ended = "SessionEnd"
+compacted = "PostCompact"
+
+[fields]
+conversation = "session_id"
+wait = "hook_event_name"
+
+[waits]
+permission = ["PermissionRequest"]
+
+[settings]
+# Codex runs a hook only after the user trusts it in `/hooks`.
+file = "~/.codex/hooks.json"
+text = '''
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event started"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event prompt"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event tool"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event needs_user"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event turn_ended"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event turn_ended"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event ended"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event compacted"
+          }
+        ]
+      }
+    ]
+  }
+}
+'''

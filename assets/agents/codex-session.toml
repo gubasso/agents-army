@@ -1,0 +1,101 @@
+# Codex, which codex-session starts with one of its accounts.
+
+start = ["codex-session", "--", "--config=developer_instructions={rules}", "{message}"]
+resume = ["codex-session", "--", "resume", "{conversation}", "--config=developer_instructions={rules}"]
+quiet = ["--config=tui.notifications=false"]
+process = ["codex-session"]
+skills = "~/.agents/skills"
+cannot = [
+  "message.when_idle",
+  "input_line",
+  "conversation.context_tokens",
+  "conversation.author",
+  "conversation.skip",
+  "tools.edit",
+  "tools.menu",
+  "waits.dialog",
+  "waits.menu",
+  "message.answers.compacted",
+]
+
+[message]
+way = "event"
+
+[message.answers]
+started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'
+prompt = '{ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "{message}" } }'
+tool = '{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": "{message}" } }'
+turn_ended = '{ "decision": "block", "reason": "{message}" }'
+
+[conversation]
+files = "~/.local/state/codex-session/accounts/*/groups/*/sessions/*/*/*/rollout-*-{conversation}.jsonl"
+
+[events]
+started = "SessionStart"
+prompt = "UserPromptSubmit"
+tool = "PreToolUse"
+needs_user = "PermissionRequest"
+turn_ended = "Stop"
+ended = "SessionEnd"
+compacted = "PostCompact"
+
+[fields]
+conversation = "session_id"
+wait = "hook_event_name"
+
+[waits]
+permission = ["PermissionRequest"]
+
+[settings]
+# The file counts when the list `config-layers` of the used recipe holds
+# `agents-army`. Codex runs a hook only after the user trusts it in `/hooks`.
+file = "~/.config/codex-session/configs/agents-army.toml"
+text = '''
+[[hooks.SessionStart]]
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "agents-army event started"
+
+[[hooks.UserPromptSubmit]]
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "agents-army event prompt"
+
+[[hooks.PreToolUse]]
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "agents-army event tool"
+
+[[hooks.PermissionRequest]]
+
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "agents-army event needs_user"
+
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "agents-army event turn_ended"
+
+[[hooks.Interrupt]]
+
+[[hooks.Interrupt.hooks]]
+type = "command"
+command = "agents-army event turn_ended"
+
+[[hooks.SessionEnd]]
+
+[[hooks.SessionEnd.hooks]]
+type = "command"
+command = "agents-army event ended"
+
+[[hooks.PostCompact]]
+
+[[hooks.PostCompact.hooks]]
+type = "command"
+command = "agents-army event compacted"
+'''

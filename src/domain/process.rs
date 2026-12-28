@@ -1,0 +1,386 @@
+//! Which agent a process is, by its command line.
+
+use super::path_pattern::{PathPattern, fits};
+
+/// A program that runs a script, with the options that stand before the script.
+struct Interpreter {
+    /// A version can follow a name, as in `python3.14`.
+    names: &'static [&'static str],
+    /// The options that take the place of a script, such as a text to run.
+    instead: &'static [&'static str],
+    /// The options whose value can be the next word.
+    with_a_value: &'static [&'static str],
+    /// Whether the letters of one word go on after a letter with a value, as in
+    /// `-oe pipefail`, and whether an option can start with `+`.
+    is_a_shell: bool,
+    /// The command that can stand before the script.
+    command: Option<&'static str>,
+}
+
+const INTERPRETERS: [Interpreter; 7] = [
+    Interpreter {
+        names: &["bash", "dash", "ksh", "sh", "zsh"],
+        instead: &["-c", "-s"],
+        with_a_value: &["-o", "-O", "--rcfile", "--init-file"],
+        is_a_shell: true,
+        command: None,
+    },
+    Interpreter {
+        names: &["fish"],
+        instead: &["-c", "--command"],
+        with_a_value: &[
+            "-C",
+            "-d",
+            "-f",
+            "-o",
+            "--debug",
+            "--debug-output",
+            "--features",
+            "--init-command",
+            "--profile",
+            "--profile-startup",
+        ],
+        is_a_shell: false,
+        command: None,
+    },
+    Interpreter {
+        names: &["python"],
+        instead: &["-c", "-m"],
+        with_a_value: &["-W", "-X", "--check-hash-based-pycs"],
+        is_a_shell: false,
+        command: None,
+    },
+    Interpreter {
+        names: &["node", "nodejs"],
+        instead: &["-e", "-p", "-pe", "--eval", "--print", "--run"],
+        with_a_value: &[
+            "-C",
+            "-r",
+            "--conditions",
+            "--diagnostic-dir",
+            "--disable-warning",
+            "--env-file",
+            "--env-file-if-exists",
+            "--experimental-config-file",
+            "--experimental-loader",
+            "--icu-data-dir",
+            "--import",
+            "--input-type",
+            "--inspect-port",
+            "--loader",
+            "--max-http-header-size",
+            "--openssl-config",
+            "--redirect-warnings",
+            "--require",
+            "--title",
+            "--unhandled-rejections",
+        ],
+        is_a_shell: false,
+        command: None,
+    },
+    Interpreter {
+        names: &["bun", "deno"],
+        instead: &["-e", "-p", "--eval", "--print"],
+        with_a_value: &[
+            "-c",
+            "-r",
+            "--cert",
+            "--config",
+            "--cwd",
+            "--env-file",
+            "--import-map",
+            "--preload",
+        ],
+        is_a_shell: false,
+        command: Some("run"),
+    },
+    Interpreter {
+        names: &["perl"],
+        instead: &["-e", "-E"],
+        with_a_value: &["-I"],
+        is_a_shell: false,
+        command: None,
+    },
+    Interpreter {
+        names: &["ruby"],
+        instead: &["-e"],
+        with_a_value: &["-C", "-E", "-I", "-r", "--encoding"],
+        is_a_shell: false,
+        command: None,
+    },
+];
+
+impl Interpreter {
+    fn of(program: &str) -> Option<&'static Self> {
+        let is_version = |sign: char| sign.is_ascii_digit() || sign == '.';
+        let name = last_part(program).trim_end_matches(is_version);
+        INTERPRETERS.iter().find(|one| one.names.contains(&name))
+    }
+
+    /// The script in these arguments, or `None` where the program runs another
+    /// text.
+    fn script<'a>(&self, arguments: &'a [String]) -> Option<&'a str> {
+        let mut words = arguments.iter().map(String::as_str);
+        let mut command = self.command;
+        while let Some(word) = words.next() {
+            if word == "--" || (word == "-" && self.is_a_shell) {
+                return words.next();
+            }
+            if word == "-" {
+                return None;
+            }
+            let is_option = word.starts_with('-') || (self.is_a_shell && word.starts_with('+'));
+            if !is_option {
+                if command.take() == Some(word) {
+                    continue;
+                }
+                return Some(word);
+            }
+            match self.meaning(word) {
+                Meaning::Alone => {}
+                Meaning::Instead => return None,
+                Meaning::WithTheNextWord => {
+                    words.next();
+                }
+            }
+        }
+        None
+    }
+
+    fn meaning(&self, word: &str) -> Meaning {
+        if self.instead.contains(&word) {
+            return Meaning::Instead;
+        }
+        if self.with_a_value.contains(&word) {
+            return Meaning::WithTheNextWord;
+        }
+        if word.starts_with("--") {
+            let name = word.split('=').next().unwrap_or(word);
+            return if self.instead.contains(&name) {
+                Meaning::Instead
+            } else {
+                Meaning::Alone
+            };
+        }
+        // Several letters can share one `-`.
+        let has = |options: &[&str], letter: char| {
+            let mut short = options.iter().filter(|option| option.len() == 2);
+            short.any(|option| option.ends_with(letter))
+        };
+        let mut meaning = Meaning::Alone;
+        for (place, letter) in word.char_indices().skip(1) {
+            if has(self.instead, letter) {
+                return Meaning::Instead;
+            }
+            if has(self.with_a_value, letter) {
+                let is_last = place + letter.len_utf8() == word.len();
+                if self.is_a_shell || is_last {
+                    meaning = Meaning::WithTheNextWord;
+                }
+                if !self.is_a_shell {
+                    // The rest of the word is the value.
+                    return meaning;
+                }
+            }
+        }
+        meaning
+    }
+}
+
+/// What an option means for the words after it.
+enum Meaning {
+    Alone,
+    WithTheNextWord,
+    /// No script follows.
+    Instead,
+}
+
+/// The name of an agent profile, with the names of its running program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub agent: String,
+    pub process: Vec<String>,
+}
+
+/// The agent that a process is. Where several match, the one that finds the
+/// conversation of the process comes first, then the default agent, and then the
+/// order of the alphabet counts. A name with a `/` is a path below `home`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the search for the agents that the user started by hand calls it"
+    )
+)]
+pub fn agent_of<'a>(
+    command: &[String],
+    known: &'a [Known],
+    home: &str,
+    finds_the_conversation: impl Fn(&str) -> bool,
+    default: &str,
+) -> Option<&'a str> {
+    let programs = programs_of(command);
+    let is_one = |own: &String| {
+        programs.iter().any(|program| {
+            if own.contains('/') {
+                PathPattern::parse(own).is_ok_and(|path| fits(&path.expand(home), program))
+            } else {
+                !own.is_empty() && last_part(program) == own
+            }
+        })
+    };
+    let fitting = known.iter().filter(|one| one.process.iter().any(is_one));
+    let fitting: Vec<&str> = fitting.map(|one| one.agent.as_str()).collect();
+    if let [one] = fitting[..] {
+        return Some(one);
+    }
+    let keyed = fitting
+        .into_iter()
+        .map(|agent| (!finds_the_conversation(agent), agent != default, agent));
+    keyed.min().map(|(_, _, agent)| agent)
+}
+
+/// The programs that a command line names: its first entry, and for an
+/// interpreter also the script.
+fn programs_of(command: &[String]) -> Vec<&str> {
+    let Some((program, arguments)) = command.split_first() else {
+        return Vec::new();
+    };
+    let mut programs = vec![program.as_str()];
+    programs.extend(Interpreter::of(program).and_then(|one| one.script(arguments)));
+    programs
+}
+
+/// The name of a program without its folder.
+pub fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(all: &[(&str, &str)]) -> Vec<Known> {
+        let one = |(agent, process): &(&str, &str)| Known {
+            agent: (*agent).to_owned(),
+            process: vec!["other".to_owned(), (*process).to_owned()],
+        };
+        all.iter().map(one).collect()
+    }
+
+    fn words(command: &[&str]) -> Vec<String> {
+        command.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    fn agent(command: &[&str], default: &str, with_the_conversation: &str) -> Option<String> {
+        let known = known(&[
+            ("robin", "bird"),
+            ("heron", "bird"),
+            ("claude", "claude"),
+            ("wren", "~/.wren/versions/*"),
+            ("swift", "/opt/swift/bin/swift"),
+        ]);
+        let finds = |agent: &str| agent == with_the_conversation;
+        agent_of(&words(command), &known, "/home/me", finds, default).map(str::to_owned)
+    }
+
+    #[test]
+    fn the_last_part_of_the_program_names_the_agent() {
+        for command in [
+            &["claude"][..],
+            &["/usr/bin/claude", "--resume=x"],
+            &["node", "/opt/claude", "x"],
+            &["/usr/bin/python3.14", "-u", "bin/claude"],
+        ] {
+            assert_eq!(
+                agent(command, "", "").as_deref(),
+                Some("claude"),
+                "{command:?}"
+            );
+        }
+        for command in [
+            &[][..],
+            &[""],
+            &["vim", "claude"],
+            &["claude-code"],
+            &["node", "--claude", "/opt/claude.js"],
+            &["node", "/opt/x", "claude"],
+            &["/claude/bin/x"],
+        ] {
+            assert_eq!(agent(command, "", ""), None, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_script_of_an_interpreter_names_an_agent() {
+        for command in [
+            &["node", "-r", "/x/hook.js", "/opt/claude"][..],
+            &["node", "--import=/x/hook.js", "--inspect", "/opt/claude"],
+            &["node", "--", "/opt/claude", "-e"],
+            &["python3", "-W", "ignore", "/opt/claude"],
+            &["python3", "-uWignore", "/opt/claude", "-c"],
+            &["python3", "-uX", "dev", "/opt/claude"],
+            &["bash", "-eo", "pipefail", "/opt/claude"],
+            &["bash", "-oe", "pipefail", "+o", "posix", "/opt/claude"],
+            &["sh", "-", "/opt/claude"],
+            &["bun", "run", "/opt/claude"],
+            &["deno", "run", "-A", "--config", "x.json", "/opt/claude"],
+            &["perl", "-w", "-I", "/lib", "/opt/claude"],
+            &["ruby", "-rjson", "/opt/claude"],
+        ] {
+            let found = agent(command, "", "");
+            assert_eq!(found.as_deref(), Some("claude"), "{command:?}");
+        }
+        for command in [
+            &["sh", "-c", "claude"][..],
+            &["bash", "-lc", "claude"],
+            &["bash", "-s", "claude"],
+            &["fish", "--command=x", "claude"],
+            &["python3", "-m", "claude"],
+            &["python3", "-Im", "claude"],
+            &["python3", "-", "claude"],
+            &["node", "-r", "/x/claude", "app.js"],
+            &["node", "--require", "/x/claude", "app.js"],
+            &["node", "-e", "1", "claude"],
+            &["node", "--eval=1", "claude"],
+            &["node", "-r", "/x/claude"],
+            &["bun", "/x/run", "claude"],
+            &["perl", "-ne", "1", "claude"],
+        ] {
+            assert_eq!(agent(command, "", ""), None, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_slash_fits_the_whole_path() {
+        for command in [
+            &["/home/me/.wren/versions/2.1.7", "--x"][..],
+            &["bun", "/home/me/.wren/versions/2.1.7"],
+        ] {
+            assert_eq!(
+                agent(command, "", "").as_deref(),
+                Some("wren"),
+                "{command:?}"
+            );
+        }
+        let swift = agent(&["/opt/swift/bin/swift"], "", "");
+        assert_eq!(swift.as_deref(), Some("swift"));
+        for command in [
+            &["2.1.7"][..],
+            &["/home/me/.wren/versions/2.1.7/bin"],
+            &["/home/you/.wren/versions/2.1.7"],
+            &["swift"],
+            &["/usr/bin/swift"],
+        ] {
+            assert_eq!(agent(command, "", ""), None, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn of_two_profiles_the_conversation_counts_then_the_default_then_the_alphabet() {
+        let of = |default: &str, conversation: &str| agent(&["bird"], default, conversation);
+        assert_eq!(of("heron", "robin").as_deref(), Some("robin"));
+        assert_eq!(of("robin", "claude").as_deref(), Some("robin"));
+        assert_eq!(of("claude", "").as_deref(), Some("heron"));
+    }
+}

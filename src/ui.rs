@@ -1,6 +1,9 @@
 //! The output of the commands. No other folder prints.
 
+pub mod agents;
 pub mod config;
+pub mod sessions;
+mod table;
 
 use std::io::{self, Write};
 

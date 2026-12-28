@@ -1,27 +1,58 @@
-//! The background service. It handles one request after the other, on one
-//! thread, and it is the only writer of the state.
+//! The background service. It works on one thread, and it is the only writer of
+//! the state.
+//!
+//! Each request is a task of its own. Between two waits, nothing else runs, so a
+//! use case reads and changes the state with no wait between them.
 
-pub mod config;
+mod agents;
+mod config;
+mod event;
+mod list;
+mod open;
+mod places;
+mod sessions;
 
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::task::JoinSet;
+use tokio::sync::mpsc;
+use tokio::task::{JoinSet, LocalSet};
 use tokio::time::{sleep, timeout};
 
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::state::{State, StateError};
 use crate::adapters::{files, log, socket};
-use crate::protocol::{Answer, Ask, Exit, Failure, Request, decode, encode};
+use crate::config::Context;
+use crate::domain::session::SessionId;
+use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
+use sessions::Sessions;
 
 /// How long an answer can take to reach its caller after a stop.
 const LAST_ANSWERS: Duration = Duration::from_secs(1);
 
 /// The pause after a caller that could not connect.
 const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
+
+/// Who sent a request. Only the socket says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Caller {
+    User,
+    Session(SessionId),
+}
+
+/// A connection, with the caller that its socket belongs to.
+type Connection = (Caller, UnixStream);
+
+/// What each request can use.
+struct Service {
+    folders: Folders,
+    sessions: Sessions,
+}
 
 /// Run until a signal stops it.
 pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
@@ -44,25 +75,36 @@ pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
         not_started("service/log", why)
             .next("Make sure that this user can write the file, and start the service again.")
     })?;
-    let tasks = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| not_started("service/runtime", error.to_string()))?;
-    let result = tasks.block_on(serve(folders, &folders::user_socket(runtime)));
+    let tasks = tasks().map_err(|error| not_started("service/runtime", error.to_string()))?;
+    let result = LocalSet::new().block_on(&tasks, serve(folders, runtime, state));
     match &result {
         Ok(()) => tracing::info!("the service stopped"),
         Err(failure) => tracing::error!("{}", failure.why),
     }
-    // The next service can use the state only now.
-    drop(state);
     result
+}
+
+fn tasks() -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+/// Check the configuration with no service, for a host where none runs.
+pub fn check_configuration(folders: &Folders, context: &Context) -> Answer {
+    let tasks = tasks().map_err(|error| {
+        let what = "The configuration was not checked.";
+        Failure::new(Exit::Failed, "service/runtime", what, error.to_string())
+    })?;
+    tasks.block_on(config::check(folders, context))
 }
 
 fn not_started(code: &str, why: String) -> Failure {
     Failure::new(Exit::Failed, code, "The service did not start.", why)
 }
 
-async fn serve(folders: &Folders, socket: &Path) -> Result<(), Failure> {
+async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Failure> {
+    let socket = &folders::user_socket(runtime);
     let no_socket = |error: std::io::Error| {
         let why = format!("the socket `{}` does not open: {error}", socket.display());
         let next = if error.kind() == std::io::ErrorKind::AddrInUse {
@@ -82,13 +124,19 @@ async fn serve(folders: &Folders, socket: &Path) -> Result<(), Failure> {
         return Ok(());
     };
     let listener = socket::listen(socket).map_err(no_socket)?;
+    let (sender, mut of_sessions) = mpsc::channel(16);
+    let service = Rc::new(Service {
+        folders: folders.clone(),
+        sessions: Sessions::new(state, runtime, sender),
+    });
+    service.sessions.listen_for_each();
     tracing::info!("the service listens on {}", socket.display());
     let mut callers = JoinSet::new();
     loop {
         tokio::select! {
             caller = listener.accept() => match caller {
                 Ok((stream, _)) => {
-                    callers.spawn(answer(stream, folders.clone()));
+                    callers.spawn_local(answer((Caller::User, stream), service.clone()));
                 }
                 Err(error) => {
                     tracing::warn!("a caller did not connect: {error}");
@@ -96,6 +144,9 @@ async fn serve(folders: &Folders, socket: &Path) -> Result<(), Failure> {
                     sleep(AFTER_A_FAILURE).await;
                 }
             },
+            Some(connection) = of_sessions.recv() => {
+                callers.spawn_local(answer(connection, service.clone()));
+            }
             Some(_) = callers.join_next() => {}
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
@@ -116,7 +167,7 @@ async fn close(listener: UnixListener, socket: &Path, mut callers: JoinSet<()>) 
     let _ = timeout(LAST_ANSWERS, answers).await;
 }
 
-async fn answer(stream: UnixStream, folders: Folders) {
+async fn answer((caller, stream): Connection, service: Rc<Service>) {
     let mut stream = BufReader::new(stream);
     let mut line = Vec::new();
     match stream.read_until(b'\n', &mut line).await {
@@ -124,9 +175,8 @@ async fn answer(stream: UnixStream, folders: Folders) {
         // The caller went away before its request was whole.
         _ => return,
     }
-    // Nothing waits in here, so no other request runs at the same time.
     let answer = match decode::<Request>(&line) {
-        Ok(request) => handle(&folders, &request),
+        Ok(request) => handle(&service, &caller, request).await,
         Err(error) => Err(Failure::new(
             Exit::Failed,
             "service/unknown-request",
@@ -144,11 +194,23 @@ async fn answer(stream: UnixStream, folders: Folders) {
     }
 }
 
-fn handle(folders: &Folders, request: &Request) -> Answer {
-    let Request::Config { context, ask } = request;
-    match ask {
-        Ask::List => config::list(folders, context),
-        Ask::Get { key, all_levels } => config::get(folders, context, key, *all_levels),
-        Ask::Check => config::check(folders, context),
+async fn handle(service: &Service, caller: &Caller, request: Request) -> Answer {
+    let folders = &service.folders;
+    match request {
+        Request::Config { context, ask } => match ask {
+            Ask::List => config::list(folders, &context).await,
+            Ask::Get { key, all_levels } => config::get(folders, &context, &key, all_levels).await,
+            Ask::Check => config::check(folders, &context).await,
+        },
+        Request::Open(order) => open::open(service, caller, &order).await,
+        Request::NotStarted { id } => open::not_started(service, caller, &id),
+        Request::List { live, dir } => list::list(service, live, dir.as_deref()),
+        Request::Agents => agents::list(service),
+        Request::Event { kind, text } => {
+            if let Caller::Session(id) = caller {
+                event::take(service, id, kind, &text)?;
+            }
+            Ok(Reply::Nothing)
+        }
     }
 }

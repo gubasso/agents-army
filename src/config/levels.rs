@@ -166,6 +166,32 @@ impl Configuration {
         readings
     }
 
+    /// The value in use as a text, where it is one.
+    pub fn text(&self, path: &[&str]) -> Option<String> {
+        match self.value(&Key::of(path)).value {
+            Some(Value::String(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The texts of a list.
+    pub fn texts(&self, path: &[&str]) -> Vec<String> {
+        let value = self.value(&Key::of(path)).value.unwrap_or_default();
+        let all = value.as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).map(str::to_owned).collect()
+    }
+
+    /// Give a key the default that only the host knows.
+    pub fn set_default(&mut self, path: &[&str], value: String) {
+        if let Some((_, entries)) = self.levels.last_mut() {
+            let entry = Entry {
+                value: Some(Value::String(value)),
+                line: None,
+            };
+            entries.insert(Key::of(path).0, entry);
+        }
+    }
+
     fn reading(&self, key: &Key, level: Level, entry: &Entry) -> Reading {
         Reading {
             key: key.to_string(),

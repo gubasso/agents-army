@@ -13,6 +13,11 @@ use crate::domain::text::quoted;
 pub struct Key(pub Vec<String>);
 
 impl Key {
+    /// The key with these names.
+    pub fn of(path: &[&str]) -> Self {
+        Self(path.iter().map(|name| (*name).to_owned()).collect())
+    }
+
     /// Read a dotted key of TOML. A text of another form is no key.
     pub fn parse(text: &str) -> Option<Self> {
         let line = format!("{text} = true");
@@ -101,16 +106,22 @@ pub fn unknown_key(key: &Key) -> Unknown {
         }
     }
     let near = key.0.get(right).and_then(|name| {
-        let distance = |one: &String| strsim::osa_distance(one, name);
-        let nearest = known.iter().min_by_key(|one| distance(one))?;
-        if distance(nearest) > 2 || nearest.starts_with(['<', '"']) {
+        let nearest = nearest(&known, name)?;
+        if nearest.starts_with(['<', '"']) {
             return None;
         }
         let mut path = key.0.clone();
-        path[right].clone_from(nearest);
+        nearest.clone_into(&mut path[right]);
         Some(Key(path))
     });
     Unknown { known, near }
+}
+
+/// The known name that a person probably wanted.
+pub fn nearest<'a>(known: &'a [String], name: &str) -> Option<&'a str> {
+    let distance = |one: &String| strsim::osa_distance(one, name);
+    let nearest = known.iter().min_by_key(|one| distance(one))?;
+    (distance(nearest) <= 2).then_some(nearest)
 }
 
 #[cfg(test)]

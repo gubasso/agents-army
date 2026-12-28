@@ -27,8 +27,9 @@ pub fn run(command: ConfigCommand) -> Result<Exit, Failure> {
     };
     let context = context_of(context)?;
     let request = Request::Config { context, ask };
-    let answer = client::ask(&runtime, &request, None, NOT_SHOWN);
-    let Reply::Config(values) = answer.ok_or_else(|| client::no_service(&runtime, NOT_SHOWN))??;
+    let Reply::Config(values) = client::call(&runtime, &request, None, NOT_SHOWN)? else {
+        return Err(client::wrong_answer(NOT_SHOWN));
+    };
     ui::config::values(&values, json)?;
     Ok(Exit::Done)
 }

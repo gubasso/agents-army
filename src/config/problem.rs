@@ -25,6 +25,13 @@ impl Problem {
         }
     }
 
+    /// The same mistake, where it stops only the users of one file.
+    #[must_use]
+    pub fn of_the_users_of(mut self, file: &str) -> Self {
+        file.clone_into(&mut self.stops);
+        self
+    }
+
     pub fn stops_everything(&self) -> bool {
         self.stops == "everything"
     }

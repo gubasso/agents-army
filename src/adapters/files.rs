@@ -1,11 +1,13 @@
 //! Reads and writes files. Each new file and folder belongs to the user alone.
 
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
+use serde::{Deserialize, Serialize};
 
 /// The size of the largest file that a person writes for the program.
 pub const BY_HAND: u64 = 1024 * 1024;
@@ -13,33 +15,90 @@ pub const BY_HAND: u64 = 1024 * 1024;
 /// The content of a file, or `None` where no file is. A pipe, a device, and a
 /// file above the limit are errors, so no path can block the caller.
 pub fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
-    let is_regular = |is_file| {
-        let error = || io::Error::new(io::ErrorKind::InvalidInput, "it is no regular file");
-        if is_file { Ok(()) } else { Err(error()) }
-    };
     match fs::metadata(path) {
-        Ok(data) => is_regular(data.is_file())?,
+        Ok(data) => must_be_regular(&data)?,
         // A link to nothing is a file that nobody can read.
         Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
             return Ok(None);
         }
         Err(error) => return Err(error),
     }
+    let (content, _) = read_open(path, limit)?;
+    Ok(Some(content))
+}
+
+/// Which file a path led to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    /// Its real path, with no link in it.
+    pub path: PathBuf,
+    /// How many names it has.
+    pub names: u64,
+}
+
+/// The content of a file that must exist, and which file it is. Both come from
+/// the same open file, so no other one can take its place between them.
+pub fn read_with_its_source(path: &Path, limit: u64) -> io::Result<(Vec<u8>, Source)> {
+    must_be_regular(&fs::metadata(path)?)?;
+    let (content, file) = read_open(path, limit)?;
+    let source = Source {
+        path: fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?,
+        names: file.metadata()?.nlink(),
+    };
+    Ok((content, source))
+}
+
+fn must_be_regular(data: &Metadata) -> io::Result<()> {
+    if data.is_file() {
+        Ok(())
+    } else {
+        let why = "it is no regular file";
+        Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+    }
+}
+
+fn read_open(path: &Path, limit: u64) -> io::Result<(Vec<u8>, File)> {
     // Another file can take the place now, and the open of a pipe would wait.
     let no_wait = OFlags::NONBLOCK.bits().cast_signed();
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(no_wait)
         .open(path)?;
-    is_regular(file.metadata()?.is_file())?;
+    must_be_regular(&file.metadata()?)?;
+    let content = read_up_to(&file, limit)?;
+    Ok((content, file))
+}
+
+/// Read to the end, where that comes before the limit.
+pub fn read_up_to(source: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut content = Vec::new();
-    file.take(limit.saturating_add(1))
+    source
+        .take(limit.saturating_add(1))
         .read_to_end(&mut content)?;
     if u64::try_from(content.len()).unwrap_or(u64::MAX) > limit {
         let why = format!("it is larger than {limit} bytes");
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, why));
     }
-    Ok(Some(content))
+    Ok(content)
+}
+
+/// Make an empty folder that only this user can use. What was there goes away.
+pub fn create_empty_folder(path: &Path) -> io::Result<()> {
+    remove_folder(path)?;
+    close_folder(path)
+}
+
+/// Remove a folder with all that it holds. It can be gone already.
+pub fn remove_folder(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if !is_nothing(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Whether this user can start the file as a program.
+pub fn is_program(path: &Path) -> bool {
+    path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// Create a folder and each one above it that is missing.

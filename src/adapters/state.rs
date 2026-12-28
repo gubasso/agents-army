@@ -38,13 +38,6 @@ pub enum StateError {
 }
 
 /// One change of the state. The path starts at the folder of the state.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first use case that stores something builds one"
-    )
-)]
 #[derive(Clone, Debug)]
 pub enum Change {
     Write(PathBuf, Vec<u8>),
@@ -107,17 +100,28 @@ impl State {
     }
 
     /// The content of a file of the state, or `None` where no file is.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first use case that stores something calls it"
-        )
-    )]
     pub fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>, StateError> {
         self.settle()?;
         let path = self.root.join(path);
         files::read(&path, u64::MAX).map_err(|error| StateError::File(path, error))
+    }
+
+    /// The names of what stands in a folder of the state, in their order.
+    pub fn names_in(&mut self, folder: &Path) -> Result<Vec<String>, StateError> {
+        self.settle()?;
+        let folder = self.root.join(folder);
+        let read = || -> io::Result<Vec<String>> {
+            let mut names = Vec::new();
+            for entry in fs::read_dir(&folder)? {
+                names.extend(entry?.file_name().into_string().ok());
+            }
+            names.sort();
+            Ok(names)
+        };
+        match read() {
+            Err(error) if files::is_nothing(&error) => Ok(Vec::new()),
+            result => result.map_err(|error| StateError::File(folder, error)),
+        }
     }
 
     /// Make all of these changes, or none of them. After a success, a crash
@@ -125,13 +129,6 @@ impl State {
     /// the disk refuses each write, the journal too, and the process ends before a
     /// later call works. Then the disk can hold the complete change, and never a
     /// part of it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first use case that stores something calls it"
-        )
-    )]
     pub fn commit(&mut self, changes: &[Change]) -> Result<(), StateError> {
         self.settle()?;
         // Such a change has an order, and no step back is safe at each point.

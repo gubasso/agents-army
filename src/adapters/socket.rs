@@ -1,21 +1,65 @@
 //! The sockets between a command and the service.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::net::UnixListener;
 
 use super::files;
 
+/// The most bytes that the address of a socket can have.
+const LONGEST: usize = 107;
+
+/// A path to a socket that fits into an address.
+struct Short {
+    path: PathBuf,
+    /// The open folder that the path goes through.
+    _folder: Option<File>,
+}
+
+impl Short {
+    /// A longer path goes through the number of its open folder.
+    fn of(socket: &Path) -> io::Result<Self> {
+        let whole = || Self {
+            path: socket.to_owned(),
+            _folder: None,
+        };
+        if socket.as_os_str().len() <= LONGEST {
+            return Ok(whole());
+        }
+        let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+            return Ok(whole());
+        };
+        let folder = File::open(folder)?;
+        let number = folder.as_raw_fd();
+        Ok(Self {
+            path: Path::new(&format!("/proc/self/fd/{number}")).join(name),
+            _folder: Some(folder),
+        })
+    }
+}
+
+fn connect(socket: &Path) -> io::Result<UnixStream> {
+    let short = Short::of(socket)?;
+    UnixStream::connect(&short.path)
+}
+
+/// Whether somebody listens there.
+pub fn has_a_listener(socket: &Path) -> bool {
+    connect(socket).is_ok()
+}
+
 /// Send one request, and read the answer to its end. An error of the kind
 /// `NotFound` or `ConnectionRefused` says that nobody listens. With a limit, a
 /// listener that is silent for so long is an error.
 pub fn ask(socket: &Path, request: &[u8], limit: Option<Duration>) -> io::Result<Vec<u8>> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = connect(socket)?;
     stream.set_read_timeout(limit)?;
     stream.set_write_timeout(limit)?;
     stream.write_all(request)?;
@@ -31,11 +75,30 @@ pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     if let Some(folder) = socket.parent() {
         files::close_folder(folder)?;
     }
-    if UnixStream::connect(socket).is_ok() {
+    if has_a_listener(socket) {
         return Err(io::ErrorKind::AddrInUse.into());
     }
     files::remove_if_any(socket)?;
-    let listener = UnixListener::bind(socket)?;
+    let short = Short::of(socket)?;
+    let listener = UnixListener::bind(&short.path)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_long_path_works_too() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("a".repeat(120));
+        let socket = folder.join("sock");
+        let error = ask(&socket, b"", None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let _listener = listen(&socket).unwrap();
+        assert!(connect(&socket).is_ok());
+        let error = listen(&socket).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    }
 }

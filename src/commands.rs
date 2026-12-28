@@ -1,10 +1,12 @@
 //! The commands. Each one reads what the caller gave, asks the service, and
 //! shows the answer.
 
+mod agent;
 mod client;
 mod config;
 mod doctor;
 mod service;
+mod sessions;
 mod usage;
 
 use std::ffi::OsString;
@@ -23,18 +25,25 @@ pub fn run(args: Vec<OsString>) -> Exit {
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
+    // Another code can stop the agent that reports the event.
+    let is_event = args.get(1).is_some_and(|word| word == "event");
     let result = match Cli::try_parse_from(args) {
         Ok(cli) => dispatch(cli.command),
         Err(error) => usage::explain(&error),
     };
-    result.unwrap_or_else(|failure| {
+    let exit = result.unwrap_or_else(|failure| {
         ui::failure(&failure, as_json);
         failure.exit
-    })
+    });
+    if is_event { Exit::Done } else { exit }
 }
 
 fn dispatch(command: Command) -> Result<Exit, Failure> {
     match command {
+        Command::Open(args) => sessions::open(args),
+        Command::List(args) => sessions::list(args),
+        Command::Agent(command) => agent::run(&command),
+        Command::Event(args) => agent::event(&args),
         Command::Config(command) => config::run(command),
         Command::Doctor(command) => doctor::run(command),
         Command::Service(command) => service::run(&command),

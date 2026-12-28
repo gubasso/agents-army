@@ -50,6 +50,37 @@ fn options_need_no_service_and_show_each_field() {
 
 // VERIFIES config:options-show-what-exists
 #[test]
+fn related_keys_stand_together_and_the_values_have_the_same_order() {
+    let world = World::new();
+    let tables = |keys: Vec<&str>| {
+        let first = |key: &str| key.split('.').next().unwrap_or(key).to_owned();
+        let mut tables: Vec<String> = keys.into_iter().map(first).collect();
+        tables.dedup();
+        tables.retain(|table| table != "projects");
+        tables
+    };
+    let options = world.user(&["config", "options"]).ok();
+    let of_the_options = tables(keys(&options));
+    let expected = [
+        "agents", "sandbox", "ranks", "general", "places", "messages", "refresh", "inbox", "run",
+        "scripts",
+    ];
+    assert_eq!(of_the_options, expected);
+
+    world.configure("[scripts.checks]\nlint = \"off\"\n");
+    let list = world.user(&["config", "list"]).ok();
+    let lines = list.stdout.lines();
+    let shown = lines.filter_map(|line| line.split('\t').nth(2));
+    let shown = shown.map(|value| value.split('=').next().unwrap_or(value));
+    assert_eq!(tables(shown.collect()), expected);
+    let json = world.user(&["config", "list", "--json"]).ok().stdout;
+    let place = |field: &str| json.find(&format!("\"{field}\":")).unwrap();
+    assert!(place("schema_version") < place("context"));
+    assert!(place("context") < place("settings"));
+}
+
+// VERIFIES config:options-show-what-exists
+#[test]
 fn options_with_the_start_of_a_key_show_its_keys() {
     let world = World::without_service();
     let all = world.user(&["config", "options"]).ok();

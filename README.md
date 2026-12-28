@@ -34,7 +34,19 @@ The program is `target/debug/agents-army`. Its background service answers the co
 target/debug/agents-army service run
 ```
 
-The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. In another terminal, these commands show it:
+In another terminal, open a session in a folder of a git repository. The session runs in this terminal, and `--tab` puts it into a tab of its own:
+
+```bash
+target/debug/agents-army open worker      # a worker in this checkout
+target/debug/agents-army list             # each session with its rank, its superior, and its state
+target/debug/agents-army agent list       # each coding agent that a session can use
+```
+
+An agent reports its state only with the settings of its profile. Each profile in [`assets/agents/`](./assets/agents/) names the file and the text for them. The settings call `agents-army event`, so put the program on the `PATH`.
+
+A file `agents/<name>.toml` or `terminals/<name>.toml` in the configuration folder adds an agent or a terminal, or replaces one with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
+
+The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. These commands show it:
 
 ```bash
 target/debug/agents-army config options   # each key with its type, values, default, and meaning

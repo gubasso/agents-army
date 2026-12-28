@@ -24,13 +24,18 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
     // The values in use are the ones of the service. Where it gives no answer,
     // the check reads the same files itself.
     let answer = folders::runtime()
-        .and_then(|runtime| client::ask(&runtime, &request, Some(LIMIT), NOT_CHECKED))
+        .and_then(|runtime| {
+            let socket = client::socket_of_the_caller(&runtime);
+            client::ask(&socket, &request, Some(LIMIT), NOT_CHECKED)
+        })
         .filter(|answer| !matches!(answer, Err(failure) if failure.code == client::NO_ANSWER));
     let answer = match answer {
         Some(answer) => answer,
-        None => service::config::check(&find_folders()?, &context),
+        None => service::check_configuration(&find_folders()?, &context),
     };
-    let Reply::Config(values) = answer?;
+    let Reply::Config(values) = answer? else {
+        return Err(client::wrong_answer(NOT_CHECKED));
+    };
     ui::config::check(&values, json)?;
     Ok(if values.problems.is_empty() {
         Exit::Done

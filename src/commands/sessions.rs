@@ -1,0 +1,128 @@
+//! `open` and `list`.
+
+use std::io::{self, IsTerminal as _};
+use std::path::{Path, PathBuf};
+
+use super::{client, runtime_folder};
+use crate::adapters::{files, process};
+use crate::cli::sessions::{ListArgs, OpenArgs};
+use crate::domain::rank::Rank;
+use crate::domain::text::visible;
+use crate::protocol::{Exit, Failure, GivenBrief, Opened, Order, Reply, Request, Start};
+use crate::ui;
+
+const NOT_OPENED: &str = "No session opened.";
+const NOT_SHOWN: &str = "The sessions were not shown.";
+
+pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
+    let runtime = runtime_folder(NOT_OPENED)?;
+    let from = current_folder(NOT_OPENED)?;
+    let dir = args.dir.map(|dir| text_of(&from.join(dir), NOT_OPENED));
+    let dir = dir.transpose()?;
+    let opens_beside = matches!(args.rank, Some(Rank::Aide | Rank::Colonel));
+    let has_a_terminal = || io::stdin().is_terminal() && io::stdout().is_terminal();
+    let is_here = args.here
+        || (!args.tab && !opens_beside && client::own_socket().is_none() && has_a_terminal());
+    let order = Order {
+        rank: args.rank,
+        dir,
+        from: text_of(&from, NOT_OPENED)?,
+        name: args.name,
+        brief: args.brief.as_deref().map(brief).transpose()?,
+        scope: args.scope,
+        agent: args.agent,
+        is_new: args.new,
+        is_here,
+    };
+    match client::call(&runtime, &Request::Open(order), None, NOT_OPENED)? {
+        Reply::Opened(opened) => {
+            ui::sessions::opened(&opened)?;
+            let start = opened.start.as_ref();
+            start.map_or(Ok(Exit::Done), |start| {
+                become_the_agent(&runtime, &opened, start)
+            })
+        }
+        _ => Err(client::wrong_answer(NOT_OPENED)),
+    }
+}
+
+/// Read the brief with the access of the caller.
+fn brief(file: &Path) -> Result<GivenBrief, Failure> {
+    let failure = |why: String| {
+        Failure::new(Exit::Failed, "sessions/brief", NOT_OPENED, why)
+            .next("Give a text file with the order, or `-` for stdin.")
+    };
+    let (text, source) = if file == Path::new("-") {
+        let text = files::read_up_to(io::stdin().lock(), files::BY_HAND);
+        (
+            text.map_err(|error| failure(format!("stdin cannot be read: {error}")))?,
+            None,
+        )
+    } else {
+        let (text, source) =
+            files::read_with_its_source(file, files::BY_HAND).map_err(|error| {
+                let name = file.display().to_string();
+                failure(format!("`{}` cannot be read: {error}", visible(&name)))
+            })?;
+        (text, Some(source))
+    };
+    let text = String::from_utf8(text);
+    let text = text.map_err(|_| failure("the brief is no UTF-8".to_owned()))?;
+    Ok(GivenBrief { text, file: source })
+}
+
+/// Start the agent in the place of this process. It returns only after an error.
+fn become_the_agent(runtime: &Path, opened: &Opened, start: &Start) -> Result<Exit, Failure> {
+    let error = process::become_program(&start.command, &start.env, Path::new(&opened.dir));
+    let id = start.id.clone();
+    let request = Request::NotStarted { id };
+    let gone = client::call(runtime, &request, None, NOT_OPENED);
+    let why = format!("`{}` does not start: {error}", start.command[0]);
+    let failure = Failure::new(Exit::Failed, "sessions/not-started", NOT_OPENED, why);
+    Err(failure.next(if gone.is_ok() {
+        "Correct the program of the agent, and open the session again.".to_owned()
+    } else {
+        format!("Correct the program. `{}` stays in the list.", opened.name)
+    }))
+}
+
+pub fn list(args: ListArgs) -> Result<Exit, Failure> {
+    let runtime = runtime_folder(NOT_SHOWN)?;
+    let dir = args.dir.map(|dir| {
+        // A full path counts also where the current folder is gone.
+        if dir.is_absolute() {
+            text_of(&dir, NOT_SHOWN)
+        } else {
+            text_of(&current_folder(NOT_SHOWN)?.join(dir), NOT_SHOWN)
+        }
+    });
+    let request = Request::List {
+        live: args.live,
+        dir: dir.transpose()?,
+    };
+    match client::call(&runtime, &request, None, NOT_SHOWN)? {
+        Reply::Sessions(sessions) => {
+            ui::sessions::list(&sessions, args.json)?;
+            Ok(Exit::Done)
+        }
+        _ => Err(client::wrong_answer(NOT_SHOWN)),
+    }
+}
+
+fn no_folder(what: &str, why: String) -> Failure {
+    Failure::new(Exit::Failed, "sessions/no-folder", what, why)
+}
+
+fn current_folder(what: &str) -> Result<PathBuf, Failure> {
+    std::env::current_dir().map_err(|error| {
+        let why = format!("the current folder cannot be read: {error}");
+        no_folder(what, why).next("Go to a folder that exists.")
+    })
+}
+
+fn text_of(folder: &Path, what: &str) -> Result<String, Failure> {
+    folder.to_str().map(str::to_owned).ok_or_else(|| {
+        let why = format!("the name of the folder is no UTF-8: {}", folder.display());
+        no_folder(what, why).next("Give the folder another name.")
+    })
+}

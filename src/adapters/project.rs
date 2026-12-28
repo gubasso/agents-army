@@ -6,12 +6,32 @@ use std::path::{Path, PathBuf};
 
 use super::files;
 
+/// The checkout, the worktree, or the git folder that holds a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    /// The folder with the file or the folder `.git`, or the git folder itself.
+    pub top: PathBuf,
+    /// The root of the project, which each worktree has too.
+    pub root: PathBuf,
+    /// The git folder that all worktrees share.
+    shared: PathBuf,
+    pub is_linked_worktree: bool,
+    /// Whether `top` is a git folder, or the folder that holds a bare one. No
+    /// session can work there.
+    pub has_no_files: bool,
+}
+
 /// The project that holds a folder. A folder in no repository has none.
 pub fn root_of(folder: &Path) -> io::Result<Option<PathBuf>> {
+    Ok(checkout_of(folder)?.map(|checkout| checkout.root))
+}
+
+/// The checkout that holds a folder, or `None` for a folder in no repository.
+pub fn checkout_of(folder: &Path) -> io::Result<Option<Checkout>> {
     let folder = fs::canonicalize(folder)?;
     for top in folder.ancestors() {
-        if let Some(root) = root_of_checkout(top)? {
-            return Ok(Some(root));
+        if let Some(checkout) = checkout_at(top)? {
+            return Ok(Some(checkout));
         }
     }
     Ok(None)
@@ -20,13 +40,19 @@ pub fn root_of(folder: &Path) -> io::Result<Option<PathBuf>> {
 /// The project whose files stand directly in a folder. Each worktree of a
 /// repository has the same one.
 pub fn root_of_checkout(top: &Path) -> io::Result<Option<PathBuf>> {
+    Ok(checkout_at(top)?.map(|checkout| checkout.root))
+}
+
+fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
     let git = top.join(".git");
+    let mut is_git_folder = false;
     let own = if git.is_dir() {
         git
     } else if let Some(named) = named_folder(top)? {
         // In a worktree and in a submodule, `.git` is a file.
         named
     } else if top.join("objects").is_dir() && top.join("refs").is_dir() {
+        is_git_folder = true;
         top.to_owned()
     } else {
         return Ok(None);
@@ -36,9 +62,47 @@ pub fn root_of_checkout(top: &Path) -> io::Result<Option<PathBuf>> {
         return Ok(None);
     }
     // Only the folder of a worktree names the one that all worktrees share.
-    let shared = read(&own.join("commondir"))?;
-    let shared = shared.map_or_else(|| own.clone(), |shared| own.join(shared.trim()));
-    checkout_that_owns(&fs::canonicalize(shared)?).map(Some)
+    let named = read(&own.join("commondir"))?;
+    let is_linked_worktree = named.is_some();
+    let shared = named.map_or_else(|| own.clone(), |shared| own.join(shared.trim()));
+    let shared = fs::canonicalize(shared)?;
+    let has_no_files = is_git_folder || (!is_linked_worktree && is_bare(&shared)?);
+    Ok(Some(Checkout {
+        top: top.to_owned(),
+        root: checkout_that_owns(&shared)?,
+        shared,
+        is_linked_worktree,
+        has_no_files,
+    }))
+}
+
+impl Checkout {
+    /// The main checkout of the project. Where the repository names none, it is
+    /// the checkout or worktree that holds the first fitting folder, and `None`
+    /// where no folder fits.
+    pub fn main(&self, folders: &[PathBuf]) -> io::Result<Option<PathBuf>> {
+        if self.root != self.shared {
+            return Ok(Some(self.root.clone()));
+        }
+        if is_bare(&self.shared)? {
+            return Ok(Some(self.root.clone()));
+        }
+        for folder in folders {
+            // A folder that is gone fits nowhere.
+            if let Ok(Some(own)) = checkout_of(folder)
+                && own.shared == self.shared
+                && !own.has_no_files
+            {
+                return Ok(Some(own.top));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn is_bare(shared: &Path) -> io::Result<bool> {
+    let config = read(&shared.join("config"))?.unwrap_or_default();
+    Ok(value_in(&config, "[core]", "bare").is_some_and(|value| is_true(&value)))
 }
 
 /// The root of a repository, from the folder that its worktrees share. The

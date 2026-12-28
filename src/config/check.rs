@@ -38,38 +38,10 @@ pub struct Checked {
 /// Read a file and check each key of it.
 pub fn check(origin: &str, bytes: &[u8]) -> Checked {
     let mut checked = Checked::default();
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => {
-            let line = line_at(bytes, error.valid_up_to());
-            checked.add(
-                origin,
-                line,
-                "the text is no UTF-8".to_owned(),
-                "write the text in UTF-8",
-            );
-            return checked;
-        }
-    };
-    let syntax = |error: &toml::de::Error| {
-        let line = error.span().map_or(1, |span| line_at(bytes, span.start));
-        // The parser can quote a part of the line.
-        let cause = if secret::is_in(error.message()) {
-            "a value cannot be read"
-        } else {
-            error.message()
-        };
-        (
-            line,
-            format!("the text is no TOML: {}", cause.replace('\n', ", ")),
-        )
-    };
-    // The first reader knows the lines, and the second one the values.
-    let (document, values) = match (DeTable::parse(text), toml::from_str::<toml::Table>(text)) {
-        (Ok(document), Ok(values)) => (document, values),
-        (Err(error), _) | (_, Err(error)) => {
-            let (line, message) = syntax(&error);
-            checked.add(origin, line, message, "correct the text");
+    let (document, values) = match read(origin, bytes) {
+        Ok(both) => both,
+        Err(problem) => {
+            checked.problems.push(problem);
             return checked;
         }
     };
@@ -84,7 +56,38 @@ pub fn check(origin: &str, bytes: &[u8]) -> Checked {
     checked
 }
 
-fn line_at(bytes: &[u8], offset: usize) -> usize {
+/// Read a text of TOML. The first result knows the lines, and the second one the
+/// values.
+pub(super) fn read<'a>(
+    origin: &str,
+    bytes: &'a [u8],
+) -> Result<(Spanned<DeTable<'a>>, toml::Table), Problem> {
+    let problem = |line, message, fix| Problem::of_everything(origin, Some(line), message, fix);
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        let line = line_at(bytes, error.valid_up_to());
+        problem(
+            line,
+            "the text is no UTF-8".to_owned(),
+            "write the text in UTF-8",
+        )
+    })?;
+    let syntax = |error: toml::de::Error| {
+        let line = error.span().map_or(1, |span| line_at(bytes, span.start));
+        // The parser can quote a part of the line.
+        let cause = if secret::is_in(error.message()) {
+            "a value cannot be read"
+        } else {
+            error.message()
+        };
+        let message = format!("the text is no TOML: {}", cause.replace('\n', ", "));
+        problem(line, message, "correct the text")
+    };
+    let document = DeTable::parse(text).map_err(syntax)?;
+    let values = toml::from_str::<toml::Table>(text).map_err(syntax)?;
+    Ok((document, values))
+}
+
+pub(super) fn line_at(bytes: &[u8], offset: usize) -> usize {
     let before = &bytes[..offset.min(bytes.len())];
     before.split(|byte| *byte == b'\n').count()
 }
@@ -233,7 +236,8 @@ impl Walk<'_> {
     }
 }
 
-fn holds_a_secret(value: &toml::Value) -> bool {
+/// Whether a value holds a secret in one of its texts.
+pub(super) fn holds_a_secret(value: &toml::Value) -> bool {
     match value {
         toml::Value::String(text) => secret::is_in(text),
         toml::Value::Array(all) => {

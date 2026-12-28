@@ -44,6 +44,11 @@ impl Folders {
         self.state.join("log/service.log")
     }
 
+    /// The folder for the temporary files of a session.
+    pub fn scratch(&self, session: &str) -> PathBuf {
+        self.state.join("scratch").join(session)
+    }
+
     /// The folder where the general works, unless the configuration names one.
     pub fn general_home(&self) -> PathBuf {
         self.data.join("home")
@@ -55,7 +60,19 @@ pub fn runtime() -> Option<PathBuf> {
     strategy().ok()?.runtime_dir()
 }
 
+/// The file that tells systemd how to start the service. The setup writes it.
+pub fn service_unit() -> Option<PathBuf> {
+    let xdg = strategy().ok()?;
+    let config = xdg.config_dir();
+    Some(config.parent()?.join("systemd/user/agents-army.service"))
+}
+
 /// The socket of the user below the folder of the sockets.
 pub fn user_socket(runtime: &Path) -> PathBuf {
     runtime.join("user.sock")
+}
+
+/// The socket of a session below the folder of the sockets.
+pub fn session_socket(runtime: &Path, session: &str) -> PathBuf {
+    runtime.join("sessions").join(session).join("sock")
 }

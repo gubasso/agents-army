@@ -6,7 +6,11 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::adapters::environment::Variables;
+use crate::adapters::files::Source;
 use crate::config::{Context, Problem, Reading};
+use crate::domain::rank::Rank;
+use crate::domain::session::{Event, SessionId, State};
 
 /// What a command asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +18,43 @@ use crate::config::{Context, Problem, Reading};
 pub enum Request {
     /// The configuration in one context.
     Config { context: Context, ask: Ask },
+    /// A session for an order.
+    Open(Order),
+    /// The caller could not become the agent of a session that opened with
+    /// `--here`.
+    NotStarted { id: SessionId },
+    /// The sessions, or the ones of the project that holds this folder.
+    List { live: bool, dir: Option<String> },
+    /// The agent profiles.
+    Agents,
+    /// The agent of the session reports something, in its own words.
+    Event { kind: Event, text: String },
+}
+
+/// The session that a caller wants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Order {
+    /// Only the user can leave it out.
+    pub rank: Option<Rank>,
+    /// The full path of the folder that the caller gave.
+    pub dir: Option<String>,
+    /// The folder of the caller.
+    pub from: String,
+    pub name: Option<String>,
+    pub brief: Option<GivenBrief>,
+    pub scope: Option<String>,
+    pub agent: Option<String>,
+    pub is_new: bool,
+    /// Whether the agent runs in the terminal of the caller.
+    pub is_here: bool,
+}
+
+/// A brief that the command read with the access of its caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenBrief {
+    pub text: String,
+    /// The file, or `None` for stdin.
+    pub file: Option<Source>,
 }
 
 /// A question about the configuration.
@@ -35,6 +76,60 @@ pub type Answer = Result<Reply, Failure>;
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Config(Settings),
+    Opened(Opened),
+    Sessions(Vec<Listed>),
+    Agents(Vec<ListedAgent>),
+    Nothing,
+}
+
+/// The session that takes the order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    pub name: String,
+    pub dir: String,
+    /// The folder of the caller, where the session works in another one.
+    pub instead_of: Option<String>,
+    /// Whether it ran before.
+    pub was_there: bool,
+    pub start: Option<Start>,
+}
+
+/// The program that the caller becomes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Start {
+    pub id: SessionId,
+    /// The program and its arguments.
+    pub command: Vec<String>,
+    pub env: Variables,
+}
+
+/// A session of `list`, with its fields in their order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub name: String,
+    pub rank: Option<Rank>,
+    pub superior: String,
+    pub task: Option<String>,
+    pub agent: String,
+    pub state: State,
+    pub dir: String,
+    pub scope: Option<String>,
+    pub generation: u32,
+    pub context_tokens: Option<u64>,
+    pub chain: String,
+    pub older_rules: bool,
+}
+
+/// A profile of `agent list`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedAgent {
+    pub name: String,
+    /// The file of the user, or `None` for a profile of the program.
+    pub file: Option<String>,
+    pub in_use: bool,
+    pub cannot: Vec<String>,
+    /// The mistakes, which the list tells beside its fields.
+    pub problems: Vec<Problem>,
 }
 
 /// Values of the configuration in one context.

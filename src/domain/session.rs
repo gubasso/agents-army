@@ -1,0 +1,337 @@
+//! One session: what the program keeps about it, and what its events change.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::name::SessionName;
+use super::rank::Rank;
+
+/// The record of a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    /// It never changes, and a later session has a greater one.
+    pub id: SessionId,
+    pub name: SessionName,
+    pub rank: Rank,
+    pub superior: Superior,
+    /// The name of the agent profile.
+    pub agent: String,
+    pub state: State,
+    /// The folder where the session works.
+    pub dir: PathBuf,
+    /// The root of the project. A session with the home of the general has none.
+    pub project: Option<PathBuf>,
+    pub scope: Option<String>,
+    pub generation: u32,
+    /// The id of the conversation, once the agent told it.
+    pub conversation: Option<String>,
+    /// The tab, where the session runs in one.
+    pub tab: Option<Tab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SessionId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Superior {
+    User,
+    Session(SessionId),
+}
+
+/// The place of a tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    /// The name of the terminal profile.
+    pub terminal: String,
+    pub window: String,
+    pub id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Starting,
+    Working,
+    Idle,
+    Ended,
+    /// The agent does not tell what it does.
+    Unknown,
+}
+
+impl State {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Working => "working",
+            Self::Idle => "idle",
+            Self::Ended => "ended",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// An event that an agent reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    /// A conversation started or goes on.
+    Started,
+    /// A turn starts.
+    Prompt,
+    TurnEnded,
+    /// The conversation or the program ended.
+    Ended,
+}
+
+impl Event {
+    pub const ALL: [Self; 4] = [Self::Started, Self::Prompt, Self::TurnEnded, Self::Ended];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Prompt => "prompt",
+            Self::TurnEnded => "turn_ended",
+            Self::Ended => "ended",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|event| event.name() == text)
+    }
+}
+
+impl State {
+    /// The state after an event. `tells_turns` says whether the agent reports
+    /// the start and the end of each turn. Without both, nobody knows whether a
+    /// turn runs.
+    #[must_use]
+    pub const fn after(self, event: Event, tells_turns: bool) -> Self {
+        match (event, self) {
+            (Event::Ended, _) => Self::Ended,
+            _ if !tells_turns => Self::Unknown,
+            // After an opening, the first message is on its way, so its turn
+            // starts now.
+            (Event::Prompt, _) | (Event::Started, Self::Starting) => Self::Working,
+            (Event::TurnEnded, _) | (Event::Started, Self::Ended | Self::Unknown) => Self::Idle,
+            // The agent can report its start in the middle of a turn too.
+            (Event::Started, state) => state,
+        }
+    }
+}
+
+/// The session that a caller wants to open.
+#[derive(Clone, Debug)]
+pub struct Wanted<'a> {
+    pub rank: Rank,
+    pub superior: &'a Superior,
+    pub dir: &'a PathBuf,
+    pub project: Option<&'a PathBuf>,
+    pub scope: Option<&'a str>,
+    /// Whether the user calls, and not a session.
+    pub by_the_user: bool,
+}
+
+impl Session {
+    pub fn is_live(&self) -> bool {
+        self.state != State::Ended
+    }
+
+    fn fits(&self, wanted: &Wanted<'_>) -> bool {
+        if !self.is_live() || self.rank != wanted.rank {
+            return false;
+        }
+        let has_the_superior = self.superior == *wanted.superior;
+        match self.rank {
+            // Only one runs at a time, also after a change of its folder.
+            Rank::General => true,
+            Rank::Aide | Rank::Colonel => has_the_superior && self.scope.as_deref() == wanted.scope,
+            Rank::Worker | Rank::Lieutenant if wanted.by_the_user => {
+                self.project.as_ref() == wanted.project
+            }
+            _ => {
+                has_the_superior
+                    && self.dir == *wanted.dir
+                    && (wanted.by_the_user || self.state == State::Idle)
+            }
+        }
+    }
+}
+
+/// The live session that can take the order in place of a new one. One in the
+/// folder comes first, then an idle one, and then the one that started first.
+pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a Session> {
+    sessions
+        .iter()
+        .filter(|session| session.fits(wanted))
+        .min_by_key(|session| {
+            (
+                session.dir != *wanted.dir,
+                session.state != State::Idle,
+                &session.id,
+            )
+        })
+}
+
+/// The session directly under the user at the top of the chain of a session.
+pub fn top_of_the_chain<'a>(sessions: &'a [Session], session: &'a Session) -> &'a Session {
+    let mut top = session;
+    // A damaged record can close a circle, so the way has an end.
+    for _ in 0..sessions.len() {
+        let Superior::Session(id) = &top.superior else {
+            break;
+        };
+        let Some(above) = sessions.iter().find(|one| one.id == *id) else {
+            break;
+        };
+        top = above;
+    }
+    top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(id: &str, rank: Rank, superior: Superior, dir: &str) -> Session {
+        Session {
+            id: SessionId(id.to_owned()),
+            name: SessionName::parse(&format!("s-{id}")).unwrap(),
+            rank,
+            superior,
+            agent: "robin".to_owned(),
+            state: State::Idle,
+            dir: dir.into(),
+            project: Some("/shop".into()),
+            scope: None,
+            generation: 1,
+            conversation: None,
+            tab: None,
+        }
+    }
+
+    fn under(id: &str) -> Superior {
+        Superior::Session(SessionId(id.to_owned()))
+    }
+
+    /// The id of the session that fits.
+    fn fit(sessions: &[Session], rank: Rank, superior: Option<&str>, dir: &str) -> Option<String> {
+        let own = superior.map_or(Superior::User, under);
+        let wanted = Wanted {
+            rank,
+            superior: &own,
+            dir: &dir.into(),
+            project: Some(&"/shop".into()),
+            scope: Some("login"),
+            by_the_user: superior.is_none(),
+        };
+        fitting(sessions, &wanted).map(|session| session.id.0.clone())
+    }
+
+    #[test]
+    fn a_session_gets_only_an_idle_one_of_its_own_in_the_folder() {
+        let all = [session("1", Rank::Worker, under("0"), "/shop@a")];
+        assert_eq!(
+            fit(&all, Rank::Worker, Some("0"), "/shop@a").as_deref(),
+            Some("1")
+        );
+        assert_eq!(fit(&all, Rank::Worker, Some("0"), "/shop"), None);
+        assert_eq!(fit(&all, Rank::Worker, Some("9"), "/shop@a"), None);
+        assert_eq!(fit(&all, Rank::Lieutenant, Some("0"), "/shop@a"), None);
+        for state in [
+            State::Starting,
+            State::Working,
+            State::Ended,
+            State::Unknown,
+        ] {
+            let mut all = all.clone();
+            all[0].state = state;
+            assert_eq!(fit(&all, Rank::Worker, Some("0"), "/shop@a"), None);
+        }
+    }
+
+    #[test]
+    fn the_user_gets_each_worker_of_the_project() {
+        let mut all = [
+            session("3", Rank::Worker, under("0"), "/shop@b"),
+            session("2", Rank::Worker, under("0"), "/shop@a"),
+            session("1", Rank::Worker, Superior::User, "/shop@a"),
+        ];
+        let worker = |all: &[Session], dir: &str| fit(all, Rank::Worker, None, dir);
+        assert_eq!(worker(&all, "/shop").as_deref(), Some("1"));
+        assert_eq!(worker(&all, "/shop@b").as_deref(), Some("3"));
+        all[2].state = State::Working;
+        assert_eq!(worker(&all, "/shop").as_deref(), Some("2"));
+        all[0].state = State::Working;
+        assert_eq!(worker(&all, "/shop@b").as_deref(), Some("3"));
+        for one in &mut all {
+            one.project = Some("/blog".into());
+        }
+        assert_eq!(worker(&all, "/shop"), None);
+    }
+
+    #[test]
+    fn a_captain_of_another_superior_does_not_fit_for_the_user() {
+        let all = [session("1", Rank::Captain, under("0"), "/shop")];
+        assert_eq!(fit(&all, Rank::Captain, None, "/shop"), None);
+        let all = [session("1", Rank::Captain, Superior::User, "/shop")];
+        assert_eq!(
+            fit(&all, Rank::Captain, None, "/shop").as_deref(),
+            Some("1")
+        );
+        assert_eq!(fit(&all, Rank::Captain, None, "/blog"), None);
+    }
+
+    #[test]
+    fn a_helper_fits_by_its_scope() {
+        let mut aide = session("1", Rank::Aide, under("0"), "/shop");
+        aide.scope = Some("login".to_owned());
+        aide.state = State::Working;
+        assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_some());
+        assert!(fit(&[aide.clone()], Rank::Aide, Some("9"), "/x").is_none());
+        aide.scope = Some("cart".to_owned());
+        assert!(fit(&[aide], Rank::Aide, Some("0"), "/x").is_none());
+    }
+
+    #[test]
+    fn each_event_says_what_the_agent_does_now() {
+        use Event::{Ended, Prompt, Started, TurnEnded};
+        let after = |state: State, events: &[Event]| {
+            let step = |state: State, event: &Event| state.after(*event, true);
+            events.iter().fold(state, step)
+        };
+        assert_eq!(after(State::Starting, &[Started]), State::Working);
+        assert_eq!(after(State::Starting, &[Started, Prompt]), State::Working);
+        let turn = [Started, Prompt, TurnEnded];
+        assert_eq!(after(State::Starting, &turn), State::Idle);
+        assert_eq!(after(State::Working, &[Started]), State::Working);
+        assert_eq!(after(State::Idle, &[Ended]), State::Ended);
+        // The agent starts another conversation in the same process.
+        assert_eq!(after(State::Idle, &[Ended, Started]), State::Idle);
+    }
+
+    #[test]
+    fn a_state_that_the_agent_does_not_tell_is_unknown() {
+        for event in [Event::Started, Event::Prompt, Event::TurnEnded] {
+            assert_eq!(State::Starting.after(event, false), State::Unknown);
+        }
+        assert_eq!(State::Unknown.after(Event::Ended, false), State::Ended);
+    }
+
+    #[test]
+    fn the_top_of_a_chain_stands_under_the_user() {
+        let all = [
+            session("1", Rank::General, Superior::User, "/home"),
+            session("2", Rank::Captain, under("1"), "/shop"),
+            session("3", Rank::Worker, under("2"), "/shop"),
+            session("4", Rank::Worker, under("5"), "/shop"),
+            session("5", Rank::Worker, under("4"), "/shop"),
+        ];
+        assert_eq!(top_of_the_chain(&all, &all[2]).id, all[0].id);
+        assert_eq!(top_of_the_chain(&all, &all[0]).id, all[0].id);
+        // No loop holds the program.
+        let _ = top_of_the_chain(&all, &all[3]);
+    }
+}

@@ -1,0 +1,68 @@
+//! The command lines of `open` and `list`.
+
+use std::path::PathBuf;
+
+use clap::Args;
+use clap::builder::PossibleValuesParser;
+use clap::builder::TypedValueParser as _;
+
+use crate::domain::rank::Rank;
+
+fn rank() -> impl clap::builder::TypedValueParser<Value = Rank> {
+    PossibleValuesParser::new(Rank::ALL.map(Rank::name))
+        .try_map(|text| Rank::parse(&text).ok_or("no rank"))
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0   a session opened, or one of the user already fits
+  1   the opening was refused or failed
+  2   wrong use
+  78  the configuration or a profile holds a mistake")]
+pub struct OpenArgs {
+    /// The rank of the session. For the user, it is `captain` by default.
+    #[arg(value_parser = rank())]
+    pub rank: Option<Rank>,
+    /// A folder of the project. It is the current folder by default.
+    pub dir: Option<PathBuf>,
+    /// The name of the session. By default, it comes from the rank and the project.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// The file with the order, or `-` for stdin. Only the user can leave it out.
+    #[arg(long, value_name = "FILE")]
+    pub brief: Option<PathBuf>,
+    /// The part of the work in one line. An aide and a colonel need one.
+    #[arg(long, allow_hyphen_values = true)]
+    pub scope: Option<String>,
+    /// The agent profile. By default, it is the one of the rank.
+    #[arg(long)]
+    pub agent: Option<String>,
+    /// Open a session also where another one can take the order.
+    #[arg(long)]
+    pub new: bool,
+    /// Run the session in this terminal. Only the user can use it.
+    #[arg(long, conflicts_with = "tab")]
+    pub here: bool,
+    /// Run the session in a tab.
+    #[arg(long)]
+    pub tab: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0  the list was shown
+  1  the command failed
+  2  wrong use")]
+pub struct ListArgs {
+    /// Show only the sessions whose agent runs.
+    #[arg(long)]
+    pub live: bool,
+    /// Show only the sessions of the project that holds this folder.
+    #[arg(long, value_name = "FOLDER")]
+    pub dir: Option<PathBuf>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}

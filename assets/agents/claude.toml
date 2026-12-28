@@ -1,0 +1,166 @@
+# Claude Code.
+
+start = ["claude", "--name={name}", "--append-system-prompt={rules}", "{message}"]
+resume = ["claude", "--resume={conversation}", "--name={name}", "--append-system-prompt={rules}"]
+quiet = ['--settings={ "preferredNotifChannel": "notifications_disabled" }']
+process = ["claude", "claude.exe"]
+skills = "~/.claude/skills"
+cannot = [
+  "message.when_idle",
+  "message.answers.compacted",
+  "input_line",
+  "conversation.context_tokens",
+  "conversation.author",
+  "conversation.skip",
+]
+
+[version]
+# The first version with the event `Interrupt`.
+lowest = "2.1.335"
+command = ["claude", "--version"]
+
+[message]
+way = "event"
+
+[message.answers]
+started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'
+prompt = '{ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "{message}" } }'
+tool = '{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": "{message}" } }'
+turn_ended = '{ "hookSpecificOutput": { "hookEventName": "Stop", "additionalContext": "{message}" } }'
+
+[conversation]
+files = "~/.claude/projects/*/{conversation}.jsonl"
+
+[events]
+started = "SessionStart"
+prompt = "UserPromptSubmit"
+tool = "PreToolUse"
+needs_user = "PermissionRequest"
+turn_ended = "Stop"
+ended = "SessionEnd"
+compacted = "PostCompact"
+
+[tools]
+edit = ["Edit", "Write", "NotebookEdit"]
+path = ["tool_input.file_path", "tool_input.notebook_path"]
+menu = ["AskUserQuestion"]
+deny = '{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "{reason}" } }'
+
+[fields]
+conversation = "session_id"
+tool = "tool_name"
+wait = "hook_event_name"
+
+[waits]
+permission = ["PermissionRequest"]
+dialog = ["Elicitation"]
+
+[settings]
+file = "~/.claude/settings.json"
+text = '''
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event started"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event prompt"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event tool"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "^(?!AskUserQuestion$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event needs_user"
+          }
+        ]
+      }
+    ],
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event needs_user"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event turn_ended"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event turn_ended"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event turn_ended"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event ended"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agents-army event compacted"
+          }
+        ]
+      }
+    ]
+  }
+}
+'''

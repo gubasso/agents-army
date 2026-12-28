@@ -16,6 +16,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use super::profile::is_name;
 use crate::domain::duration::Duration;
 use crate::domain::keyboard::{self, Key, Prefix};
 use crate::domain::path_pattern::{PathPattern, is_full};
@@ -294,7 +295,7 @@ text! {
 
 text! {
     /// The name of a profile, which is the name of its file without the end.
-    Profile, |name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\0'])
+    Profile, is_name
 }
 
 text! {
