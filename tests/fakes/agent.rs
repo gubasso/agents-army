@@ -413,3 +413,23 @@ fn an_agent_runs_from_another_path_and_as_a_script() {
         agent.end();
     }
 }
+
+#[test]
+fn an_edit_holds_the_fields_that_the_test_gives() {
+    let world = World::new();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "Do it.");
+    let first = world.path("~/first.txt");
+    let second = world.path("~/second.txt");
+    let fields = [("target", first.as_path()), ("path", second.as_path())];
+    assert_eq!(agent.edit_file_of(&fields, "new"), None);
+    let input = events(&world)
+        .into_iter()
+        .rfind(|(event, _)| event == "tool")
+        .map(|(_, fields)| fields["input"].clone())
+        .unwrap();
+    assert_eq!(input["target"], first.display().to_string());
+    assert_eq!(input["path"], second.display().to_string());
+    assert_eq!(world.read("~/first.txt"), "new");
+    assert!(!second.exists());
+}

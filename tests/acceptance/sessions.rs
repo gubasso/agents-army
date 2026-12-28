@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Project, WIDE, Wait, World, is_running, wait_for,
+    wait_up_to,
 };
 
 /// The names of the sessions with a rank.
@@ -100,6 +101,37 @@ fn bare_command_opens_the_general() {
     let _ = general.run(&[]).ok().says("retire").says("inbox");
     assert_eq!(world.desktop.focus(), browser);
     assert_eq!(chain(&world), ["general"]);
+    general_that_ended_comes_back(&world, &general);
+}
+
+/// The general ended and did not retire, so the command alone resumes it.
+#[track_caller]
+fn general_that_ended_comes_back(world: &World, general: &Agent) {
+    general.start_turn("The word is heron.");
+    general.end_turn();
+    let end = || {
+        world.terminal.tab_of("general").close();
+        world.wait_for_session("general", "state", "ended");
+    };
+    end();
+    let _ = world
+        .user(&["open", "general"])
+        .says("agents-army resume general");
+    assert!(world.agents().is_empty());
+    assert_eq!(chain(world), ["general"]);
+
+    let _ = world.user(&[]).ok();
+    assert_eq!(chain(world), ["general"]);
+    let back = world.agent("general");
+    assert_eq!(back.conversation(), general.conversation());
+    assert!(knows(&back, "The word is heron."));
+    assert_eq!(world.agents().len(), 1);
+
+    end();
+    let new = opened(world, || world.user(&["open", "general", "--new"]));
+    assert_eq!(world.session(&new)["rank"], "general");
+    assert_ne!(world.agent(&new).conversation(), general.conversation());
+    assert_eq!(world.session("general")["state"], "ended");
 }
 
 // VERIFIES sessions:fitting-session-is-reused
@@ -425,6 +457,24 @@ fn session_has_its_own_name() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), count);
+    name_is_in_use_until_the_retirement(&world);
+}
+
+#[track_caller]
+fn name_is_in_use_until_the_retirement(world: &World) {
+    let farm = world.project("farm");
+    let open = || {
+        opened(world, || {
+            world.user_in(&farm.dir, &["open", "worker", "--new"])
+        })
+    };
+    assert_eq!(open(), "worker-farm");
+    world.terminal.tab_of("worker-farm").close();
+    world.wait_for_session("worker-farm", "state", "ended");
+    assert_eq!(open(), "worker-farm-2");
+    assert_eq!(world.session("worker-farm")["state"], "ended");
+    let _ = world.user(&["retire", "worker-farm", "--now"]).ok();
+    assert_eq!(open(), "worker-farm");
 }
 
 /// A clone of a project at `~/Projects/<name>`, with its git folder at another
@@ -659,6 +709,45 @@ fn start_is_confirmed() {
             .any(|agent| agent.session() == Some("worker-add-login"))
     );
     assert_eq!(task_status(&captain, "add-login"), "doing");
+    next_service_ends_the_opening(&world, &captain);
+}
+
+/// The service ends during an opening. The next one confirms it when the agent
+/// runs, and otherwise treats it as a failed one.
+#[track_caller]
+fn next_service_ends_the_opening(world: &World, captain: &Agent) {
+    let before = chain(world);
+    add_task(captain, "add-logout");
+    world.service_crashes_in_the_next_opening(false);
+    // The caller lost its service, so its result tells nothing.
+    let _ = captain.run(&["task", "start", "add-logout"]);
+    world.service.wait_until_ready();
+    let limit = Duration::from_secs(60);
+    wait_up_to(limit, "end of the failed opening", || {
+        (chain(world) == before && task_status(captain, "add-logout") == "todo").then_some(())
+    });
+
+    world.service_crashes_in_the_next_opening(true);
+    let _ = captain.run(&["task", "start", "add-logout"]);
+    world.service.wait_until_ready();
+    let agent = world.agent("worker-add-logout");
+    wait_up_to(limit, "confirmed opening", || {
+        let sessions = world.sessions();
+        let mut sessions = sessions.iter();
+        let session = sessions.find(|session| session["name"] == "worker-add-logout")?;
+        (session["state"] != "starting").then_some(())
+    });
+    assert!(agent.runs());
+    let session = world.session("worker-add-logout");
+    assert_ne!(session["state"], "ended", "{session}");
+    assert_eq!(session["rank"], "worker");
+    assert_eq!(session["superior"], "captain-shop");
+    assert_eq!(task_status(captain, "add-logout"), "doing");
+    assert_eq!(chain(world).len(), before.len() + 1);
+    let of_the_session = world.agents().into_iter();
+    let of_the_session =
+        of_the_session.filter(|agent| agent.session() == Some("worker-add-logout"));
+    assert_eq!(of_the_session.count(), 1);
 }
 
 // VERIFIES sessions:environment-is-clean
@@ -874,6 +963,7 @@ fn session_comes_back_as_it_was() {
     let again = world.agent("worker-shop");
     assert_eq!(again.conversation(), worker.conversation());
     assert_eq!(world.session("worker-shop")["superior"], "captain-shop");
+    a_name_in_use_stops_the_return(&world, &shop.dir);
 
     // Another desktop stays.
     for option in [&["--desktop", "5"][..], &[]] {
@@ -888,6 +978,23 @@ fn session_comes_back_as_it_was() {
     a_session_with_no_terminal_starts_later(&world, &shop.dir);
 }
 
+/// A new session took the name of a retired one.
+#[track_caller]
+fn a_name_in_use_stops_the_return(world: &World, dir: &Path) {
+    let first = world.open("worker-late", "worker", dir);
+    let _ = world.user(&["retire", "worker-late", "--now"]).ok();
+    let second = world.open("worker-late", "worker", dir);
+    let before = chain(world);
+    let _ = world
+        .user(&["resume", "worker-late"])
+        .refused()
+        .says("worker-late");
+    assert_eq!(chain(world), before);
+    assert!(second.runs());
+    let mut agents = world.agents().into_iter();
+    assert!(!agents.any(|agent| agent.conversation() == first.conversation()));
+}
+
 /// No profile fits the terminal, so the session waits for one of the user.
 #[track_caller]
 fn a_session_with_no_terminal_starts_later(world: &World, dir: &Path) {
@@ -900,6 +1007,10 @@ fn a_session_with_no_terminal_starts_later(world: &World, dir: &Path) {
     ];
     let _ = captain.run_with_stdin(&words, BRIEF);
     world.wait_for_session("far-away", "state", "starting");
+    // It is no interrupted opening, so it also waits after a crash.
+    world.service.crash();
+    world.service.wait_until_ready();
+    assert_eq!(world.session("far-away")["state"], "starting");
     let words = ["agents-army", "resume", "far-away"];
     let terminal = world.in_terminal_with(&words, dir, WIDE, &[]);
     let agent = world.agent_on(&terminal);

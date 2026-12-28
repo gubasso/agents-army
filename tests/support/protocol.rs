@@ -164,8 +164,9 @@ pub enum Order {
     WaitForTheUser {
         kind: Wait,
     },
+    /// Each field of the event with its path. The agent writes to the first one.
     EditFile {
-        path: PathBuf,
+        paths: Vec<(String, PathBuf)>,
         content: String,
     },
     OpenMenu,

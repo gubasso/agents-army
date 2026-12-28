@@ -245,10 +245,13 @@ impl Agent {
                 return self.receive("message", &text);
             }
             Order::WaitForTheUser { kind } => self.wait_for_the_user(kind)?,
-            Order::EditFile { path, content } => {
-                result = self.tool("write_file", &json!({ "path": path }))?;
-                if result.is_null() {
-                    fs::write(&path, content)?;
+            Order::EditFile { paths, content } => {
+                let input = paths
+                    .iter()
+                    .map(|(field, path)| (field.clone(), json!(path)));
+                result = self.tool("write_file", &Value::Object(input.collect()))?;
+                if let (true, Some((_, path))) = (result.is_null(), paths.first()) {
+                    fs::write(path, content)?;
                 }
             }
             Order::OpenMenu => {

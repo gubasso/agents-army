@@ -65,6 +65,17 @@ struct State {
     windows: Vec<Window>,
     next: u32,
     start: Vec<String>,
+    interruption: Option<Interruption>,
+}
+
+/// It gets the environment of the new tab.
+type Act = Box<dyn FnOnce(&BTreeMap<String, String>) + Send>;
+
+/// What happens during the next action `open`, before its answer.
+struct Interruption {
+    /// Whether the tab opens before that.
+    tab_opens: bool,
+    act: Act,
 }
 
 /// The terminal program of the user.
@@ -80,6 +91,18 @@ impl Terminal {
             state: Arc::default(),
             desktop,
         }
+    }
+
+    /// Do something during the next action `open`.
+    pub(super) fn interrupt_the_next_open(
+        &self,
+        tab_opens: bool,
+        act: impl FnOnce(&BTreeMap<String, String>) + Send + 'static,
+    ) {
+        self.state().interruption = Some(Interruption {
+            tab_opens,
+            act: Box::new(act),
+        });
     }
 
     /// The state, without each tab whose programs ended. A tab closes with its
@@ -346,6 +369,14 @@ impl Terminal {
         let title = input["title"].as_str().ok_or_else(|| wrong("title"))?;
         let position: Option<usize> =
             serde_json::from_value(input["position"].clone()).map_err(|_| wrong("position"))?;
+        let interruption = self.state().interruption.take();
+        let interruption = match interruption {
+            Some(interruption) if !interruption.tab_opens => {
+                (interruption.act)(&env);
+                return Err(failure("lark: no tab opened"));
+            }
+            interruption => interruption,
+        };
         let tab = self
             .open(
                 input["window"].as_str(),
@@ -357,6 +388,9 @@ impl Terminal {
                 &env,
             )
             .map_err(|error| failure(&error.to_string()))?;
+        if let Some(interruption) = interruption {
+            (interruption.act)(&env);
+        }
         Ok(success(&json!({
             "window": tab.window,
             "tab": tab.id,

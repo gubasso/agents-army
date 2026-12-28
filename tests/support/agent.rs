@@ -36,6 +36,7 @@ pub struct AgentProfile {
     lacks: Vec<String>,
     settings_installed: bool,
     tokens_in_two_fields: bool,
+    path_in_two_fields: bool,
     process: Vec<String>,
 }
 
@@ -58,6 +59,7 @@ impl AgentProfile {
             lacks: Vec::new(),
             settings_installed: true,
             tokens_in_two_fields: false,
+            path_in_two_fields: false,
             process: Vec::new(),
         }
     }
@@ -90,6 +92,13 @@ impl AgentProfile {
     #[must_use]
     pub const fn tokens_in_two_fields(mut self) -> Self {
         self.tokens_in_two_fields = true;
+        self
+    }
+
+    /// The path of an edited file is in the field `target`, or else in `path`.
+    #[must_use]
+    pub const fn path_in_two_fields(mut self) -> Self {
+        self.path_in_two_fields = true;
         self
     }
 
@@ -214,7 +223,11 @@ impl AgentProfile {
         }
         if self.has("tool") {
             text += "\n[tools]\nedit = [\"write_file\", \"edit_file\"]\nmenu = [\"ask_user\"]\n";
-            text += "path = \"input.path\"\n";
+            text += if self.path_in_two_fields {
+                "path = [\"input.target\", \"input.path\"]\n"
+            } else {
+                "path = \"input.path\"\n"
+            };
             text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
         }
         text += "\n[fields]\nconversation = \"session_id\"\n";
@@ -591,8 +604,19 @@ impl Agent {
     #[track_caller]
     #[must_use]
     pub fn edit_file(&self, path: &Path, content: &str) -> Option<String> {
+        self.edit_file_of(&[("path", path)], content)
+    }
+
+    /// As [`Agent::edit_file`], with the fields that the event of the tool holds.
+    /// The agent writes to the first path.
+    #[track_caller]
+    #[must_use]
+    pub fn edit_file_of(&self, paths: &[(&str, &Path)], content: &str) -> Option<String> {
+        let paths = paths.iter();
         let result = self.fake.order(Order::EditFile {
-            path: path.to_owned(),
+            paths: paths
+                .map(|(field, path)| ((*field).to_owned(), (*path).to_owned()))
+                .collect(),
             content: content.to_owned(),
         });
         result.as_str().map(str::to_owned)

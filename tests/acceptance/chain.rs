@@ -96,7 +96,35 @@ fn coordinators_delegate() {
         assert!(text.contains(word), "no `{word}` in {doctor}");
     }
 
+    the_first_field_with_a_path_counts(&world);
     the_user_allows_edits();
+}
+
+/// The profile names two fields for the path of an edited file.
+#[track_caller]
+fn the_first_field_with_a_path_counts(world: &World) {
+    world.install_agent(&AgentProfile::new("wren").path_in_two_fields());
+    world.configure("[ranks.captain]\nagent = \"wren\"\n");
+    let wiki = world.project("wiki");
+    let captain = world.open("captain-wiki", "captain", &wiki.dir);
+    assert_eq!(captain.program(), "wren");
+    let inside = wiki.dir.join("README.md");
+    let outside = Path::new(captain.env("AGENTS_ARMY_SCRATCH").unwrap()).join("notes");
+    let before = fs::read_to_string(&inside).unwrap();
+    captain.start_turn("Correct the first page.");
+    for fields in [
+        &[("path", inside.as_path())][..],
+        &[("target", &inside)],
+        &[("target", &inside), ("path", &outside)],
+    ] {
+        let reason = captain.edit_file_of(fields, "Another text.\n");
+        let reason = reason.unwrap_or_else(|| panic!("no refusal for {fields:?}"));
+        assert!(reason.contains("agents-army task start"), "{reason}");
+        assert_eq!(fs::read_to_string(&inside).unwrap(), before);
+    }
+    let fields = [("target", outside.as_path()), ("path", &inside)];
+    assert_eq!(captain.edit_file_of(&fields, "A note."), None);
+    captain.end_turn();
 }
 
 /// The configuration allows the edits for a rank, in one project or in each one.

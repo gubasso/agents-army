@@ -635,6 +635,27 @@ impl World {
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
     }
 
+    /// The service crashes while it opens the next session, and starts again.
+    /// Before that, the agent of the session runs, or no tab opens at all.
+    pub fn service_crashes_in_the_next_opening(&self, agent_runs: bool) {
+        let service = self.service.clone();
+        let registry = Arc::downgrade(&self.registry);
+        self.terminal
+            .interrupt_the_next_open(agent_runs, move |env| {
+                let scratch = env.get("AGENTS_ARMY_SCRATCH");
+                let runs = |fake: &Fake| {
+                    fake.runs() && fake.hello.env.get("AGENTS_ARMY_SCRATCH") == scratch
+                };
+                if agent_runs {
+                    let _ = look_until(SOON, || {
+                        let agents = registry.upgrade()?.all(Role::Agent);
+                        agents.iter().any(runs).then_some(())
+                    });
+                }
+                service.crash();
+            });
+    }
+
     /// The user starts a program in a new window of `lark`, by hand.
     #[track_caller]
     #[must_use]
