@@ -176,7 +176,74 @@ fn exit_code_says_what_happened() {
     let slug = ["script", "new", "The Script", "-"];
     let _ = captain.run_with_stdin(&slug, STEPS).ends_with(2);
     let _ = captain.run_with_stdin(&open, BRIEF).ends_with(0);
+    only_a_profile_stops_the_focus();
     a_mistake_has_its_own_code(&world, &shop.dir, &captain);
+}
+
+/// `focus` opens nothing, so only a profile that it uses can stop it.
+#[track_caller]
+fn only_a_profile_stops_the_focus() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open("worker-shop", "worker", &shop.dir);
+    let works = |case: &str| {
+        for session in ["captain-shop", "worker-shop"] {
+            let _ = world.user(&["focus", session]).ends_with(0);
+            let front = world.terminal.front().unwrap();
+            assert_eq!(front.session.as_deref(), Some(session), "with {case}");
+        }
+    };
+    let stops = |case: &str| {
+        let output = world.user(&["focus", "captain-shop"]).ends_with(78);
+        let front = world.terminal.front().unwrap();
+        assert_eq!(front.session.as_deref(), Some("worker-shop"), "with {case}");
+        output
+    };
+
+    let file = world.path("~/.config/agents-army/config.toml");
+    let file = file.display().to_string();
+    for (mistake, place) in [
+        ("[run]\njobs = \"many\"\n", "run.jobs"),
+        ("[places]\nterminal = 5\n", "places.terminal"),
+        ("[places]\ndesktop = 5\n", "places.desktop"),
+        // Nobody can read this text, so its line stands for the key.
+        ("\n\n\n\n\n\n[places]\nterminal = = 5\n", "8"),
+    ] {
+        world.configure(mistake);
+        works(mistake);
+        let output = world.user(&["focus", "worker-shop"]).ok();
+        let warning = output.stderr.replace(&file, "<file>");
+        assert!(warning.contains("<file>"), "{output}");
+        assert!(warning.contains(place), "no `{place}` in {output}");
+        assert!(!output.stdout.contains(&file), "{output}");
+    }
+    world.configure("");
+    let rule = "~/.config/agents-army/rules/mine.toml";
+    world.write(rule, "[my-rule]\nrank = [\"worker\"]\ntext = \"Rest.\"\n");
+    works("a mistake in a rule file");
+    world.write(rule, "");
+
+    world.configure("[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n");
+    works("no mistake");
+    for (profile, mistake) in [
+        (
+            "terminals/lark.toml",
+            "[actions]\nlist = [\"lark\", \"list\"]\nfocus = 5\n",
+        ),
+        ("desktops/roost.toml", "[actions]\nfocus = 5\n"),
+    ] {
+        let profile = format!("~/.config/agents-army/{profile}");
+        let right = world.read(&profile);
+        world.write(&profile, mistake);
+        let _ = stops(&profile);
+        world.write(&profile, &right);
+        works(&profile);
+    }
+    for key in ["terminal", "desktop"] {
+        world.configure(&format!("[places]\n{key} = \"nowhere\"\n"));
+        let _ = stops(key);
+    }
 }
 
 const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
@@ -565,12 +632,13 @@ fn is_help_of(output: &Output, command: &str) {
 }
 
 /// The commands that a mistake in the configuration stops.
-const WITH_78: [&str; 17] = [
+const WITH_78: [&str; 18] = [
     "adopt",
     "agent test",
     "config get",
     "config list",
     "doctor",
+    "focus",
     "open",
     "promote",
     "recover",

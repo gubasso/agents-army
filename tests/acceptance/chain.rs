@@ -384,6 +384,43 @@ fn tree_stays_valid() {
         assert_eq!(world.agents().len(), 4, "after {output}");
     }
     assert!(general.runs());
+    ended_session_gets_no_subordinate(&world);
+}
+
+/// The world has `worker-shop`, which runs under another captain.
+#[track_caller]
+fn ended_session_gets_no_subordinate(world: &World) {
+    let wiki = world.project("wiki");
+    let captain = world.open("captain-wiki", "captain", &wiki.dir);
+    let _ = world.open_under(&captain, "worker-wiki", "worker", &wiki.dir);
+    let (_, by_hand) = by_hand(world, &wiki.dir);
+    captain.kill();
+    world.wait_for_session("captain-wiki", "state", "ended");
+    let before = world.sessions();
+    let agents = world.agents().len();
+
+    let under_it = ["--superior", "captain-wiki"];
+    let open = ["open", "worker", "--new", "--name", "worker-late"];
+    let adopt = ["adopt", &by_hand, "worker"];
+    let promote = ["promote", "worker-shop", "lieutenant"];
+    let move_it = ["move", "worker-shop", "captain-wiki"];
+    for words in [
+        &[&open[..], &under_it].concat()[..],
+        &[&adopt[..], &under_it].concat(),
+        &[&promote[..], &under_it].concat(),
+        &move_it,
+    ] {
+        let output = world.user_in(&wiki.dir, words).refused();
+        assert_eq!(world.sessions(), before, "after {output}");
+        assert_eq!(world.agents().len(), agents, "after {output}");
+    }
+    assert_eq!(superior(world, "worker-wiki"), "captain-wiki");
+
+    // Only its end stood in the way.
+    let _ = world.user(&["resume", "captain-wiki"]).ok();
+    world.wait_for_session("captain-wiki", "state", "idle");
+    let _ = world.user(&move_it).ok();
+    assert_eq!(superior(world, "worker-shop"), "captain-wiki");
 }
 
 // VERIFIES chain:orphan-moves-to-allowed-superior

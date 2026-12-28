@@ -174,6 +174,44 @@ fn caller_gives_the_place() {
         let words = name(&["open", rank, "--scope", "here", "--here"], &session);
         let _ = runs_here(&start(&words), &session);
     }
+    desktop_needs_a_tab();
+}
+
+/// The terminal of the user stays where it is, so `--desktop` cannot place it.
+#[track_caller]
+fn desktop_needs_a_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let ended = world.open("worker-back", "worker", &shop.dir);
+    ended.end();
+    world.wait_for_session("worker-back", "state", "ended");
+    let before = world.sessions();
+    let open = ["open", "worker", "--new", "--name", "worker-far"];
+    let resume = ["resume", "worker-back"];
+    for (configuration, words, here) in [
+        (ROOST, &open[..], &[][..]),
+        (ROOST, &open, &["--here"]),
+        (ROOST, &resume, &[]),
+        (ROOST, &resume, &["--here"]),
+        // With no desktop profile, the terminal still decides.
+        ("", &open, &[]),
+        ("", &resume, &[]),
+    ] {
+        world.configure(configuration);
+        let words = [words, here, &["--desktop", "3"]].concat();
+        let command = type_in(&world, &shop.dir, &words);
+        assert_eq!(command.wait_for_the_end(), 2, "{}", command.screen());
+        assert!(command.screen().contains("--tab"), "{}", command.screen());
+        assert_eq!(world.sessions(), before, "after {words:?}");
+        assert!(world.agents().is_empty(), "after {words:?}");
+    }
+    world.configure(ROOST);
+    for (words, session) in [(&open[..], "worker-far"), (&resume, "worker-back")] {
+        let words = [words, &["--tab", "--desktop", "3"]].concat();
+        let command = type_in(&world, &shop.dir, &words);
+        assert_eq!(command.wait_for_the_end(), 0, "{}", command.screen());
+        assert_eq!(desktop_of(&world, session).as_deref(), Some("3"));
+    }
 }
 
 // VERIFIES places:tabs-follow-the-ranks
@@ -387,6 +425,21 @@ fn desktop_by_the_first_match() {
     let shop = world.project("shop");
     let _ = world.open("captain-shop", "captain", &shop.dir);
     let _ = world.terminal.tab_of("captain-shop");
+    let ended = world.open("worker-back", "worker", &shop.dir);
+    ended.end();
+    world.wait_for_session("worker-back", "state", "ended");
+    let before = world.sessions();
+    let tabs = world.terminal.tabs().len();
+    for words in [
+        &["open", "worker", "--new", "--name", "worker-far"][..],
+        &["resume", "worker-back"],
+    ] {
+        let words = [words, &["--desktop", "3"]].concat();
+        let output = world.user_in(&shop.dir, &words).refused();
+        assert_eq!(world.sessions(), before, "after {output}");
+        assert_eq!(world.terminal.tabs().len(), tabs, "after {output}");
+        assert_eq!(world.agents().len(), 1, "after {output}");
+    }
     assert!(world.actions_of("roost").is_empty());
 }
 

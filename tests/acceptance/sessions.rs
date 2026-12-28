@@ -484,6 +484,27 @@ fn session_has_its_own_name() {
     names.dedup();
     assert_eq!(names.len(), count);
     name_is_in_use_until_the_retirement(&world);
+    agent_outside_the_chain_has_a_name(&world);
+}
+
+/// The user starts each of these agents by hand.
+#[track_caller]
+fn agent_outside_the_chain_has_a_name(world: &World) {
+    let barn = world.project("barn");
+    let hay = barn.worktree("hay");
+    let notes = world.path("~/notes");
+    fs::create_dir_all(&notes).unwrap();
+    // A worktree has the name of its main checkout.
+    for (dir, name) in [
+        (&hay, "agent-barn"),
+        (&barn.dir, "agent-barn-2"),
+        (&notes, "agent-notes"),
+    ] {
+        let agent = by_hand(world, dir);
+        assert_eq!(world.unknown_session(dir), name);
+        assert!(agent.runs());
+    }
+    assert_eq!(world.unknown_session(&hay), "agent-barn");
 }
 
 #[track_caller]
