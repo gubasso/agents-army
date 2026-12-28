@@ -8,6 +8,7 @@
 - `just check` runs every check of the commit stage and the push stage. Run it before you hand work over.
 - `just test` runs the unit tests, and `just integration` runs the tests of the real binary.
 - `just acceptance` runs the acceptance tests. No hook and no CI job runs them. `AGENTS_ARMY_BIN` names the program that they run, and `target/debug/agents-army` is the default.
+- `just schema` writes `assets/config.schema.json` from the types in `src/config/types.rs`. Run it after a change of a key.
 - `just host-test` opens windows and uses paid agents. Only a person starts it.
 
 ## Code

@@ -1,0 +1,306 @@
+//! The levels of the configuration, and the value that each one gives.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::slice::from_ref;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::check::{Checked, Entries, Entry, check};
+use super::key::Key;
+use super::options::{Part, Setting, settings};
+use super::problem::{Problem, place};
+use super::types::Config;
+use crate::adapters::files;
+use crate::adapters::folders::Folders;
+use crate::adapters::project::{root_of, root_of_checkout};
+use crate::domain::path_pattern::{PathPattern, fits};
+use crate::domain::text::visible;
+
+/// Whose values the caller wants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Context {
+    /// The values without those of a project.
+    General,
+    /// The project that holds this folder, where one does.
+    Folder(String),
+    /// The project that holds this folder, which must be one.
+    Project(String),
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoProject {
+    #[error("`{}` is in no git repository", visible(.0))]
+    NoRepository(String),
+    #[error("`{}` cannot be read: {}", visible(.0), .1)]
+    Unreadable(String, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Project,
+    User,
+    Default,
+}
+
+impl Level {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::User => "user",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// The value of a key at one level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    pub key: String,
+    /// `None` for a hidden value, and for one that is not set.
+    pub value: Option<Value>,
+    pub secret: bool,
+    pub level: Level,
+    pub origin: Option<String>,
+    pub line: Option<usize>,
+}
+
+impl Reading {
+    /// The place of the value, or `-` for a default.
+    pub fn place(&self) -> String {
+        let place = |origin: &String| place(origin, self.line);
+        self.origin.as_ref().map_or_else(|| "-".to_owned(), place)
+    }
+}
+
+/// The configuration in one context.
+pub struct Configuration {
+    pub project: Option<String>,
+    pub problems: Vec<Problem>,
+    origin: String,
+    /// The levels, from the highest to the lowest.
+    levels: Vec<(Level, Entries)>,
+}
+
+impl Configuration {
+    /// Read the files now, so that each change counts for the next action.
+    pub fn load(folders: &Folders, context: &Context) -> Result<Self, NoProject> {
+        let project = find_project(context)?;
+        let origin = folders.config_file().display().to_string();
+        let checked = match files::read(&folders.config_file(), files::BY_HAND) {
+            Ok(text) => check(&origin, &text.unwrap_or_default()),
+            Err(error) => {
+                let message = format!("the file cannot be read: {error}");
+                let fix = "put a file there that this user can read";
+                Checked {
+                    problems: vec![Problem::of_everything(&origin, None, message, fix)],
+                    ..Checked::default()
+                }
+            }
+        };
+        let (of_projects, of_the_user): (Entries, Entries) = checked
+            .entries
+            .into_iter()
+            .partition(|(path, _)| path[0] == "projects");
+        let mut levels = Vec::new();
+        if let Some(project) = &project {
+            let entries = section(&checked.projects, folders, project)
+                .map_or_else(Entries::new, |name| values_of_section(of_projects, name));
+            levels.push((Level::Project, entries));
+        }
+        levels.push((Level::User, of_the_user));
+        levels.push((Level::Default, defaults(folders)));
+        Ok(Self {
+            project,
+            problems: checked.problems,
+            origin,
+            levels,
+        })
+    }
+
+    /// The value in use of each key, in the order of the settings.
+    pub fn values(&self) -> Vec<Reading> {
+        let own = settings()
+            .iter()
+            .filter(|setting| !setting.is_of_a_project());
+        own.flat_map(|setting| self.keys(setting))
+            .map(|key| self.value(&key))
+            .collect()
+    }
+
+    /// The value in use.
+    pub fn value(&self, key: &Key) -> Reading {
+        self.every_value(key).swap_remove(0)
+    }
+
+    /// The value of each level that gives one, with the one in use first. A key
+    /// with no value has one reading that says so.
+    pub fn every_value(&self, key: &Key) -> Vec<Reading> {
+        let fallback = key.setting().and_then(Setting::fallback);
+        let places: Vec<&[String]> = [Some(key.0.as_slice()), fallback.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut readings: Vec<Reading> = self
+            .levels
+            .iter()
+            .flat_map(|(level, entries)| {
+                let found = places.iter().filter_map(|path| entries.get(*path));
+                found.map(|entry| self.reading(key, *level, entry))
+            })
+            .collect();
+        if readings.is_empty() {
+            let nothing = Reading {
+                key: key.to_string(),
+                value: None,
+                secret: false,
+                level: Level::Default,
+                origin: None,
+                line: None,
+            };
+            readings.push(nothing);
+        }
+        readings
+    }
+
+    fn reading(&self, key: &Key, level: Level, entry: &Entry) -> Reading {
+        Reading {
+            key: key.to_string(),
+            value: entry.value.clone(),
+            secret: entry.value.is_none(),
+            level,
+            origin: (level != Level::Default).then(|| self.origin.clone()),
+            line: entry.line,
+        }
+    }
+
+    /// The keys of a setting: one, or one for each name that the program or the
+    /// file knows.
+    fn keys(&self, setting: &Setting) -> Vec<Key> {
+        let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+        for part in &setting.path {
+            let names: Vec<String> = match part {
+                Part::Name(name) => vec![(*name).to_owned()],
+                Part::Varies(word) => word.names().map_or_else(
+                    || self.names_in_use(setting, paths[0].len()),
+                    |names| names.into_iter().map(str::to_owned).collect(),
+                ),
+            };
+            let with = |path: &Vec<String>| {
+                let longer = names
+                    .iter()
+                    .map(|name| [&path[..], from_ref(name)].concat());
+                longer.collect::<Vec<_>>()
+            };
+            paths = paths.iter().flat_map(with).collect();
+            if paths.is_empty() {
+                break;
+            }
+        }
+        paths.into_iter().map(Key).collect()
+    }
+
+    fn names_in_use(&self, setting: &Setting, place: usize) -> Vec<String> {
+        let paths = self.levels.iter().flat_map(|(_, entries)| entries.keys());
+        let names: BTreeSet<&String> = paths
+            .filter(|path| setting.takes(path))
+            .map(|path| &path[place])
+            .collect();
+        names.into_iter().cloned().collect()
+    }
+}
+
+fn find_project(context: &Context) -> Result<Option<String>, NoProject> {
+    let (folder, must_be_one) = match context {
+        Context::General => return Ok(None),
+        Context::Folder(folder) => (folder, false),
+        Context::Project(folder) => (folder, true),
+    };
+    match root_of(Path::new(folder)) {
+        Ok(Some(root)) => Ok(Some(root.display().to_string())),
+        Ok(None) if must_be_one => Err(NoProject::NoRepository(folder.clone())),
+        Ok(None) => Ok(None),
+        Err(error) => Err(NoProject::Unreadable(folder.clone(), error.to_string())),
+    }
+}
+
+/// The section that fits the project. Of two that fit, the longer path counts.
+fn section<'a>(names: &'a [String], folders: &Folders, project: &str) -> Option<&'a String> {
+    let home = folders.home.display().to_string();
+    let fitting = names.iter().filter_map(|name| {
+        let path = PathPattern::parse(name).ok()?.expand(&home);
+        let real = real_path(&path);
+        (fits(&path, project) || fits(&real, project)).then_some((path.chars().count(), name))
+    });
+    fitting.max().map(|(_, name)| name)
+}
+
+/// The values of one section, with the names that the general part gives them.
+fn values_of_section(of_projects: Entries, name: &str) -> Entries {
+    let own = of_projects.into_iter().filter(|(path, _)| path[1] == name);
+    own.map(|(path, entry)| {
+        let path = match &path[2..] {
+            [key] => vec![key_of_the_general_part(key), "default".to_owned()],
+            rest => rest.to_vec(),
+        };
+        (path, entry)
+    })
+    .collect()
+}
+
+fn key_of_the_general_part(key: &str) -> String {
+    match key {
+        "agent" => "agents".to_owned(),
+        key => key.to_owned(),
+    }
+}
+
+/// The path without links, and the main checkout in place of a worktree. The
+/// part of a pattern after its first `*` stays as it is.
+fn real_path(path: &str) -> String {
+    let fixed = path.find('*').map_or(path, |star| {
+        path[..star].rfind('/').map_or("", |end| &path[..end])
+    });
+    let Ok(real) = Path::new(fixed).canonicalize() else {
+        return path.to_owned();
+    };
+    let real = if fixed == path {
+        let root = root_of_checkout(&real).ok().flatten();
+        root.unwrap_or(real)
+    } else {
+        real
+    };
+    let real = real.display().to_string();
+    format!("{}{}", real.trim_end_matches('/'), &path[fixed.len()..])
+}
+
+fn defaults(folders: &Folders) -> Entries {
+    let mut entries = Entries::new();
+    let all = serde_json::to_value(Config::default()).unwrap_or_default();
+    flatten(&[], all, &mut entries);
+    let home = Value::String(folders.general_home().display().to_string());
+    let path = ["general", "home"].map(str::to_owned).to_vec();
+    let entry = Entry {
+        value: Some(home),
+        line: None,
+    };
+    entries.insert(path, entry);
+    entries
+}
+
+fn flatten(above: &[String], value: Value, entries: &mut Entries) {
+    if let Value::Object(table) = value {
+        for (name, value) in table {
+            flatten(&[above, &[name]].concat(), value, entries);
+        }
+    } else {
+        let entry = Entry {
+            value: Some(value),
+            line: None,
+        };
+        entries.insert(above.to_vec(), entry);
+    }
+}

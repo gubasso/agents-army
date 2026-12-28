@@ -14,7 +14,7 @@ command = "tests/support/get-tools.sh"
 command = { command-line = "debug/examples/fake-program isolate", relative-to = "target" }
 
 [[profile.default.scripts]]
-filter = "binary(acceptance) | binary(fakes)"
+filter = "binary(acceptance) | binary(fakes) | binary(/^cmd_/)"
 setup = "fake-program"
 run-wrapper = "isolate"
 

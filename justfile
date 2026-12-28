@@ -27,6 +27,10 @@ test:
 integration:
     cargo nextest run --all-features --profile pre-push --no-tests=pass
 
+# Write the schema of the configuration from its types, after a change of a key.
+schema:
+    WRITE_SCHEMA=1 cargo nextest run --all-features --profile pre-commit schema_is_current
+
 # Run the acceptance tests against AGENTS_ARMY_BIN.
 acceptance *args:
     cargo build

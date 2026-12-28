@@ -25,7 +25,21 @@ The program is in development, and it has no release yet.
 ## Build and run
 
 ```bash
-nix develop --command cargo run
+nix develop --command cargo build
+```
+
+The program is `target/debug/agents-army`. Its background service answers the commands, so start it first:
+
+```bash
+target/debug/agents-army service run
+```
+
+The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. In another terminal, these commands show it:
+
+```bash
+target/debug/agents-army config options   # each key with its type, values, default, and meaning
+target/debug/agents-army config list      # each value in use, with its level and its line
+target/debug/agents-army doctor config    # each mistake, with its next step
 ```
 
 ## Development

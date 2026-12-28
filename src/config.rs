@@ -1,0 +1,13 @@
+//! The load and the check of the configuration.
+
+mod check;
+mod key;
+mod levels;
+mod options;
+mod problem;
+mod types;
+
+pub use key::{Key, unknown_key};
+pub use levels::{Configuration, Context, Reading};
+pub use options::{Default, Setting, settings};
+pub use problem::Problem;

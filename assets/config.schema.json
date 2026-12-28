@@ -1,0 +1,527 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Config",
+  "type": "object",
+  "properties": {
+    "agents": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The agent of each session that no other key gives one.",
+          "type": "string",
+          "default": "claude",
+          "x-accepted": "the name of a profile"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "default": "claude"
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The sandbox of each session that no other key gives one.",
+          "type": "string",
+          "default": "none",
+          "x-accepted": "the name of a profile"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "default": "none"
+      }
+    },
+    "ranks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "description": "The agent of the sessions of this rank.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-accepted": "the name of a profile",
+            "x-default": "agents.default"
+          },
+          "sandbox": {
+            "description": "The sandbox of the sessions of this rank.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-accepted": "the name of a profile",
+            "x-default": "sandbox.default"
+          },
+          "args": {
+            "description": "More arguments for the agent of this rank.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "x-accepted": "arguments of the agent of that rank",
+            "x-default": []
+          },
+          "quiet": {
+            "description": "Whether the agent of this rank shows no notifications of its own.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "x-default": "true for captain, lieutenant, and worker, else false"
+          },
+          "edits": {
+            "description": "Whether a session of this rank can edit the files of its project.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "x-default": false,
+            "x-ranks": [
+              "captain",
+              "lieutenant"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "default": {
+        "general": {
+          "args": [],
+          "quiet": false
+        },
+        "colonel": {
+          "args": [],
+          "quiet": false
+        },
+        "captain": {
+          "args": [],
+          "quiet": true,
+          "edits": false
+        },
+        "lieutenant": {
+          "args": [],
+          "quiet": true,
+          "edits": false
+        },
+        "aide": {
+          "args": [],
+          "quiet": false
+        },
+        "worker": {
+          "args": [],
+          "quiet": true
+        }
+      },
+      "x-word": "<rank>"
+    },
+    "general": {
+      "type": "object",
+      "properties": {
+        "home": {
+          "description": "The folder where the general, a colonel, and their aides work.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-type": "path",
+          "x-accepted": "a folder that starts with `/` or `~/`",
+          "x-default": "$XDG_DATA_HOME/agents-army/home"
+        }
+      },
+      "additionalProperties": false,
+      "default": {}
+    },
+    "places": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "description": "The terminal where a session opens in a tab.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-accepted": "the name of a profile",
+          "x-default": "the first profile, in the order of the alphabet, whose action list ends with 0, else none"
+        },
+        "desktop": {
+          "description": "The program that places the windows on the desktops.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-accepted": "the name of a profile"
+        },
+        "first_tab": {
+          "description": "The programs in the first tab of a new window.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "editor",
+            "shell"
+          ],
+          "x-accepted": "editor, shell, or a command. An empty list opens no such tab"
+        },
+        "default": {
+          "description": "The desktop of each session that no other key gives one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-accepted": "the name of a desktop"
+        },
+        "sessions": {
+          "description": "The desktop of the session with this name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "x-word": "<session>",
+          "x-accepted": "the name of a desktop"
+        },
+        "ranks": {
+          "description": "The desktop of the sessions of this rank.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "x-word": "<rank>",
+          "x-accepted": "the name of a desktop"
+        },
+        "projects": {
+          "description": "The desktop of the sessions of this project. The path can hold `*`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "x-word": "<path>",
+          "x-accepted": "the name of a desktop"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "first_tab": [
+          "editor",
+          "shell"
+        ],
+        "sessions": {},
+        "ranks": {},
+        "projects": {}
+      }
+    },
+    "messages": {
+      "type": "object",
+      "properties": {
+        "inline": {
+          "description": "The largest message that arrives whole, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 4000,
+          "x-accepted": "0 or more"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "inline": 4000
+      }
+    },
+    "refresh": {
+      "type": "object",
+      "properties": {
+        "notice_at": {
+          "description": "The size of the context, in tokens, after which a session gets one notice.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 200000,
+          "x-accepted": "a number of tokens, or 0 for no notice"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "notice_at": 200000
+      }
+    },
+    "inbox": {
+      "type": "object",
+      "properties": {
+        "notify": {
+          "description": "Whether the desktop shows a notification when something waits.",
+          "type": "boolean",
+          "default": true
+        },
+        "prefix": {
+          "description": "The key before each key of the output of a script.",
+          "type": "string",
+          "default": "ctrl-b",
+          "x-accepted": "a key with ctrl or alt"
+        },
+        "keys": {
+          "description": "The key of this action in the dashboard.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {
+            "answer": "a",
+            "changes": "d",
+            "edit": "e",
+            "end": "x",
+            "filter": "/",
+            "go": "enter",
+            "help": "?",
+            "history": "h",
+            "leave": "q",
+            "list": "l",
+            "mark": "space",
+            "message": "m",
+            "next": "j",
+            "next-box": "]",
+            "next-tab": "tab",
+            "previous": "k",
+            "previous-box": "[",
+            "previous-tab": "shift-tab",
+            "recover": "b",
+            "scroll": "[",
+            "scroll-down": "ctrl-d",
+            "scroll-up": "ctrl-u",
+            "start": "r",
+            "start-all": "R",
+            "stop": "x",
+            "submit": "s",
+            "take-back": "u"
+          },
+          "x-word": "<action>",
+          "x-accepted": "a key that no other action of the view has",
+          "x-default": "the first key of the action in its table"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "notify": true,
+        "prefix": "ctrl-b",
+        "keys": {
+          "answer": "a",
+          "changes": "d",
+          "edit": "e",
+          "end": "x",
+          "filter": "/",
+          "go": "enter",
+          "help": "?",
+          "history": "h",
+          "leave": "q",
+          "list": "l",
+          "mark": "space",
+          "message": "m",
+          "next": "j",
+          "next-box": "]",
+          "next-tab": "tab",
+          "previous": "k",
+          "previous-box": "[",
+          "previous-tab": "shift-tab",
+          "recover": "b",
+          "scroll": "[",
+          "scroll-down": "ctrl-d",
+          "scroll-up": "ctrl-u",
+          "start": "r",
+          "start-all": "R",
+          "stop": "x",
+          "submit": "s",
+          "take-back": "u"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "description": "How many scripts run side by side.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "default": 4,
+          "x-accepted": "1 or more"
+        },
+        "command_timeout": {
+          "description": "The time limit of each command that has no limit of its own.",
+          "type": "string",
+          "default": "10m",
+          "x-type": "duration",
+          "x-accepted": "a duration, such as 90s, 30m, or 2h"
+        },
+        "watch": {
+          "description": "The files whose changes show before a script starts.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "justfile",
+            "flake.nix",
+            ".envrc",
+            "Makefile",
+            "package.json",
+            "scripts/"
+          ],
+          "x-accepted": "patterns in the syntax of gitignore"
+        },
+        "variables": {
+          "description": "The variables of the desktop session that each script and session gets.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "SSH_AUTH_SOCK",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+            "DBUS_SESSION_BUS_ADDRESS"
+          ],
+          "x-accepted": "names of variables"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "jobs": 4,
+        "command_timeout": "10m",
+        "watch": [
+          "justfile",
+          "flake.nix",
+          ".envrc",
+          "Makefile",
+          "package.json",
+          "scripts/"
+        ],
+        "variables": [
+          "SSH_AUTH_SOCK",
+          "DISPLAY",
+          "WAYLAND_DISPLAY",
+          "XAUTHORITY",
+          "DBUS_SESSION_BUS_ADDRESS"
+        ]
+      }
+    },
+    "scripts": {
+      "type": "object",
+      "properties": {
+        "checks": {
+          "description": "The level of this check of a script.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "x-word": "<id>",
+          "x-accepted": "error, warning, off",
+          "x-default": "the level of the check"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "checks": {}
+      }
+    },
+    "projects": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "description": "The agent of the sessions of this project.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-accepted": "the name of a profile"
+          },
+          "sandbox": {
+            "description": "The sandbox of the sessions of this project.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-accepted": "the name of a profile"
+          },
+          "ranks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "description": "The agent of the sessions of this rank.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-accepted": "the name of a profile",
+                  "x-default": "agents.default"
+                },
+                "sandbox": {
+                  "description": "The sandbox of the sessions of this rank.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-accepted": "the name of a profile",
+                  "x-default": "sandbox.default"
+                },
+                "args": {
+                  "description": "More arguments for the agent of this rank.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "x-accepted": "arguments of the agent of that rank",
+                  "x-default": []
+                },
+                "quiet": {
+                  "description": "Whether the agent of this rank shows no notifications of its own.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "x-default": "true for captain, lieutenant, and worker, else false"
+                },
+                "edits": {
+                  "description": "Whether a session of this rank can edit the files of its project.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "x-default": false,
+                  "x-ranks": [
+                    "captain",
+                    "lieutenant"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "default": {},
+            "x-word": "<rank>"
+          }
+        },
+        "additionalProperties": false
+      },
+      "default": {},
+      "x-word": "<path>"
+    }
+  },
+  "additionalProperties": false
+}

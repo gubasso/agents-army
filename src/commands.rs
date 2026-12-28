@@ -1,0 +1,51 @@
+//! The commands. Each one reads what the caller gave, asks the service, and
+//! shows the answer.
+
+mod client;
+mod config;
+mod doctor;
+mod service;
+mod usage;
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use clap::Parser;
+
+use crate::adapters::folders;
+use crate::cli::{Cli, Command};
+use crate::protocol::{Exit, Failure};
+use crate::ui;
+
+/// Run one command line, and tell each failure.
+pub fn run(args: Vec<OsString>) -> Exit {
+    let as_json = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json");
+    let result = match Cli::try_parse_from(args) {
+        Ok(cli) => dispatch(cli.command),
+        Err(error) => usage::explain(&error),
+    };
+    result.unwrap_or_else(|failure| {
+        ui::failure(&failure, as_json);
+        failure.exit
+    })
+}
+
+fn dispatch(command: Command) -> Result<Exit, Failure> {
+    match command {
+        Command::Config(command) => config::run(command),
+        Command::Doctor(command) => doctor::run(command),
+        Command::Service(command) => service::run(&command),
+    }
+}
+
+/// The folder of the sockets, which each command but a few needs.
+fn runtime_folder(what: &str) -> Result<PathBuf, Failure> {
+    folders::runtime().ok_or_else(|| {
+        let why = "`XDG_RUNTIME_DIR` names no full path, and the sockets are there";
+        Failure::new(Exit::Failed, "program/no-runtime-folder", what, why)
+            .next("Log in again, or set `XDG_RUNTIME_DIR`, such as `/run/user/1000`.")
+    })
+}
