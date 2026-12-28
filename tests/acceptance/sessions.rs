@@ -298,26 +298,52 @@ fn shipped_profile_knows_its_process(world: &World) {
     // Without this file of the user, each profile of the two is a shipped one.
     fs::remove_file(world.path("~/.config/agents-army/agents/claude.toml")).unwrap();
     world.configure("");
-    let conversations = "~/.local/state/claude-session/accounts/me/config/projects";
-    for (project, program) in [
-        ("installed", "~/.local/share/claude/versions/2.1.4"),
-        // The profile of Claude Code alone fits this one too, and only the
-        // conversation tells them apart.
-        ("from-npm", "~/tools/claude.exe"),
-    ] {
-        let dir = world.project(project).dir;
-        let program = world.install_agent_at("claude", program);
-        let tab = world.in_lark(&dir, &[&program.to_string_lossy()]);
-        let agent = world.agent_on(tab.main());
-        agent.wait_until_idle();
-        let file = format!("{conversations}/{project}/{}.jsonl", agent.conversation());
-        world.write(&file, "{}\n");
-        agent.start_turn("Hello.");
-        agent.end_turn();
-        wait_for("session of claude-session with no rank", || {
-            (unknown_agent(world, &dir) == "claude-session").then_some(())
-        });
+    let version = world.install_agent_at("claude", "~/.local/share/claude/versions/2.1.4");
+    let from_npm = world.install_agent_at("claude", "~/tools/claude.exe");
+    a_session_of_the_wrapper_has(world, "installed", &version, "claude-session");
+    // The profile of Claude Code alone fits this one too, and only the
+    // conversation tells them apart.
+    a_session_of_the_wrapper_has(world, "from-npm", &from_npm, "claude-session");
+
+    // A profile of the user that finds the conversation too. Now two of the three
+    // count, and Claude Code alone is none of them, also as the default agent.
+    let own = AgentProfile::new("magpie").process(&[
+        "claude",
+        "claude.exe",
+        "~/.local/share/claude/versions/*",
+    ]);
+    world.install_agent(&own);
+    let files = "~/.local/state/claude-session/accounts/*/config/projects/*/{conversation}.jsonl";
+    let text = own.toml();
+    let same_files = text.replace("~/.magpie/sessions/{conversation}.jsonl", files);
+    assert_ne!(same_files, text);
+    world.write("~/.config/agents-army/agents/magpie.toml", &same_files);
+    for (default, agent) in [("claude", "claude-session"), ("magpie", "magpie")] {
+        world.configure(&format!("[agents]\ndefault = \"{default}\"\n"));
+        let project = format!("default-{default}");
+        a_session_of_the_wrapper_has(world, &project, &from_npm, agent);
     }
+}
+
+/// The user starts a session of claude-session by hand. When its conversation
+/// exists, the list gives it the expected agent, and keeps it.
+#[track_caller]
+fn a_session_of_the_wrapper_has(world: &World, project: &str, program: &Path, expected: &str) {
+    let conversations = "~/.local/state/claude-session/accounts/me/config/projects";
+    let dir = world.project(project).dir;
+    let tab = world.in_lark(&dir, &[&program.to_string_lossy()]);
+    let agent = world.agent_on(tab.main());
+    agent.wait_until_idle();
+    let file = format!("{conversations}/{project}/{}.jsonl", agent.conversation());
+    world.write(&file, "{}\n");
+    agent.start_turn("Hello.");
+    agent.end_turn();
+    wait_for(&format!("agent `{expected}` in `{project}`"), || {
+        (unknown_agent(world, &dir) == expected).then_some(())
+    });
+    agent.start_turn("Go on.");
+    agent.end_turn();
+    assert_eq!(unknown_agent(world, &dir), expected);
 }
 
 /// The agent of the one session with no rank in a folder.
@@ -1083,18 +1109,28 @@ fn a_separate_git_folder_stops_no_adoption(world: &World, shop: &Project) {
     assert_eq!(world.session(&new)["dir"], aside.display().to_string());
 }
 
-/// Two profiles fit the process of an agent. Only the one that finds its
-/// conversation can continue it.
+/// Three profiles fit the process of an agent, and two of them find its
+/// conversation. Only these two count, so the default agent is no choice, and
+/// the alphabet decides.
 #[track_caller]
 fn the_conversation_tells_the_agent(world: &World) {
     let farm = world.project("farm");
     world.install_agent(&AgentProfile::new("finch").process(&["heron"]));
     world.install_agent(&AgentProfile::new("heron"));
+    let ibis = AgentProfile::new("ibis").process(&["heron"]);
+    world.install_agent(&ibis);
+    let text = ibis.toml();
+    let same_files = text.replace("~/.ibis/sessions/", "~/.heron/sessions/");
+    assert_ne!(same_files, text);
+    world.write("~/.config/agents-army/agents/ibis.toml", &same_files);
     world.configure("[agents]\ndefault = \"finch\"\n");
     let agent = world.agent_on(world.in_lark(&farm.dir, &["heron"]).main());
     agent.wait_until_idle();
     agent.start_turn("The word is maple.");
     agent.end_turn();
+    wait_for("agent `heron` in the list", || {
+        (unknown_agent(world, &farm.dir) == "heron").then_some(())
+    });
 
     let name = world.unknown_session(&farm.dir);
     let _ = world.user(&["adopt", &name, "captain"]).ok();
