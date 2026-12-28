@@ -111,7 +111,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::needs_run_first)'`
 
 If a script does not end as `ok`, then the program MUST mark each script that needs it as `blocked`, tell each of their sessions once, and run the others.
 
-A script that is withdrawn stops them in the same way. A script that waits for the correction of a held need stays in its place. When a new version of the need ended as `ok`, and no other need blocks the script, the blocked script is `waiting` again with no action of its session, and waits for a start of the user.
+A script that is withdrawn stops them in the same way. A script that waits for the correction of a held need stays in its place. A blocked script is `waiting` again, with no action of its session, as soon as each script that it needs, directly or through other scripts, exists and is not `failed`, `interrupted`, or `withdrawn`. It then waits for a start of the user.
 
 #### Scenario: One of three scripts fails
 
