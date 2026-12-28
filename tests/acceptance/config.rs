@@ -378,6 +378,7 @@ fn mistake_is_found_before_the_start() {
     }
     let _ = world.open("other", "worker", &shop.dir);
     each_profile_of_a_session_counts(&world, &shop.dir);
+    listing_refuses_each_mistake();
     missing_agent_stops_only_its_own_openings();
     missing_default_agent_has_no_stand_in();
     missing_place_stops_each_opening();
@@ -389,6 +390,60 @@ fn mistake_is_found_before_the_start() {
 fn stops(world: &World, output: Output, line: u32, key: &str) {
     let output = output.ends_with(78).says(key).says("nowhere");
     names_the_line(&output, &world.path(CONFIG), line);
+}
+
+fn listing_refuses_each_mistake() {
+    let world = World::new();
+    let listing_refuses = |mistake: &str| {
+        for words in [&["config", "list"][..], &["config", "get", "run.jobs"]] {
+            let output = world.user(words);
+            assert_eq!(output.code, 78, "{mistake}: {words:?}: {output}");
+            let _ = output.says("agents-army doctor config");
+        }
+    };
+    world.configure("[run]\njob = 8\n");
+    listing_refuses("a mistake in `config.toml`");
+    world.configure("");
+    let rule = "~/.config/agents-army/rules/mine.toml";
+    world.write(rule, "[my-rule]\nrank = [\"worker\"]\ntext = \"Rest.\"\n");
+    listing_refuses("a mistake in a rule file");
+    world.write(rule, "");
+    let _ = world.user(&["config", "list"]).ok();
+
+    let origin = world.path(CONFIG).display().to_string();
+    for (section, key, folder) in [
+        ("agents", "default", "agents"),
+        ("ranks.worker", "agent", "agents"),
+        ("sandbox", "default", "sandboxes"),
+        ("ranks.worker", "sandbox", "sandboxes"),
+        ("places", "terminal", "terminals"),
+        ("places", "desktop", "desktops"),
+    ] {
+        let above = "\n".repeat(36);
+        world.configure(&format!("{above}[{section}]\n{key} = \"nowhere\"\n"));
+        let name = format!("{section}.{key}");
+        listing_refuses(&name);
+        let doctor = world.user(&["doctor", "config", "--json"]).ends_with(78);
+        // Without a terminal or a desktop, no session and no script starts.
+        let stops_all = section == "places";
+        let missing = format!("~/.config/agents-army/{folder}/nowhere.toml");
+        let stopped = if stops_all {
+            "everything".to_owned()
+        } else {
+            world.path(&missing).display().to_string()
+        };
+        let report = doctor.json();
+        let problems = report["problems"].as_array().unwrap();
+        assert!(!problems.is_empty(), "{name}: {doctor}");
+        for problem in problems {
+            assert_eq!(problem["origin"], origin, "{name}: {doctor}");
+            assert_eq!(problem["line"], 38, "{name}: {doctor}");
+            assert_eq!(problem["stops"], stopped, "{name}: {doctor}");
+        }
+        let doctor = world.user(&["doctor", "config"]).ends_with(78);
+        let warned = doctor.stdout.lines().any(|line| line == NOTHING_NEW);
+        assert_eq!(warned, stops_all, "{name}: {doctor}");
+    }
 }
 
 /// The key of one rank, or of one project, names an agent that does not exist.

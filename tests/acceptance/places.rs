@@ -503,6 +503,20 @@ fn unknown_desktop_opens_nothing() {
     assert_eq!(world.agents().len(), 1);
 }
 
+/// The user makes the call with no terminal, where no profile fits.
+fn no_terminal_opens_nothing(world: &World, dir: &Path) {
+    for words in [&["open", "captain"][..], &["open", "general"]] {
+        let _ = world
+            .user_in(dir, words)
+            .ends_with(1)
+            .error_says("places.terminal")
+            .error_says("--here");
+        assert!(world.session_names().is_empty(), "{words:?}");
+        assert!(world.agents().is_empty(), "{words:?}");
+        assert!(world.terminal.windows().is_empty(), "{words:?}");
+    }
+}
+
 // VERIFIES places:any-terminal-works
 #[test]
 fn any_terminal_works() {
@@ -510,6 +524,7 @@ fn any_terminal_works() {
     // No profile of a terminal fits a host with no window system.
     fs::remove_file(world.path("~/.config/agents-army/terminals/lark.toml")).unwrap();
     let shop = world.project("shop");
+    no_terminal_opens_nothing(&world, &shop.dir);
     let terminal = type_in(&world, &shop.dir, &["open", "captain"]);
     let captain = world.agent_on(&terminal);
     world.wait_for_session("captain-shop", "state", "idle");
