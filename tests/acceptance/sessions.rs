@@ -256,6 +256,36 @@ fn unknown_session_is_offered_first() {
     let new = opened(&world, || world.user_in(&shop.dir, &["open", "--new"]));
     assert_eq!(new, "captain-shop");
     process_tells_the_agent(&world);
+    shipped_profile_knows_its_process(&world);
+}
+
+/// claude-session becomes the process of Claude Code, so its shipped profile
+/// names each program that this can be.
+#[track_caller]
+fn shipped_profile_knows_its_process(world: &World) {
+    // Without this file of the user, each profile of the two is a shipped one.
+    fs::remove_file(world.path("~/.config/agents-army/agents/claude.toml")).unwrap();
+    world.configure("");
+    let conversations = "~/.local/state/claude-session/accounts/me/config/projects";
+    for (project, program) in [
+        ("installed", "~/.local/share/claude/versions/2.1.4"),
+        // The profile of Claude Code alone fits this one too, and only the
+        // conversation tells them apart.
+        ("from-npm", "~/tools/claude.exe"),
+    ] {
+        let dir = world.project(project).dir;
+        let program = world.install_agent_at("claude", program);
+        let tab = world.in_lark(&dir, &[&program.to_string_lossy()]);
+        let agent = world.agent_on(tab.main());
+        agent.wait_until_idle();
+        let file = format!("{conversations}/{project}/{}.jsonl", agent.conversation());
+        world.write(&file, "{}\n");
+        agent.start_turn("Hello.");
+        agent.end_turn();
+        wait_for("session of claude-session with no rank", || {
+            (unknown_agent(world, &dir) == "claude-session").then_some(())
+        });
+    }
 }
 
 /// The agent of the one session with no rank in a folder.
