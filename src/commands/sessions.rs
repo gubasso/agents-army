@@ -1,11 +1,11 @@
-//! `open`, `focus`, and `list`.
+//! `open`, `focus`, `list`, and `whoami`.
 
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 
 use super::{client, runtime_folder};
 use crate::adapters::{files, process};
-use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs};
+use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Opened, Order, Reply, Request, Start};
@@ -14,6 +14,7 @@ use crate::ui;
 const NOT_OPENED: &str = "No session opened.";
 const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The sessions were not shown.";
+const NOT_KNOWN: &str = "The session was not shown.";
 
 pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
     open_or_show(args, false)
@@ -140,6 +141,17 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
             Ok(Exit::Done)
         }
         _ => Err(client::wrong_answer(NOT_SHOWN)),
+    }
+}
+
+pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
+    let runtime = runtime_folder(NOT_KNOWN)?;
+    match client::call(&runtime, &Request::Me, None, NOT_KNOWN)? {
+        Reply::Me(me) => {
+            ui::sessions::me(&me, args.rules, args.json)?;
+            Ok(Exit::Done)
+        }
+        _ => Err(client::wrong_answer(NOT_KNOWN)),
     }
 }
 

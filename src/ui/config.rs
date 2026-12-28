@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::config::{Default, Problem, Reading, Setting};
 use crate::domain::text::{quoted, visible};
-use crate::protocol::{Failure, Settings};
+use crate::protocol::{Configured, Failure};
 
 const NOTHING_NEW: &str = "Nothing new uses these values until the mistake is gone.\n";
 
@@ -38,7 +38,7 @@ struct OptionObject<'a> {
 }
 
 /// Print the values of `config list` and `config get`.
-pub fn values(values: &Settings, as_json: bool) -> Result<(), Failure> {
+pub fn values(values: &Configured, as_json: bool) -> Result<(), Failure> {
     if as_json {
         super::json(&list(values, false))
     } else {
@@ -47,7 +47,7 @@ pub fn values(values: &Settings, as_json: bool) -> Result<(), Failure> {
 }
 
 /// Print the context, the values, and each mistake with its next step.
-pub fn check(values: &Settings, as_json: bool) -> Result<(), Failure> {
+pub fn check(values: &Configured, as_json: bool) -> Result<(), Failure> {
     if as_json {
         return super::json(&list(values, true));
     }
@@ -69,7 +69,7 @@ pub fn check(values: &Settings, as_json: bool) -> Result<(), Failure> {
     super::text(&shown)
 }
 
-fn list(values: &Settings, with_problems: bool) -> List<'_> {
+fn list(values: &Configured, with_problems: bool) -> List<'_> {
     List {
         context: ContextObject {
             project: values.project.as_deref(),
@@ -79,7 +79,7 @@ fn list(values: &Settings, with_problems: bool) -> List<'_> {
     }
 }
 
-fn lines(values: &Settings) -> String {
+fn lines(values: &Configured) -> String {
     let line = |reading: &Reading| {
         let value = match &reading.value {
             Some(value) => toml(value),

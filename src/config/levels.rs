@@ -11,11 +11,14 @@ use super::check::{Checked, Entries, Entry, check};
 use super::key::Key;
 use super::options::{Part, Setting, settings};
 use super::problem::{Problem, place};
+use super::rules::Rules;
 use super::types::Config;
 use crate::adapters::files;
 use crate::adapters::folders::Folders;
 use crate::adapters::project::{root_of, root_of_checkout};
 use crate::domain::path_pattern::{PathPattern, fits};
+use crate::domain::rank::Rank;
+use crate::domain::rule::Rule;
 use crate::domain::text::visible;
 
 /// Whose values the caller wants.
@@ -83,6 +86,11 @@ pub struct Configuration {
     origin: String,
     /// The levels, from the highest to the lowest.
     levels: Vec<(Level, Entries)>,
+    rules: Rules,
+    /// Whether nobody can read the file of the user.
+    pub is_closed: bool,
+    /// The agents that the sections of the projects name.
+    agents_of_projects: BTreeSet<String>,
 }
 
 impl Configuration {
@@ -97,6 +105,7 @@ impl Configuration {
                 let fix = "put a file there that this user can read";
                 Checked {
                     problems: vec![Problem::of_everything(&origin, None, message, fix)],
+                    is_closed: true,
                     ..Checked::default()
                 }
             }
@@ -105,6 +114,10 @@ impl Configuration {
             .entries
             .into_iter()
             .partition(|(path, _)| path[0] == "projects");
+        let is_agent = |path: &[String]| path.last().is_some_and(|name| name == "agent");
+        let agents = of_projects.iter().filter(|(path, _)| is_agent(path));
+        let agents = agents.filter_map(|(_, entry)| entry.value.as_ref()?.as_str());
+        let agents_of_projects = agents.map(str::to_owned).collect();
         let mut levels = Vec::new();
         if let Some(project) = &project {
             let entries = section(&checked.projects, folders, project)
@@ -113,12 +126,32 @@ impl Configuration {
         }
         levels.push((Level::User, of_the_user));
         levels.push((Level::Default, defaults(folders)));
+        let mut rules = Rules::load(folders, project.as_deref());
+        let mut problems = checked.problems;
+        problems.append(&mut rules.problems);
         Ok(Self {
             project,
-            problems: checked.problems,
+            problems,
             origin,
             levels,
+            rules,
+            is_closed: checked.is_closed,
+            agents_of_projects,
         })
+    }
+
+    /// Each agent that a key names, the ones of every project included.
+    pub fn named_agents(&self) -> BTreeSet<String> {
+        let mut names = self.agents_of_projects.clone();
+        names.extend(self.text(&["agents", "default"]));
+        let of_ranks = Rank::ALL.map(|rank| self.text(&["ranks", rank.name(), "agent"]));
+        names.extend(of_ranks.into_iter().flatten());
+        names
+    }
+
+    /// The rules that a session of this rank gets.
+    pub fn rules(&self, rank: Rank) -> Vec<Rule> {
+        self.rules.of(rank)
     }
 
     /// The value in use of each key, in the order of the settings.
@@ -180,6 +213,11 @@ impl Configuration {
             Some(Value::String(text)) => Some(text),
             _ => None,
         }
+    }
+
+    /// Whether a switch is on.
+    pub fn is_on(&self, path: &[&str]) -> bool {
+        self.value(&Key::of(path)).value == Some(Value::Bool(true))
     }
 
     /// The texts of a list.
@@ -293,13 +331,22 @@ fn find_project(context: &Context) -> Result<Option<String>, NoProject> {
 
 /// The section that fits the project. Of two that fit, the longer path counts.
 fn section<'a>(names: &'a [String], folders: &Folders, project: &str) -> Option<&'a String> {
-    let home = folders.home.display().to_string();
     let fitting = names.iter().filter_map(|name| {
-        let path = PathPattern::parse(name).ok()?.expand(&home);
-        let real = real_path(&path);
-        (fits(&path, project) || fits(&real, project)).then_some((path.chars().count(), name))
+        let forms = forms_of(folders, &PathPattern::parse(name).ok()?);
+        let length = forms[0].chars().count();
+        forms
+            .iter()
+            .any(|form| fits(form, project))
+            .then_some((length, name))
     });
     fitting.max().map(|(_, name)| name)
+}
+
+/// The path of a pattern as it is written, and without links.
+pub(super) fn forms_of(folders: &Folders, pattern: &PathPattern) -> [String; 2] {
+    let path = pattern.expand(&folders.home.display().to_string());
+    let real = real_path(&path);
+    [path, real]
 }
 
 /// The values of one section, with the names that the general part gives them.

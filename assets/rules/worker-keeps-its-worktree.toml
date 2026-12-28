@@ -1,0 +1,3 @@
+[worker-keeps-its-worktree]
+ranks = ["worker"]
+text = "Work only in the worktree that your order names. When you must change a file outside your task, ask your superior first."

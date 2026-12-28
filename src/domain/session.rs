@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::name::SessionName;
+use super::process::ProcessId;
 use super::rank::Rank;
+use super::wait::Wait;
 
 /// The record of a session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,11 +30,27 @@ pub struct Session {
     pub conversation: Option<String>,
     /// The tab, where the session runs in one.
     pub tab: Option<Tab>,
+    /// Whether an event of the agent arrived.
+    #[serde(default)]
+    pub has_events: bool,
+    /// The process of the agent that sent its last event.
+    #[serde(default)]
+    pub process: Option<ProcessId>,
+    /// Why it waits for the user, in the state `stuck`.
+    #[serde(default)]
+    pub wait: Option<Wait>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub String);
+
+impl SessionId {
+    /// When the session opened, in milliseconds after the start of 1970.
+    pub fn time(&self) -> u64 {
+        u64::from_str_radix(&self.0, 16).unwrap_or(0)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +74,8 @@ pub enum State {
     Starting,
     Working,
     Idle,
+    /// It waits for the user.
+    Stuck,
     Ended,
     /// The agent does not tell what it does.
     Unknown,
@@ -67,6 +87,7 @@ impl State {
             Self::Starting => "starting",
             Self::Working => "working",
             Self::Idle => "idle",
+            Self::Stuck => "stuck",
             Self::Ended => "ended",
             Self::Unknown => "unknown",
         }
@@ -81,20 +102,37 @@ pub enum Event {
     Started,
     /// A turn starts.
     Prompt,
+    /// It wants to use a tool.
+    Tool,
+    /// It waits at a permission prompt, a dialog, or a menu.
+    NeedsUser,
     TurnEnded,
     /// The conversation or the program ended.
     Ended,
+    /// It shortened its context.
+    Compacted,
 }
 
 impl Event {
-    pub const ALL: [Self; 4] = [Self::Started, Self::Prompt, Self::TurnEnded, Self::Ended];
+    pub const ALL: [Self; 7] = [
+        Self::Started,
+        Self::Prompt,
+        Self::Tool,
+        Self::NeedsUser,
+        Self::TurnEnded,
+        Self::Ended,
+        Self::Compacted,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Started => "started",
             Self::Prompt => "prompt",
+            Self::Tool => "tool",
+            Self::NeedsUser => "needs_user",
             Self::TurnEnded => "turn_ended",
             Self::Ended => "ended",
+            Self::Compacted => "compacted",
         }
     }
 
@@ -111,13 +149,16 @@ impl State {
     pub const fn after(self, event: Event, tells_turns: bool) -> Self {
         match (event, self) {
             (Event::Ended, _) => Self::Ended,
+            (Event::NeedsUser, _) => Self::Stuck,
             _ if !tells_turns => Self::Unknown,
             // After an opening, the first message is on its way, so its turn
             // starts now.
-            (Event::Prompt, _) | (Event::Started, Self::Starting) => Self::Working,
+            (Event::Prompt | Event::Tool, _)
+            | (Event::Started, Self::Starting | Self::Stuck)
+            | (Event::Compacted, Self::Stuck) => Self::Working,
             (Event::TurnEnded, _) | (Event::Started, Self::Ended | Self::Unknown) => Self::Idle,
-            // The agent can report its start in the middle of a turn too.
-            (Event::Started, state) => state,
+            // The agent can report these in the middle of a turn too.
+            (Event::Started | Event::Compacted, state) => state,
         }
     }
 }
@@ -240,6 +281,9 @@ mod tests {
             generation: 1,
             conversation: None,
             tab: None,
+            has_events: false,
+            process: None,
+            wait: None,
         }
     }
 
@@ -275,6 +319,7 @@ mod tests {
         for state in [
             State::Starting,
             State::Working,
+            State::Stuck,
             State::Ended,
             State::Unknown,
         ] {
@@ -380,7 +425,7 @@ mod tests {
 
     #[test]
     fn each_event_says_what_the_agent_does_now() {
-        use Event::{Ended, Prompt, Started, TurnEnded};
+        use Event::{Compacted, Ended, NeedsUser, Prompt, Started, Tool, TurnEnded};
         let after = |state: State, events: &[Event]| {
             let step = |state: State, event: &Event| state.after(*event, true);
             events.iter().fold(state, step)
@@ -391,6 +436,14 @@ mod tests {
         assert_eq!(after(State::Starting, &turn), State::Idle);
         assert_eq!(after(State::Working, &[Started]), State::Working);
         assert_eq!(after(State::Idle, &[Ended]), State::Ended);
+        assert_eq!(after(State::Working, &[NeedsUser]), State::Stuck);
+        assert_eq!(after(State::Idle, &[Tool]), State::Working);
+        for event in [Started, Prompt, Tool, Compacted] {
+            assert_eq!(after(State::Stuck, &[event]), State::Working, "{event:?}");
+        }
+        assert_eq!(after(State::Stuck, &[TurnEnded]), State::Idle);
+        // The user can shorten the context between two turns.
+        assert_eq!(after(State::Idle, &[Compacted]), State::Idle);
         // The agent starts another conversation in the same process.
         assert_eq!(after(State::Idle, &[Ended, Started]), State::Idle);
     }
@@ -401,6 +454,8 @@ mod tests {
             assert_eq!(State::Starting.after(event, false), State::Unknown);
         }
         assert_eq!(State::Unknown.after(Event::Ended, false), State::Ended);
+        assert_eq!(State::Unknown.after(Event::NeedsUser, false), State::Stuck);
+        assert_eq!(State::Stuck.after(Event::Tool, false), State::Unknown);
     }
 
     #[test]
@@ -416,5 +471,25 @@ mod tests {
         assert_eq!(top_of_the_chain(&all, &all[0]).id, all[0].id);
         // No loop holds the program.
         let _ = top_of_the_chain(&all, &all[3]);
+    }
+
+    #[test]
+    fn an_id_tells_when_its_session_opened() {
+        assert_eq!(SessionId("19b6".to_owned()).time(), 0x19b6);
+        assert_eq!(SessionId("no-number".to_owned()).time(), 0);
+    }
+
+    #[test]
+    fn a_state_has_one_name_in_each_output() {
+        for state in [
+            State::Starting,
+            State::Working,
+            State::Idle,
+            State::Stuck,
+            State::Ended,
+            State::Unknown,
+        ] {
+            assert_eq!(serde_json::to_value(state).unwrap(), state.name());
+        }
     }
 }

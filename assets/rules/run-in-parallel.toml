@@ -1,0 +1,3 @@
+[run-in-parallel]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "Run work in parallel wherever its dependencies allow it."

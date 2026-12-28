@@ -1,0 +1,3 @@
+[aide-holds-one-matter]
+ranks = ["aide"]
+text = "You work on one matter with the user: a decision, a question, or a review. Give no orders."

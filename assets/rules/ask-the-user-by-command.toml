@@ -1,0 +1,2 @@
+[ask-the-user-by-command]
+text = "For a decision that nobody made yet, run `agents-army ask` with the context, the options, and your recommendation. Ask only when the answer changes your work. Go on with the work that the question does not block."

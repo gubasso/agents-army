@@ -1,0 +1,3 @@
+[lieutenant-opens-only-workers]
+ranks = ["lieutenant"]
+text = "Open no lieutenant and no aide. Ask your captain when a matter needs one."

@@ -1,0 +1,3 @@
+[pass-the-order-on]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "When the user gives you an order for a session below you, pass it on as an order of the user, in their words, through the superior of that session."

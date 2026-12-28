@@ -125,3 +125,31 @@ fn a_profile_that_is_no_text_file_stops_nothing_else() {
     let _ = world.user_in(&shop.dir, &words).ends_with(78);
     let _ = world.open("worker-shop", "worker", &shop.dir);
 }
+
+// VERIFIES agents:settings-are-only-printed
+#[test]
+fn the_settings_come_from_the_profile() {
+    let world = World::new();
+    let shipped = include_str!("../assets/agents/pi.toml");
+    let shipped: toml::Table = shipped.parse().unwrap();
+    let settings = &shipped["settings"];
+    let (file, text) = (&settings["file"], settings["text"].as_str().unwrap());
+    let shown = world.user(&["agent", "settings", "pi"]).ok().stdout;
+    assert_eq!(shown, format!("file: {}\n\n{text}", file.as_str().unwrap()));
+
+    let _ = world
+        .user(&["agent", "settings", "cladue"])
+        .refused()
+        .error_says("`claude`");
+    let _ = world.user(&["agent", "settings", "../agents/pi"]).refused();
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    let _ = world
+        .user(&["agent", "settings", "robin"])
+        .refused()
+        .error_says("`settings`");
+    world.write("~/.config/agents-army/agents/robin.toml", "start = 1\n");
+    let _ = world
+        .user(&["agent", "settings", "robin"])
+        .refused()
+        .error_says("robin.toml:1");
+}

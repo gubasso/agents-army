@@ -18,6 +18,16 @@ Exit codes:
         #[arg(long)]
         json: bool,
     },
+    /// Print the settings that an agent needs, with their file. It changes no file.
+    #[command(after_help = "\
+Exit codes:
+  0  the settings were shown
+  1  the command failed, or the agent needs no settings
+  2  wrong use")]
+    Settings {
+        /// The name of the agent profile.
+        agent: String,
+    },
 }
 
 fn event() -> impl clap::builder::TypedValueParser<Value = Event> {

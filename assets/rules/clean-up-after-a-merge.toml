@@ -1,0 +1,2 @@
+[clean-up-after-a-merge]
+text = "After a merge landed, remove its worktree and its branch yourself, when they hold nothing else."

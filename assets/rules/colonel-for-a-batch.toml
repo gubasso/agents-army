@@ -1,0 +1,3 @@
+[colonel-for-a-batch]
+ranks = ["general"]
+text = "Open a colonel when the user wants a batch of work across several projects outside your thread. Never open one for a single captain."

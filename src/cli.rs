@@ -4,6 +4,8 @@ pub mod adapter;
 pub mod agent;
 pub mod config;
 pub mod doctor;
+pub mod pending;
+pub mod rules;
 pub mod service;
 pub mod sessions;
 
@@ -37,6 +39,10 @@ pub enum Command {
     Focus(sessions::FocusArgs),
     /// Show the sessions.
     List(sessions::ListArgs),
+    /// Show the session that runs this command.
+    Whoami(sessions::WhoamiArgs),
+    /// Show each item that waits for the user.
+    Pending(pending::PendingArgs),
     /// Show the coding agents that a session can use.
     #[command(
         subcommand,
@@ -63,13 +69,23 @@ Exit codes:
   78  the configuration holds a mistake"
     )]
     Config(config::ConfigCommand),
+    /// Show the rules that tell a session how to work.
+    #[command(
+        subcommand,
+        after_help = "\
+Exit codes:
+  0  the command did its work
+  1  the command failed
+  2  wrong use"
+    )]
+    Rules(rules::RulesCommand),
     /// Check whether the program can work on this host.
     #[command(
         subcommand,
         after_help = "\
 Exit codes:
-  0   the check found no mistake
-  1   the check failed
+  0   the check found no problem
+  1   a check failed or did not run
   2   wrong use
   78  the configuration or a profile holds a mistake"
     )]

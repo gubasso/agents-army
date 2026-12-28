@@ -66,6 +66,9 @@ mod tests {
             generation: 1,
             conversation: None,
             tab: None,
+            has_events: false,
+            process: None,
+            wait: None,
         }
     }
 

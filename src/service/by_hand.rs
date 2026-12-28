@@ -5,17 +5,22 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::Service;
+use serde_json::Value;
+
 use super::event::conversation;
-use crate::adapters::files;
-use crate::adapters::processes::{Process, Processes, folder, variable};
+use super::{Service, stuck};
+use crate::adapters::processes::{self, Process, Processes, folder, variable};
 use crate::adapters::project::checkout_of;
+use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
 use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
-use crate::domain::process::{Known, agent_of};
+use crate::domain::process::{
+    Known, ProcessId, Program, Sender, agent_of, agents_with, is_inside_another,
+};
 use crate::domain::session::{Event, Session, State};
 use crate::domain::template::fill;
+use crate::domain::wait::Wait;
 
 /// An agent that no session started.
 #[derive(Clone, Debug)]
@@ -25,28 +30,29 @@ pub struct ByHand {
     /// The name of the agent profile.
     pub agent: String,
     pub state: State,
+    pub wait: Option<Wait>,
     pub dir: PathBuf,
     pub project: Option<PathBuf>,
 }
-
-/// A process, which no later one can be: its id, and its start.
-type Id = (u32, u64);
 
 /// What the program knows about such an agent beside its process.
 #[derive(Clone, Debug)]
 struct Kept {
     name: SessionName,
     state: State,
+    wait: Option<Wait>,
+    /// The process of the agent that sent its last event.
+    sender: Option<ProcessId>,
     /// The id of the conversation, as each agent profile reads it.
     conversations: BTreeMap<String, String>,
 }
 
 /// The names and the events of these agents, as long as each one runs.
 #[derive(Debug, Default)]
-pub struct AllByHand(RefCell<BTreeMap<Id, Kept>>);
+pub struct AllByHand(RefCell<BTreeMap<ProcessId, Kept>>);
 
 /// The profiles as they are now.
-struct Profiles {
+pub struct Profiles {
     all: BTreeMap<String, Agent>,
     known: Vec<Known>,
     home: String,
@@ -54,7 +60,7 @@ struct Profiles {
 }
 
 impl Profiles {
-    fn load(service: &Service) -> Self {
+    pub fn load(service: &Service) -> Self {
         let folders = &service.folders;
         let names = profile::names::<Agent>(folders).into_iter();
         // A profile with a mistake names no agent that runs.
@@ -76,6 +82,33 @@ impl Profiles {
             default: default.unwrap_or_default(),
             all,
         }
+    }
+
+    /// The agents among the processes above one that `counts` accepts, from the
+    /// innermost one.
+    pub fn senders_above(&self, pid: u32, counts: impl Fn(&Process) -> bool) -> Vec<Sender> {
+        let above = processes::above(pid).into_iter();
+        let agents = above.filter(|one| self.agent_of(one, None).is_some() && counts(one));
+        agents
+            .map(|process| Sender {
+                id: process.id(),
+                parent: process.parent,
+                program: Program::of(&process.command),
+                profiles: agents_with(&process.command, &self.known, &self.home)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The oldest running agent that `counts` accepts.
+    pub fn oldest(&self, counts: impl Fn(&Process) -> bool) -> Option<ProcessId> {
+        let all = Processes::look();
+        let own = all
+            .all()
+            .filter(|one| self.agent_of(one, None).is_some() && counts(one));
+        own.min_by_key(|process| process.started).map(Process::id)
     }
 
     /// The agent that a process is.
@@ -122,13 +155,15 @@ impl AllByHand {
         sessions: &[Session],
     ) -> Vec<ByHand> {
         let mut kept = self.0.borrow_mut();
-        let id = |process: &Process| (process.pid, process.started);
-        kept.retain(|(pid, started), _| {
-            let process = processes.get(*pid);
-            process.is_some_and(|process| process.started == *started)
+        kept.retain(|id, _| {
+            let process = processes.get(id.pid);
+            process.is_some_and(|process| process.id() == *id)
         });
-        let is_an_agent =
-            |process: &Process| profiles.agent_of(process, kept.get(&id(process))).is_some();
+        let is_an_agent = |process: &Process| {
+            profiles
+                .agent_of(process, kept.get(&process.id()))
+                .is_some()
+        };
         let outer: Vec<&Process> = processes
             .all()
             .filter(|process| is_an_agent(process) && !is_of_a_session(process))
@@ -143,7 +178,7 @@ impl AllByHand {
             let Some(dir) = folder(process.pid) else {
                 continue;
             };
-            let Some(agent) = profiles.agent_of(process, kept.get(&id(process))) else {
+            let Some(agent) = profiles.agent_of(process, kept.get(&process.id())) else {
                 continue;
             };
             let checkout = checkout_of(&dir).ok().flatten();
@@ -151,7 +186,7 @@ impl AllByHand {
                 sessions.iter().any(|one| one.name.as_str() == name)
                     || kept.values().any(|one| one.name.as_str() == name)
             };
-            let name = kept.get(&id(process)).map(|one| one.name.clone());
+            let name = kept.get(&process.id()).map(|one| one.name.clone());
             let name = name.unwrap_or_else(|| {
                 // Each worktree has the name of the main checkout.
                 let main = checkout.as_ref().map(|own| {
@@ -162,9 +197,11 @@ impl AllByHand {
                 let place = place.file_name().map(|name| name.to_string_lossy());
                 of_an_agent_started_by_hand(place.as_deref(), is_in_use)
             });
-            let own = kept.entry(id(process)).or_insert_with(|| Kept {
+            let own = kept.entry(process.id()).or_insert_with(|| Kept {
                 name,
                 state: State::Unknown,
+                wait: None,
+                sender: None,
                 conversations: BTreeMap::new(),
             });
             found.push(ByHand {
@@ -172,6 +209,7 @@ impl AllByHand {
                 pid: process.pid,
                 agent: agent.to_owned(),
                 state: own.state,
+                wait: own.wait.clone(),
                 dir,
                 project: checkout.map(|own| own.root),
             });
@@ -198,14 +236,21 @@ impl AllByHand {
         let Some(agent) = agent else {
             return;
         };
+        let senders = profiles.senders_above(caller, |_| true);
         let mut kept = self.0.borrow_mut();
-        let own = kept.iter_mut().find(|((pid, _), _)| *pid == agent.pid);
+        let own = kept.iter_mut().find(|(id, _)| id.pid == agent.pid);
         let Some((_, own)) = own else {
             return;
         };
+        let line = own.sender.map_or_else(Vec::new, processes::line_of);
+        if is_inside_another(&senders, own.sender, &line) {
+            return;
+        }
+        own.sender = senders.first().map(|sender| sender.id).or(own.sender);
+        let report: Value = serde_json::from_str(text).unwrap_or_default();
         for (name, profile) in &profiles.all {
             let field = profile.conversation_field();
-            if let Some(id) = field.and_then(|field| conversation(text, field)) {
+            if let Some(id) = field.and_then(|field| conversation(&report, field)) {
                 own.conversations.insert(name.clone(), id);
             }
         }
@@ -213,6 +258,18 @@ impl AllByHand {
         let process = processes.get(agent.pid);
         let now = process.and_then(|process| profiles.agent_of(process, Some(own)));
         let now = now.and_then(|agent| profiles.all.get(agent));
+        let told = now.and_then(|agent| agent.wait_in(event, &report));
+        own.wait = Wait::after(own.wait.as_ref(), event, told, |kind| Wait {
+            number: stuck::next_number(service),
+            kind,
+            since: clock::now(),
+            // An agent that ended is in no list.
+            process: None,
+        });
+        if own.wait.is_some() {
+            own.state = State::Stuck;
+            return;
+        }
         own.state = match own.state.after(event, now.is_some_and(Agent::tells_turns)) {
             // The process runs on, and can start another conversation.
             State::Ended => State::Unknown,

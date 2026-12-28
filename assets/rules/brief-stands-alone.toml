@@ -1,0 +1,3 @@
+[brief-stands-alone]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "Write a brief that a session with an empty context can follow: the order, the condition of completion, and the files to read. Name each earlier decision that binds it."

@@ -2,18 +2,27 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::Profile;
 use super::fields::{Field, Given, Takes};
+use crate::domain::conversation::{Form, field as field_of};
+use crate::domain::gap::{Gap, gaps};
 use crate::domain::process::last_part;
 use crate::domain::session::Event;
+use crate::domain::template::takes_more;
+use crate::domain::wait::WaitKind;
 
 /// The fields of a profile that the program uses. The check knows each field of
 /// the contract.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Agent {
     pub start: Vec<String>,
+    resume: Option<Vec<String>>,
+    /// The arguments that turn its notifications off.
+    #[serde(default)]
+    pub quiet: Vec<String>,
     #[serde(default)]
     pub cannot: Vec<String>,
     /// The name that the agent gives to each event.
@@ -24,16 +33,73 @@ pub struct Agent {
     #[serde(default)]
     conversation: Conversation,
     process: Option<Vec<String>>,
+    #[serde(default)]
+    tools: Tools,
+    #[serde(default)]
+    waits: Waits,
+    pub settings: Option<Settings>,
+    pub version: Option<Version>,
+    message: Message,
+    input_line: Option<String>,
+    skills: Option<String>,
+}
+
+/// The lowest version that works, and the command that prints the version.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Version {
+    pub lowest: Option<String>,
+    pub command: Vec<String>,
+}
+
+/// How a message arrives.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Message {
+    way: String,
+    when_idle: Option<String>,
+    #[serde(default)]
+    answers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct Fields {
     conversation: Option<String>,
+    tool: Option<String>,
+    wait: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 struct Conversation {
     files: Option<String>,
+    context_tokens: Option<Value>,
+    author: Option<String>,
+    user: Vec<String>,
+    agent: Vec<String>,
+    text: Option<String>,
+    skip: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct Tools {
+    edit: Vec<String>,
+    menu: Vec<String>,
+}
+
+/// The values that mean each kind of wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct Waits {
+    permission: Vec<String>,
+    dialog: Vec<String>,
+    menu: Vec<String>,
+}
+
+/// The text that the agent needs, and its file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub file: String,
+    pub text: String,
 }
 
 impl Agent {
@@ -57,9 +123,84 @@ impl Agent {
         self.fields.conversation.as_deref()
     }
 
+    /// Whether the agent reports anything at all.
+    pub const fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// The kind of wait that an event tells, or `None` where it tells none.
+    pub fn wait_in(&self, event: Event, report: &Value) -> Option<WaitKind> {
+        let word = |path: &Option<String>| field_of(report, path.as_deref()?)?.as_str();
+        let has = |all: &[String], word: &str| all.iter().any(|one| one == word);
+        match event {
+            Event::Tool => word(&self.fields.tool)
+                .filter(|tool| has(&self.tools.menu, tool))
+                .map(|_| WaitKind::Menu),
+            Event::NeedsUser => {
+                let word = word(&self.fields.wait)?;
+                let kinds = [
+                    (&self.waits.permission, WaitKind::Permission),
+                    (&self.waits.dialog, WaitKind::Dialog),
+                    (&self.waits.menu, WaitKind::Menu),
+                ];
+                let mut kinds = kinds.into_iter();
+                kinds
+                    .find(|(values, _)| has(values, word))
+                    .map(|(_, kind)| kind)
+            }
+            _ => None,
+        }
+    }
+
+    /// How to read a conversation, where the profile tells who wrote an entry.
+    pub fn conversation_form(&self) -> Option<Form> {
+        let own = &self.conversation;
+        Some(Form {
+            author: own.author.clone()?,
+            user: own.user.clone(),
+            agent: own.agent.clone(),
+            text: own.text.clone()?,
+            skip: own.skip.clone(),
+        })
+    }
+
     /// The path of the files with a conversation.
     pub fn conversation_files(&self) -> Option<&str> {
         self.conversation.files.as_deref()
+    }
+
+    /// What the agent cannot do.
+    pub fn gaps(&self) -> Vec<&'static Gap> {
+        gaps(|ability| self.can(ability))
+    }
+
+    /// Whether the agent has an ability: an event, or a field of its profile.
+    fn can(&self, ability: &str) -> bool {
+        let (conversation, fields) = (&self.conversation, &self.fields);
+        match ability {
+            "resume" => self.resume.is_some(),
+            "quiet" => !self.quiet.is_empty(),
+            // Each other way reaches an idle session.
+            "message.when_idle" => self.message.way != "event" || self.message.when_idle.is_some(),
+            "message.answers.prompt" => self.message.answers.contains_key("prompt"),
+            "message.answers.compacted" => self.message.answers.contains_key("compacted"),
+            "input_line" => self.input_line.is_some(),
+            "settings" => self.settings.is_some(),
+            "conversation.files" => conversation.files.is_some(),
+            "conversation.context_tokens" => conversation.context_tokens.is_some(),
+            "conversation.author" => conversation.author.is_some(),
+            "conversation.skip" => !conversation.skip.is_empty(),
+            "fields.conversation" => fields.conversation.is_some(),
+            "fields.wait" => fields.wait.is_some(),
+            "tools.edit" => !self.tools.edit.is_empty(),
+            "tools.menu" => !self.tools.menu.is_empty(),
+            "waits.permission" => !self.waits.permission.is_empty(),
+            "waits.dialog" => !self.waits.dialog.is_empty(),
+            // A tool of the agent tells a menu too.
+            "waits.menu" => !self.waits.menu.is_empty() || !self.tools.menu.is_empty(),
+            "skills" => self.skills.is_some(),
+            event => self.events.contains_key(event),
+        }
     }
 
     /// The names of the program of a running agent.
@@ -171,6 +312,17 @@ impl Profile for Agent {
         ] {
             given.needs(because, path);
         }
+        // No place of the command is safe for its arguments.
+        let start = given.value("start").and_then(toml::Value::as_array);
+        let start = start.into_iter().flatten().filter_map(toml::Value::as_str);
+        let start: Vec<String> = start.map(str::to_owned).collect();
+        if given.has("quiet") && !start.is_empty() && !takes_more(&start) {
+            let why = "`quiet` has no safe place in `start`, because its arguments can take the \
+                       message as their value";
+            let fix = "put `--` or an option of the form `--option=value` before `{message}` in \
+                       `start`";
+            given.refuse("quiet", why, fix);
+        }
         // The agent gives the id only after its start.
         given.refuses_the_word("start", "conversation");
         given.refuses_the_word("start", "reason");
@@ -246,6 +398,29 @@ mod tests {
         assert!(found[1].1.contains("`message.command`"), "{found:?}");
     }
 
+    // VERIFIES agents:agents-stay-quiet
+    #[test]
+    fn quiet_needs_a_safe_place() {
+        let with = |start: &str| {
+            problems(&format!(
+                "start = [\"robin\", {start}]\nmessage.way = \"terminal\"\nquiet = [\"-q\"]\n"
+            ))
+        };
+        for safe in [
+            "\"--\", \"{message}\"",
+            "\"--name={name}\", \"{message}\"",
+            "\"--text={message}\"",
+            "\"--rules\", \"{rules}\"",
+        ] {
+            assert_eq!(with(safe), [], "{safe}");
+        }
+        let found = with("\"--name\", \"{name}\", \"{message}\"");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, Some(3));
+        assert!(found[0].1.contains("`quiet`"), "{found:?}");
+        assert!(found[0].1.contains("`start`"), "{found:?}");
+    }
+
     #[test]
     fn a_wrong_value_names_what_the_field_takes() {
         for (more, words) in [
@@ -296,5 +471,29 @@ mod tests {
             assert_eq!(found.len(), 1, "{wrong}: {found:?}");
             assert_eq!(found[0].0, Some(3));
         }
+    }
+
+    // VERIFIES agents:stuck-session-is-noticed
+    #[test]
+    fn the_profile_says_what_a_wait_is() {
+        let own = agent(&format!(
+            "{SMALL}events.tool = \"t\"\ntools.menu = [\"ask\"]\ntools.deny = \"no\"\n\
+             fields.tool = \"call.name\"\nfields.wait = \"why\"\nwaits.permission = [\"run\", \"write\"]\n\
+             waits.dialog = [\"trust\"]\n"
+        ));
+        let tool = |text: &str| own.wait_in(Event::Tool, &serde_json::from_str(text).unwrap());
+        assert_eq!(tool(r#"{"call": {"name": "ask"}}"#), Some(WaitKind::Menu));
+        assert_eq!(tool(r#"{"call": {"name": "run"}}"#), None);
+        assert_eq!(tool(r#"{"call": "ask"}"#), None);
+        let wait = |text: &str| own.wait_in(Event::NeedsUser, &serde_json::from_str(text).unwrap());
+        assert_eq!(wait(r#"{"why": "write"}"#), Some(WaitKind::Permission));
+        assert_eq!(wait(r#"{"why": "trust"}"#), Some(WaitKind::Dialog));
+        for text in [r#"{"why": "ask"}"#, r#"{"why": 1}"#, "{}", "null", "[]"] {
+            assert_eq!(wait(text), None, "{text}");
+        }
+        assert!(own.has_events());
+        let none = agent(SMALL);
+        assert!(!none.has_events());
+        assert_eq!(none.wait_in(Event::NeedsUser, &Value::Null), None);
     }
 }

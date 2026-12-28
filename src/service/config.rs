@@ -5,7 +5,7 @@ use crate::adapters::folders::Folders;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Key, Problem, Reading, unknown_key};
 use crate::domain::rank::Rank;
-use crate::protocol::{Answer, Exit, Failure, Reply, Settings};
+use crate::protocol::{Answer, Configured, Exit, Failure, Reply};
 
 const NOT_SHOWN: &str = "The configuration was not shown.";
 
@@ -166,7 +166,7 @@ fn known_key(text: &str) -> Result<Key, Failure> {
 }
 
 fn reply(configuration: Configuration, values: Vec<Reading>) -> Reply {
-    Reply::Config(Settings {
+    Reply::Config(Configured {
         project: configuration.project,
         values,
         problems: configuration.problems,

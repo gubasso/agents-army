@@ -1628,8 +1628,9 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
 fn an_option_with_no_safe_place_opens_nothing() {
     let world = World::new();
     let shop = world.project("shop");
-    let profile = AgentProfile::new("robin").toml();
-    world.install_agent(&AgentProfile::new("robin"));
+    let agent = AgentProfile::new("robin").without("quiet");
+    let profile = agent.toml();
+    world.install_agent(&agent);
     let own = profile.lines().filter(|line| !line.starts_with("start ="));
     let rest = own.collect::<Vec<_>>().join("\n");
     let start = "start = [\"robin\", \"{message}\"]\n";

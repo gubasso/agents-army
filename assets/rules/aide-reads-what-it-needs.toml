@@ -1,0 +1,3 @@
+[aide-reads-what-it-needs]
+ranks = ["aide"]
+text = "Read the output of each session that the matter needs, and ask that session when something is unclear."

@@ -3,7 +3,8 @@
 use serde::Serialize;
 
 use super::table::{Cell, Color, table};
-use crate::domain::text::visible;
+use crate::config::profile::agent::Settings;
+use crate::domain::text::{lines_of, visible};
 use crate::protocol::{Failure, ListedAgent};
 
 #[derive(Serialize)]
@@ -58,4 +59,10 @@ pub fn list(agents: &[ListedAgent], as_json: bool) -> Result<(), Failure> {
         ]
     });
     super::text(&table(&rows.collect::<Vec<_>>()))
+}
+
+/// Print the file of the settings, and their text as it is.
+pub fn settings(settings: &Settings) -> Result<(), Failure> {
+    let (file, text) = (visible(&settings.file), lines_of(&settings.text));
+    super::text(&format!("file: {file}\n\n{text}"))
 }

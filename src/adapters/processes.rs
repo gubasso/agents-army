@@ -5,7 +5,9 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::domain::process::ProcessId;
 
 /// One process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +17,15 @@ pub struct Process {
     /// When it started, in ticks after the start of the computer.
     pub started: u64,
     pub command: Vec<String>,
+}
+
+impl Process {
+    pub const fn id(&self) -> ProcessId {
+        ProcessId {
+            pid: self.pid,
+            started: self.started,
+        }
+    }
 }
 
 /// Each process of this user that has a command line, by its id.
@@ -84,6 +95,36 @@ impl Processes {
     }
 }
 
+/// Whether a process still runs.
+pub fn runs(id: ProcessId) -> bool {
+    read(id.pid).is_some_and(|process| process.id() == id)
+}
+
+/// A process that runs, and each one above it. The list is empty after its end.
+pub fn line_of(id: ProcessId) -> Vec<ProcessId> {
+    if !runs(id) {
+        return Vec::new();
+    }
+    let above = above(id.pid).into_iter().map(|process| process.id());
+    std::iter::once(id).chain(above).collect()
+}
+
+/// The processes above one, from its parent to the outermost one, with no look at
+/// each other process.
+pub fn above(pid: u32) -> Vec<Process> {
+    let mut found: Vec<Process> = Vec::new();
+    let mut next = read(pid);
+    while let Some(process) = next.and_then(|process| read(process.parent)) {
+        // An id can come back during the look, and must make no circle.
+        if found.iter().any(|one| one.pid == process.pid) {
+            break;
+        }
+        found.push(process.clone());
+        next = Some(process);
+    }
+    found
+}
+
 fn read(pid: u32) -> Option<Process> {
     let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let command = command.strip_suffix(b"\0").unwrap_or(&command);
@@ -133,6 +174,15 @@ pub fn variable(pid: u32, name: &str) -> Option<String> {
     let mut all = all.split(|byte| *byte == 0);
     let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
     Some(String::from_utf8_lossy(value).into_owned())
+}
+
+/// The oldest process whose variable names this path.
+pub fn first_with(name: &str, path: &Path) -> Option<ProcessId> {
+    let all = Processes::look();
+    let own = all.all().filter(|process| {
+        variable(process.pid, name).is_some_and(|value| Path::new(&value) == path)
+    });
+    own.min_by_key(|process| process.started).map(Process::id)
 }
 
 /// The addresses of the Unix sockets where a process waits for a caller. One in

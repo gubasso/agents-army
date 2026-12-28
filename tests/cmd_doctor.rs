@@ -1,4 +1,4 @@
-//! The command `doctor config` of the real binary.
+//! The commands `doctor config` and `doctor agents` of the real binary.
 
 #![allow(clippy::unwrap_used)]
 
@@ -10,7 +10,8 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixListener;
 
 use rustix::process::{Pid, Signal, kill_process};
-use support::World;
+use serde_json::Value;
+use support::{AgentProfile, WIDE, World};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
 const NOTHING_NEW: &str = "Nothing new uses these values until the mistake is gone.";
@@ -179,4 +180,165 @@ fn an_option_without_a_value_stops_nothing() {
         world.configure(&format!("[ranks.worker]\nargs = {args}\n"));
         let _ = world.user(&["doctor", "config"]).ok().says(args);
     }
+}
+
+/// The checks of the agents.
+#[track_caller]
+fn agents(world: &World) -> Vec<Value> {
+    let result = world.user(&["doctor", "agents", "--json"]).json();
+    assert_eq!(result["schema_version"], 1);
+    result["checks"].as_array().unwrap().clone()
+}
+
+/// The name, the result, and the text of each check about an agent.
+#[track_caller]
+fn about(world: &World, agent: &str) -> Vec<(String, String, String)> {
+    let start = format!("{agent}: ");
+    agents(world)
+        .iter()
+        .map(|check| {
+            ["check", "result", "text"].map(|field| check[field].as_str().unwrap().to_owned())
+        })
+        .map(Into::into)
+        .filter(|(_, _, text)| text.starts_with(&start))
+        .collect()
+}
+
+/// The text of the one check with this name and this result about an agent.
+#[track_caller]
+fn one(world: &World, agent: &str, name: &str, result: &str) -> String {
+    let all = about(world, agent);
+    let mut own = all.iter().filter(|(own, _, _)| own == name);
+    let found = own.next().unwrap_or_else(|| panic!("no {name} in {all:?}"));
+    assert_eq!(found.1, result, "{all:?}");
+    assert_eq!(own.next(), None);
+    found.2.clone()
+}
+
+// VERIFIES agents:gap-is-stated
+#[test]
+fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("quiet"));
+    let _ = world.user(&["doctor", "agents"]).ok();
+    assert_eq!(about(&world, "robin").len(), 1);
+    let unused = one(&world, "robin", "in-use", "note");
+    assert!(unused.contains("no live session"), "{unused}");
+    for name in ["program", "version", "settings"] {
+        let _ = one(&world, "claude", name, "ok");
+    }
+
+    // The section of a project names it, and later only a live session has it.
+    let shop = world.project("shop");
+    let section = format!("[projects.\"{}\"]\nagent = \"robin\"\n", shop.dir.display());
+    world.configure(&section);
+    let _ = one(&world, "robin", "program", "ok");
+    world.configure("");
+    let words = ["agents-army", "open", "worker", "--agent", "robin"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    world.agent_on(&terminal).wait_until_idle();
+    let _ = one(&world, "robin", "program", "ok");
+    let gap = one(&world, "robin", "gap", "note");
+    assert!(gap.contains("`quiet`"), "{gap}");
+    drop(terminal);
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_problem_of_an_agent_names_its_next_step() {
+    let world = World::new();
+    let file = "~/.config/agents-army/agents/claude.toml";
+    let failed = |name: &str, next: &str| {
+        let text = one(&world, "claude", name, "failed");
+        let shown = world.user(&["doctor", "agents"]).ends_with(1);
+        let line = format!("agents\tfailed\t{text}\t");
+        let line = shown.stdout.lines().find(|own| own.starts_with(&line));
+        assert!(line.is_some_and(|line| line.contains(next)), "{shown}");
+        text
+    };
+    let right = AgentProfile::new("claude").toml();
+    world.write(file, &right.replace("\"1.0.0\"", "\"99.2\""));
+    let text = failed("version", "Install the version 99.2");
+    assert!(text.contains("it needs 99.2"), "{text}");
+    world.write(file, &right.replace("\"--version\"", "\"--nothing\""));
+    let _ = failed("version", "Run `claude --nothing`");
+    world.write(file, &right.replace("\"1.0.0\"", "\"new\""));
+    let _ = failed("version", "in the profile");
+    world.write(file, &right);
+
+    let settings = "~/.claude/hooks.json";
+    let own = world.read(settings);
+    let next = "Run `agents-army agent settings claude`";
+    world.write(settings, "{\"theme\": \"dark\"}");
+    let _ = failed("settings", next);
+    fs::remove_file(world.path(settings)).unwrap();
+    assert!(failed("settings", next).contains("is missing"));
+    let more = own.replacen('{', "{\"theme\": \"dark\",", 1);
+    world.write(settings, &more);
+    let _ = one(&world, "claude", "settings", "ok");
+    let _ = world.user(&["doctor", "agents"]).ok();
+
+    world.uninstall("claude");
+    let _ = failed("program", "Install `claude`");
+    let _ = one(&world, "claude", "version", "skipped");
+}
+
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn a_skipped_check_tells_its_cause() {
+    let world = World::without_service();
+    let skipped = |cause: &str, code: i32| {
+        let shown = world.user(&["doctor", "agents"]).ends_with(code);
+        let mut lines = shown.stdout.lines();
+        let is_there = lines.any(|line| line.contains("\tskipped\t") && line.contains(cause));
+        assert!(is_there, "no `{cause}` in {shown}");
+    };
+    // Each check that needs no service runs.
+    skipped("the service does not run", 1);
+    let _ = one(&world, "claude", "version", "ok");
+    let unused = one(&world, "pi", "in-use", "note");
+    assert!(!unused.contains("session"), "{unused}");
+    let without = world.command(&["doctor", "agents"]);
+    let without = without.without_env("XDG_RUNTIME_DIR").run().ends_with(1);
+    let _ = without.says("XDG_RUNTIME_DIR").says("claude: its version");
+
+    // Another cause beside the configuration decides the exit code.
+    world.configure("[agents]\ndefault = \"claud\"\n");
+    skipped("claud: the configuration", 1);
+    world.start_service();
+    skipped("claud: the configuration", 78);
+    world.configure("");
+    world.write("~/.config/agents-army/agents/claude.toml", "start = 1\n");
+    skipped("claude: the configuration", 78);
+    world.configure("[run\n");
+    skipped("config.toml", 78);
+    // Nobody can say which agent is not in use.
+    assert_eq!(agents(&world).len(), 1);
+    let config = world.path(CONFIG);
+    fs::remove_file(&config).unwrap();
+    fs::create_dir(&config).unwrap();
+    skipped("config.toml", 78);
+    assert_eq!(agents(&world).len(), 1);
+}
+
+// VERIFIES agents:gap-is-stated
+#[test]
+fn the_command_of_a_version_runs_without_the_marks_of_a_wrapper() {
+    let world = World::new();
+    let file = "~/.config/agents-army/agents/claude.toml";
+    world.install_shell_program(
+        "robin-version",
+        "test -z \"$CLAUDE_SESSION_REENTRY$CODEX_SESSION_REENTRY\" && echo robin 2.0",
+    );
+    let login = "~/.bash_profile";
+    let marks = "export CLAUDE_SESSION_REENTRY=1 CODEX_SESSION_REENTRY=1";
+    world.write(login, &format!("{}\n{marks}\n", world.read(login)));
+    let right = AgentProfile::new("claude").toml();
+    let own = "command = [\"robin-version\"]";
+    world.write(
+        file,
+        &right.replace("command = [\"claude\", \"--version\"]", own),
+    );
+    let text = one(&world, "claude", "version", "ok");
+    assert!(text.contains("its version is 2.0"), "{text}");
 }

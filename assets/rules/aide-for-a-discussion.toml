@@ -1,0 +1,3 @@
+[aide-for-a-discussion]
+ranks = ["general"]
+text = "Give a matter that needs a long discussion with the user to an aide with that one scope, and turn its result into orders."

@@ -7,13 +7,18 @@
 mod agents;
 mod by_hand;
 mod config;
+mod doctor;
 mod event;
 mod focus;
 mod list;
 mod open;
+mod pending;
 mod places;
+mod rules;
 mod sessions;
+mod stuck;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,13 +28,14 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
-use tokio::task::{JoinSet, LocalSet};
+use tokio::task::{JoinSet, LocalSet, spawn_local};
 use tokio::time::{sleep, timeout};
 
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::state::{State, StateError};
 use crate::adapters::{files, log, socket};
 use crate::config::Context;
+use crate::domain::check::Check;
 use crate::domain::session::SessionId;
 use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
 use by_hand::AllByHand;
@@ -106,6 +112,19 @@ pub fn check_configuration(folders: &Folders, context: &Context) -> Answer {
     tasks.block_on(config::check(folders, context))
 }
 
+/// Check each agent in use. `of_the_sessions` holds the agent of each live
+/// session, or why nobody knows them.
+pub fn check_agents(
+    folders: &Folders,
+    of_the_sessions: Result<BTreeSet<String>, String>,
+) -> Result<Vec<Check>, Failure> {
+    let what = "The agents were not checked.";
+    let failed = |why: String| Failure::new(Exit::Failed, "service/runtime", what, why);
+    let tasks = tasks().map_err(|error| failed(error.to_string()))?;
+    let checks = tasks.block_on(doctor::agents(folders, of_the_sessions));
+    checks.map_err(|error| failed(error.to_string()))
+}
+
 fn not_started(code: &str, why: String) -> Failure {
     Failure::new(Exit::Failed, code, "The service did not start.", why)
 }
@@ -140,6 +159,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         general: OpeningOfTheGeneral::default(),
     });
     service.sessions.listen_for_each();
+    spawn_local(stuck::watch_the_ends(service.clone()));
+    spawn_local(stuck::watch_the_silent(service.clone()));
     tracing::info!("the service listens on {}", socket.display());
     let mut callers = JoinSet::new();
     loop {
@@ -225,9 +246,13 @@ async fn handle(
         Request::NotStarted { id } => open::not_started(service, caller, &id),
         Request::List { live, dir } => list::list(service, live, dir.as_deref()),
         Request::Agents => agents::list(service),
+        Request::Settings { agent } => agents::settings(folders, &agent),
+        Request::Me => list::me(service, caller),
+        Request::Pending => pending::list(service),
+        Request::Rules { rank, context } => rules::show(folders, rank, &context),
         Request::Event { kind, text } => {
             match (caller, caller_pid) {
-                (Caller::Session(id), _) => event::take(service, id, kind, &text)?,
+                (Caller::Session(id), pid) => event::take(service, id, pid, kind, &text)?,
                 (Caller::User, Some(pid)) => event::take_by_hand(service, pid, kind, &text)?,
                 (Caller::User, None) => {}
             }

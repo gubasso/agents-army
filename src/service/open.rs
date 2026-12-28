@@ -14,14 +14,15 @@ use tokio::time::sleep;
 use super::config::missing_profiles;
 use super::focus;
 use super::sessions::{Sessions, failed};
-use super::{Caller, Service};
+use super::{Caller, Service, agents};
 use crate::adapters::environment::{self, Variables};
+use crate::adapters::files;
 use crate::adapters::processes::is_running;
-use crate::adapters::{files, process};
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::name::USER;
 use crate::domain::rank::Rank;
+use crate::domain::rule::as_one_text;
 use crate::domain::session::{Session, SessionId, State, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
@@ -277,21 +278,7 @@ fn create(
     new: &New,
     mut env: Variables,
 ) -> Result<(Session, Start), Failure> {
-    let program = &new.profile.start[0];
-    let path = env.get("PATH").map_or("", String::as_str);
-    let program = process::find_program(program, path).ok_or_else(|| {
-        let where_it_is_not = if program.contains('/') {
-            "is no full path of a program that this user can start"
-        } else {
-            "is not on the `PATH` of a login shell"
-        };
-        let why = format!(
-            "the program `{program}` of the agent `{}` {where_it_is_not}",
-            new.agent
-        );
-        refused("agents/no-program", why)
-            .next(format!("Install `{program}`, or choose another agent."))
-    })?;
+    let program = agents::find_program(&new.agent, &new.profile.start[0], &env, NOT_OPENED)?;
     let session = Session {
         id: Sessions::new_id(&new.sessions),
         name: new.name.clone(),
@@ -309,6 +296,9 @@ fn create(
         generation: 1,
         conversation: None,
         tab: None,
+        has_events: false,
+        process: None,
+        wait: None,
     };
     let scratch = service.folders.scratch(session.name.as_str());
     let command = command_of(new, draft, &session, &program, &scratch)?;
@@ -377,16 +367,21 @@ fn command_of(
         scratch: &scratch,
     };
     let message = first_message(&facts, draft.brief.as_ref());
+    let rules = as_one_text(&new.configuration.rules(session.rank));
     let words = [
         ("name", session.name.as_str()),
-        ("rules", ""),
+        ("rules", &rules),
         ("message", &message),
         ("dir", &dir),
     ];
     let template = &new.profile.start;
-    let more = new
-        .configuration
-        .texts(&["ranks", session.rank.name(), "args"]);
+    let of_the_rank = |key| ["ranks", session.rank.name(), key];
+    let mut more = if new.configuration.is_on(&of_the_rank("quiet")) {
+        new.profile.quiet.clone()
+    } else {
+        Vec::new()
+    };
+    more.extend(new.configuration.texts(&of_the_rank("args")));
     let filled = with_options(template, &fill(template, &words), &more);
     let mut command = filled.ok_or_else(|| {
         let why = format!(
@@ -403,9 +398,17 @@ fn command_of(
     // The files of the login shell can change the `PATH` of the terminal.
     command[0] = program.display().to_string();
     if command.iter().any(|part| part.len() > LONGEST_ARGUMENT) {
-        let why = format!("the first message has more than {LONGEST_ARGUMENT} bytes");
-        let failure = refused("sessions/too-long", why);
-        return Err(failure.next("Put the details into a file, and name it in the brief."));
+        let (what, next) = if rules.len() > message.len() {
+            (
+                "the text of the rules",
+                "Shorten the texts in your rule files.",
+            )
+        } else {
+            let next = "Put the details into a file, and name it in the brief.";
+            ("the first message", next)
+        };
+        let why = format!("{what} has more than {LONGEST_ARGUMENT} bytes");
+        return Err(refused("sessions/too-long", why).next(next));
     }
     Ok(command)
 }

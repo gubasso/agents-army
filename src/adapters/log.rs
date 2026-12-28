@@ -5,18 +5,17 @@ use std::io;
 use std::path::Path;
 use std::sync::Mutex;
 
-use jiff::Timestamp;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
 
-use super::files;
+use super::{clock, files};
 
-/// The time in UTC and in whole seconds.
+/// The time of a line.
 struct Utc;
 
 impl FormatTime for Utc {
     fn format_time(&self, out: &mut Writer<'_>) -> fmt::Result {
-        write!(out, "{:.0}", Timestamp::now())
+        out.write_str(&clock::now())
     }
 }
 

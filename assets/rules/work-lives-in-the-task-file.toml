@@ -1,0 +1,3 @@
+[work-lives-in-the-task-file]
+ranks = ["captain"]
+text = "Keep the work of your scope in the task file: each task with its order, its condition of completion, and its dependencies. Read `agents-army skill show tasks` before you plan a new scope."

@@ -1,0 +1,113 @@
+//! What waits for the user. Each kind of work gives its items in this form, and
+//! the list has one order.
+
+use serde::{Deserialize, Serialize};
+
+use super::text::visible;
+use super::wait::{Wait, WaitKind};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: String,
+    pub kind: ItemKind,
+    pub r#box: ItemBox,
+    /// The session that waits, or `None` where the program itself asks.
+    pub session: Option<String>,
+    /// One line that says what the item is.
+    pub title: String,
+    /// What the user has to know at first sight.
+    pub mark: Option<String>,
+    /// When it began to wait, in UTC and in whole seconds.
+    pub since: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    Stuck,
+}
+
+impl ItemKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Stuck => "stuck",
+        }
+    }
+}
+
+/// The part of the list where the item stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemBox {
+    Inbox,
+}
+
+impl Item {
+    /// The item of a session that waits.
+    pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Self {
+        let text = match wait.kind {
+            WaitKind::Events => format!("agents-army agent settings {agent}"),
+            _ => session.to_owned(),
+        };
+        Self {
+            id: format!("w{}", wait.number),
+            kind: ItemKind::Stuck,
+            r#box: ItemBox::Inbox,
+            session: Some(session.to_owned()),
+            title: visible(&format!("{}: {text}", wait.kind.name())),
+            mark: None,
+            since: wait.since.clone(),
+        }
+    }
+
+    /// The letters and the number of the id, so that 10 comes after 9.
+    fn id_in_parts(&self) -> (&str, u64) {
+        let start = self.id.find(|sign: char| sign.is_ascii_digit());
+        let (letters, number) = self.id.split_at(start.unwrap_or(self.id.len()));
+        (letters, number.parse().unwrap_or(u64::MAX))
+    }
+}
+
+/// The items from the oldest to the newest.
+pub fn in_order(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by(|one, other| {
+        let key = |item: &Item| item.since.clone();
+        let by_time = key(one).cmp(&key(other));
+        by_time.then_with(|| one.id_in_parts().cmp(&other.id_in_parts()))
+    });
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(number: u64, kind: WaitKind, since: &str) -> Wait {
+        Wait {
+            number,
+            kind,
+            since: since.to_owned(),
+            process: None,
+        }
+    }
+
+    // VERIFIES inbox:one-place-for-everything
+    #[test]
+    fn a_wait_names_its_kind_and_its_text() {
+        let title = |kind| Item::stuck("one", "ro\nbin", &wait(3, kind, "")).title;
+        assert_eq!(title(WaitKind::Dialog), "dialog: one");
+        let settings = "events: agents-army agent settings ro\\nbin";
+        assert_eq!(title(WaitKind::Events), settings);
+    }
+
+    // VERIFIES inbox:one-place-for-everything
+    #[test]
+    fn the_oldest_item_comes_first() {
+        let item =
+            |number, since| Item::stuck("one", "robin", &wait(number, WaitKind::Menu, since));
+        let (early, late) = ("2026-12-28T09:12:00Z", "2026-12-28T09:12:01Z");
+        let items = in_order(vec![item(1, late), item(10, early), item(9, early)]);
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["w9", "w10", "w1"]);
+    }
+}

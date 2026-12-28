@@ -255,6 +255,12 @@ impl Given<'_> {
         }
     }
 
+    /// A field that is right alone has a mistake beside another one.
+    pub fn refuse(&mut self, path: &str, why: &str, fix: &str) {
+        let line = self.lines.get(path).copied();
+        self.push(line, why.to_owned(), fix);
+    }
+
     /// A word in braces that has no value in this command.
     pub fn refuses_the_word(&mut self, path: &str, word: &str) {
         let word = format!("{{{word}}}");

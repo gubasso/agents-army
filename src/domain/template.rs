@@ -40,6 +40,11 @@ pub fn with_options(command: &[String], filled: &[String], more: &[String]) -> O
     Some([before, more, after].concat())
 }
 
+/// Whether a command has a place for more options.
+pub fn takes_more(command: &[String]) -> bool {
+    place_of_more(command).is_some()
+}
+
 /// The place where more options cannot take the message as a value: before the
 /// `--` in front of the message, or else before the last option that holds its
 /// own value. Without a message, it is the end.

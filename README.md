@@ -43,7 +43,13 @@ target/debug/agents-army focus worker-shop # the tab of this session in front
 target/debug/agents-army agent list       # each coding agent that a session can use
 ```
 
-An agent reports its state only with the settings of its profile. Each profile in [`assets/agents/`](./assets/agents/) names the file and the text for them. The settings call `agents-army event`, so put the program on the `PATH`.
+An agent reports its state only with the settings of its profile. Each profile in [`assets/agents/`](./assets/agents/) names the file and the text for them. The settings call `agents-army event`, so put the program on the `PATH`. The program prints the text, and changes no file of an agent:
+
+```bash
+target/debug/agents-army agent settings claude # the text to add, and its file
+target/debug/agents-army doctor agents         # each agent in use: its program, version, settings, and gaps
+target/debug/agents-army pending               # each session that waits for you, with the oldest one first
+```
 
 With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default your editor and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
 
@@ -57,6 +63,13 @@ The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program
 target/debug/agents-army config options   # each key with its type, values, default, and meaning
 target/debug/agents-army config list      # each value in use, with its level and its line
 target/debug/agents-army doctor config    # each mistake, with its next step
+```
+
+Each session gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./_docs/specs/SPEC-rules/interface-contract.md) states its form:
+
+```bash
+target/debug/agents-army rules show captain # the rules of a rank, each with its source
+target/debug/agents-army whoami             # in a session: its name, rank, and superior
 ```
 
 ## Development

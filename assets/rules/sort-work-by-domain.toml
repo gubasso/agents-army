@@ -1,0 +1,3 @@
+[sort-work-by-domain]
+ranks = ["captain"]
+text = "A domain is a part of the project that can change on its own, such as the payments or the search. Write each one into your task file with `agents-army domain add`, also when you have only one, with a text that says what belongs to it. When new work arrives, compare it with these texts: it joins a domain, or it opens a new one. Correct a text that no longer fits."

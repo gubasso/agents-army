@@ -1,0 +1,2 @@
+[merge-needs-a-yes]
+text = "Ask the user before you merge into the default branch of a project, unless the user gave a general approval. Never ask about a push: it is a script. In a repository with no forge, send the update of the default branch as a script after the yes."

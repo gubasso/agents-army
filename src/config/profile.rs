@@ -190,6 +190,26 @@ mod tests {
         }
     }
 
+    // VERIFIES agents:gap-is-stated
+    #[test]
+    fn each_gap_of_a_shipped_profile_tells_what_happens() {
+        for (name, text) in agent::Agent::SHIPPED {
+            let agent = fields::read::<agent::Agent>(name, text.as_bytes()).unwrap();
+            let gaps = agent.gaps();
+            for own in &agent.cannot {
+                // Without the author of an entry, no entry has to be left out.
+                let has_no_author = agent.conversation_form().is_none();
+                let is_told = gaps.iter().any(|gap| gap.ability == own)
+                    || (own == "conversation.skip" && has_no_author);
+                assert!(is_told, "{name}: `{own}`");
+            }
+            for gap in gaps {
+                let own = agent.cannot.iter().any(|own| own == gap.ability);
+                assert!(own, "{name}: `{}`", gap.ability);
+            }
+        }
+    }
+
     /// Both programs that start Claude Code edit a notebook through another field.
     #[test]
     fn each_tool_that_edits_a_file_has_a_field_for_its_path() {
@@ -245,7 +265,7 @@ mod tests {
         assert_eq!(words(&own, "process"), paths);
         assert_eq!(
             words(&shipped("codex-session"), "process"),
-            ["codex-session"]
+            ["codex-session", "codex", "codex.js"]
         );
         // Only a resume finds the account of a conversation.
         let message = shipped("codex-session")["message"].clone();

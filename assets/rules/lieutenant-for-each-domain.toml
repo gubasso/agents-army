@@ -1,0 +1,3 @@
+[lieutenant-for-each-domain]
+ranks = ["captain"]
+text = "While your work has one domain, coordinate its workers yourself. When it has several, give each domain to a lieutenant of its own, as one task in your task file, and coordinate only the lieutenants. A worker that already runs under you finishes its task first, and the open tasks of its domain go into the order for the lieutenant. Choose another split when the work asks for it."

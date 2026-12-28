@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::adapters::environment::Variables;
 use crate::adapters::files::Source;
+use crate::config::profile::agent::Settings;
 use crate::config::{Context, Problem, Reading};
+use crate::domain::item::Item;
 use crate::domain::rank::Rank;
+use crate::domain::rule::Rule;
 use crate::domain::session::{Event, SessionId, State};
 
 /// What a command asks for.
@@ -29,6 +32,14 @@ pub enum Request {
     List { live: bool, dir: Option<String> },
     /// The agent profiles.
     Agents,
+    /// The settings that an agent needs.
+    Settings { agent: String },
+    /// The session that calls.
+    Me,
+    /// The items that wait for the user.
+    Pending,
+    /// The rules of a rank in one context.
+    Rules { rank: Rank, context: Context },
     /// The agent of the session reports something, in its own words.
     Event { kind: Event, text: String },
 }
@@ -82,11 +93,15 @@ pub type Answer = Result<Reply, Failure>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    Config(Settings),
+    Config(Configured),
     Opened(Opened),
     Place(ShownPlace),
     Sessions(Vec<Listed>),
     Agents(Vec<ListedAgent>),
+    Rules(ShownRules),
+    Settings(Settings),
+    Me(Me),
+    Items(Vec<Item>),
     Nothing,
 }
 
@@ -155,9 +170,24 @@ pub struct ListedAgent {
     pub problems: Vec<Problem>,
 }
 
+/// The session that called, with its rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Me {
+    pub session: Listed,
+    pub rules: ShownRules,
+}
+
+/// The rules of a rank.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownRules {
+    pub rules: Vec<Rule>,
+    /// The mistakes of the configuration that did not stop the command.
+    pub warnings: Vec<String>,
+}
+
 /// Values of the configuration in one context.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Settings {
+pub struct Configured {
     /// The root of the project whose values count.
     pub project: Option<String>,
     pub values: Vec<Reading>,

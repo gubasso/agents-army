@@ -3,7 +3,7 @@
 start = ["codex-session", "--", "--config=developer_instructions={rules}", "{message}"]
 resume = ["codex-session", "--", "resume", "{conversation}", "--config=developer_instructions={rules}"]
 quiet = ["--config=tui.notifications=false"]
-process = ["codex-session"]
+process = ["codex-session", "codex", "codex.js"]
 skills = "~/.agents/skills"
 cannot = [
   "message.when_idle",

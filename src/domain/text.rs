@@ -13,6 +13,16 @@ pub fn visible(text: &str) -> String {
     escaped(text, false)
 }
 
+/// A text of several lines for a person or a pipe. Only its line ends and its tabs
+/// stay as they are.
+pub fn lines_of(text: &str) -> String {
+    let line = |line: &str| {
+        let parts: Vec<String> = line.split('\t').map(visible).collect();
+        parts.join("\t") + "\n"
+    };
+    text.lines().map(line).collect()
+}
+
 fn escaped(text: &str, in_quotes: bool) -> String {
     let mut shown = String::with_capacity(text.len());
     for sign in text.chars() {

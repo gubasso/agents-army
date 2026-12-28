@@ -1,0 +1,3 @@
+[one-track-per-unit-of-work]
+ranks = ["captain", "lieutenant"]
+text = "Inside a domain, prefer one worktree, one branch, and one worker for each feature or plan, and keep its tasks together. Give a second worker a part only when both change different files. Choose another split when the work asks for it."

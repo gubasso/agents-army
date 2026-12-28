@@ -1,0 +1,3 @@
+[worker-reports-a-block]
+ranks = ["worker"]
+text = "Report what blocks you at once, with what you tried."

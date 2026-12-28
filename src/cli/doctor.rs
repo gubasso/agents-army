@@ -6,6 +6,19 @@ use super::config::ContextArgs;
 
 #[derive(Debug, Subcommand)]
 pub enum DoctorCommand {
+    /// Check each agent in use: its program, its version, its settings, and what
+    /// it cannot do.
+    #[command(after_help = "\
+Exit codes:
+  0   no check failed, and each one ran
+  1   a check failed or did not run
+  2   wrong use
+  78  only a mistake in the configuration or a profile kept a check from its work")]
+    Agents {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Check each key and each value of the configuration.
     #[command(after_help = "\
 Exit codes:

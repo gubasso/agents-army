@@ -1,7 +1,10 @@
 //! The output of the commands. No other folder prints.
 
 pub mod agents;
+pub mod checks;
 pub mod config;
+pub mod items;
+pub mod rules;
 pub mod sessions;
 mod table;
 

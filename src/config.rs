@@ -6,6 +6,7 @@ mod levels;
 mod options;
 mod problem;
 pub mod profile;
+mod rules;
 mod types;
 
 pub use key::{Key, nearest, unknown_key};

@@ -1,0 +1,3 @@
+[check-before-you-accept]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "Check each result yourself before you accept it: read the difference, run the command, or read the output."

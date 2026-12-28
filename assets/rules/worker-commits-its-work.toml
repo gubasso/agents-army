@@ -1,0 +1,3 @@
+[worker-commits-its-work]
+ranks = ["worker"]
+text = "Commit your finished work in the form of the project, with its checks passed, before you report."

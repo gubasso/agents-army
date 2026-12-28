@@ -34,15 +34,24 @@ pub fn run(command: ConfigCommand) -> Result<Exit, Failure> {
     Ok(Exit::Done)
 }
 
-/// The folder comes from the caller, because the service runs somewhere else.
+/// The context of the options.
 pub fn context_of(args: ContextArgs) -> Result<Context, Failure> {
     if args.general {
         return Ok(Context::General);
     }
-    let failed = |why: String| {
-        Failure::new(Exit::Failed, "config/no-project", NOT_SHOWN, why)
-            .next("Go to a folder that exists, or use `--general`.")
-    };
+    let next = "Go to a folder that exists, or use `--general`.";
+    context_of_the_folder(args.project, NOT_SHOWN, next)
+}
+
+/// The context of the option `--project`, or of the current folder. The folder
+/// comes from the caller, because the service runs somewhere else.
+pub fn context_of_the_folder(
+    project: Option<PathBuf>,
+    what: &str,
+    next: &str,
+) -> Result<Context, Failure> {
+    let failed =
+        |why: String| Failure::new(Exit::Failed, "config/no-project", what, why).next(next);
     let here = || {
         std::env::current_dir()
             .map_err(|error| failed(format!("the current folder cannot be read: {error}")))
@@ -51,10 +60,10 @@ pub fn context_of(args: ContextArgs) -> Result<Context, Failure> {
         let text = folder.into_os_string().into_string();
         text.map_err(|name| {
             let why = format!("the name of the folder is no UTF-8: {}", name.display());
-            failed(why).next("Give the folder another name, or use `--general`.")
+            failed(why)
         })
     };
-    match args.project {
+    match project {
         // A full path counts also where the current folder is gone.
         Some(folder) if folder.is_absolute() => Ok(Context::Project(text(folder)?)),
         Some(folder) => Ok(Context::Project(text(here()?.join(folder))?)),

@@ -1,11 +1,14 @@
-//! `doctor config`.
+//! `doctor agents` and `doctor config`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::client;
 use super::config::context_of;
 use crate::adapters::folders::{self, Folders};
+use crate::cli::config::ContextArgs;
 use crate::cli::doctor::DoctorCommand;
+use crate::domain::check::Verdict;
 use crate::protocol::{Ask, Exit, Failure, Reply, Request};
 use crate::{service, ui};
 
@@ -14,8 +17,46 @@ const LIMIT: Duration = Duration::from_secs(2);
 
 const NOT_CHECKED: &str = "The configuration was not checked.";
 
+const NO_AGENTS: &str = "The agents were not checked.";
+
 pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
-    let DoctorCommand::Config { context, json } = command;
+    match command {
+        DoctorCommand::Agents { json } => agents(json),
+        DoctorCommand::Config { context, json } => config(context, json),
+    }
+}
+
+fn agents(as_json: bool) -> Result<Exit, Failure> {
+    let folders = find_folders(NO_AGENTS)?;
+    let checks = service::check_agents(&folders, agents_of_the_sessions())?;
+    ui::checks::list(&checks, as_json)?;
+    Ok(match Verdict::of(&checks) {
+        Verdict::Well => Exit::Done,
+        Verdict::Configuration => Exit::Configuration,
+        Verdict::Problem => Exit::Failed,
+    })
+}
+
+/// The agent of each live session, or why nobody knows them.
+fn agents_of_the_sessions() -> Result<BTreeSet<String>, String> {
+    let runtime = folders::runtime();
+    let runtime = runtime.ok_or("the service has no folder: `XDG_RUNTIME_DIR` is not set")?;
+    let request = Request::List {
+        live: true,
+        dir: None,
+    };
+    match client::call(&runtime, &request, Some(LIMIT), NO_AGENTS) {
+        Ok(Reply::Sessions(sessions)) => {
+            // An agent without a rank belongs to no session.
+            let own = sessions.into_iter().filter(|one| one.rank.is_some());
+            Ok(own.map(|session| session.agent).collect())
+        }
+        Ok(_) => Err(client::wrong_answer(NO_AGENTS).why),
+        Err(failure) => Err(failure.why),
+    }
+}
+
+fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {
     let context = context_of(context)?;
     let request = Request::Config {
         context: context.clone(),
@@ -31,7 +72,7 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
         .filter(|answer| !matches!(answer, Err(failure) if *failure.code == *client::NO_ANSWER));
     let answer = match answer {
         Some(answer) => answer,
-        None => service::check_configuration(&find_folders()?, &context),
+        None => service::check_configuration(&find_folders(NOT_CHECKED)?, &context),
     };
     let Reply::Config(values) = answer? else {
         return Err(client::wrong_answer(NOT_CHECKED));
@@ -44,14 +85,8 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
     })
 }
 
-fn find_folders() -> Result<Folders, Failure> {
+fn find_folders(what: &str) -> Result<Folders, Failure> {
     Folders::find().map_err(|error| {
-        Failure::new(
-            Exit::Failed,
-            "program/no-home",
-            NOT_CHECKED,
-            error.to_string(),
-        )
-        .next("Set `HOME`.")
+        Failure::new(Exit::Failed, "program/no-home", what, error.to_string()).next("Set `HOME`.")
     })
 }

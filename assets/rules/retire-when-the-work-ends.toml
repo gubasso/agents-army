@@ -1,0 +1,3 @@
+[retire-when-the-work-ends]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "When a session under you finished its work and no next order fits it, retire it. A session that only waits can still have work: look at its tasks and open items first."

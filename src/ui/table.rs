@@ -50,10 +50,15 @@ impl Cell {
     }
 }
 
+/// Whether stdout is a terminal.
+pub fn is_for_a_person() -> bool {
+    io::stdout().is_terminal()
+}
+
 /// The rows for stdout: columns with color in a terminal, and else one tab
 /// between two values.
 pub fn table(rows: &[Vec<Cell>]) -> String {
-    if !io::stdout().is_terminal() {
+    if !is_for_a_person() {
         return lines(rows);
     }
     let no_color = env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());

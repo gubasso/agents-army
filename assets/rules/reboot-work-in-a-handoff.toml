@@ -1,0 +1,2 @@
+[reboot-work-in-a-handoff]
+text = "When your work must wait for a restart of the host, write a handoff with `agents-army handoff new --for reboot`. Keep no list of such work elsewhere."

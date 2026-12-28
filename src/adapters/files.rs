@@ -5,6 +5,9 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
@@ -84,6 +87,41 @@ pub fn read_up_to(source: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     Ok(content)
 }
 
+/// The start of a file, up to the limit.
+pub fn read_start(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut content = Vec::new();
+    let file = File::open(path)?;
+    file.take(limit).read_to_end(&mut content)?;
+    Ok(content)
+}
+
+/// Take what another program sends, up to its end or for this long. A text above
+/// the limit is taken too, and only its start comes back.
+pub fn take_all(
+    source: impl Read + Send + 'static,
+    limit: u64,
+    time: Duration,
+) -> io::Result<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    let work = move || {
+        let mut source = source;
+        let mut content = Vec::new();
+        let read = source.by_ref().take(limit).read_to_end(&mut content);
+        let is_sent = sender.send(read.map(|_| content)).is_ok();
+        // A writer that finds a closed pipe can stop.
+        if is_sent {
+            let _ = io::copy(&mut source, &mut io::sink());
+        }
+    };
+    thread::Builder::new().spawn(work)?;
+    let start = Instant::now();
+    let content = receiver.recv_timeout(time);
+    let content = content.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+    // The reader lets go of its side at the end of the source.
+    let _ = receiver.recv_timeout(time.saturating_sub(start.elapsed()));
+    Ok(content)
+}
+
 /// Make an empty folder that only this user can use. What was there goes away.
 pub fn create_empty_folder(path: &Path) -> io::Result<()> {
     remove_folder(path)?;
@@ -100,12 +138,17 @@ pub fn remove_folder(path: &Path) -> io::Result<()> {
 
 /// Whether a file fits a full path, where `*` stands for any text inside one name.
 pub fn is_there(pattern: &str) -> bool {
-    fn is_below(place: &Path, names: &[&str]) -> bool {
+    find(pattern, |_| Some(())).is_some()
+}
+
+/// What the caller finds first in the files that fit a full path with `*`.
+pub fn find<T>(pattern: &str, look: impl Fn(&Path) -> Option<T>) -> Option<T> {
+    fn below<T>(place: &Path, names: &[&str], look: &dyn Fn(&Path) -> Option<T>) -> Option<T> {
         let Some((name, rest)) = names.split_first() else {
-            return place.is_file();
+            return place.is_file().then(|| look(place)).flatten();
         };
         if !name.contains('*') {
-            return is_below(&place.join(name), rest);
+            return below(&place.join(name), rest, look);
         }
         let entries = fs::read_dir(place).into_iter().flatten().flatten();
         entries
@@ -115,10 +158,15 @@ pub fn is_there(pattern: &str) -> bool {
                     .to_str()
                     .is_some_and(|own| fits(name, own))
             })
-            .any(|entry| is_below(&entry.path(), rest))
+            .find_map(|entry| below(&entry.path(), rest, look))
     }
     let names: Vec<&str> = pattern.split('/').filter(|name| !name.is_empty()).collect();
-    is_below(Path::new("/"), &names)
+    below(Path::new("/"), &names, &look)
+}
+
+/// When a file changed last.
+pub fn changed(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|data| data.modified()).ok()
 }
 
 /// Whether this user can start the file as a program.

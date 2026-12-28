@@ -1,5 +1,7 @@
 //! Which agent a process is, by its command line.
 
+use serde::{Deserialize, Serialize};
+
 use super::path_pattern::{PathPattern, fits};
 
 /// A program that runs a script, with the options that stand before the script.
@@ -370,6 +372,90 @@ enum Meaning {
     Instead,
 }
 
+/// A process, which no later one can be: its id, and its start in ticks after the
+/// start of the computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ProcessId {
+    pub pid: u32,
+    pub started: u64,
+}
+
+/// A running agent above a process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    pub id: ProcessId,
+    pub parent: u32,
+    pub program: Program,
+    /// The names of the profiles whose `process` names this program.
+    pub profiles: Vec<String>,
+}
+
+/// What a process runs: a program, or a script of an interpreter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub name: String,
+    pub is_script: bool,
+}
+
+impl Program {
+    /// The program of a command line.
+    pub fn of(command: &[String]) -> Self {
+        let programs = programs_of(command);
+        Self {
+            name: programs
+                .last()
+                .map_or("", |path| last_part(path))
+                .to_owned(),
+            is_script: programs.len() > 1,
+        }
+    }
+
+    /// Whether this program can be the agent that the outer one starts. A script and
+    /// its binary can have the same name.
+    fn is_started_by(&self, outer: &Self) -> bool {
+        self.name != outer.name || (outer.is_script && !self.is_script)
+    }
+}
+
+impl Sender {
+    /// Whether this agent and the one that started it are one agent. A program can
+    /// start its agent as its child, with no process between them, and one profile
+    /// then names both programs.
+    fn is_one_with(&self, outer: &Self) -> bool {
+        self.parent == outer.id.pid
+            && self.program.is_started_by(&outer.program)
+            && self
+                .profiles
+                .iter()
+                .any(|name| outer.profiles.contains(name))
+    }
+}
+
+/// Whether the innermost of these agents works for another one of them. They
+/// stand from the innermost to the outermost. `last` sent the last event of the
+/// session. `line` holds the agent that is known to run there, and each process
+/// above it.
+///
+/// An agent can lose its parent, for example when a shell starts it in the
+/// background. It is in no line with the known one, and works for it.
+pub fn is_inside_another(agents: &[Sender], last: Option<ProcessId>, line: &[ProcessId]) -> bool {
+    let is_apart = agents.first().is_some_and(|sender| {
+        let runs_beside = |last: &ProcessId| agents.iter().all(|agent| agent.id != *last);
+        line.first().is_some_and(runs_beside) && !line.contains(&sender.id)
+    });
+    if is_apart {
+        return true;
+    }
+    let place = agents.iter().position(|agent| Some(agent.id) == last);
+    place.map_or_else(
+        || {
+            let mut pairs = agents.windows(2);
+            pairs.any(|pair| !pair[0].is_one_with(&pair[1]))
+        },
+        |place| place > 0,
+    )
+}
+
 /// The name of an agent profile, with the names of its running program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Known {
@@ -387,6 +473,18 @@ pub fn agent_of<'a>(
     finds_the_conversation: impl Fn(&str) -> bool,
     default: &str,
 ) -> Option<&'a str> {
+    let fitting = agents_with(command, known, home);
+    if let [one] = fitting[..] {
+        return Some(one);
+    }
+    let keyed = fitting
+        .into_iter()
+        .map(|agent| (!finds_the_conversation(agent), agent != default, agent));
+    keyed.min().map(|(_, _, agent)| agent)
+}
+
+/// The name of each profile whose `process` names the program of a command line.
+pub fn agents_with<'a>(command: &[String], known: &'a [Known], home: &str) -> Vec<&'a str> {
     let programs = programs_of(command);
     let is_one = |own: &String| {
         programs.iter().any(|program| {
@@ -398,14 +496,7 @@ pub fn agent_of<'a>(
         })
     };
     let fitting = known.iter().filter(|one| one.process.iter().any(is_one));
-    let fitting: Vec<&str> = fitting.map(|one| one.agent.as_str()).collect();
-    if let [one] = fitting[..] {
-        return Some(one);
-    }
-    let keyed = fitting
-        .into_iter()
-        .map(|agent| (!finds_the_conversation(agent), agent != default, agent));
-    keyed.min().map(|(_, _, agent)| agent)
+    fitting.map(|one| one.agent.as_str()).collect()
 }
 
 /// The programs that a command line names: its first entry, and for an
@@ -604,5 +695,107 @@ mod tests {
         assert_eq!(of("ibis", &["heron", "ibis"]).as_deref(), Some("ibis"));
         assert_eq!(of("finch", &["ibis"]).as_deref(), Some("ibis"));
         assert_eq!(of("ibis", &[]).as_deref(), Some("ibis"));
+    }
+
+    // VERIFIES agents:event-counts-for-its-own-session
+    #[test]
+    fn an_agent_inside_another_one_is_known() {
+        // Each one is a process with its parent and its program.
+        let is_inside = |line: &[(u32, u32, &str)], last: Option<u32>| {
+            let id = |pid| ProcessId { pid, started: 1 };
+            let sender = |(pid, parent, program): &(u32, u32, &str)| Sender {
+                id: id(*pid),
+                parent: *parent,
+                program: Program::of(&words(&program.split(' ').collect::<Vec<_>>())),
+                profiles: match *program {
+                    "codex" | "node codex" | "node codex.js" => {
+                        vec!["codex".to_owned(), "codex-session".to_owned()]
+                    }
+                    other => vec![other.to_owned()],
+                },
+            };
+            let line: Vec<Sender> = line.iter().map(sender).collect();
+            is_inside_another(&line, last.map(id), &[])
+        };
+        assert!(!is_inside(&[], None));
+        assert!(!is_inside(&[(2, 1, "claude")], None));
+        assert!(!is_inside(&[(2, 1, "claude")], Some(2)));
+        // Between the two, a shell stands, or the agent started itself.
+        assert!(is_inside(&[(4, 3, "codex"), (2, 1, "claude")], None));
+        assert!(is_inside(&[(3, 2, "claude"), (2, 1, "claude")], None));
+        // No profile names both programs.
+        assert!(is_inside(&[(3, 2, "codex"), (2, 1, "claude")], None));
+        assert!(!is_inside(
+            &[(3, 2, "codex"), (2, 1, "codex-session")],
+            None
+        ));
+        // A script starts the agent as its child.
+        let pair = [(3, 2, "codex"), (2, 1, "node codex.js")];
+        assert!(!is_inside(&pair, None));
+        assert!(!is_inside(&pair, Some(3)));
+        // The script can have the name of its binary, and the other way round one
+        // agent started another one.
+        assert!(!is_inside(&[(3, 2, "codex"), (2, 1, "node codex")], None));
+        for script in ["node codex", "node codex.js"] {
+            let line = [(4, 3, "codex"), (3, 2, script), (2, 1, "codex-session")];
+            assert!(!is_inside(&line, None));
+            assert!(!is_inside(&line, Some(4)));
+            let inner = [(5, 4, "codex"), line[0], line[1], line[2]];
+            assert!(is_inside(&inner, None));
+            assert!(is_inside(&inner, Some(4)));
+        }
+        assert!(is_inside(&[(3, 2, "node codex"), (2, 1, "codex")], None));
+        assert!(is_inside(
+            &[(3, 2, "node codex"), (2, 1, "node codex")],
+            None
+        ));
+        // The outer one sent an event before, so it is an agent of its own.
+        assert!(is_inside(&pair, Some(2)));
+        assert!(is_inside(&[(5, 4, "pi"), pair[0], pair[1]], Some(3)));
+        // The program started its agent again.
+        assert!(!is_inside(&[(9, 2, "codex"), pair[1]], Some(3)));
+    }
+
+    // VERIFIES agents:event-counts-for-its-own-session
+    #[test]
+    fn an_agent_in_the_background_works_for_the_one_that_runs() {
+        let id = |pid| ProcessId { pid, started: 1 };
+        // The senders have only a shell of the background above them.
+        let is_inside = |senders: &[u32], last: u32, line: &[u32]| {
+            let sender = |pid: &u32| Sender {
+                id: id(*pid),
+                parent: 1,
+                program: Program::of(&words(&["claude"])),
+                profiles: vec!["claude".to_owned()],
+            };
+            let senders: Vec<Sender> = senders.iter().map(sender).collect();
+            let line: Vec<ProcessId> = line.iter().map(|pid| id(*pid)).collect();
+            is_inside_another(&senders, Some(id(last)), &line)
+        };
+        assert!(is_inside(&[7], 3, &[3, 2, 1]));
+        // The last one ended, or it is the sender, or the sender started it.
+        assert!(!is_inside(&[7], 3, &[]));
+        assert!(!is_inside(&[3], 3, &[3, 2, 1]));
+        assert!(!is_inside(&[2], 3, &[3, 2, 1]));
+        // No agent is above the caller, so nothing tells another one.
+        assert!(!is_inside(&[], 3, &[3, 2, 1]));
+    }
+
+    // VERIFIES agents:event-counts-for-its-own-session
+    #[test]
+    fn a_script_and_its_binary_are_two_programs() {
+        let program = |command: &[&str]| {
+            let program = Program::of(&words(command));
+            (program.name, program.is_script)
+        };
+        let script = program(&["node", "/opt/robin/robin.js", "--once"]);
+        assert_eq!(script, ("robin.js".to_owned(), true));
+        let binary = program(&["/opt/robin/vendor/robin", "--once"]);
+        assert_eq!(binary, ("robin".to_owned(), false));
+        assert_eq!(
+            program(&["node", "/usr/bin/robin"]),
+            ("robin".to_owned(), true)
+        );
+        assert_eq!(program(&[]), (String::new(), false));
     }
 }

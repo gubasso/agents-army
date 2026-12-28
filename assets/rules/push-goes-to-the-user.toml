@@ -1,0 +1,2 @@
+[push-goes-to-the-user]
+text = "Every push is a script for the user. Commit on a branch, send the push as a script, and open the request for the merge after the push landed, where you have the right to. Where the user keeps commits that nobody pushed, commit locally and send no push."

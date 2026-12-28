@@ -1,0 +1,3 @@
+[read-the-load-before-an-order]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "Before you give new work to a captain or a lieutenant, run `agents-army task list --owner <session>` and compare the work with the text of each domain. Say in the order which domain it belongs to, or that it is a new one."

@@ -1,0 +1,3 @@
+[one-result-per-order]
+ranks = ["general", "colonel", "captain", "lieutenant"]
+text = "Report one result per order to the one who gave it."

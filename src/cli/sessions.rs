@@ -8,7 +8,7 @@ use clap::builder::TypedValueParser as _;
 
 use crate::domain::rank::Rank;
 
-fn rank() -> impl clap::builder::TypedValueParser<Value = Rank> {
+pub fn rank() -> impl clap::builder::TypedValueParser<Value = Rank> {
     PossibleValuesParser::new(Rank::ALL.map(Rank::name))
         .try_map(|text| Rank::parse(&text).ok_or("no rank"))
 }
@@ -82,6 +82,21 @@ pub struct ListArgs {
     /// Show only the sessions of the project that holds this folder.
     #[arg(long, value_name = "FOLDER")]
     pub dir: Option<PathBuf>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0  the session was shown
+  1  the command failed, or the user ran it
+  2  wrong use")]
+pub struct WhoamiArgs {
+    /// Print the rules that a new session in this place would get.
+    #[arg(long, conflicts_with = "json")]
+    pub rules: bool,
     /// Print JSON.
     #[arg(long)]
     pub json: bool,

@@ -1,13 +1,15 @@
-//! The output of `open` and `list`.
+//! The output of `open`, `focus`, `list`, and `whoami`.
 
 use std::fmt::Write as _;
 
 use serde::Serialize;
 
 use super::table::{Cell, Color, table};
+use crate::domain::rank::Rank;
+use crate::domain::rule::as_one_text;
 use crate::domain::session::State;
-use crate::domain::text::visible;
-use crate::protocol::{Failure, Listed, Opened, ShownPlace};
+use crate::domain::text::{lines_of, visible};
+use crate::protocol::{Failure, Listed, Me, Opened, ShownPlace};
 
 /// Tell which session takes the order, and where it works.
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
@@ -60,7 +62,7 @@ pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
         let or_none = |text: Option<&str>| Cell::plain(text.unwrap_or("-"));
         vec![
             Cell::plain(&session.name),
-            or_none(session.rank.map(crate::domain::rank::Rank::name)),
+            or_none(session.rank.map(Rank::name)),
             Cell::plain(&session.superior),
             Cell::plain(&session.agent),
             Cell::colored(session.state.name(), color_of(session.state)),
@@ -72,10 +74,41 @@ pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
     super::text(&table(&rows.collect::<Vec<_>>()))
 }
 
+/// Print the facts of the session that calls, or only its rules.
+pub fn me(me: &Me, only_rules: bool, as_json: bool) -> Result<(), Failure> {
+    #[derive(Serialize)]
+    struct Object<'a> {
+        session: &'a Listed,
+    }
+    let session = &me.session;
+    if as_json {
+        return super::json(&Object { session });
+    }
+    if only_rules {
+        super::warn(&me.rules.warnings);
+        return super::text(&lines_of(&as_one_text(&me.rules.rules)));
+    }
+    let scope = session.scope.as_deref().unwrap_or("-");
+    let rows = [
+        ("name", session.name.as_str()),
+        ("rank", session.rank.map_or("-", Rank::name)),
+        ("superior", &session.superior),
+        ("chain", &session.chain),
+        ("task", session.task.as_deref().unwrap_or("-")),
+        ("scope", scope),
+        ("folder", &session.dir),
+        ("agent", &session.agent),
+        ("state", session.state.name()),
+    ];
+    let rows = rows.map(|(word, value)| vec![Cell::plain(word), Cell::plain(value)]);
+    super::text(&table(&rows))
+}
+
 const fn color_of(state: State) -> Color {
     match state {
         State::Working | State::Starting => Color::Green,
         State::Idle => Color::Blue,
+        State::Stuck => Color::Red,
         State::Ended => Color::Gray,
         State::Unknown => Color::Yellow,
     }

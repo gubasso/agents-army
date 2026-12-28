@@ -6,6 +6,8 @@ mod agent;
 mod client;
 mod config;
 mod doctor;
+mod pending;
+mod rules;
 mod service;
 mod sessions;
 mod usage;
@@ -54,10 +56,13 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
         Command::Open(args) => sessions::open(args),
         Command::Focus(args) => sessions::focus(args),
         Command::List(args) => sessions::list(args),
-        Command::Agent(command) => agent::run(&command),
+        Command::Whoami(args) => sessions::whoami(&args),
+        Command::Pending(args) => pending::run(&args),
+        Command::Agent(command) => agent::run(command),
         Command::Event(args) => agent::event(&args),
         Command::Adapter(command) => Ok(adapter::run(command)),
         Command::Config(command) => config::run(command),
+        Command::Rules(command) => rules::run(command),
         Command::Doctor(command) => doctor::run(command),
         Command::Service(command) => service::run(&command),
     }

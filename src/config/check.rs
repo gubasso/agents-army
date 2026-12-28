@@ -33,6 +33,8 @@ pub struct Checked {
     /// The path of each section of a project, as the file writes it.
     pub projects: Vec<String>,
     pub problems: Vec<Problem>,
+    /// Whether nobody can read the file, so that what it sets stays unknown.
+    pub is_closed: bool,
 }
 
 /// Read a file and check each key of it.
@@ -42,6 +44,7 @@ pub fn check(origin: &str, bytes: &[u8]) -> Checked {
         Ok(both) => both,
         Err(problem) => {
             checked.problems.push(problem);
+            checked.is_closed = true;
             return checked;
         }
     };

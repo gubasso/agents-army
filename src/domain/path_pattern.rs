@@ -84,8 +84,44 @@ fn name_fits(pattern: &str, name: &str) -> bool {
     true
 }
 
+/// Whether one path can fit both of two expanded patterns.
+pub fn share_a_path(one: &str, other: &str) -> bool {
+    let mut names = other.split('/');
+    let all = one
+        .split('/')
+        .all(|part| names.next().is_some_and(|name| share_a_name(part, name)));
+    all && names.next().is_none()
+}
+
+fn share_a_name(one: &str, other: &str) -> bool {
+    let other: Vec<char> = other.chars().collect();
+    // Whether the start of `one` up to here, and each start of `other`, can stand
+    // for the same text.
+    let mut starts = vec![true];
+    starts.extend(other.iter().scan(true, |only_stars, sign| {
+        *only_stars &= *sign == '*';
+        Some(*only_stars)
+    }));
+    for own in one.chars() {
+        let mut next = vec![starts[0] && own == '*'];
+        for (place, sign) in other.iter().enumerate() {
+            // A star stands for no sign here, or for the sign of the other side.
+            let fits = if own == '*' || *sign == '*' {
+                starts[place + 1] || next[place]
+            } else {
+                starts[place] && own == *sign
+            };
+            next.push(fits);
+        }
+        starts = next;
+    }
+    starts.last().is_some_and(|fits| *fits)
+}
+
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -125,6 +161,46 @@ mod tests {
     fn a_path_is_a_full_one() {
         for text in ["", "shop", "./shop", "~", "~shop", "../shop", "*", "*/shop"] {
             assert_eq!(PathPattern::parse(text), Err(NoPath), "{text}");
+        }
+    }
+
+    #[test]
+    fn two_patterns_can_fit_one_path() {
+        for (one, other) in [
+            ("/a", "/a"),
+            ("/a/*", "/a/b"),
+            ("/a/b*", "/a/*c"),
+            ("/a/*b*", "/a/c*"),
+            ("/a/*", "/a/*"),
+            ("/a/b*", "/a/b"),
+            ("/*/b", "/a/*"),
+        ] {
+            assert!(share_a_path(one, other), "{one} {other}");
+            assert!(share_a_path(other, one), "{other} {one}");
+        }
+        for (one, other) in [
+            ("/a", "/b"),
+            ("/a/*", "/a"),
+            ("/a/*", "/a/b/c"),
+            ("/a/b*", "/a/c*"),
+            ("/a/*b", "/a/*c"),
+            ("/a/b*b", "/a/b"),
+        ] {
+            assert!(!share_a_path(one, other), "{one} {other}");
+            assert!(!share_a_path(other, one), "{other} {one}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn patterns_that_fit_one_path_share_it(
+            path in "/[ab]{0,4}",
+            one in "/[ab*]{0,4}",
+            other in "/[ab*]{0,4}",
+        ) {
+            if fits(&one, &path) && fits(&other, &path) {
+                prop_assert!(share_a_path(&one, &other));
+            }
         }
     }
 }

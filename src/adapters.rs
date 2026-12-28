@@ -1,6 +1,7 @@
 //! The only code that touches the file system, a socket, or another process.
 
 pub mod action;
+pub mod clock;
 pub mod desktop;
 pub mod dwm;
 pub mod environment;

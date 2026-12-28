@@ -119,9 +119,14 @@ pub fn unknown_key(key: &Key) -> Unknown {
 
 /// The known name that a person probably wanted.
 pub fn nearest<'a>(known: &'a [String], name: &str) -> Option<&'a str> {
-    let distance = |one: &String| strsim::osa_distance(one, name);
-    let nearest = known.iter().min_by_key(|one| distance(one))?;
-    (distance(nearest) <= 2).then_some(nearest)
+    let nearest = most_similar(known, name)?;
+    (strsim::osa_distance(nearest, name) <= 2).then_some(nearest)
+}
+
+/// The known name with the fewest differences, however many they are.
+pub fn most_similar<'a>(known: &'a [String], name: &str) -> Option<&'a str> {
+    let distance = |one: &&String| strsim::osa_distance(one, name);
+    known.iter().min_by_key(distance).map(String::as_str)
 }
 
 #[cfg(test)]
