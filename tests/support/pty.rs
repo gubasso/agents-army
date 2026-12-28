@@ -1,6 +1,7 @@
 //! A terminal that a test types into and reads.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
@@ -25,6 +26,8 @@ pub const WIDE: Size = (40, 140);
 struct Signs {
     title: String,
     bells: usize,
+    /// What the terminal owes to the program that asked it.
+    answers: String,
 }
 
 impl vt100::Callbacks for Signs {
@@ -34,6 +37,27 @@ impl vt100::Callbacks for Signs {
 
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         self.title = String::from_utf8_lossy(title).into_owned();
+    }
+
+    /// Answer the two questions that every terminal answers: what it is, and
+    /// where its cursor is. A shell can wait for them before it takes a key.
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        first: Option<u8>,
+        _: Option<u8>,
+        params: &[&[u16]],
+        end: char,
+    ) {
+        let number = params.first().and_then(|param| param.first());
+        match (first, number.copied().unwrap_or(0), end) {
+            (None, 0, 'c') => self.answers.push_str("\x1b[?6c"),
+            (None, 6, 'n') => {
+                let (row, column) = screen.cursor_position();
+                let _ = write!(self.answers, "\x1b[{};{}R", row + 1, column + 1);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -116,6 +140,7 @@ impl Pty {
             lock(&ended).end = Some(code);
         });
         let shown = Arc::clone(&pty.shown);
+        let keyboard = Arc::clone(&pty.keyboard);
         thread::spawn(move || {
             let mut bytes = [0; 8192];
             loop {
@@ -124,6 +149,11 @@ impl Pty {
                         let mut shown = lock(&shown);
                         shown.parser.process(&bytes[..count]);
                         shown.raw.extend_from_slice(&bytes[..count]);
+                        let answers = std::mem::take(&mut shown.parser.callbacks_mut().answers);
+                        drop(shown);
+                        if !answers.is_empty() {
+                            type_into(&keyboard, &answers);
+                        }
                     }
                     // Nothing has the terminal open now. Before the program
                     // opens it, the same error can come.
@@ -190,11 +220,7 @@ impl Pty {
     /// Type keys as the user does. A control key is its character, such as
     /// `\r` for Enter, `\x02` for ctrl-b, and `\x1b[B` for the arrow down.
     pub fn keys(&self, keys: &str) {
-        let mut keyboard = self.keyboard.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(keyboard) = keyboard.as_mut() {
-            // A program that ended reads no key.
-            let _ = keyboard.write_all(keys.as_bytes());
-        }
+        type_into(&self.keyboard, keys);
     }
 
     /// Paste a text and send it with Enter.
@@ -265,6 +291,14 @@ impl Pty {
         );
         // The screen still holds the terminal open, so send the hangup itself.
         super::process::signal_session(self.pid, rustix::process::Signal::HUP);
+    }
+}
+
+fn type_into(keyboard: &Mutex<Option<File>>, keys: &str) {
+    let mut keyboard = keyboard.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(keyboard) = keyboard.as_mut() {
+        // A program that ended reads no key.
+        let _ = keyboard.write_all(keys.as_bytes());
     }
 }
 

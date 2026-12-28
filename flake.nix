@@ -56,6 +56,11 @@
         {
           default = pkgs.mkShell {
             packages = [
+              # The shells of the tests of the completion. The bash that a
+              # devshell has by default cannot complete.
+              pkgs.bashInteractive
+              pkgs.fish
+              pkgs.zsh
               # The version, the components, and the targets come from the file
               # that cargo and the editors read too.
               (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)

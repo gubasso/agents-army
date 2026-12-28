@@ -105,3 +105,27 @@ fn a_restart_of_the_host_ends_everything_and_changes_the_boot_id() {
     let tab = world.in_lark(&world.path("~/"), &["claude"]);
     assert!(world.agent_on(tab.main()).runs());
 }
+
+#[test]
+fn each_shell_completes_a_word() {
+    let world = World::before_setup();
+    let shells: [(&[&str], &str); 3] = [
+        (&["bash", "--norc"], "complete -W 'worker-login' focus"),
+        (
+            &["zsh", "-f"],
+            "autoload -U compinit; compinit -D; _focus() { compadd worker-login }; compdef _focus focus",
+        ),
+        (
+            &["fish", "--no-config"],
+            "complete -c focus -f -a worker-login",
+        ),
+    ];
+    for (argv, completion) in shells {
+        world.install_host_tool(argv[0]);
+        let terminal = world.in_terminal(argv);
+        terminal.keys(&format!("{completion}; echo rea''dy\r"));
+        terminal.shows("ready");
+        terminal.keys("focus worker-l\t");
+        terminal.shows("focus worker-login");
+    }
+}

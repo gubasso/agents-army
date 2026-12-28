@@ -145,6 +145,15 @@
 //! world.write_terminal_profile(&["list", "open"]); // a terminal that can do less
 //! ```
 //!
+//! A shell that completes. `bash` is there from the start, and `zsh` and `fish`
+//! come with [`World::install_host_tool`]:
+//!
+//! ```ignore
+//! let shell = world.in_terminal(&["bash", "--norc"]);
+//! shell.keys("source <(agents-army completion bash)\r");
+//! shell.keys("agents-army focus worker-l\t");
+//! ```
+//!
 //! A command of a script. [`World::install_command`] waits for the test, and
 //! [`World::install_command_that_ends`] ends at once:
 //!
