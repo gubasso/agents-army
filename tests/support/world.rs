@@ -903,6 +903,9 @@ impl World {
     pub fn restart_the_host(&mut self) {
         self.service.cut_off();
         assert!(process::end_every_process(), "a process does not end");
+        wait_for("end of each fake", || {
+            self.registry.none_runs().then_some(())
+        });
         let run = self.root.path().join("run");
         let _ = fs::remove_dir_all(&run);
         make_folder(&run);

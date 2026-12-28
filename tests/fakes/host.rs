@@ -10,12 +10,7 @@ fn systemctl(world: &World, words: &str) -> (i32, String) {
         .chain(words.split_whitespace())
         .collect();
     let terminal = world.in_terminal(&argv);
-    let code = terminal.wait_for_the_end();
-    // The last output can come a moment after the end.
-    wait_for("output", || {
-        (code == 0 || !terminal.screen().is_empty()).then_some(())
-    });
-    (code, terminal.screen())
+    (terminal.wait_for_the_end(), terminal.screen())
 }
 
 #[test]
@@ -62,9 +57,7 @@ fn the_supervisor_starts_a_killed_service_again() {
     assert_ne!(first.pid(), second.pid());
 
     let (_, shown) = systemctl(&world, "show -p ActiveState,MainPID agents-army");
-    wait_for("properties", || {
-        shown.contains("ActiveState=active").then_some(())
-    });
+    assert!(shown.contains("ActiveState=active"), "{shown}");
     assert_eq!(systemctl(&world, "disable --now agents-army").0, 0);
     assert!(!second.runs());
     assert!(!world.service.is_active() && !world.service.is_enabled());

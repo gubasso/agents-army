@@ -8,8 +8,10 @@ use std::num::NonZeroU16;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use rustix::pty::OpenptFlags;
 use rustix::termios::Winsize;
@@ -21,6 +23,9 @@ pub type Size = (u16, u16);
 
 /// A size where the dashboard shows the item at the right of the list.
 pub const WIDE: Size = (40, 140);
+
+/// How long the end of a program waits for its last output.
+const LAST_OUTPUT: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Signs {
@@ -131,17 +136,26 @@ impl Pty {
             shown,
         };
         let ended = Arc::clone(&pty.shown);
-        let waiter = thread::spawn(move || {
+        let over = Arc::new(AtomicBool::new(false));
+        let program_ended = Arc::clone(&over);
+        let (all_read, last_output) = mpsc::channel::<()>();
+        thread::spawn(move || {
             let code = child.wait().map_or(-1, |status| {
                 status
                     .code()
                     .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
             });
+            over.store(true, Ordering::Release);
+            // The screen comes first, so that a test that saw the end sees the last
+            // output too. A program in the background can hold the terminal open.
+            let _ = last_output.recv_timeout(LAST_OUTPUT);
             lock(&ended).end = Some(code);
         });
         let shown = Arc::clone(&pty.shown);
         let keyboard = Arc::clone(&pty.keyboard);
         thread::spawn(move || {
+            // It goes away with this thread, and that is the sign.
+            let _all_read = all_read;
             let mut bytes = [0; 8192];
             loop {
                 match screen.read(&mut bytes) {
@@ -157,8 +171,8 @@ impl Pty {
                     }
                     // Nothing has the terminal open now. Before the program
                     // opens it, the same error can come.
-                    _ if waiter.is_finished() => return,
-                    _ => thread::sleep(std::time::Duration::from_millis(2)),
+                    _ if program_ended.load(Ordering::Acquire) => return,
+                    _ => thread::sleep(Duration::from_millis(2)),
                 }
             }
         });

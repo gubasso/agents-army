@@ -67,9 +67,10 @@ impl AgentProfile {
     }
 
     /// Leave out an ability: a field of the profile, such as `resume`,
-    /// `input_line`, `waits`, or `conversation`, or an event, such as
+    /// `input_line`, `waits`, or `conversation.skip`, or an event, such as
     /// `turn_ended`. The word `conversation.author` leaves out each field that
-    /// tells who wrote an entry and what it holds.
+    /// tells who wrote an entry and what it holds, and `conversation` every
+    /// field of that table.
     #[must_use]
     pub fn without(mut self, ability: &str) -> Self {
         self.lacks.push(ability.to_owned());
@@ -107,6 +108,34 @@ impl AgentProfile {
             .then(|| serde_json::to_string_pretty(&settings).unwrap_or_default())
     }
 
+    /// The table that tells how to read the files of a conversation.
+    fn conversation_table(&self) -> String {
+        let mut text = String::new();
+        if !self.has("conversation") {
+            return text;
+        }
+        let name = &self.name;
+        let _ = writeln!(
+            text,
+            "\n[conversation]\nfiles = \"~/.{name}/sessions/{{conversation}}.jsonl\""
+        );
+        if self.has("conversation.context_tokens") {
+            text += if self.tokens_in_two_fields {
+                "context_tokens = [\"usage.new_tokens\", \"usage.known_tokens\"]\n"
+            } else {
+                "context_tokens = \"usage.total_tokens\"\n"
+            };
+        }
+        if self.has("conversation.author") {
+            text += "author = \"role\"\nuser = [\"user\", \"message\"]\n";
+            text += "agent = [\"agent\"]\ntext = \"text\"\n";
+        }
+        if self.has("conversation.skip") {
+            text += "skip = [\"summary\"]\n";
+        }
+        text
+    }
+
     /// The text of `agents/<name>.toml`.
     #[must_use]
     pub fn toml(&self) -> String {
@@ -124,7 +153,16 @@ impl AgentProfile {
             text += "quiet = [\"--no-notifications\"]\n";
         }
         if !self.lacks.is_empty() {
-            let _ = writeln!(text, "cannot = {:?}", self.lacks);
+            // The table is no ability, and each of its fields needs the files.
+            let names: Vec<&str> = self
+                .lacks
+                .iter()
+                .map(|lack| match lack.as_str() {
+                    "conversation" => "conversation.files",
+                    lack => lack,
+                })
+                .collect();
+            let _ = writeln!(text, "cannot = {names:?}");
         }
         if self.has("input_line") {
             // A terminal cuts the space at the end of an empty input line.
@@ -157,23 +195,7 @@ impl AgentProfile {
                 _ => {}
             }
         }
-        if self.has("conversation") {
-            let _ = writeln!(
-                text,
-                "\n[conversation]\nfiles = \"~/.{name}/sessions/{{conversation}}.jsonl\""
-            );
-            if self.has("context_tokens") {
-                text += if self.tokens_in_two_fields {
-                    "context_tokens = [\"usage.new_tokens\", \"usage.known_tokens\"]\n"
-                } else {
-                    "context_tokens = \"usage.total_tokens\"\n"
-                };
-            }
-            if self.has("conversation.author") {
-                text += "author = \"role\"\nuser = [\"user\", \"message\"]\n";
-                text += "agent = [\"agent\"]\ntext = \"text\"\n";
-            }
-        }
+        text += &self.conversation_table();
         text += "\n[events]\n";
         for (event, own) in self.events() {
             let _ = writeln!(text, "{event} = \"{own}\"");
@@ -183,7 +205,10 @@ impl AgentProfile {
             text += "path = \"input.path\"\n";
             text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
         }
-        text += "\n[fields]\nconversation = \"session_id\"\ntool = \"tool_name\"\n";
+        text += "\n[fields]\nconversation = \"session_id\"\n";
+        if self.has("tool") {
+            text += "tool = \"tool_name\"\n";
+        }
         if self.has("needs_user") && self.has("waits") {
             text += "wait = \"reason\"\n\n[waits]\n";
             for (kind, wait) in [
@@ -212,7 +237,7 @@ impl AgentProfile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// `rules`, `message` for a text of the program, `user`, `answer`,
-    /// `agent` for a text to the user, `refusal`, `command`, or `compacted`.
+    /// `agent` for a text to the user, `refusal`, or `command`.
     pub role: String,
     pub text: String,
 }
@@ -224,6 +249,17 @@ fn whole_text(text: &Value) -> Option<String> {
     }
     let parts = text.as_array()?.iter();
     parts.map(|part| part["text"].as_str()).collect()
+}
+
+/// The id that `ask` and `script new` print.
+#[track_caller]
+fn printed_id(output: &Output) -> String {
+    let output = output.clone().ok();
+    let mut lines = output.stdout.lines();
+    lines
+        .find_map(|line| line.strip_prefix("id="))
+        .unwrap_or_else(|| panic!("no line `id=` in {output}"))
+        .to_owned()
 }
 
 /// An agent that a test drives. It belongs to one process, so a session that
@@ -349,8 +385,9 @@ impl Agent {
     /// process, and after a compaction only what came since then.
     #[must_use]
     pub fn context(&self) -> Vec<Entry> {
-        let mut entries: Vec<Entry> = self
-            .lines()
+        let lines = self.lines();
+        let summary = lines.iter().rposition(|line| line["summary"] == true);
+        lines[summary.map_or(0, |place| place + 1)..]
             .iter()
             .filter_map(|line| {
                 Some(Entry {
@@ -358,11 +395,7 @@ impl Agent {
                     text: whole_text(&line["text"])?,
                 })
             })
-            .collect();
-        if let Some(cut) = entries.iter().rposition(|entry| entry.role == "compacted") {
-            entries.drain(..=cut);
-        }
-        entries
+            .collect()
     }
 
     /// The texts that the program gave to the agent, without the rules.
@@ -446,22 +479,14 @@ impl Agent {
             "--option",
             "the second way",
         ];
-        let output = self.run(&words).ok();
-        output
-            .stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("id="))
-            .unwrap_or_else(|| panic!("no line `id=` in {output}"))
-            .to_owned()
+        printed_id(&self.run(&words))
     }
 
-    /// Send the user a script with one command.
+    /// Send the user a script with one command, and give its id.
     #[track_caller]
-    pub fn send_script(&self, slug: &str, command: &[&str]) {
+    pub fn send_script(&self, slug: &str, command: &[&str]) -> String {
         let steps = format!("version: 1\nreason: \"The test.\"\nsteps:\n  - run: {command:?}\n");
-        let _ = self
-            .run_with_stdin(&["script", "new", slug, "-"], &steps)
-            .ok();
+        printed_id(&self.run_with_stdin(&["script", "new", slug, "-"], &steps))
     }
 
     /// Start `agents-army` in the session, and go on.
@@ -542,7 +567,9 @@ impl Agent {
         self.fake.order(Order::OnNextMessage { argv });
     }
 
-    /// The agent waits for the user. The keys `y` and `n` end the wait.
+    /// The agent waits for the user. The keys `y` and `n` end the wait. Its next
+    /// event is the end of this turn, which comes at once, or with
+    /// [`Agent::long_turns`] after [`Agent::end_turn`].
     #[track_caller]
     pub fn wait_for_the_user(&self, kind: Wait) {
         self.fake.order(Order::WaitForTheUser { kind });
@@ -568,7 +595,9 @@ impl Agent {
         result.as_str().map(str::to_owned)
     }
 
-    /// Shorten the context to nothing but the text of the program.
+    /// Shorten the context to nothing but the text of the program. The summary
+    /// of the agent stands in the file as an entry of the user, with a field that
+    /// the profile names in `conversation.skip`.
     #[track_caller]
     pub fn compact(&self) {
         self.fake.order(Order::Compact);

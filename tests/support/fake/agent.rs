@@ -258,7 +258,11 @@ impl Agent {
                 }
             }
             Order::Compact => {
-                self.remember("compacted", "The earlier context is gone.")?;
+                self.write(&json!({
+                    "role": "user",
+                    "text": "The earlier context is gone.",
+                    "summary": true,
+                }))?;
                 let context = self.event("compacted", &json!({}))?;
                 self.take_context(&context)?;
             }

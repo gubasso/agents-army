@@ -155,6 +155,11 @@ impl Registry {
         Ok(())
     }
 
+    /// Whether the test saw the end of each program that started.
+    pub(super) fn none_runs(&self) -> bool {
+        !lock(&self.fakes).iter().any(Fake::runs)
+    }
+
     /// The programs that started with this role, from the oldest to the newest.
     pub(super) fn all(&self, role: Role) -> Vec<Fake> {
         lock(&self.fakes)

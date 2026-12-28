@@ -66,6 +66,17 @@ fn the_profile_is_toml_with_each_field_of_the_contract() {
     assert_eq!(profile["fields"]["wait"].as_str(), Some("reason"));
     assert_eq!(profile["waits"]["menu"][0].as_str(), Some("choice"));
     assert_eq!(profile["cannot"][0].as_str(), Some("compacted"));
+    assert_eq!(profile["conversation"]["skip"][0].as_str(), Some("summary"));
+
+    // `cannot` holds names of fields and events only.
+    let less = AgentProfile::new("wren")
+        .without("conversation")
+        .without("tool")
+        .toml();
+    let less: toml::Table = less.parse().unwrap();
+    assert_eq!(less["cannot"][0].as_str(), Some("conversation.files"));
+    assert!(less.get("conversation").is_none() && less.get("tools").is_none());
+    assert!(less["fields"].get("tool").is_none());
     let settings: Value =
         serde_json::from_str(profile["settings"]["text"].as_str().unwrap()).unwrap();
     assert_eq!(settings["on_stop"], "agents-army event turn_ended");
@@ -127,6 +138,13 @@ fn the_answer_to_an_event_brings_a_message() {
     world.write("~/answer-compacted", r#"{ "context": "the story" }"#);
     agent.compact();
     assert_eq!(agent.messages(), ["the story"]);
+    let file = format!("~/.claude/sessions/{}.jsonl", agent.conversation());
+    let file = world.read(&file);
+    let mut lines = file
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let summary = lines.find(|line| line["summary"] == true).unwrap();
+    assert_eq!(summary["role"], "user");
 }
 
 #[test]

@@ -102,8 +102,8 @@
 //! [`Agent::long_turns`]:
 //!
 //! ```ignore
-//! let id = worker.ask("Which way?");
-//! worker.send_script("push", &["push", "origin"]);
+//! let id = worker.ask("Which way?");       // such as `d1`
+//! let id = worker.send_script("push", &["push", "origin"]); // such as `s2`
 //! worker.start_turn("Go on.");            // the user writes, and the turn runs
 //! assert_eq!(worker.edit_file(&file, "text"), None); // or the reason of a refusal
 //! worker.says_to_the_user("The form is ready.");
@@ -117,6 +117,8 @@
 //! maps them. [`AgentProfile::without`] with `waits` leaves this map out.
 //!
 //! The profile gives a text of the program the same author as a text of the user.
+//! The summary of a shortened context has this author too, and the profile names
+//! the field that marks it in `conversation.skip`.
 //!
 //! After a restart, a session has another process, so take its agent again with
 //! [`World::agent`]. `context`, `messages`, and `rules` show what an agent knows,
