@@ -65,9 +65,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::screen_never_moves
 
 While the live output of a script has the focus, the program MUST send each key to that script, except the prefix key and the key after it.
 
-The dashboard opens with the focus in the list, also when the first selected script already needs input. The output gets the focus in three cases: the program selects a script that needs input, the user starts the selected script and it runs at once, or the user selects a running script with a key after the prefix key or presses `enter` on it. A selected script that starts to need input counts as selected by the program at that moment. A move with the keys of the list never moves the focus.
+Only the user gives the focus to the output, in three ways: a start of the selected script that runs at once, a key after the prefix key that selects a running script, or `enter` on a running script. The program itself never does it, also not when a script needs input. A move with the keys of the list never moves the focus.
 
-After `ctrl-b l`, the focus stays in the list until the user presses `enter` on a running script or starts the selected script and it runs at once, also when the program selects another script that needs input. A script that first waits in the queue gets no focus when it starts to run. When the script with the focus ends, the list gets the focus. An open question, confirmation, help, or scroll takes the keys until it closes. While the list has the focus, `ctrl-c` stops no script. The last line of the screen says where the keys go.
+The dashboard opens with the focus in the list. The list also gets the focus after `ctrl-b l`, when the script with the focus ends, and when the program selects another script. A script that first waits in the queue gets no focus when it starts to run. An open question, confirmation, help, or scroll takes the keys until it closes. While the list has the focus, `ctrl-c` stops no script. The last line of the screen says where the keys go, and names `enter` while the list has the focus and the selected script needs input.
 
 #### Scenario: The letter that also stops a script
 

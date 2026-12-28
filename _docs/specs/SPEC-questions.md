@@ -123,7 +123,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::asker_closes_i
 
 ### `questions:helper-takes-a-question` — An aide can take over a question
 
-When the user or its superior gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
+When the user or the superior of the aide gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
+
+Only an aide can take over a question in this way.
 
 #### Scenario: A long discussion about one decision
 

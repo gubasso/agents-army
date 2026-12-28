@@ -87,7 +87,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::orphan_moves_to_al
 
 ### `chain:direct-superior-commands` — Only the user and the direct superior command a session
 
-If a session asks to retire, restart, or promote a session that does not stand directly under it, or to open one under another superior than itself, then the program MUST refuse and name the superior that can do it.
+If a session asks to retire, restart, resume, or promote a session that does not stand directly under it, or to open one under another superior than itself, then the program MUST refuse and name the superior that can do it.
 
 #### Scenario: The general reaches for a worker of a captain
 

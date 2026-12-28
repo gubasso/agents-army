@@ -47,7 +47,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+An aide or a colonel fits when it holds the same scope. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
 
 #### Scenario: A second worker for the same folder
 

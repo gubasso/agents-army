@@ -172,7 +172,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::withdrawn_script
 
 ### `scripts:done-keeps-a-needed-script` — A clean-up keeps what another script needs
 
-When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST keep it and name the script that needs it.
+When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST refuse, keep it, and name the script that needs it.
 
 #### Scenario: The need ends first
 
