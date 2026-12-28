@@ -40,6 +40,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/exobrain"
           tar -xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/exobrain" --strip-components=1
           echo "$RUNNER_TEMP/exobrain" >> "$GITHUB_PATH"
+      # Each test runs in a user namespace of its own, and Ubuntu denies one to a
+      # program without a profile.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Each step names its stage, because a group filter alone also runs the
       # manual hooks.
       - run: nix develop --command prek run --all-files --stage pre-commit --no-group local-only

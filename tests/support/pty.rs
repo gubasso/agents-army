@@ -1,0 +1,273 @@
+//! A terminal that a test types into and reads.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+
+use rustix::pty::OpenptFlags;
+use rustix::termios::Winsize;
+
+use super::wait::wait_for;
+
+/// The size of a terminal: rows, then columns.
+pub type Size = (u16, u16);
+
+/// A size where the dashboard shows the item at the right of the list.
+pub const WIDE: Size = (40, 140);
+
+#[derive(Default)]
+struct Signs {
+    title: String,
+    bells: usize,
+}
+
+impl vt100::Callbacks for Signs {
+    fn audible_bell(&mut self, _: &mut vt100::Screen) {
+        self.bells += 1;
+    }
+
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.title = String::from_utf8_lossy(title).into_owned();
+    }
+}
+
+struct Shown {
+    parser: vt100::Parser<Signs>,
+    raw: Vec<u8>,
+    end: Option<i32>,
+}
+
+/// A program on a terminal of its own.
+#[derive(Clone)]
+pub struct Pty {
+    pub pid: i32,
+    pub argv: Vec<String>,
+    keyboard: Arc<Mutex<Option<File>>>,
+    shown: Arc<Mutex<Shown>>,
+}
+
+impl Pty {
+    /// Start a program. `start` holds the words before it, such as the one that
+    /// gives it another boot id.
+    pub(super) fn start(
+        start: &[String],
+        argv: &[String],
+        dir: &Path,
+        env: &BTreeMap<String, String>,
+        size: Size,
+    ) -> std::io::Result<Self> {
+        let none = || std::io::Error::other("a terminal has rows and columns");
+        let rows = NonZeroU16::new(size.0).ok_or_else(none)?;
+        let columns = NonZeroU16::new(size.1).ok_or_else(none)?;
+        let open = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
+        let master = rustix::pty::openpt(open)?;
+        rustix::pty::grantpt(&master)?;
+        rustix::pty::unlockpt(&master)?;
+        rustix::termios::tcsetwinsize(
+            &master,
+            Winsize {
+                ws_row: size.0,
+                ws_col: size.1,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )?;
+        let name = rustix::pty::ptsname(&master, Vec::new())?;
+        let mut words = start.to_vec();
+        words.extend([
+            super::world::fake_program().to_string_lossy().into_owned(),
+            "on-terminal".to_owned(),
+            name.to_string_lossy().into_owned(),
+        ]);
+        words.extend_from_slice(argv);
+        let mut child = Command::new(&words[0])
+            .args(&words[1..])
+            .current_dir(dir)
+            .env_clear()
+            .envs(env)
+            .spawn()?;
+        let shown = Arc::new(Mutex::new(Shown {
+            parser: vt100::Parser::new_with_callbacks(rows, columns, 1000, Signs::default()),
+            raw: Vec::new(),
+            end: None,
+        }));
+        let keyboard = File::from(master);
+        let mut screen = keyboard.try_clone()?;
+        let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
+        let pty = Self {
+            pid,
+            argv: argv.to_vec(),
+            keyboard: Arc::new(Mutex::new(Some(keyboard))),
+            shown,
+        };
+        let ended = Arc::clone(&pty.shown);
+        let waiter = thread::spawn(move || {
+            let code = child.wait().map_or(-1, |status| {
+                status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+            });
+            lock(&ended).end = Some(code);
+        });
+        let shown = Arc::clone(&pty.shown);
+        thread::spawn(move || {
+            let mut bytes = [0; 8192];
+            loop {
+                match screen.read(&mut bytes) {
+                    Ok(count) if count > 0 => {
+                        let mut shown = lock(&shown);
+                        shown.parser.process(&bytes[..count]);
+                        shown.raw.extend_from_slice(&bytes[..count]);
+                    }
+                    // Nothing has the terminal open now. Before the program
+                    // opens it, the same error can come.
+                    _ if waiter.is_finished() => return,
+                    _ => thread::sleep(std::time::Duration::from_millis(2)),
+                }
+            }
+        });
+        Ok(pty)
+    }
+
+    /// The text on the screen.
+    #[must_use]
+    pub fn screen(&self) -> String {
+        lock(&self.shown).parser.screen().contents()
+    }
+
+    /// Each line of the screen, with its trailing spaces cut.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let shown = lock(&self.shown);
+        let screen = shown.parser.screen();
+        let (_, columns) = screen.size();
+        screen
+            .rows(0, columns.get())
+            .map(|row| row.trim_end().to_owned())
+            .collect()
+    }
+
+    /// Every byte that the program wrote, for a rule about control characters.
+    #[must_use]
+    pub fn raw(&self) -> String {
+        String::from_utf8_lossy(&lock(&self.shown).raw).into_owned()
+    }
+
+    /// Whether one cell of the screen has a color of its own.
+    #[must_use]
+    pub fn has_color(&self) -> bool {
+        let shown = lock(&self.shown);
+        let screen = shown.parser.screen();
+        let (rows, columns) = screen.size();
+        (0..rows.get()).any(|row| {
+            (0..columns.get()).any(|column| {
+                screen.cell(row, column).is_some_and(|cell| {
+                    cell.fgcolor() != vt100::Color::Default
+                        || cell.bgcolor() != vt100::Color::Default
+                })
+            })
+        })
+    }
+
+    /// The title that the program gave to its terminal.
+    #[must_use]
+    pub fn title(&self) -> String {
+        lock(&self.shown).parser.callbacks().title.clone()
+    }
+
+    /// How often the terminal rang.
+    #[must_use]
+    pub fn bells(&self) -> usize {
+        lock(&self.shown).parser.callbacks().bells
+    }
+
+    /// Type keys as the user does. A control key is its character, such as
+    /// `\r` for Enter, `\x02` for ctrl-b, and `\x1b[B` for the arrow down.
+    pub fn keys(&self, keys: &str) {
+        let mut keyboard = self.keyboard.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(keyboard) = keyboard.as_mut() {
+            // A program that ended reads no key.
+            let _ = keyboard.write_all(keys.as_bytes());
+        }
+    }
+
+    /// Paste a text and send it with Enter.
+    pub fn paste(&self, text: &str) {
+        self.keys(&format!("\x1b[200~{text}\x1b[201~"));
+        self.keys("\r");
+    }
+
+    /// Tell the program that its terminal got or lost the focus, where the
+    /// program asked for that.
+    pub fn focus(&self, has_it: bool) {
+        if self.raw().contains("\x1b[?1004h") {
+            self.keys(if has_it { "\x1b[I" } else { "\x1b[O" });
+        }
+    }
+
+    /// Wait until the screen holds a text.
+    #[track_caller]
+    pub fn shows(&self, text: &str) -> &Self {
+        self.wait_until(&format!("`{text}` on the screen"), |screen| {
+            screen.contains(text)
+        })
+    }
+
+    /// Wait until the screen no longer holds a text.
+    #[track_caller]
+    pub fn hides(&self, text: &str) -> &Self {
+        self.wait_until(&format!("screen without `{text}`"), |screen| {
+            !screen.contains(text)
+        })
+    }
+
+    /// Wait until the screen fits. The failure shows the last screen.
+    #[track_caller]
+    pub fn wait_until(&self, what: &str, fits: impl Fn(&str) -> bool) -> &Self {
+        let seen =
+            super::wait::look_until(super::wait::SOON, || fits(&self.screen()).then_some(()));
+        assert!(
+            seen.is_some(),
+            "no {what}. `{}` {}, and its screen is:\n{}",
+            self.argv.join(" "),
+            self.end()
+                .map_or_else(|| "runs".to_owned(), |code| format!("ended with {code}")),
+            self.screen()
+        );
+        self
+    }
+
+    /// The exit code, once the program ended.
+    #[must_use]
+    pub fn end(&self) -> Option<i32> {
+        lock(&self.shown).end
+    }
+
+    /// Wait for the end of the program, and give its exit code.
+    #[track_caller]
+    pub fn wait_for_the_end(&self) -> i32 {
+        wait_for(&format!("end of `{}`", self.argv.join(" ")), || self.end())
+    }
+
+    /// The user closes the terminal. Each program in it gets the hangup.
+    pub fn close(&self) {
+        drop(
+            self.keyboard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        // The screen still holds the terminal open, so send the hangup itself.
+        super::process::signal_session(self.pid, rustix::process::Signal::HUP);
+    }
+}
+
+fn lock(shown: &Mutex<Shown>) -> MutexGuard<'_, Shown> {
+    shown.lock().unwrap_or_else(PoisonError::into_inner)
+}

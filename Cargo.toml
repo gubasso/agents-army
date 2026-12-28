@@ -40,3 +40,18 @@ debug = false
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[dev-dependencies]
+rustix = { version = "1.1.7", features = ["pty", "process", "stdio", "termios", "thread", "mount", "fs", "net"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+toml = "1.2.3"
+vt100 = "0.18.1"
+zbus = "6.9.0"
+zip = { version = "9.10.1", default-features = false }
+
+# The fake programs of tests/support/: an agent, a terminal, and others.
+[[example]]
+name = "fake-program"
+path = "tests/support/fake/main.rs"

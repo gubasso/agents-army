@@ -63,6 +63,8 @@
               pkgs.cargo-dist
               pkgs.cargo-mutants
               pkgs.cargo-nextest
+              # The session bus of the tests with a notification.
+              pkgs.dbus
               pkgs.just
               pkgs.lychee
               pkgs.nixfmt

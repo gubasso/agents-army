@@ -1,0 +1,119 @@
+//! The commands of a script, the editor, and the sandbox.
+
+use crate::support::{World, wait_for};
+
+#[test]
+fn a_command_waits_for_the_test() {
+    let world = World::before_setup();
+    world.install_command("push");
+    let terminal = world.in_terminal(&["push", "origin", "*.md"]);
+    let push = world.running_command("push");
+    assert_eq!(push.argv()[1..], ["origin", "*.md"]);
+
+    push.print("half done\n");
+    terminal.shows("half done");
+    assert_eq!(terminal.end(), None);
+    push.end(4);
+    assert_eq!(terminal.wait_for_the_end(), 4);
+
+    world.install_command_that_ends("gh", 0);
+    assert_eq!(world.in_terminal(&["gh", "auth"]).wait_for_the_end(), 0);
+    assert_eq!(world.command_starts("gh").len(), 1);
+}
+
+#[test]
+fn a_command_reads_its_stdin_to_the_last_byte() {
+    let world = World::before_setup();
+    world.install_command("store");
+    world.install_shell_program("give", "printf abc | store\n");
+    let _terminal = world.in_terminal(&["give"]);
+    assert_eq!(world.running_command("store").read_stdin(), "abc");
+}
+
+#[test]
+fn a_hidden_answer_never_shows() {
+    let world = World::before_setup();
+    world.install_sudo();
+    world.install_command("restart-shop");
+    let terminal = world.in_terminal(&["sudo", "restart-shop", "--now"]);
+    terminal.shows("password for me:");
+    terminal.keys("hunter2\n");
+    let command = world.running_command("restart-shop");
+    assert_eq!(command.argv()[1..], ["--now"]);
+
+    let answer = command.ask("Name: ", false);
+    terminal.shows("Name:");
+    terminal.keys("x\n");
+    assert_eq!(answer.wait(), "x");
+    terminal.shows("Name: x");
+    assert!(!terminal.raw().contains("hunter2"));
+}
+
+#[test]
+fn an_editor_stays_open_until_the_user_closes_it() {
+    let world = World::before_setup();
+    world.write("~/d12.md", "# d12: Which one?\n");
+    let terminal = world.in_terminal(&["quill", "d12.md"]);
+    terminal.shows("# d12: Which one?");
+    let editor = world.editor();
+    assert_eq!(editor.file(), world.path("~/d12.md"));
+
+    editor.save("another text");
+    assert_eq!(world.read("~/d12.md"), "another text");
+    editor.draw("src/cart.rs");
+    terminal.shows("src/cart.rs");
+    editor.close();
+    assert_eq!(terminal.wait_for_the_end(), 0);
+}
+
+#[test]
+fn a_cage_closes_all_but_the_folders_that_it_opens() {
+    let world = World::before_setup();
+    world.install_cage(&["--no-network"]);
+    world.write("~/.ssh/id_ed25519", "a key");
+    world.write("~/.local/state/agents-army/items/d1", "an item");
+    world.write("~/.local/state/agents-army/scratch/worker/a", "own");
+    let profile: toml::Table = world
+        .read("~/.config/agents-army/sandboxes/cage.toml")
+        .parse()
+        .unwrap();
+    let scratch = world.state_dir().join("scratch/worker");
+    let words: Vec<String> = profile["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .filter(|word| *word != "{agent}")
+        .map(|word| {
+            word.replace("{scratch}", &scratch.display().to_string())
+                .replace("{socket_dir}", &world.runtime_dir().display().to_string())
+        })
+        .collect();
+    let mut argv: Vec<&str> = words.iter().map(String::as_str).collect();
+    argv.push("claude");
+
+    // It refuses a folder that does not exist.
+    let refused = world.in_terminal(&argv);
+    assert_ne!(refused.wait_for_the_end(), 0);
+    refused.shows("run/agents-army");
+
+    std::fs::create_dir_all(world.runtime_dir()).unwrap();
+    let terminal = world.in_terminal(&argv);
+    let agent = world.agent_on(&terminal);
+    let _ = agent.run_program(&["cat", ".ssh/id_ed25519"]).refused();
+    let _ = agent
+        .run_program(&["cat", ".local/state/agents-army/items/d1"])
+        .refused();
+    let own = agent.run_program(&["cat", ".local/state/agents-army/scratch/worker/a"]);
+    assert_eq!(own.ok().stdout, "own");
+    let _ = agent
+        .run_program(&["touch", ".local/state/agents-army/scratch/worker/b"])
+        .ok();
+    assert!(scratch.join("b").exists());
+    // Only the loopback device exists there.
+    let network = agent.run_program(&["cat", "/proc/net/dev"]).ok();
+    assert_eq!(network.stdout.lines().count(), 3, "{network}");
+    wait_for("two starts of the cage", || {
+        (world.cage_starts().len() == 2).then_some(())
+    });
+}

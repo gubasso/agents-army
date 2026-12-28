@@ -1,0 +1,294 @@
+//! The fake agent against the contract of an agent profile.
+
+use serde_json::{Value, json};
+
+use crate::support::{Agent, AgentProfile, Doing, Pty, Wait, Way, World, wait_for};
+
+/// Put a script in the place of the program. It keeps each event, and answers
+/// the event `$1` with the file `~/answer-$1`.
+fn record_events(world: &World) {
+    world.install_shell_program(
+        "agents-army",
+        "[ \"$1\" = event ] || { echo \"ran $*\"; cat; exit 3; }\n\
+         { printf '%s ' \"$2\"; cat; echo; } >> ~/events\n\
+         if [ -f ~/answer-\"$2\" ]; then cat ~/answer-\"$2\"; rm ~/answer-\"$2\"; fi\n",
+    );
+    world.write("~/events", "");
+}
+
+fn events(world: &World) -> Vec<(String, Value)> {
+    world
+        .read("~/events")
+        .lines()
+        .filter_map(|line| {
+            let (event, stdin) = line.split_once(' ')?;
+            Some((event.to_owned(), serde_json::from_str(stdin).ok()?))
+        })
+        .collect()
+}
+
+fn event_names(world: &World) -> Vec<String> {
+    events(world).into_iter().map(|(event, _)| event).collect()
+}
+
+/// Start an agent as the `start` of its profile says.
+fn start(world: &World, message: &str) -> (Pty, Agent) {
+    let argv = [
+        "claude",
+        "--name=worker-a",
+        "--rules=Be kind.",
+        "--",
+        message,
+    ];
+    let terminal = world.in_terminal(&argv);
+    let agent = world.agent_on(&terminal);
+    (terminal, agent)
+}
+
+fn queue(world: &World, agent: &Agent, text: &str) {
+    let words = ["claude", "queue", &agent.conversation(), text];
+    assert_eq!(world.in_terminal(&words).wait_for_the_end(), 0);
+}
+
+#[test]
+fn the_profile_is_toml_with_each_field_of_the_contract() {
+    let profile: toml::Table = AgentProfile::new("robin")
+        .way(Way::EventOrTerminal)
+        .without("compacted")
+        .toml()
+        .parse()
+        .unwrap();
+
+    assert_eq!(profile["start"][0].as_str(), Some("robin"));
+    assert_eq!(profile["message"]["when_idle"].as_str(), Some("terminal"));
+    assert_eq!(profile["events"]["turn_ended"].as_str(), Some("on_stop"));
+    assert!(profile["events"].get("compacted").is_none());
+    assert_eq!(profile["cannot"][0].as_str(), Some("compacted"));
+    let settings: Value =
+        serde_json::from_str(profile["settings"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(settings["on_stop"], "agents-army event turn_ended");
+}
+
+#[test]
+fn the_first_message_and_the_rules_are_in_the_context() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "--resume old\n\nDo it.");
+    agent.wait_until_idle();
+
+    assert_eq!(agent.rules(), "Be kind.");
+    assert_eq!(agent.first_message(), "--resume old\n\nDo it.");
+    assert_eq!(agent.session(), Some("worker-a"));
+    wait_for("three events", || {
+        (event_names(&world).len() == 3).then_some(())
+    });
+    assert_eq!(event_names(&world), ["started", "prompt", "turn_ended"]);
+    let id = &events(&world)[2].1["session_id"];
+    assert_eq!(*id, json!(agent.conversation()));
+}
+
+#[test]
+fn a_queued_message_starts_a_turn_or_joins_the_one_that_runs() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+
+    queue(&world, &agent, "two");
+    let _ = agent.wait_for_message("two");
+    wait_for("second turn", || (agent.turns() == 2).then_some(()));
+
+    agent.start_turn("a hard problem");
+    queue(&world, &agent, "three");
+    let _ = agent.wait_for_message("three");
+    assert_eq!((agent.doing(), agent.turns()), (Doing::Working, 2));
+    agent.end_turn();
+    assert_eq!((agent.doing(), agent.turns()), (Doing::Idle, 3));
+}
+
+#[test]
+fn the_answer_to_an_event_brings_a_message() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+
+    world.write(
+        "~/answer-turn_ended",
+        r#"{ "continue": true, "context": "go on" }"#,
+    );
+    agent.start_turn("work");
+    agent.end_turn();
+    assert_eq!(agent.messages(), ["one", "go on"]);
+    assert_eq!(agent.turns(), 3);
+
+    world.write("~/answer-compacted", r#"{ "context": "the story" }"#);
+    agent.compact();
+    assert_eq!(agent.messages(), ["the story"]);
+}
+
+#[test]
+fn a_denied_tool_changes_no_file() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "one");
+    let file = world.path("~/notes.md");
+    world.write("~/notes.md", "old");
+
+    world.write(
+        "~/answer-tool",
+        r#"{ "allow": false, "reason": "start a \"worker\"" }"#,
+    );
+    let refusal = agent.edit_file(&file, "new");
+    assert_eq!(refusal.as_deref(), Some("start a \"worker\""));
+    assert_eq!(world.read("~/notes.md"), "old");
+    let (_, stdin) = events(&world).pop().unwrap();
+    assert_eq!(stdin["tool_name"], "write_file");
+    assert_eq!(stdin["input"]["path"], json!(file));
+
+    assert_eq!(agent.edit_file(&file, "new"), None);
+    assert_eq!(world.read("~/notes.md"), "new");
+}
+
+#[test]
+fn typed_text_stays_in_the_input_line_until_enter() {
+    let world = World::before_setup();
+    let (terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+
+    terminal.keys("please also check");
+    terminal.shows("> please also check");
+    assert_eq!(agent.context().len(), 2);
+    terminal.keys("\r");
+    wait_for("text of the user", || {
+        agent
+            .context()
+            .into_iter()
+            .find(|entry| entry.role == "user")
+    });
+    terminal.hides("please also check");
+
+    terminal.paste("two\nlines");
+    wait_for("paste as one text", || {
+        agent
+            .context()
+            .into_iter()
+            .find(|entry| entry.text == "two\nlines")
+    });
+}
+
+#[test]
+fn a_prompt_takes_the_keys_and_holds_each_message() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+
+    agent.wait_for_the_user(Wait::Permission);
+    terminal.shows("[y/n]");
+    assert_eq!(event_names(&world).last().unwrap(), "needs_user");
+    queue(&world, &agent, "later");
+    assert_eq!(agent.messages(), ["one"]);
+
+    // A message that a terminal types at this moment answers the prompt.
+    terminal.paste("a message");
+    let _ = agent.wait_for_message("later");
+    assert!(agent.context().iter().any(|entry| entry.role == "answer"));
+    assert!(
+        !agent
+            .context()
+            .iter()
+            .any(|entry| entry.text == "a message")
+    );
+}
+
+#[test]
+fn a_resumed_agent_continues_its_conversation() {
+    let world = World::before_setup();
+    let (_terminal, agent) = start(&world, "remember blue");
+    agent.wait_until_idle();
+    let conversation = agent.conversation();
+    agent.kill();
+
+    let resume = format!("--resume={conversation}");
+    let terminal = world.in_terminal(&["claude", &resume, "--rules=New rules."]);
+    let again = world.agent_on(&terminal);
+    again.wait_until_idle();
+    assert_eq!(again.conversation(), conversation);
+    assert_eq!(again.first_message(), "remember blue");
+    assert_eq!(again.rules(), "New rules.");
+
+    let terminal = world.in_terminal(&["claude", "--resume=unknown"]);
+    assert_eq!(terminal.wait_for_the_end(), 1);
+}
+
+#[test]
+fn a_command_runs_with_the_environment_and_in_the_folder_of_the_agent() {
+    let world = World::before_setup();
+    record_events(&world);
+    let dir = world.project("shop").dir;
+    let terminal = world.in_terminal_with(&["claude"], &dir, (24, 80), &[("MARK", "here")]);
+    let agent = world.agent_on(&terminal);
+
+    let output = agent
+        .run_with_stdin(&["task", "report"], "text")
+        .ends_with(3);
+    assert_eq!(output.stdout, "ran task report\ntext");
+    let output = agent.run_program(&["bash", "-c", "echo $MARK; pwd"]).ok();
+    assert_eq!(output.stdout, format!("here\n{}\n", dir.display()));
+
+    agent.on_next_message(&["message", "captain", "done: all"]);
+    queue(&world, &agent, "report");
+    wait_for("command of the turn", || {
+        agent
+            .context()
+            .into_iter()
+            .find(|entry| entry.text.starts_with("agents-army message captain"))
+    });
+}
+
+#[test]
+fn an_agent_fails_as_the_test_says_and_works_again() {
+    let world = World::before_setup();
+    world.program_fails("claude", "Please log in");
+    let terminal = world.in_terminal(&["claude"]);
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    terminal.shows("Please log in");
+
+    world.program_works("claude");
+    world.long_turns_from_the_start("claude");
+    let (_terminal, agent) = start(&world, "one");
+    agent.wait_until(Doing::Working);
+    agent.end();
+    assert!(world.agents().is_empty());
+}
+
+#[test]
+fn an_inner_agent_ends_after_its_turn() {
+    let world = World::before_setup();
+    record_events(&world);
+    let (_terminal, agent) = start(&world, "one");
+    agent.start_turn("ask another one");
+    let _ = agent
+        .run_program(&["claude", "--once", "--", "a small question"])
+        .ok();
+
+    assert_eq!(agent.doing(), Doing::Working);
+    let (event, stdin) = events(&world).pop().unwrap();
+    assert_eq!(event, "ended");
+    assert_ne!(stdin["session_id"], json!(agent.conversation()));
+}
+
+#[test]
+fn an_agent_notifies_unless_its_profile_says_no() {
+    let world = World::before_setup();
+    let (_terminal, loud) = start(&world, "one");
+    wait_for("notification", || (loud.notifications() == 1).then_some(()));
+
+    let terminal = world.in_terminal(&["claude", "--no-notifications", "--", "one"]);
+    let quiet = world.agent_on(&terminal);
+    wait_for("end of the turn", || (quiet.turns() == 1).then_some(()));
+    quiet.start_turn("two");
+    quiet.end_turn();
+    assert_eq!(quiet.notifications(), 0);
+}

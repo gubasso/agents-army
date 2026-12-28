@@ -1,0 +1,107 @@
+//! The user, the supervisor of the service, and the restart of the host.
+
+use crate::support::{CommandRun, World, wait_for};
+
+const UNIT: &str = "~/.config/systemd/user/agents-army.service";
+
+fn systemctl(world: &World, words: &str) -> (i32, String) {
+    let argv: Vec<&str> = ["systemctl", "--user"]
+        .into_iter()
+        .chain(words.split_whitespace())
+        .collect();
+    let terminal = world.in_terminal(&argv);
+    let code = terminal.wait_for_the_end();
+    // The last output can come a moment after the end.
+    wait_for("output", || {
+        (code == 0 || !terminal.screen().is_empty()).then_some(())
+    });
+    (code, terminal.screen())
+}
+
+#[test]
+fn a_test_sees_no_process_of_the_host() {
+    let world = World::before_setup();
+    world.install_shell_program("agents-army", "echo $PPID; echo \"$1\" >&2; exit 2\n");
+    let output = world.user(&["--what"]).ends_with(2).error_says("--what");
+    // The caller is the test itself, the first program of its namespace.
+    assert_eq!(output.stdout.trim(), std::process::id().to_string());
+    assert!(
+        std::process::id() < 10,
+        "run the tests with `cargo nextest run`"
+    );
+}
+
+#[test]
+fn a_login_shell_gets_only_the_programs_of_the_test() {
+    let world = World::before_setup();
+    let shell = world.env()["SHELL"].clone();
+    let terminal = world.in_terminal(&[&shell, "-lc", "echo $PATH; echo $EDITOR"]);
+    terminal.shows("quill");
+    assert_eq!(terminal.lines()[0], world.env()["PATH"]);
+}
+
+#[test]
+fn the_supervisor_starts_a_killed_service_again() {
+    let world = World::without_service();
+    world.install_command("serve");
+    let unit = format!("[Service]\nExecStart={}/serve run\n", world.env()["PATH"]);
+    world.write(UNIT, &unit);
+
+    assert_eq!(systemctl(&world, "is-active agents-army.service").0, 3);
+    assert_eq!(systemctl(&world, "start agents-army.service").0, 0);
+    let first = world.running_command("serve");
+    assert_eq!(first.argv()[1..], ["run"]);
+    world.service.crash();
+    let second = wait_for("second start", || {
+        world
+            .command_starts("serve")
+            .into_iter()
+            .nth(1)
+            .filter(CommandRun::runs)
+    });
+    assert_ne!(first.pid(), second.pid());
+
+    let (_, shown) = systemctl(&world, "show -p ActiveState,MainPID agents-army");
+    wait_for("properties", || {
+        shown.contains("ActiveState=active").then_some(())
+    });
+    assert_eq!(systemctl(&world, "disable --now agents-army").0, 0);
+    assert!(!second.runs());
+    assert!(!world.service.is_active() && !world.service.is_enabled());
+}
+
+#[test]
+fn systemctl_knows_no_service_before_the_setup() {
+    let world = World::before_setup();
+    let (code, text) = systemctl(&world, "start agents-army.service");
+    assert_eq!(code, 5);
+    assert!(text.contains("not found"), "{text}");
+}
+
+#[test]
+fn a_restart_of_the_host_ends_everything_and_changes_the_boot_id() {
+    let mut world = World::before_setup();
+    let boot_id = |world: &World| {
+        let terminal = world.in_terminal(&["cat", "/proc/sys/kernel/random/boot_id"]);
+        terminal.shows("-");
+        terminal.lines()[0].clone()
+    };
+    let before = boot_id(&world);
+    let tab = world.in_lark(&world.path("~/"), &["claude"]);
+    let agent = world.agent_on(tab.main());
+    std::fs::create_dir_all(world.runtime_dir()).unwrap();
+    world.write("~/.local/state/agents-army/kept", "yes");
+
+    world.restart_the_host();
+    assert!(!agent.runs() && world.agents().is_empty());
+    assert!(world.terminal.windows().is_empty());
+    assert!(!world.runtime_dir().exists());
+    assert_eq!(world.read("~/.local/state/agents-army/kept"), "yes");
+    let second = boot_id(&world);
+    assert_ne!(before, second);
+
+    world.restart_the_host();
+    assert_ne!(second, boot_id(&world));
+    let tab = world.in_lark(&world.path("~/"), &["claude"]);
+    assert!(world.agent_on(tab.main()).runs());
+}

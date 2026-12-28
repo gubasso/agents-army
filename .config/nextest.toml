@@ -1,3 +1,33 @@
+nextest-version = "0.9.130"
+experimental = ["setup-scripts", "wrapper-scripts"]
+
+# The fake programs of tests/support/. Cargo builds no example for `--test`.
+[scripts.setup.fake-program]
+command = "cargo build --quiet --example fake-program"
+
+# The real tools of the checks of a script in Python.
+[scripts.setup.tools-of-the-checks]
+command = "tests/support/get-tools.sh"
+
+# Each of these tests has processes of its own, and none outlives the test.
+[scripts.wrapper.isolate]
+command = { command-line = "debug/examples/fake-program isolate", relative-to = "target" }
+
+[[profile.default.scripts]]
+filter = "binary(acceptance) | binary(fakes)"
+setup = "fake-program"
+run-wrapper = "isolate"
+
+[[profile.default.scripts]]
+filter = "test(/^script_files::|^packages::/)"
+setup = "tools-of-the-checks"
+
+# A test waits for a visible state with its own limit. This limit ends a test
+# that hangs.
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 3 }
+
 # The unit tests, at the commit stage.
 [profile.pre-commit]
 default-filter = "kind(bin)"

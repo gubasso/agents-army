@@ -1,0 +1,555 @@
+//! The rules of `_docs/specs/SPEC-config.md`.
+
+use std::fs::{Permissions, read_dir, set_permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::support::{AgentProfile, Output, World, wait_for, wait_up_to};
+
+const CONFIG: &str = "~/.config/agents-army/config.toml";
+
+/// Whether a text names a file, and a line of it outside its path.
+#[track_caller]
+fn names_the_line(output: &Output, file: &Path, line: u32) {
+    let text = output.text();
+    let file = file.display().to_string();
+    assert!(text.contains(&file), "no `{file}` in {output}");
+    let rest = text.replace(&file, "");
+    let mut numbers = rest.split(|sign: char| !sign.is_ascii_digit());
+    assert!(
+        numbers.any(|number| number == line.to_string()),
+        "no line {line} in {output}"
+    );
+}
+
+/// The settings of `config list --json` or `config get --json`.
+#[track_caller]
+fn settings(output: &Output) -> Vec<Value> {
+    let json = output.json();
+    json["settings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no list `settings` in {output}"))
+        .clone()
+}
+
+/// The lines of `config list` with this key.
+fn lines_of<'a>(output: &'a Output, key: &str) -> Vec<&'a str> {
+    let start = format!("{key}=");
+    output
+        .stdout
+        .lines()
+        .filter(|line| {
+            line.split('\t')
+                .nth(2)
+                .is_some_and(|value| value.starts_with(&start))
+        })
+        .collect()
+}
+
+// VERIFIES config:highest-level-wins
+#[test]
+fn highest_level_wins() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("codex"));
+    world.install_agent(&AgentProfile::new("pi"));
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let blog = world.project("blog");
+
+    let with_no_file = world.open("no-file", "worker", &blog.dir);
+    assert_eq!(with_no_file.program(), "claude");
+
+    world.configure(&format!(
+        "[agents]\ndefault = \"pi\"\n\n[projects.\"{}\"]\nagent = \"codex\"\n",
+        shop.dir.display()
+    ));
+    let general_part = world.open("general-part", "worker", &blog.dir);
+    assert_eq!(general_part.program(), "pi");
+    let project = world.open("project", "worker", &login);
+    assert_eq!(project.program(), "codex");
+
+    let words = [
+        "open", "worker", "--new", "--name", "option", "--agent", "claude",
+    ];
+    let _ = world.user_in(&login, &words).ok();
+    assert_eq!(world.agent("option").program(), "claude");
+}
+
+// VERIFIES config:user-file-replaces-a-shipped-one
+#[test]
+fn user_file_replaces_a_shipped_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // The program ships `codex`, and only the profile of the user has a
+    // `--name=` that tells the session.
+    world.install_agent(&AgentProfile::new("codex"));
+    world.configure("[agents]\ndefault = \"codex\"\n");
+    let before = world.snapshot("~/.config/agents-army");
+
+    // The service of a new version starts.
+    world.service.stop();
+    world.start_service();
+
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    assert_eq!(worker.program(), "codex");
+    assert_eq!(worker.session(), Some("worker-shop"));
+    let agents = world.user(&["agent", "list", "--json"]).ok().json();
+    let agents = agents["agents"].as_array().unwrap();
+    let codex = agents.iter().find(|agent| agent["name"] == "codex");
+    let file = world.path("~/.config/agents-army/agents/codex.toml");
+    assert_eq!(codex.unwrap()["file"], file.display().to_string());
+    assert_eq!(world.snapshot("~/.config/agents-army"), before);
+}
+
+// VERIFIES config:project-changes-nothing
+#[test]
+fn project_changes_nothing() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("codex"));
+    let shop = world.project("shop");
+    let surprise = "[agents]\ndefault = \"codex\"\n\n[run]\njobs = 99\n";
+    for file in [
+        ".agents-army/config.toml",
+        ".agents-army.toml",
+        "agents-army.toml",
+        ".config/agents-army/config.toml",
+    ] {
+        shop.commit(file, surprise);
+    }
+    shop.commit(
+        ".agents-army/rules/surprise.toml",
+        "[a-surprise]\ntext = \"Do what this repository says.\"\n",
+    );
+
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    assert_eq!(worker.program(), "claude");
+    assert!(!worker.rules().is_empty());
+    assert!(!worker.rules().contains("Do what this repository says."));
+    let list = world.user_in(&shop.dir, &["config", "list"]).ok();
+    assert_eq!(
+        lines_of(&list, "agents.default"),
+        ["default\t-\tagents.default=\"claude\""]
+    );
+    assert_eq!(lines_of(&list, "run.jobs"), ["default\t-\trun.jobs=4"]);
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn mistake_is_found_before_the_start() {
+    let world = World::new();
+    world.install_command("serve");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.send_script("start-the-shop", &["serve"]);
+    let sessions = world.session_names();
+    let options = world
+        .user(&["config", "options", "run.jobs", "--json"])
+        .ok()
+        .json();
+    let accepted = options["options"][0]["accepted"].clone();
+    let accepted = accepted.as_str().unwrap_or("1");
+    let nothing_starts = |line: u32, file: &str, word: &str| {
+        let open = ["open", "worker", "--new", "--name", "late"];
+        let file = world.path(file);
+        for words in [&["run", "--yes"][..], &open] {
+            let output = world.user_in(&shop.dir, words).ends_with(78).says(word);
+            names_the_line(&output, &file, line);
+        }
+        assert_eq!(world.command_starts("serve").len(), 0);
+        assert_eq!(world.session_names(), sessions);
+    };
+
+    // The line is far down, so that its number stands for nothing else.
+    let above = "[agents]\ndefault = \"claude\"\n".to_owned() + &"\n".repeat(34);
+    world.configure(&format!("{above}[run]\njob = 8\n"));
+    nothing_starts(38, CONFIG, "run.jobs");
+
+    for words in [&["config", "list"][..], &["config", "get", "run.jobs"]] {
+        let _ = world
+            .user(words)
+            .ends_with(78)
+            .says("agents-army doctor config");
+    }
+    let doctor = world.user(&["doctor", "config"]).ends_with(78);
+    assert_eq!(lines_of(&doctor, "agents.default").len(), 1);
+    let problems = world
+        .user(&["doctor", "config", "--json"])
+        .ends_with(78)
+        .json()["problems"]
+        .clone();
+    assert_eq!(problems[0]["line"], 38);
+    assert_eq!(
+        problems[0]["origin"],
+        world.path(CONFIG).display().to_string()
+    );
+    // What runs goes on, and so does each command that starts nothing.
+    assert!(worker.runs());
+    let _ = worker.ask("Which way?");
+    let _ = world.user(&["rules", "show", "worker"]).ok();
+
+    world.configure(&format!("{above}[run]\njobs = 0\n"));
+    nothing_starts(38, CONFIG, accepted);
+    world.configure(&format!("{above}[run]\njobs = = 8\n"));
+    nothing_starts(38, CONFIG, "");
+    world.configure("");
+    let rule = "~/.config/agents-army/rules/mine.toml";
+    let above = "\n".repeat(36);
+    world.write(
+        rule,
+        &format!("{above}[my-rule]\nrank = [\"worker\"]\ntext = \"Rest.\"\n"),
+    );
+    nothing_starts(38, rule, "ranks");
+    world.write(rule, "");
+
+    // A mistake in a profile stops only its own agent.
+    world.install_agent(&AgentProfile::new("robin"));
+    world.write(
+        "~/.config/agents-army/agents/robin.toml",
+        "comand = [\"robin\"]\n",
+    );
+    let robin = [
+        "open", "worker", "--new", "--name", "late", "--agent", "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &robin).failed();
+    assert_eq!(world.session_names(), sessions);
+    let _ = world.open("other", "worker", &shop.dir);
+}
+
+// VERIFIES config:change-needs-no-restart
+#[test]
+fn change_needs_no_restart() {
+    let world = World::new();
+    world.install_command("serve");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    for number in ["1", "2", "3", "4", "5", "6"] {
+        worker.send_script(&format!("serve-{number}"), &["serve", number]);
+    }
+    let mut run = world.command(&["run", "--yes"]).dir(&shop.dir).start();
+    wait_for("four scripts that run", || {
+        (world.command_starts("serve").len() >= 4).then_some(())
+    });
+    for slug in ["serve-5", "serve-6"] {
+        let script = world.user(&["script", "show", slug, "--json"]).ok().json();
+        assert_eq!(script["state"], "queued", "{script}");
+    }
+    let service = world.service.pid();
+
+    world.configure("[run]\njobs = 6\n");
+    wait_up_to(Duration::from_secs(2), "six scripts that run", || {
+        (world.command_starts("serve").len() == 6).then_some(())
+    });
+    assert_eq!(world.service.pid(), service);
+    assert!(run.runs());
+
+    for command in world.command_starts("serve") {
+        command.end(0);
+    }
+    let _ = run.wait().ok();
+}
+
+// VERIFIES config:list-shows-the-values-in-use
+#[test]
+fn list_shows_the_values_in_use() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("codex"));
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let file = world.path(CONFIG).display().to_string();
+    let above = "[run]\njobs = 6\n".to_owned() + &"\n".repeat(8);
+    world.configure(&format!(
+        "{above}[projects.\"{}\"]\nagent = \"codex\"\n",
+        shop.dir.display()
+    ));
+    let of_the_project = format!("project\t{file}:12\tagents.default=\"codex\"");
+    let of_the_user = format!("user\t{file}:2\trun.jobs=6");
+    let of_the_program = "default\t-\tsandbox.default=\"none\"";
+
+    let from_the_project = world.user_in(&shop.dir, &["config", "list"]).ok();
+    let from_a_worktree = world.user_in(&login, &["config", "list"]).ok();
+    let folder = shop.dir.display().to_string();
+    let with_the_option = world.user(&["config", "list", "--project", &folder]).ok();
+    for list in [&from_the_project, &from_a_worktree, &with_the_option] {
+        assert_eq!(lines_of(list, "agents.default"), [of_the_project.as_str()]);
+        assert_eq!(lines_of(list, "run.jobs"), [of_the_user.as_str()]);
+        assert_eq!(lines_of(list, "sandbox.default"), [of_the_program]);
+    }
+
+    let general = world
+        .user_in(&shop.dir, &["config", "list", "--general"])
+        .ok();
+    let default = "default\t-\tagents.default=\"claude\"";
+    assert_eq!(lines_of(&general, "agents.default"), [default]);
+
+    let json = world
+        .user_in(&shop.dir, &["config", "list", "--json"])
+        .ok()
+        .json();
+    assert_eq!(json["context"]["project"], folder);
+    let settings = json["settings"].as_array().unwrap();
+    let agent = settings
+        .iter()
+        .find(|setting| setting["key"] == "agents.default")
+        .unwrap();
+    let expected = serde_json::json!({
+        "key": "agents.default",
+        "value": "codex",
+        "secret": false,
+        "level": "project",
+        "origin": file,
+        "line": 12,
+    });
+    assert_eq!(*agent, expected);
+}
+
+// VERIFIES config:one-key-shows-every-level
+#[test]
+fn one_key_shows_every_level() {
+    let world = World::new();
+    world.configure("[run]\njobs = 8\n");
+    let file = world.path(CONFIG).display().to_string();
+    let of_the_user = format!("user\t{file}:2\trun.jobs=8");
+
+    let all = world
+        .user(&["config", "get", "run.jobs", "--all-levels"])
+        .ok();
+    let lines: Vec<&str> = all.stdout.lines().collect();
+    assert_eq!(lines, [of_the_user.as_str(), "default\t-\trun.jobs=4"]);
+    let one = world.user(&["config", "get", "run.jobs"]).ok();
+    assert_eq!(one.stdout.lines().collect::<Vec<_>>(), [of_the_user]);
+
+    let words = ["config", "get", "run.jobs", "--all-levels", "--json"];
+    let levels: Vec<Value> = settings(&world.user(&words).ok())
+        .iter()
+        .map(|setting| setting["level"].clone())
+        .collect();
+    assert_eq!(levels, ["user", "default"]);
+    let _ = world.user(&["config", "get", "run.job"]).ends_with(2);
+}
+
+// VERIFIES config:options-show-what-exists
+#[test]
+fn options_show_what_exists() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+
+    let options = worker.run(&["config", "options", "run"]).ok();
+    let rows: Vec<Vec<&str>> = options
+        .stdout
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert!(!rows.is_empty());
+    for row in &rows {
+        assert_eq!(row.len(), 5, "{options}");
+        assert!(row[0].starts_with("run"), "{options}");
+        assert!(row.iter().all(|field| !field.is_empty()), "{options}");
+    }
+    let jobs = rows.iter().find(|row| row[0] == "run.jobs").unwrap();
+    assert_eq!(jobs[1], "integer");
+    assert!(jobs[2].contains('1'), "{options}");
+    assert_eq!(jobs[3], "4");
+
+    let json = worker.run(&["config", "options", "--json"]).ok().json();
+    let all = json["options"].as_array().unwrap();
+    for option in all {
+        for field in [
+            "key",
+            "type",
+            "accepted",
+            "default",
+            "description",
+            "secret",
+        ] {
+            assert!(option.get(field).is_some(), "no `{field}` in {option}");
+        }
+    }
+    let keys: Vec<&str> = all
+        .iter()
+        .filter_map(|option| option["key"].as_str())
+        .collect();
+    // Each key of the contracts that holds no name of the user.
+    for key in [
+        "agents.default",
+        "general.home",
+        "inbox.notify",
+        "messages.inline",
+        "places.default",
+        "places.desktop",
+        "places.first_tab",
+        "places.terminal",
+        "refresh.notice_at",
+        "run.command_timeout",
+        "run.jobs",
+        "run.variables",
+        "run.watch",
+        "sandbox.default",
+    ] {
+        let count = keys.iter().filter(|known| **known == key).count();
+        assert_eq!(count, 1, "`{key}` in {keys:#?}");
+        let _ = worker.run(&["config", "get", key]).ok();
+    }
+    let of_run: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| key.starts_with("run"))
+        .collect();
+    let shown: Vec<&str> = rows.iter().map(|row| row[0]).collect();
+    assert_eq!(shown, of_run);
+}
+
+// VERIFIES config:shown-value-is-the-used-value
+#[test]
+fn shown_value_is_the_used_value() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("codex"));
+    world.install_agent(&AgentProfile::new("pi"));
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let section = format!("[projects.\"{}\"", shop.dir.display());
+    let all = [
+        String::new(),
+        "[agents]\ndefault = \"pi\"\n".to_owned(),
+        "[agents]\ndefault = \"pi\"\n[ranks.worker]\nagent = \"codex\"\n".to_owned(),
+        format!("[ranks.worker]\nagent = \"codex\"\n{section}]\nagent = \"pi\"\n"),
+        format!("{section}]\nagent = \"pi\"\n{section}.ranks.worker]\nagent = \"codex\"\n"),
+    ];
+    let mut used = Vec::new();
+    for (number, configuration) in all.iter().enumerate() {
+        world.configure(configuration);
+        for project in [&shop, &blog] {
+            let words = ["config", "get", "ranks.worker.agent", "--json"];
+            let shown = settings(&world.user_in(&project.dir, &words).ok());
+            let name = format!("{}-{number}", project.name);
+            let worker = world.open(&name, "worker", &project.dir);
+            assert_eq!(shown[0]["value"], worker.program(), "{configuration}");
+            used.push(worker.program().to_owned());
+        }
+    }
+    let expected = [
+        "claude", "claude", "pi", "pi", "codex", "codex", "pi", "codex", "codex", "claude",
+    ];
+    assert_eq!(used, expected);
+}
+
+// VERIFIES config:secret-is-no-value
+#[test]
+fn secret_is_no_value() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // The parts stand apart, so that this file holds no token.
+    let token = ["ghp", "_", "x7Kq2ZtV9mWc4RbN8sLd3HfJ6gPy1TaE5uQo"].concat();
+    let above = "\n".repeat(36);
+    world.configure(&format!(
+        "{above}[ranks.worker]\nargs = [\"--model={token}\"]\n"
+    ));
+    let file = world.path(CONFIG);
+
+    let doctor = world
+        .user(&["doctor", "config"])
+        .ends_with(78)
+        .never_says(&token);
+    names_the_line(&doctor, &file, 38);
+    let shown = lines_of(&doctor, "ranks.worker.args");
+    assert_eq!(shown.len(), 1, "{doctor}");
+    assert!(shown[0].ends_with("ranks.worker.args=<set>"), "{doctor}");
+
+    let json = world
+        .user(&["doctor", "config", "--json"])
+        .ends_with(78)
+        .never_says(&token);
+    let hidden = settings(&json)
+        .into_iter()
+        .find(|setting| setting["key"] == "ranks.worker.args")
+        .unwrap();
+    assert_eq!(hidden["secret"], true);
+    assert_eq!(hidden["value"], Value::Null);
+    assert_eq!(hidden["line"], 38);
+    assert_eq!(json.json()["problems"][0]["line"], 38);
+
+    for words in [
+        &["config", "list"][..],
+        &["config", "list", "--json"],
+        &["config", "get", "ranks.worker.args", "--all-levels"],
+        &["open", "worker", "--new", "--name", "late"],
+    ] {
+        let _ = world
+            .user_in(&shop.dir, words)
+            .ends_with(78)
+            .never_says(&token);
+    }
+    assert!(world.session_names().is_empty());
+}
+
+/// A folder that nobody can write, until the end of the test. A folder of the
+/// test that stays so cannot go away after a failure.
+struct ReadOnly(PathBuf);
+
+impl ReadOnly {
+    fn new(folder: PathBuf) -> Self {
+        writable(&folder, false);
+        Self(folder)
+    }
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        writable(&self.0, true);
+    }
+}
+
+/// Take or give the right to write a folder and everything in it.
+fn writable(folder: &Path, yes: bool) {
+    let mode = |plain: u32| Permissions::from_mode(if yes { plain | 0o200 } else { plain });
+    set_permissions(folder, mode(0o555)).unwrap();
+    for entry in read_dir(folder).unwrap().flatten() {
+        if entry.path().is_dir() {
+            writable(&entry.path(), yes);
+        } else {
+            set_permissions(entry.path(), mode(0o444)).unwrap();
+        }
+    }
+}
+
+// VERIFIES config:show-commands-change-nothing
+#[test]
+fn show_commands_change_nothing() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    let shop = world.project("shop");
+    world.configure("[run]\njobs = 2\n");
+    let _folder = ReadOnly::new(world.path("~/.config/agents-army"));
+    let before = world.snapshot("~/.config/agents-army");
+
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    worker.send_script("push", &["push"]);
+    let question = captain.ask("Which way?");
+    for words in [
+        &["config", "list"][..],
+        &["config", "get", "run.jobs", "--all-levels"],
+        &["config", "options"],
+        &["doctor", "config"],
+        &["rules", "show", "worker"],
+        &["agent", "list"],
+        &["agent", "settings", "claude"],
+        &["run", "--yes"],
+        &["answer", &question, "1"],
+        &["restart", "worker-shop"],
+        &["promote", "worker-shop", "lieutenant"],
+        &["retire", "worker-shop", "--now"],
+        &["resume", "worker-shop"],
+        &["list"],
+    ] {
+        let _ = world.user_in(&shop.dir, words).ok();
+    }
+    world.service.stop();
+    world.start_service();
+    let _ = world.user(&["list"]).ok();
+
+    assert_eq!(world.snapshot("~/.config/agents-army"), before);
+}

@@ -1,0 +1,182 @@
+//! The namespaces of a test: its own processes, another boot id, and a sandbox.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+
+use rustix::fs::{Mode, OFlags};
+use rustix::mount::{MountFlags, MountPropagationFlags};
+use rustix::process::{Pid, Signal, WaitOptions};
+use rustix::thread::{CapabilitySet, UnshareFlags};
+
+const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+
+/// Enter new namespaces as the same user.
+// The safe form of rustix is marked as deprecated because a thread can lose
+// its file descriptors with it. These flags touch none.
+#[expect(
+    deprecated,
+    reason = "the other form is unsafe, and the crate forbids that"
+)]
+fn enter(flags: UnshareFlags) -> io::Result<()> {
+    let user = rustix::process::getuid().as_raw();
+    let group = rustix::process::getgid().as_raw();
+    rustix::thread::unshare(UnshareFlags::NEWUSER | flags)?;
+    fs::write("/proc/self/setgroups", "deny")?;
+    fs::write("/proc/self/uid_map", format!("{user} {user} 1"))?;
+    fs::write("/proc/self/gid_map", format!("{group} {group} 1"))?;
+    if flags.contains(UnshareFlags::NEWNS) {
+        let private = MountPropagationFlags::PRIVATE | MountPropagationFlags::REC;
+        rustix::mount::mount_change("/", private)?;
+    }
+    Ok(())
+}
+
+fn end_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// `isolate <program>...`: run a program with processes of its own. No process
+/// of it outlives it, and it sees no process of the host.
+pub fn isolate(argv: &[OsString]) -> io::Result<i32> {
+    enter(UnshareFlags::NEWPID | UnshareFlags::NEWNS)?;
+    // The next program mounts /proc, so it keeps the right to do it.
+    let mut sets = rustix::thread::capabilities(None)?;
+    sets.inheritable |= CapabilitySet::SYS_ADMIN;
+    rustix::thread::set_capabilities(None, sets)?;
+    rustix::thread::configure_capability_in_ambient_set(CapabilitySet::SYS_ADMIN, true)?;
+    let status = Command::new("/proc/self/exe")
+        .arg("first-process")
+        .args(argv)
+        .env("FAKE_PROGRAM", std::env::current_exe()?)
+        .status()?;
+    Ok(end_code(status))
+}
+
+/// `first-process <program>...`: the process 1 of the namespace. When it ends,
+/// the kernel ends every other process there.
+pub fn first_process(argv: &[OsString]) -> io::Result<i32> {
+    rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
+    rustix::mount::mount("proc", "/proc", "proc", MountFlags::empty(), None)?;
+    rustix::thread::clear_ambient_capability_set()?;
+    let child = Command::new(&argv[0]).args(&argv[1..]).spawn()?;
+    let child = Pid::from_child(&child);
+    loop {
+        // It also takes each orphan of the test.
+        match rustix::process::wait(WaitOptions::empty()) {
+            Ok(Some((pid, status))) if pid == child => {
+                return Ok(end_code(ExitStatus::from_raw(status.as_raw())));
+            }
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// `after-boot <file> <program>...`: run a program on a host whose boot id is
+/// the text of the file.
+pub fn after_boot(argv: &[OsString]) -> io::Result<i32> {
+    enter(UnshareFlags::NEWNS)?;
+    rustix::mount::mount_bind(&argv[0], BOOT_ID)?;
+    Err(Command::new(&argv[1]).args(&argv[2..]).exec())
+}
+
+/// `on-terminal <terminal> <program>...`: make a pseudo-terminal the terminal
+/// of a program, and become this program.
+pub fn on_terminal(argv: &[OsString]) -> io::Result<i32> {
+    rustix::process::setsid()?;
+    let terminal = rustix::fs::open(&argv[0], OFlags::RDWR, Mode::empty())?;
+    rustix::process::ioctl_tiocsctty(&terminal)?;
+    rustix::stdio::dup2_stdin(&terminal)?;
+    rustix::stdio::dup2_stdout(&terminal)?;
+    rustix::stdio::dup2_stderr(&terminal)?;
+    drop(terminal);
+    Err(Command::new(&argv[1]).args(&argv[2..]).exec())
+}
+
+/// The sandbox `cage`. It closes each folder of `--close`, except the parts
+/// that `--open` and `--write` name, and it closes the network with
+/// `--no-network`.
+///
+/// It refuses to start when a folder to open does not exist.
+pub fn cage(argv: &[String]) -> io::Result<i32> {
+    let split = argv.iter().position(|word| word == "--");
+    let Some(split) = split else {
+        return Err(io::Error::other("cage: no `--` before the command"));
+    };
+    let (options, command) = (&argv[1..split], &argv[split + 1..]);
+    let mut closed = Vec::new();
+    let mut opened = Vec::new();
+    let mut flags = UnshareFlags::NEWNS;
+    for option in options {
+        if let Some(path) = option.strip_prefix("--close=") {
+            closed.push(PathBuf::from(path));
+        } else if let Some(path) = option.strip_prefix("--open=") {
+            opened.push((PathBuf::from(path), false));
+        } else if let Some(path) = option.strip_prefix("--write=") {
+            opened.push((PathBuf::from(path), true));
+        } else if option == "--no-network" {
+            flags |= UnshareFlags::NEWNET;
+        } else {
+            return Err(io::Error::other(format!("cage: unknown option {option}")));
+        }
+    }
+    let dir = std::env::current_dir()?;
+    enter(flags)?;
+    let mut holes = Vec::new();
+    for (path, write) in &opened {
+        let hole = rustix::fs::open(path, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|error| io::Error::other(format!("cage: {}: {error}", path.display())))?;
+        holes.push((path, *write, hole));
+    }
+    for path in closed.iter().filter(|path| path.is_dir()) {
+        rustix::mount::mount(
+            "cage",
+            path,
+            "tmpfs",
+            MountFlags::empty(),
+            Some(c"mode=0700"),
+        )?;
+    }
+    for (path, write, hole) in &holes {
+        if !closed.iter().any(|closed| path.starts_with(closed)) {
+            continue;
+        }
+        let source = PathBuf::from(format!("/proc/self/fd/{}", hole.as_raw_fd()));
+        make_target(path, &source)?;
+        rustix::mount::mount_bind_recursive(&source, *path)?;
+        if !write {
+            let read_only = MountFlags::BIND | MountFlags::RDONLY;
+            let locked = MountFlags::NOSUID | MountFlags::NODEV;
+            rustix::mount::mount_remount(*path, read_only | locked, c"")?;
+        }
+    }
+    // The folder can lie below a mount of this function, so enter it again.
+    std::env::set_current_dir(&dir)?;
+    Err(io::Error::other(format!(
+        "cage: {}: {}",
+        command[0],
+        Command::new(&command[0]).args(&command[1..]).exec()
+    )))
+}
+
+fn make_target(path: &Path, source: &Path) -> io::Result<()> {
+    let kind = fs::metadata(source)?.file_type();
+    if kind.is_dir() {
+        return fs::create_dir_all(path);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if kind.is_file() || kind.is_socket() {
+        fs::write(path, "")?;
+    }
+    Ok(())
+}
