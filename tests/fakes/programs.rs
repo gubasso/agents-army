@@ -22,6 +22,24 @@ fn a_command_waits_for_the_test() {
 }
 
 #[test]
+fn an_order_comes_after_the_welcome() {
+    let world = World::before_setup();
+    world.install_command("push");
+    for round in 0..20 {
+        let terminal = world.in_terminal(&["push"]);
+        // The test looks without a pause, so the order comes at once.
+        let push = loop {
+            if let Some(push) = world.command_starts("push").into_iter().nth(round) {
+                break push;
+            }
+            assert_eq!(terminal.end(), None);
+        };
+        push.print("half done\n");
+        push.end(0);
+    }
+}
+
+#[test]
 fn a_command_reads_its_stdin_to_the_last_byte() {
     let world = World::before_setup();
     world.install_command("store");

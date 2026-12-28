@@ -388,6 +388,347 @@ fn track_is_optional() {
     no_problem();
 }
 
+const OF_CHECKOUT: &str = "The cart, the payment, and the order mail.";
+const OF_SEARCH: &str = "The search page and its index.";
+
+#[track_caller]
+fn has_no_problem(owner: &Agent) {
+    let _ = owner.run(&["task", "validate"]).ok();
+    let result = owner.run(&["task", "validate", "--json"]).ok().json();
+    assert_eq!(result["problems"], json!([]));
+}
+
+#[track_caller]
+fn add_domain(owner: &Agent, id: &str, summary: &str) {
+    let words = ["domain", "add", id, "--summary", summary];
+    let _ = owner.run(&words).ok();
+}
+
+/// `task list` prints each domain before the first task: its id, its text, and
+/// the number of its open tasks. The JSON holds the same. `domains` goes by id.
+#[track_caller]
+fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&str, &str, usize)]) {
+    let json = run(&[&["task", "list", "--json"], more].concat());
+    let json = json.ok().json();
+    let mut listed = json["domains"].as_array().unwrap().clone();
+    listed.sort_by_key(|domain| domain["id"].to_string());
+    let expected: Vec<Value> = domains
+        .iter()
+        .map(|(id, summary, open)| json!({ "id": id, "summary": summary, "open": open }))
+        .collect();
+    assert_eq!(listed, expected);
+
+    let output = run(&[&["task", "list"], more].concat()).ok();
+    let tasks = json["tasks"].as_array().unwrap();
+    // A task can have the id of a domain.
+    let is_a_task = |line: &&str| {
+        let mut ids = ids(tasks).into_iter();
+        ids.any(|id| domains.iter().all(|domain| domain.0 != id) && !places(line, id).is_empty())
+    };
+    let head: Vec<&str> = output
+        .stdout
+        .lines()
+        .take_while(|line| !is_a_task(line))
+        .flat_map(str::split_whitespace)
+        .collect();
+    let head = head.join(" ");
+    assert!(
+        domains.iter().any(|(id, ..)| head.starts_with(id)),
+        "{output}"
+    );
+    for (id, summary, open) in domains {
+        let place = head.find(summary);
+        let place = place.unwrap_or_else(|| panic!("no text of `{id}` in {output}"));
+        // The other texts that stand before this one, and after it.
+        let ends = |text: &str| {
+            let others = domains.iter().filter(|(_, other, _)| other != summary);
+            let mut ends: Vec<usize> = others
+                .filter_map(|(_, other, _)| text.find(other).map(|start| start + other.len()))
+                .collect();
+            ends.sort_unstable();
+            ends
+        };
+        let before = &head[..place];
+        let before = &before[ends(before).last().copied().unwrap_or(0)..];
+        assert!(
+            !places(before, id).is_empty(),
+            "no `{id}` before its text in {output}"
+        );
+        let after = &head[place + summary.len()..];
+        let after = &after[..ends(after).first().copied().unwrap_or(after.len())];
+        assert!(
+            !places(after, &open.to_string()).is_empty(),
+            "no {open} for `{id}` in {output}"
+        );
+    }
+}
+
+// VERIFIES tasks:domain-says-what-belongs
+#[test]
+fn domain_says_what_belongs() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+
+    // A file with no domain is valid.
+    add(&captain, "fix-a-typo", &[]);
+    has_no_problem(&captain);
+    let list = captain.run(&["task", "list", "--json"]).ok().json();
+    assert_eq!(list["domains"], json!([]));
+    assert_eq!(task(&captain, "fix-a-typo")["domain"], Value::Null);
+
+    // The general sees what belongs to the work of the captain.
+    add_domain(&captain, "checkout", OF_CHECKOUT);
+    for id in ["draw-the-cart", "send-the-mail"] {
+        add(&captain, id, &["--domain", "checkout"]);
+    }
+    let owner = ["--owner", "captain-shop"];
+    let one = [("checkout", OF_CHECKOUT, 2)];
+    shows_domains(|words| general.run(words), &owner, &one);
+    shows_domains(|words| world.user(words), &owner, &one);
+    shows_domains(|words| captain.run(words), &[], &one);
+
+    // A task counts until it is closed.
+    let shows = |checkout: usize| {
+        let domains = [
+            ("checkout", OF_CHECKOUT, checkout),
+            ("search", OF_SEARCH, 0),
+        ];
+        shows_domains(|words| captain.run(words), &[], &domains);
+    };
+    add_domain(&captain, "search", OF_SEARCH);
+    shows(2);
+    let worker = start(&world, &captain, "draw-the-cart", &[]);
+    shows(2);
+    report(&worker);
+    assert_eq!(field(&captain, "draw-the-cart", "status"), "review");
+    shows(2);
+    let _ = captain.run(&["task", "close", "draw-the-cart"]).ok();
+    shows(1);
+    let cut = ["task", "close", "send-the-mail", "--outcome", "cut"];
+    let _ = captain.run(&cut).ok();
+    shows(0);
+
+    the_domain_of_the_task_counts_first(&world);
+    domain_changes_are_checked_first(&world);
+    validate_names_the_problems_of_domains(&world);
+}
+
+/// A task has its own domain, else the one of its track, else none.
+#[track_caller]
+fn the_domain_of_the_task_counts_first(world: &World) {
+    let blog = world.project("blog");
+    let captain = world.open("captain-blog", "captain", &blog.dir);
+    add_domain(&captain, "checkout", OF_CHECKOUT);
+    add_domain(&captain, "search", OF_SEARCH);
+    // The ids of a domain, a track, and a task can be the same.
+    let folder = blog.worktree("cart").display().to_string();
+    let words = ["track", "add", "checkout", "--summary", "The cart."];
+    let more = ["--dir", &folder, "--domain", "checkout"];
+    let _ = captain.run(&[&words[..], &more].concat()).ok();
+    let of_the_track = ["--track", "checkout"];
+    add(&captain, "checkout", &of_the_track);
+    let own = ["--track", "checkout", "--domain", "search"];
+    add(&captain, "index-the-cart", &own);
+    add(&captain, "find-a-word", &["--domain", "search"]);
+    add(&captain, "fix-a-typo", &[]);
+    has_no_problem(&captain);
+
+    let file = file_with(world, "index-the-cart");
+    let counts = |expected: [(&str, Option<&str>); 4]| {
+        let list = tasks(&captain, &[]);
+        assert_eq!(list.len(), 4);
+        for (id, domain) in expected {
+            let listed = list.iter().find(|task| task["id"] == id).unwrap();
+            assert_eq!(listed["domain"], json!(domain), "{listed}");
+            let shown = task(&captain, id);
+            assert_eq!(shown["domain"], json!(domain), "{shown}");
+        }
+        for domain in ["checkout", "search"] {
+            let mut own: Vec<&str> = expected
+                .iter()
+                .filter(|(_, of_the_task)| *of_the_task == Some(domain))
+                .map(|(id, _)| *id)
+                .collect();
+            own.sort_unstable();
+            let filter = ["--domain", domain];
+            assert_eq!(ids(&tasks(&captain, &filter)), own);
+        }
+        // The track names one, and two tasks have one of their own.
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("domain:").count(), 3, "{text}");
+    };
+    counts([
+        ("checkout", Some("checkout")),
+        ("index-the-cart", Some("search")),
+        ("find-a-word", Some("search")),
+        ("fix-a-typo", None),
+    ]);
+    let domains = [("checkout", OF_CHECKOUT, 1), ("search", OF_SEARCH, 2)];
+    shows_domains(|words| captain.run(words), &[], &domains);
+
+    // A new domain of the track counts for its tasks with none of their own.
+    let words = ["track", "edit", "checkout", "--domain", "search"];
+    let _ = captain.run(&words).ok();
+    let words = ["task", "edit", "index-the-cart", "--domain", "checkout"];
+    let _ = captain.run(&words).ok();
+    counts([
+        ("checkout", Some("search")),
+        ("index-the-cart", Some("checkout")),
+        ("find-a-word", Some("search")),
+        ("fix-a-typo", None),
+    ]);
+    has_no_problem(&captain);
+
+    // The work on a task does not write the domain of its track either.
+    report(&start(world, &captain, "checkout", &[]));
+    let _ = captain.run(&["task", "close", "checkout"]).ok();
+    let words = ["track", "edit", "checkout", "--domain", "checkout"];
+    let _ = captain.run(&words).ok();
+    counts([
+        ("checkout", Some("checkout")),
+        ("index-the-cart", Some("checkout")),
+        ("find-a-word", Some("search")),
+        ("fix-a-typo", None),
+    ]);
+}
+
+#[track_caller]
+fn domain_changes_are_checked_first(world: &World) {
+    let wiki = world.project("wiki");
+    let captain = world.open("captain-wiki", "captain", &wiki.dir);
+    let folder = wiki.dir.display().to_string();
+    add_domain(&captain, "checkout", OF_CHECKOUT);
+    add_domain(&captain, "search", OF_SEARCH);
+    add_domain(&captain, "mail", "The mail.");
+    let track = |id: &str, domain: &str| {
+        let words = ["track", "add", id, "--summary", "A part.", "--dir", &folder];
+        captain.run(&[&words[..], &["--domain", domain]].concat())
+    };
+    let _ = track("cart", "checkout").ok();
+    add(&captain, "index-it", &["--domain", "search"]);
+
+    let file = file_with(world, "index-it");
+    let before = fs::read_to_string(&file).unwrap();
+    let unchanged = |output: &Output| {
+        assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
+    };
+    for words in [
+        &["domain", "add", "roof"][..],
+        &["domain", "add", "roof", "--summary", ""],
+        &["domain", "add", "Big Roof", "--summary", "The roof."],
+        &["domain", "add", "search", "--summary", "Again."],
+        &["domain", "edit", "search", "--summary", ""],
+        &["domain", "edit", "nowhere", "--summary", "The roof."],
+        &["domain", "remove", "nowhere"],
+        &["track", "edit", "cart", "--domain", "nowhere"],
+        &["task", "edit", "index-it", "--domain", "nowhere"],
+        &["task", "list", "--domain", "nowhere"],
+    ] {
+        unchanged(&captain.run(words).failed());
+    }
+    unchanged(&track("roof", "nowhere").failed());
+    let unknown = ["--domain", "nowhere"];
+    unchanged(&try_add(|words| captain.run(words), "roof", &unknown).failed());
+    // The track `cart` has no task, and only a task names `search`.
+    for named in ["checkout", "search"] {
+        unchanged(&captain.run(&["domain", "remove", named]).refused());
+    }
+
+    let text = "The search page, its index, and its speed.";
+    let words = ["domain", "edit", "search", "--summary", text];
+    let _ = captain.run(&words).ok();
+    let _ = captain.run(&["domain", "remove", "mail"]).ok();
+    let domains = [("checkout", OF_CHECKOUT, 0), ("search", text, 1)];
+    shows_domains(|words| captain.run(words), &[], &domains);
+
+    // A closed task still names its domain.
+    let cut = ["task", "close", "index-it", "--outcome", "cut"];
+    let _ = captain.run(&cut).ok();
+    let _ = captain.run(&["domain", "remove", "search"]).refused();
+    let _ = captain.run(&["track", "remove", "cart"]).ok();
+    let _ = captain.run(&["domain", "remove", "checkout"]).ok();
+    shows_domains(|words| captain.run(words), &[], &[("search", text, 0)]);
+}
+
+#[track_caller]
+fn validate_names_the_problems_of_domains(world: &World) {
+    let tea = world.project("tea");
+    let captain = world.open("captain-tea", "captain", &tea.dir);
+    add(&captain, "boil-the-water", &[]);
+    let file = file_with(world, "boil-the-water");
+    let path = file.display().to_string();
+    let domain = |id: &str| format!("  - id: {id}\n    summary: \"A part.\"\n");
+    let track = |domain: &str| {
+        let dir = tea.dir.display();
+        let track = "tracks:\n  - id: pots\n    summary: \"The pots.\"\n";
+        format!("{track}    domain: {domain}\n    dir: {dir}\n")
+    };
+    let of_a_task = |domain: &str| {
+        let domain = format!("    domain: {domain}\n");
+        "tasks:\n".to_owned() + &by_hand("boil-the-water", "todo", "", &domain)
+    };
+    let write = |parts: &[String]| {
+        let text = format!("version: 1\n{}", parts.concat());
+        fs::write(&file, &text).unwrap();
+        text
+    };
+
+    let kettle = "domains:\n".to_owned() + &domain("kettle");
+    let twice = kettle.clone() + &domain("leaves") + &domain("kettle");
+    // The parts of the file, the word of the problem, and the entries that can
+    // hold it: each one starts at a text and has at most eight lines.
+    for (parts, word, starts) in [
+        (
+            [twice, track("leaves"), of_a_task("kettle")],
+            "kettle",
+            &[("id: kettle", 0), ("id: kettle", 1)][..],
+        ),
+        (
+            [kettle.clone(), track("nowhere"), of_a_task("kettle")],
+            "nowhere",
+            &[("id: pots", 0)],
+        ),
+        (
+            [kettle.clone(), track("kettle"), of_a_task("nowhere")],
+            "nowhere",
+            &[("id: boil-the-water", 0)],
+        ),
+    ] {
+        let text = write(&parts);
+        let output = captain.run(&["task", "validate"]).refused();
+        let json = captain.run(&["task", "validate", "--json"]).refused();
+        let problems = json.json()["problems"].clone();
+        assert_eq!(problems.as_array().unwrap().len(), 1, "{problems}");
+        let problem = &problems[0];
+        assert_eq!(problem["file"], path, "{problem}");
+        assert!(
+            problem["text"].as_str().unwrap().contains(word),
+            "{problem}"
+        );
+        let line = problem["line"].as_u64().unwrap();
+        let fits = |(part, nth): &(&str, usize)| {
+            let start = line_with(&text, part, *nth);
+            (start..start + 8).contains(&line)
+        };
+        assert!(starts.iter().any(fits), "{problem} for {text}");
+        assert_eq!(output.stdout.lines().count(), 1, "{output}");
+        assert!(output.stdout.contains(word), "{output}");
+    }
+
+    let no_tracks = "tracks: []\n".to_owned();
+    let task = "tasks:\n".to_owned() + &by_hand("boil-the-water", "todo", "", "");
+    for parts in [
+        vec![kettle, track("kettle"), of_a_task("kettle")],
+        vec!["domains: []\n".to_owned(), no_tracks.clone(), task.clone()],
+        vec![no_tracks, task],
+    ] {
+        write(&parts);
+        has_no_problem(&captain);
+    }
+}
+
 // VERIFIES tasks:worker-stays-in-its-track
 #[test]
 fn worker_stays_in_its_track() {

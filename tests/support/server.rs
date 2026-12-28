@@ -117,9 +117,13 @@ impl Registry {
             stream: Arc::new(Mutex::new(stream)),
             shared: Arc::default(),
         };
+        // A test can give an order as soon as the program is in the list. The order
+        // waits for the stream, so it never comes before the welcome.
+        let mut stream = lock(&fake.stream);
         lock(&self.fakes).push(fake.clone());
         // A program that ended already leaves its line in the list.
-        let _ = write(&fake.stream, &ToFake::Welcome(plan));
+        let _ = write_to(&mut stream, &ToFake::Welcome(plan));
+        drop(stream);
         for line in lines {
             let Ok(line) = line else { break };
             match serde_json::from_str(&line)? {
@@ -194,9 +198,13 @@ impl Registry {
 }
 
 fn write(stream: &Mutex<UnixStream>, message: &ToFake) -> std::io::Result<()> {
+    write_to(&mut lock(stream), message)
+}
+
+fn write_to(stream: &mut UnixStream, message: &ToFake) -> std::io::Result<()> {
     let mut line = serde_json::to_string(message)?;
     line.push('\n');
-    lock(stream).write_all(line.as_bytes())
+    stream.write_all(line.as_bytes())
 }
 
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

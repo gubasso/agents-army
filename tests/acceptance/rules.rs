@@ -318,7 +318,7 @@ fn named_commands_exist() {
                     words.iter().partition(|word| word.starts_with("--"));
                 // These commands have a second word of their own.
                 let groups = [
-                    "task", "track", "script", "handoff", "skill", "rules", "agent",
+                    "task", "track", "domain", "script", "handoff", "skill", "rules", "agent",
                 ];
                 let own = usize::from(words.first().is_some_and(|word| groups.contains(word)));
                 let own = words.get(..=own).unwrap_or(&words);

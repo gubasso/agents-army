@@ -8,13 +8,13 @@ use crate::support::{AgentProfile, World};
 const SKILLS: [&str; 6] = ["setup", "tasks", "scripts", "handoff", "recovery", "rules"];
 /// The commands that always have a second word, and the second words of
 /// `message` that are commands and no session.
-const GROUPS: [&str; 11] = [
-    "agent", "config", "handoff", "queue", "rules", "sandbox", "script", "service", "skill",
-    "task", "track",
+const GROUPS: [&str; 12] = [
+    "agent", "config", "domain", "handoff", "queue", "rules", "sandbox", "script", "service",
+    "skill", "task", "track",
 ];
 const OF_MESSAGE: [&str; 2] = ["list", "show"];
 /// The commands of the contracts that have an option.
-const COMMANDS: [&str; 57] = [
+const COMMANDS: [&str; 59] = [
     "adopt",
     "agent list",
     "agent test",
@@ -28,6 +28,8 @@ const COMMANDS: [&str; 57] = [
     "doctor config",
     "doctor sandbox",
     "doctor service",
+    "domain add",
+    "domain edit",
     "handoff add",
     "handoff close",
     "handoff list",

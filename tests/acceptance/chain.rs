@@ -156,8 +156,9 @@ fn the_user_allows_edits() {
 
     // The text of the rule stays.
     world.configure("[ranks.captain]\nedits = true\n[ranks.lieutenant]\nedits = true\n");
-    let captain = world.open("captain-late", "captain", &blog.dir);
-    let lieutenant = world.open_under(&captain, "lieutenant-late", "lieutenant", &blog.dir);
+    let wiki = world.project("wiki");
+    let captain = world.open("captain-wiki", "captain", &wiki.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-wiki", "lieutenant", &wiki.dir);
     for session in [&captain, &lieutenant] {
         assert!(session.rules().contains("Do no task yourself"));
     }

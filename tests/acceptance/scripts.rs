@@ -774,30 +774,32 @@ fn time_limit_ends_a_script() {
     assert!(waits.iter().all(|wait| !wait.runs()));
     assert_eq!(world.command_starts("tell").len(), 0);
 
-    // The limit counts for all steps together.
+    // The limit counts for all steps together. A limit for each step ends the
+    // second one only after its whole time.
+    let limit = Duration::from_secs(10);
     let twice = steps(&[&["wait"], &["wait"], &["tell"]]);
-    let _ = send(&worker, "all-steps", &["--timeout", "3s"], &twice).ok();
+    let _ = send(&worker, "all-steps", &["--timeout", "10s"], &twice).ok();
     let view = world.command(&["run", "all-steps", "--yes"]).start();
     let first = wait_for("first step", || {
         world.command_starts("wait").into_iter().nth(3)
     });
-    never_within(Duration::from_secs(2), "end of the first step", || {
+    never_within(limit / 2, "end of the first step", || {
         (!first.runs()).then_some(())
     });
-    first.end(0);
     let start = Instant::now();
+    first.end(0);
     let _ = view.wait().refused();
-    assert!(start.elapsed() < Duration::from_millis(2500));
+    assert!(start.elapsed() < limit);
     assert_eq!(state(&world, "all-steps"), "failed");
 
     // The time that it waits for the user does not count.
     let asks = format!(
         "{HEAD}  - ask: {{ save: word, text: \"Which word?\" }}\n  - run: [tell, \"{{word}}\"]\n"
     );
-    let _ = send(&worker, "asks", &["--timeout", "2s"], &asks).ok();
+    let _ = send(&worker, "asks", &["--timeout", "6s"], &asks).ok();
     let terminal = world.in_terminal(&["agents-army", "run", "asks", "--yes"]);
     wait_for_the_prompt(&world, &terminal, "Which word?");
-    never_within(Duration::from_secs(3), "end of the script", || {
+    never_within(Duration::from_secs(7), "end of the script", || {
         terminal.end()
     });
     terminal.keys("heron\r");

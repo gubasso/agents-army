@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use zbus::OwnedVariant;
 use zbus::connection::Builder;
+use zbus::object_server::ResponseDispatchNotifier;
 use zbus::{Connection, block_on};
 
 use super::wait::wait_for;
@@ -27,6 +28,8 @@ pub struct Notification {
 #[derive(Default)]
 struct State {
     shown: Vec<Notification>,
+    /// The ids that their programs do not know yet.
+    unanswered: Vec<u32>,
     next: u32,
 }
 
@@ -47,7 +50,8 @@ impl Server {
         actions: Vec<String>,
         hints: HashMap<String, OwnedVariant>,
         expire_timeout: i32,
-    ) -> u32 {
+        #[zbus(connection)] connection: &Connection,
+    ) -> ResponseDispatchNotifier<u32> {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let id = if replaces_id == 0 {
             state.next += 1;
@@ -67,7 +71,14 @@ impl Server {
                 .map(|[key, label]| (key.clone(), label.clone()))
                 .collect(),
         });
-        id
+        state.unanswered.push(id);
+        drop(state);
+        let state = Arc::clone(&self.0);
+        ResponseDispatchNotifier::followed_by(id, connection, async move {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            let place = state.unanswered.iter().position(|other| *other == id);
+            place.map(|place| state.unanswered.swap_remove(place));
+        })
     }
 
     #[zbus(name = "CloseNotification")]
@@ -171,9 +182,14 @@ impl Notifications {
             .clone()
     }
 
-    /// The user presses a button of a notification.
+    /// The user presses a button of a notification. The program gets its id
+    /// first.
     #[track_caller]
     pub fn press(&self, id: u32, key: &str) {
+        wait_for("answer with the id of the notification", || {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            (!state.unanswered.contains(&id)).then_some(())
+        });
         let words = (id, key);
         let signal = self
             .connection

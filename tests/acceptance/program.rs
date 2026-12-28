@@ -10,7 +10,7 @@ use crate::support::{Agent, AgentProfile, BRIEF, Output, Pty, UserCommand, WIDE,
 use crate::times;
 
 /// Every command of the contracts.
-const COMMANDS: [&str; 75] = [
+const COMMANDS: [&str; 78] = [
     "adopt",
     "agent list",
     "agent settings",
@@ -27,6 +27,9 @@ const COMMANDS: [&str; 75] = [
     "doctor",
     "event",
     "focus",
+    "domain add",
+    "domain edit",
+    "domain remove",
     "handoff add",
     "handoff check",
     "handoff close",
@@ -363,6 +366,19 @@ fn errors_are_objects(world: &World) {
     }
 }
 
+/// Add an entry of each kind that only its owner makes.
+#[track_caller]
+fn fill_the_lists(captain: &Agent) {
+    captain.send_script("push-it", &["push"]);
+    let _ = captain
+        .run(&["domain", "add", "cart", "--summary", "The cart."])
+        .ok();
+    let _ = captain.run(&["handoff", "new"]).ok();
+    let _ = captain
+        .run_with_stdin(&["handoff", "story", "-"], STORY)
+        .ok();
+}
+
 // VERIFIES program:machine-output-is-clean
 #[test]
 fn machine_output_is_clean() {
@@ -377,16 +393,12 @@ fn machine_output_is_clean() {
     let _ = worker.run(&["message", "captain-shop", text]).ok();
     let _ = captain.wait_for_message("the form is red.");
     let _ = captain.ask("Which way?");
-    captain.send_script("push-it", &["push"]);
-    let _ = captain.run(&["handoff", "new"]).ok();
-    let _ = captain
-        .run_with_stdin(&["handoff", "story", "-"], STORY)
-        .ok();
+    fill_the_lists(&captain);
 
     // The commands of a session, each with its member and the fields there.
     let of_session = "name rank superior task agent state dir scope generation context_tokens \
                       chain older_rules";
-    let of_task = "id summary order done_when status depends_on touches session dir ready \
+    let of_task = "id domain summary order done_when status depends_on touches session dir ready \
                    blocked_by";
     let of_check = "category check result text next";
     let table = [
@@ -394,10 +406,11 @@ fn machine_output_is_clean() {
         ("whoami", "session", of_session),
         ("pending", "items", "id kind box session title mark since"),
         ("task list", "tasks", of_task),
+        ("task list", "domains", "id summary open"),
         (
             "task show add-login",
             "task",
-            "id summary order done_when status depends_on touches session dir report history",
+            "id domain summary order done_when status depends_on touches session dir report history",
         ),
         ("task graph", "tasks", "id status session depends_on"),
         ("task validate", "problems", "file line text"),
