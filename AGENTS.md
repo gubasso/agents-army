@@ -1,4 +1,35 @@
-# AGENTS
+# agents-army
+
+`agents-army` is a command-line program in Rust that lets one person lead many sessions of coding agents on one Linux computer. The sessions stand in a chain of ranks, share their work through task files, and bring each decision to one dashboard.
+
+## Commands
+
+- Run each command in the devshell: `nix develop --command <command>`, or with no prefix where direnv loaded it. `git commit` needs the devshell too, because the hooks take their tools from it.
+- `just check` runs every check of the commit stage and the push stage. Run it before you hand work over.
+- `just test` runs the unit tests, and `just integration` runs the tests of the real binary.
+- `just acceptance` runs the acceptance tests. No hook and no CI job runs them. `AGENTS_ARMY_BIN` names the program that they run, and `target/debug/agents-army` is the default.
+- `just host-test` opens windows and uses paid agents. Only a person starts it.
+
+## Code
+
+- One package holds one binary. A module is `foo.rs` with the folder `foo/`, and never `mod.rs`.
+- `src/main.rs` starts the program and sets its exit code. It holds no logic.
+- `src/domain/` holds the pure rules, with no I/O, no async code, and no clock. It imports no other folder of the program.
+- `src/adapters/` is the only code that touches the file system, a process, systemd, a terminal, or a desktop.
+- `src/ui/` holds the output of the commands. No other folder prints.
+- The crate forbids `unsafe`.
+- Add a crate with `cargo add`, and never edit its version by hand.
+
+## Tests
+
+- A test covers what the program promises, so a refactoring that keeps the promise breaks no test. No test covers a third-party tool.
+- `tests/cmd_<name>.rs` tests one command of the real binary. `tests/acceptance/` holds one module for each spec area, `tests/host/` holds the tests that need a desktop, and `tests/support/` holds the shared mechanics.
+- Each test has its own temporary home and a cleared environment. It uses no network and no sleep, and it depends on no order.
+
+## Tools
+
+- Each tool has one owner: `Cargo.toml` for a crate, `.pre-commit-config.yaml` for a tool that only a hook runs, and `flake.nix` for the rest. `host-requirements.toml` lists the tools of the host.
+- Never pass `--no-verify`. CI runs the same two hook stages, so add a missing check to a hook and never to CI.
 
 <!-- BEGIN spec-driven-docs docs -->
 
