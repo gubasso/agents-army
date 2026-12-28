@@ -34,6 +34,34 @@ fn a_mistake_about_a_desktop_is_named() {
     let _ = shown.says("swift.toml:2");
 }
 
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_missing_profile_stops_what_needs_it() {
+    // The check does the same with and without the service.
+    for world in [World::new(), World::without_service()] {
+        let agent = world.path("~/.config/agents-army/agents/robin.toml");
+        let agent = agent.display().to_string();
+        for (text, stops) in [
+            ("[agents]\ndefault = \"robin\"\n", agent.as_str()),
+            ("[ranks.worker]\nagent = \"robin\"\n", &agent),
+            ("[places]\nterminal = \"robin\"\n", "everything"),
+            ("[places]\ndesktop = \"robin\"\n", "everything"),
+        ] {
+            world.configure(text);
+            let json = world.user(&["doctor", "config", "--json"]);
+            let json = json.ends_with(78).json();
+            let problems = json["problems"].as_array().unwrap();
+            assert_eq!(problems.len(), 1, "{text}");
+            assert_eq!(problems[0]["line"], 2, "{text}");
+            assert_eq!(problems[0]["stops"], stops, "{text}");
+
+            let shown = world.user(&["doctor", "config"]).ends_with(78);
+            let says_it = shown.stdout.lines().any(|line| line == NOTHING_NEW);
+            assert_eq!(says_it, stops == "everything", "{text}{shown}");
+        }
+    }
+}
+
 // VERIFIES config:secret-is-no-value
 #[test]
 fn a_secret_shows_as_set_and_its_mistake_names_the_line() {

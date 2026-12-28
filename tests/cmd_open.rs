@@ -880,6 +880,27 @@ fn a_terminal_that_cannot_open_a_tab_leaves_nothing() {
     let _ = world.agent("worker-shop");
 }
 
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_call_with_no_terminal_at_all_opens_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let nothing_opens = || {
+        for words in [&["open", "worker"][..], &["open", "general"], &[]] {
+            let shown = world.user_in(&shop.dir, words).ends_with(1);
+            let _ = shown.error_says("places.terminal").error_says("--here");
+        }
+        assert_eq!(world.session_names(), [] as [String; 0]);
+        assert_eq!(world.agents().len(), 0);
+    };
+    // The terminal that runs cannot open a tab.
+    world.write_terminal_profile(&["list"]);
+    nothing_opens();
+    // No terminal runs.
+    world.uninstall("lark");
+    nothing_opens();
+}
+
 /// A profile of the desktop `roost`, where this shell text takes the place of one
 /// action. In the text, `roost "$1"` is the real action.
 fn change_the_desktop(world: &World, action: &str, text: &str) {

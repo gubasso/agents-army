@@ -21,6 +21,8 @@ use fields::{Field, Given};
 pub trait Profile: DeserializeOwned {
     /// The folder of the files in the configuration folder.
     const FOLDER: &'static str;
+    /// Whether nothing can start while a key names a profile that is missing.
+    const EVERYTHING_NEEDS_IT: bool = false;
     /// The names and the texts of the shipped profiles.
     const SHIPPED: &'static [(&'static str, &'static str)];
     const FIELDS: &'static [Field];

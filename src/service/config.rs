@@ -76,8 +76,8 @@ fn of_the_profiles<T: Profile>(folders: &Folders) -> Vec<Problem> {
         .collect()
 }
 
-/// The mistake of a key that names a profile, where no such one exists. It stops
-/// only what would use that profile.
+/// The mistake of a key that names a profile, where no such one exists. A missing
+/// agent stops only what would use it.
 pub fn unknown_profile<T: Profile>(
     folders: &Folders,
     configuration: &Configuration,
@@ -97,7 +97,11 @@ pub fn unknown_profile<T: Profile>(
     let fix = format!("name another profile, or write `{file}`");
     let origin = reading.origin.as_deref().unwrap_or(&file);
     let problem = Problem::of_everything(origin, reading.line, message, &fix);
-    Some(problem.of_the_users_of(&file))
+    Some(if T::EVERYTHING_NEEDS_IT {
+        problem
+    } else {
+        problem.of_the_users_of(&file)
+    })
 }
 
 fn load(folders: &Folders, context: &Context) -> Result<Configuration, Failure> {

@@ -28,6 +28,7 @@ const fn action(path: &'static str) -> Field {
 
 impl Profile for Desktop {
     const FOLDER: &'static str = "desktops";
+    const EVERYTHING_NEEDS_IT: bool = true;
     const SHIPPED: &'static [(&'static str, &'static str)] =
         &[("dwm", include_str!("../../../assets/desktops/dwm.toml"))];
     const FIELDS: &'static [Field] = &[
