@@ -506,10 +506,10 @@ fn option_of<'a>(key: &'a str, options: &[String]) -> (String, Option<&'a str>) 
             return (format!("{start}{word}"), Some(part));
         }
     }
-    let of_a_rank = key
+    let after_ranks = key
         .strip_prefix("ranks.")
         .and_then(|key| key.split_once('.'));
-    let (rank, rest) = of_a_rank.unwrap_or_else(|| panic!("`{key}` is no option"));
+    let (rank, rest) = after_ranks.unwrap_or_else(|| panic!("`{key}` is no option"));
     (format!("ranks.<rank>.{rest}"), Some(rank))
 }
 

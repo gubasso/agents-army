@@ -255,6 +255,91 @@ fn unknown_session_is_offered_first() {
 
     let new = opened(&world, || world.user_in(&shop.dir, &["open", "--new"]));
     assert_eq!(new, "captain-shop");
+    process_tells_the_agent(&world);
+}
+
+/// The agent of the one session with no rank in a folder.
+#[track_caller]
+fn unknown_agent(world: &World, dir: &Path) -> String {
+    let name = world.unknown_session(dir);
+    let agent = world.session(&name)["agent"].clone();
+    agent.as_str().unwrap().to_owned()
+}
+
+/// `process` tells which programs of the user are an agent. No agent here sends
+/// an event, so only its process shows.
+#[track_caller]
+fn process_tells_the_agent(world: &World) {
+    let install = |name: &str, process: &[&str]| {
+        let profile = AgentProfile::new(name).without_its_settings();
+        world.install_agent(&profile.process(process));
+    };
+    let start = |program: &str, dir: &Path| {
+        let agent = world.agent_on(world.in_lark(dir, &[program]).main());
+        agent.wait_until_idle();
+    };
+    let blog = world.project("blog");
+    // No path of these two fits: the program of `heron` is in another folder,
+    // and one `*` stands for one name.
+    install("heron", &["/opt/heron", "~/.local/share/heron/*"]);
+    start("heron", &blog.dir);
+    let deeper = "~/.local/share/heron/versions/2.1.4";
+    let deeper = world.install_agent_at("heron", deeper);
+    start(&deeper.to_string_lossy(), &blog.dir);
+    // The name of this file tells nothing, and only its whole path fits.
+    install("robin", &["robin", "~/.local/share/robin/v*s/*"]);
+    let version = world.install_agent_at("robin", "~/.local/share/robin/versions/2.1.4");
+    start(&version.to_string_lossy(), &blog.dir);
+    // These two are scripts, so the program is `node`. One script fits with its
+    // name, and the other one with its whole path.
+    install("wren", &[]);
+    install("jay", &["~/tools/*.js"]);
+    for (name, path) in [("wren", "~/tools/wren"), ("jay", "~/tools/start.js")] {
+        let script = world.install_agent_script(name, path);
+        start(&script.to_string_lossy(), &blog.dir);
+    }
+
+    let agents = || {
+        let sessions = world.sessions().into_iter();
+        let here = sessions.filter(|session| session["dir"] == *blog.dir.to_string_lossy());
+        let mut agents: Vec<(String, String)> = here
+            .map(|session| {
+                let text = |field: &str| session[field].as_str().unwrap().to_owned();
+                (text("agent"), text("name"))
+            })
+            .collect();
+        agents.sort();
+        agents
+    };
+    let agents = wait_for("three agents that run by hand", || {
+        Some(agents()).filter(|agents| agents.len() >= 3)
+    });
+    let found: Vec<&str> = agents.iter().map(|(agent, _)| agent.as_str()).collect();
+    assert_eq!(found, ["jay", "robin", "wren"]);
+    let output = world.user_in(&blog.dir, &["open"]).refused();
+    let lines = output.stderr.lines();
+    let lines: Vec<&str> = lines
+        .filter(|line| line.contains("agents-army adopt"))
+        .collect();
+    assert_eq!(lines.len(), 3, "{output}");
+    for (_, name) in &agents {
+        assert!(lines.iter().any(|line| line.contains(name)), "{output}");
+    }
+
+    // Three profiles fit one process, and no conversation tells them apart.
+    for name in ["swift", "finch", "tern"] {
+        let profile = AgentProfile::new(name).without("conversation");
+        world.install_agent(&profile.without_its_settings().process(&["swift"]));
+    }
+    for (configuration, agent) in [
+        ("[agents]\ndefault = \"tern\"\n", "tern"),
+        ("[agents]\ndefault = \"claude\"\n", "finch"),
+    ] {
+        world.configure(configuration);
+        let dir = world.project(&format!("of-{agent}")).dir;
+        start("swift", &dir);
+        assert_eq!(unknown_agent(world, &dir), agent, "{configuration}");
+    }
 }
 
 // VERIFIES sessions:session-has-its-own-name
@@ -819,6 +904,29 @@ fn adoption_keeps_the_conversation() {
         assert!(agent.runs());
         assert_eq!(chain(&world), ["captain-shop"]);
     }
+    the_conversation_tells_the_agent(&world);
+}
+
+/// Two profiles fit the process of an agent. Only the one that finds its
+/// conversation can continue it.
+#[track_caller]
+fn the_conversation_tells_the_agent(world: &World) {
+    let farm = world.project("farm");
+    world.install_agent(&AgentProfile::new("finch").process(&["heron"]));
+    world.install_agent(&AgentProfile::new("heron"));
+    world.configure("[agents]\ndefault = \"finch\"\n");
+    let agent = world.agent_on(world.in_lark(&farm.dir, &["heron"]).main());
+    agent.wait_until_idle();
+    agent.start_turn("The word is maple.");
+    agent.end_turn();
+
+    let name = world.unknown_session(&farm.dir);
+    let _ = world.user(&["adopt", &name, "captain"]).ok();
+    let captain = world.agent("captain-farm");
+    assert_eq!(captain.program(), "heron");
+    assert_eq!(captain.conversation(), agent.conversation());
+    assert!(knows(&captain, "The word is maple."));
+    assert_eq!(world.session("captain-farm")["agent"], "heron");
 }
 
 /// The old process runs until the end of its turn, and the next generation

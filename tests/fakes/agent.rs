@@ -384,3 +384,32 @@ fn the_profile_tells_who_wrote_an_entry_of_the_conversation() {
         assert!(less["conversation"].get(field).is_none(), "{field}");
     }
 }
+
+#[test]
+fn an_agent_runs_from_another_path_and_as_a_script() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let version = world.install_agent_at("claude", "~/versions/2.1.4");
+    let script = world.install_agent_script("claude", "~/tools/start.js");
+    for (place, runs) in [
+        (&version, vec![version.display().to_string()]),
+        (
+            &script,
+            vec!["node".to_owned(), script.display().to_string()],
+        ),
+    ] {
+        let place = place.display().to_string();
+        let agent = world.agent_on(world.in_lark(&shop.dir, &[&place]).main());
+        agent.wait_until_idle();
+        assert_eq!(agent.program(), "claude");
+        let line = std::fs::read_to_string(format!("/proc/{}/cmdline", agent.pid())).unwrap();
+        assert_eq!(
+            line.trim_end_matches('\0').split('\0').collect::<Vec<_>>(),
+            runs
+        );
+        agent.start_turn("Hello.");
+        agent.end_turn();
+        assert_eq!(world.agents().len(), 1);
+        agent.end();
+    }
+}

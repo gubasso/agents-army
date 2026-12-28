@@ -36,6 +36,7 @@ pub struct AgentProfile {
     lacks: Vec<String>,
     settings_installed: bool,
     tokens_in_two_fields: bool,
+    process: Vec<String>,
 }
 
 const EVENTS: [(&str, &str); 7] = [
@@ -57,6 +58,7 @@ impl AgentProfile {
             lacks: Vec::new(),
             settings_installed: true,
             tokens_in_two_fields: false,
+            process: Vec::new(),
         }
     }
 
@@ -88,6 +90,13 @@ impl AgentProfile {
     #[must_use]
     pub const fn tokens_in_two_fields(mut self) -> Self {
         self.tokens_in_two_fields = true;
+        self
+    }
+
+    /// The names and the paths of the program of a running agent.
+    #[must_use]
+    pub fn process(mut self, names: &[&str]) -> Self {
+        self.process = names.iter().map(|name| (*name).to_owned()).collect();
         self
     }
 
@@ -148,6 +157,9 @@ impl AgentProfile {
                 text,
                 "resume = [\"{name}\", \"--resume={{conversation}}\", \"--name={{name}}\", \"--rules={{rules}}\"]"
             );
+        }
+        if !self.process.is_empty() {
+            let _ = writeln!(text, "process = {:?}", self.process);
         }
         if self.has("quiet") {
             text += "quiet = [\"--no-notifications\"]\n";

@@ -30,6 +30,11 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         Role::Command => command(root, name, argv),
         Role::Editor => editor(root, name, argv),
         Role::Desktop | Role::Systemctl | Role::Terminal => call(root, role, name, argv),
+        Role::Interpreter => {
+            let no_script = || io::Error::other(format!("{name}: no script"));
+            let script = fs::read_to_string(argv.get(1).ok_or_else(no_script)?)?;
+            play(root, script.lines().last().unwrap_or_default(), &argv[1..])
+        }
         Role::Sudo => sudo(root, name, argv),
     }
 }

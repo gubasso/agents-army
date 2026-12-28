@@ -2,7 +2,9 @@
 //!
 //! A test puts it into its own `bin/` folder under the name of the fake, such
 //! as `claude` or `lark`. The file `roles/<name>` beside this folder says what
-//! the program plays. With its own name, it starts a program in a namespace.
+//! the program plays. In another folder, a link `<file>.plays` beside the
+//! program leads to the name in `bin/`. With its own name, it starts a program
+//! in a namespace.
 
 // A fake reports to its caller through the standard streams, as the program
 // that it plays does.
@@ -30,7 +32,12 @@ fn main() {
 
 fn play() -> io::Result<i32> {
     let argv: Vec<OsString> = std::env::args_os().collect();
-    let program = std::env::current_exe()?;
+    let mut program = std::env::current_exe()?;
+    let mut place = program.clone().into_os_string();
+    place.push(".plays");
+    if let Ok(place) = std::fs::read_link(place) {
+        program = place;
+    }
     let name = program
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());

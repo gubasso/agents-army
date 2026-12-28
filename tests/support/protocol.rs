@@ -18,6 +18,9 @@ pub enum Role {
     Command,
     Desktop,
     Editor,
+    /// The program that runs a script, such as `node`. The last line of the
+    /// script names what it plays.
+    Interpreter,
     Sudo,
     Systemctl,
     Terminal,

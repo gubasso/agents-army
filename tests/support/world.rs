@@ -432,6 +432,34 @@ impl World {
         });
     }
 
+    /// Put the program of an installed agent at another path too, such as the
+    /// file of one version.
+    #[track_caller]
+    #[must_use]
+    pub fn install_agent_at(&self, name: &str, path: &str) -> PathBuf {
+        let place = self.path(path);
+        let folder = place.parent().unwrap_or(&place);
+        let mut plays = place.clone().into_os_string();
+        plays.push(".plays");
+        fs::create_dir_all(folder)
+            .and_then(|()| fs::hard_link(self.bin(".fake"), &place))
+            .and_then(|()| symlink(self.bin(name), plays))
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+        place
+    }
+
+    /// Put an installed agent at another path too, as a script of `node`.
+    #[track_caller]
+    #[must_use]
+    pub fn install_agent_script(&self, name: &str, path: &str) -> PathBuf {
+        self.install("node", Role::Interpreter);
+        self.write(path, &format!("#!/usr/bin/env node\n{name}\n"));
+        let place = self.path(path);
+        fs::set_permissions(&place, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+        place
+    }
+
     /// Each later start of this program prints a text and ends.
     pub fn program_fails(&self, name: &str, text: &str) {
         self.registry.plan(name, |plan| {
