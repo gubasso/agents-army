@@ -75,3 +75,5 @@ A number, such as `-2`, follows a name in use. A session name has 1 to 64 charac
 | `context_tokens` | integer or null | yes            | the size of its context, or null when the agent does not tell it                        |
 | `chain`          | string          | yes            | the session directly under the user at the top of its chain                             |
 | `older_rules`    | boolean         | yes            | whether a new session of its rank would get other rules                                 |
+
+`agents-army whoami` prints the entry of the session, and its order: the text of the last brief that the session got. With no brief, `order` is null.

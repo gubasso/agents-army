@@ -55,6 +55,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agents_mix_in_one
 
 When a session starts, resumes, or gets a new rank, the program MUST give its agent the common rules and the rules of its rank, in the way that the profile states, before its first turn.
 
+`agents-army whoami --rules` prints the rules that the session got last, also after the user changed one.
+
 #### Scenario: Two agents, one rank
 
 - GIVEN a worker in `claude` and a worker in `pi`
@@ -92,6 +94,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::gap_is_stated)'`
 ### `agents:event-counts-for-its-own-session` — An event counts only for its own session
 
 When an agent that a session started inside itself sends an event, the program MUST ignore it.
+
+Some programs start the agent as their child. An agent directly below another one, with another program, therefore counts as the same agent until the outer one sent an event.
 
 #### Scenario: A worker starts an agent for a small question
 

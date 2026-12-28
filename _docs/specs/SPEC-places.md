@@ -122,7 +122,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::unknown_desktop_o
 
 Where no terminal profile fits, the program MUST open the session in the terminal of the user, and name the command for a session that another session opens.
 
-If the user has no terminal either, the program opens nothing, ends with 1, and names `places.terminal` and `--here`.
+If the user makes the call with no terminal, the program opens nothing, ends with 1, and names `places.terminal` and `--here`.
 
 #### Scenario: A captain on a server
 
