@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
-use serde_json::Value;
 
+use crate::dashboard::{script, wait_for_the_script};
 use crate::support::{Agent, BRIEF, Output, WIDE, World, is_running, never_within, wait_for};
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
@@ -39,18 +39,6 @@ fn tasks(owner: &Agent) -> Vec<String> {
         .iter()
         .map(|task| task["id"].as_str().unwrap().to_owned())
         .collect()
-}
-
-#[track_caller]
-fn script(world: &World, slug: &str) -> Value {
-    world.user(&["script", "show", slug, "--json"]).ok().json()
-}
-
-#[track_caller]
-fn wait_for_the_script(world: &World, slug: &str, state: &str) {
-    wait_for(&format!("script `{slug}` that is {state}"), || {
-        (script(world, slug)["state"] == state).then_some(())
-    });
 }
 
 fn socket(agent: &Agent) -> String {

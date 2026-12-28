@@ -9,17 +9,21 @@
 mod support;
 
 mod agents;
+mod board;
 mod chain;
 mod closing;
 mod config;
 mod dashboard;
 mod doctor;
 mod handoff;
+mod inbox;
 mod messages;
+mod places;
 mod program;
 mod prompts;
 mod questions;
 mod queue;
+mod recovery;
 mod refresh;
 mod rules;
 mod sandbox;

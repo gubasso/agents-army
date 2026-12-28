@@ -25,7 +25,7 @@ const PARTS: [(&str, &str); 8] = [
 const ONLY_FOR_A_REBOOT: [&str; 3] = ["## Why it waits", "## Check", "## If the check fails"];
 
 /// A story, with another text for some parts. No text leaves the part out.
-fn story(purpose: &str, changes: &[(&str, Option<&str>)]) -> String {
+pub fn story(purpose: &str, changes: &[(&str, Option<&str>)]) -> String {
     let parts = PARTS
         .iter()
         .filter(|(heading, _)| purpose == "reboot" || !ONLY_FOR_A_REBOOT.contains(heading));
@@ -46,7 +46,7 @@ fn handoffs(agent: &Agent) -> Vec<Value> {
 
 /// Start a handoff, and give its id.
 #[track_caller]
-fn new(agent: &Agent, purpose: &str) -> String {
+pub fn new(agent: &Agent, purpose: &str) -> String {
     let before = handoffs(agent);
     let _ = agent.run(&["handoff", "new", "--for", purpose]).ok();
     let mut after = handoffs(agent);
@@ -57,13 +57,22 @@ fn new(agent: &Agent, purpose: &str) -> String {
 }
 
 #[track_caller]
-fn write_story(agent: &Agent, id: &str, text: &str) -> Output {
+pub fn write_story(agent: &Agent, id: &str, text: &str) -> Output {
     agent.run_with_stdin(&["handoff", "story", "--id", id, "-"], text)
 }
 
 #[track_caller]
-fn check(agent: &Agent, id: &str) -> Output {
+pub fn check(agent: &Agent, id: &str) -> Output {
     agent.run(&["handoff", "check", id])
+}
+
+/// Start a handoff that passes its check, and give its id.
+#[track_caller]
+pub fn ready(agent: &Agent, purpose: &str) -> String {
+    let id = new(agent, purpose);
+    let _ = write_story(agent, &id, &story(purpose, &[])).ok();
+    let _ = check(agent, &id).ok();
+    id
 }
 
 /// Read a file of a handoff.
@@ -75,7 +84,7 @@ fn read(agent: &Agent, id: &str, file: &str) -> Output {
 /// Start the next generation of a session from a handoff that passes its check.
 /// The turn runs already.
 #[track_caller]
-fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
+pub fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
     let _ = old.run(&["refresh"]).ok();
     old.end_turn();
     let next = wait_for("next generation", || {
