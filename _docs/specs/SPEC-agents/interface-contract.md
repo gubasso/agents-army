@@ -23,6 +23,7 @@ The public interface of `SPEC-agents.md`. Each entry serves the rule that its `R
 ```toml
 start = ["--name={name}", "--rules={rules}", "--", "{message}"]
 resume = ["--resume={conversation}", "--rules={rules}"]
+process = ["robin"]
 quiet = ["--no-notifications"]
 cannot = ["input_line"]
 
@@ -97,7 +98,7 @@ text = '''
 | `fields.tool`                             | with `tools.edit` or `tools.menu`                       | the field of the event `tool` that holds the name of the tool                                                                                                                                                                                                                                                                                       |
 | `fields.wait`                             | no                                                      | the field of the event `needs_user` that tells the kind of wait                                                                                                                                                                                                                                                                                     |
 | `waits`                                   | with `fields.wait`                                      | for each of `permission`, `dialog`, and `menu`, the values of this field that mean it. A kind can be left out. Without a match, or without `fields.wait`, the kind is `unknown`, except for a menu that `tools.menu` found                                                                                                                          |
-| `process`                                 | no                                                      | the names or the paths of the program of a running agent. Without it, the last part of the first word in the command of the entry. A tool around the agent never stands here                                                                                                                                                                        |
+| `process`                                 | yes                                                     | the names or the paths of the program of a running agent. A tool around the agent never stands here                                                                                                                                                                                                                                                 |
 | `skills`                                  | no                                                      | the folder where the agent looks for skills. Without it, `agents-army skill land` refuses and names `agents-army skill show`                                                                                                                                                                                                                        |
 | `cannot`                                  | no                                                      | the abilities that the agent does not have                                                                                                                                                                                                                                                                                                          |
 
@@ -137,7 +138,7 @@ With the way `event`, the answers carry each text that the program gives to a se
 | `ended`      | the conversation or the program ended                |
 | `compacted`  | it shortened its context                             |
 
-A process of the user counts as an agent that the program did not start when no session started it, and when one name in `process` is the last part of the program that its command line names, which is the first entry of that line. For an interpreter, the last part of the path of its script counts too. A name in `process` with a `/` is a path instead, and it matches when it fits the whole path of the program or the script. It can start with `~/` and hold `*`, which stands for any text inside one folder or file name. If two processes match, one inside the other, the outer one counts. If several profiles match the same process, only those whose `conversation.files` finds the conversation of that session count. If none finds it, all of them count. If more than one counts, `agents.default` is the choice when it is one of these, else the first one of `agents.list`. A profile counts here as the entries that use it.
+A process of the user counts as an agent that the program did not start when no session started it, and when one name in `process` is the last part of the program that its command line names, which is the first entry of that line. For an interpreter, the last part of the path of its script counts too. A name in `process` with a `/` is a path instead, and it matches when it fits the whole path of the program or the script. It can start with `~/` and hold `*`, which stands for any text inside one folder or file name. If two processes match, one inside the other, the outer one counts. If several profiles match the same process, only those whose `conversation.files` finds the conversation of that session count. If none finds it, all of them count. If more than one counts, the profile of `agents.default` is the choice when it is one of these, else the first one in the order of `agents.list`, else in the order of the alphabet. Each profile counts here, also one with no entry, so the program knows an agent that the user started with no entry. This choice serves the list and the events. An adoption follows `sessions:adoption-keeps-the-conversation`.
 
 An ability is a field of the profile or an event. `cannot` takes the same names.
 
@@ -183,13 +184,13 @@ command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}",
 profile = "codex"
 ```
 
-| Field of an entry | Required | Meaning                                                                                                                       |
-| ----------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `id`              | yes      | the name of the agent in each key, option, task, and output. Two entries with one id are a mistake. It has the form of a slug |
-| `command`         | yes      | the program that starts the agent, and the words before the arguments of the profile                                          |
-| `profile`         | no       | the name of an agent profile. Without it, the profile with the name of the id. An entry with no such profile is a mistake     |
+| Field of an entry | Required | Meaning                                                                                                                                                |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`              | yes      | the name of the agent in each key, option, task, and output. Two entries with one id are a mistake. It has the form of a slug                          |
+| `command`         | yes      | the program that starts the agent, and the words before the arguments of the profile. The first word is a name, or a path that starts with `/` or `~/` |
+| `profile`         | no       | the name of an agent profile. Without it, the profile with the name of the id. An entry with no such profile is a mistake                              |
 
-A command can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the session, the folder of its socket, its scratch folder, and the path of `agents-army`. For a `version.args` outside a session, `{dir}`, `{socket_dir}`, and `{scratch}` stand for one new empty folder. A list of the user replaces the default one, and `config list` and `config get` show it as one value, with the line of its first entry. Where a command takes an `<agent>` or `--agent`, it means an id. `agents-army agent settings` also takes the name of a profile with no entry.
+A command can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the session, the folder of its socket, its scratch folder, and the path of `agents-army`. For a `version.args` outside a session, `{dir}`, `{socket_dir}`, and `{scratch}` stand for one new empty folder, and the program runs it there. A tool can also read the variables of `SPEC-sandbox.md`, which name the same folders. A list of the user replaces the default one, and `config list` and `config get` show it as one value, with the line of its first entry. Where a command takes an `<agent>` or `--agent`, it means an id. `agents-army agent settings` also takes the name of a profile with no entry.
 
 ## Machine output
 

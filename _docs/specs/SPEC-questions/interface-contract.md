@@ -19,15 +19,15 @@ The public interface of `SPEC-questions.md`. Each entry serves the rule that its
 | `agents-army close <id>`  | `--result`                             | text                                                  | required  | `questions:asker-closes-its-question`      |
 | `agents-army assign <id>` | `<aide>`                               | the name of an aide                                   | required  | `questions:helper-takes-a-question`        |
 
-With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption also names the agent and the folder of the new process, and the adoption with another one is refused.
+With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption also names the id of the agent, its command, and the folder. An adoption with another one of these is refused, and the authorization stays usable.
 
-| Form of `--authorize`                   | Permits        |
-| --------------------------------------- | -------------- |
-| `"retire <session>"`                    | one retirement |
-| `"restart <session>"`                   | one restart    |
-| `"adopt <session> <rank> <superior>"`   | one adoption   |
-| `"promote <session> <rank> <superior>"` | one promotion  |
-| `"move <session> <superior>"`           | one move       |
+| Form of `--authorize`                           | Permits                                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `"retire <session>"`                            | one retirement                                                                             |
+| `"restart <session>"`                           | one restart                                                                                |
+| `"adopt <session> <rank> <superior> [<agent>]"` | one adoption. The id of the agent is required where the program does not take it by itself |
+| `"promote <session> <rank> <superior>"`         | one promotion                                                                              |
+| `"move <session> <superior>"`                   | one move                                                                                   |
 
 ## Machine output
 

@@ -11,12 +11,13 @@ The public interface of `SPEC-sandbox.md`. Each entry serves the rule that its `
 
 ## Environment variables
 
-The program sets these variables in each session.
+The program sets these variables in each session. Each value is an absolute path with no link and no `..` in it.
 
-| Variable              | Meaning                           | Rule                                     |
-| --------------------- | --------------------------------- | ---------------------------------------- |
-| `AGENTS_ARMY_SOCKET`  | the socket of the session         | `sandbox:folders-exist-before-the-start` |
-| `AGENTS_ARMY_SCRATCH` | the scratch folder of the session | `sandbox:folders-exist-before-the-start` |
+| Variable                 | Meaning                                             | Rule                                     |
+| ------------------------ | --------------------------------------------------- | ---------------------------------------- |
+| `AGENTS_ARMY_SOCKET`     | the socket of the session                           | `sandbox:folders-exist-before-the-start` |
+| `AGENTS_ARMY_SOCKET_DIR` | the folder of that socket, which holds nothing else | `sandbox:folders-exist-before-the-start` |
+| `AGENTS_ARMY_SCRATCH`    | the scratch folder of the session                   | `sandbox:folders-exist-before-the-start` |
 
 ## Machine output
 

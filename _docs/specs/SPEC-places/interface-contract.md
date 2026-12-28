@@ -93,6 +93,8 @@ The two `windows` lists have these forms, first the one of `list`, then the one 
 
 The program ships the terminal profile `kitty` and the desktop profile `dwm`.
 
+Each advice of the program on the control socket of a terminal names a path in `$XDG_RUNTIME_DIR`, and never an abstract socket. The permissions of a file protect a path, and nothing protects an abstract socket from another process in the same network.
+
 ## Configuration keys
 
 | Key                         | Type            | Default                                                                                     | Allowed values                                                   | Rule                                |

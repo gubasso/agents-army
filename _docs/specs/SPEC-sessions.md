@@ -210,13 +210,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_b
 
 When a session that the program did not start joins the chain, the program MUST continue its conversation, and give it a name, a rank, the rules of that rank, and a brief.
 
-It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn. If more than one entry of `agents.list` fits its process, the program adopts nothing and names these entries, and the call then gives one with `--agent`.
+It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn.
+
+The program takes the agent by itself only when one profile fits the process, and one entry of `agents.list` has this profile. In each other case it adopts nothing, and names each entry whose profile fits, with its command. The call then gives one of these ids with `--agent`. If no entry fits, the error names the profile and `agents.list`. The output of an adoption names the id and the command, with each secret hidden.
 
 #### Scenario: The user started an agent by hand
 
 - GIVEN an idle agent that the user started in `shop`
 - WHEN the user adopts it as a captain
 - THEN it is `captain-shop`, and it still knows what the user told it before
+
+#### Scenario: Two entries for the same agent
+
+- GIVEN the entries `codex` and `codex-safe`, both with the profile `codex`, and an idle agent that the user started with `codex`
+- WHEN the user adopts it with no `--agent`
+- THEN the agent runs on, and the error names both entries with their commands
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::adoption_keeps_the_conversation)'`
 

@@ -59,7 +59,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::folders_exist_be
 
 When a session runs `agents-army doctor sandbox`, the program MUST try each need, and name each one that does not work.
 
-It also names each part of the state and each socket of the program that is open and that no session needs, and the configuration folder when it is open for writing. When all of them are open, no sandbox is there, and the program says so and names nothing.
+It also names each part of the state and each socket of the program that is open and that no session needs, and the configuration folder when it is open for writing. When the state, the socket of the user, and the configuration folder for writing are all open, nothing limits this session. The program then says so and names nothing. The check runs for a session when `AGENTS_ARMY_SOCKET` is set, also when that socket does not answer.
 
 #### Scenario: The socket is closed
 

@@ -34,7 +34,7 @@ The program ships profiles for Claude Code, claude-session, Codex, codex-session
 
 #### Scenario: An agent that nobody knew
 
-- GIVEN a new agent `robin` with arguments to start and arguments to resume
+- GIVEN a new agent `robin` with arguments to start and to resume, and the name of its process
 - WHEN the user writes `agents/robin.toml`, adds an entry with the id `robin` and the command `robin`, and opens a worker with `--agent robin`
 - THEN the worker runs in `robin`, under its captain, with its brief
 
@@ -48,13 +48,19 @@ The command can start any tool around the agent, such as a container or a sandbo
 
 Each session can use each entry of the list. A user who wants no agent outside a tool leaves that entry out.
 
-A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. If the entry is gone, the program starts nothing, and names the id and `agents.list`.
+A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. The keys of the rank and of the project count only for a new session. If the entry is gone, the program starts nothing, ends no process, and names the id and `agents.list`.
 
 #### Scenario: An agent inside a tool of the user
 
 - GIVEN an entry with the id `codex-safe`, the command `["cage", "run", "codex"]`, and the profile `codex`
 - WHEN a captain opens a worker with `--agent codex-safe`
 - THEN the program starts `cage run codex` with the arguments of the profile `codex`, and the worker gets its messages as in each other Codex
+
+#### Scenario: A refresh of a session with its own agent
+
+- GIVEN `agents.default` is `claude`, and a worker that opened with `--agent codex-safe`
+- WHEN the worker refreshes
+- THEN its next generation runs through the command of `codex-safe`
 
 #### Scenario: A session asks for an agent outside the list
 
