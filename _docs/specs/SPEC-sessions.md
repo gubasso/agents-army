@@ -194,7 +194,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The option `--desktop` gives it another desktop, which stays. For a session in the state `starting`, `agents-army resume` starts it in the terminal of the user, with its brief as the first message.
+The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so.
 
 If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
