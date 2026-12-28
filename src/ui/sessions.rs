@@ -6,10 +6,10 @@ use serde::Serialize;
 
 use super::table::{Cell, Color, table};
 use crate::domain::rank::Rank;
-use crate::domain::rule::as_one_text;
+use crate::domain::rule::{Rule, as_one_text};
 use crate::domain::session::State;
 use crate::domain::text::{lines_of, visible};
-use crate::protocol::{Failure, Listed, Me, Opened, ShownPlace};
+use crate::protocol::{Failure, Listed, Opened, ShownPlace};
 
 /// Tell which session takes the order, and where it works.
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
@@ -74,19 +74,11 @@ pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
     super::text(&table(&rows.collect::<Vec<_>>()))
 }
 
-/// Print the facts of the session that calls, or only its rules.
-pub fn me(me: &Me, only_rules: bool, as_json: bool) -> Result<(), Failure> {
-    #[derive(Serialize)]
-    struct Object<'a> {
-        session: &'a Listed,
-    }
-    let session = &me.session;
-    if as_json {
-        return super::json(&Object { session });
-    }
-    if only_rules {
-        super::warn(&me.rules.warnings);
-        return super::text(&lines_of(&as_one_text(&me.rules.rules)));
+/// Print the facts of the session that calls and its order. `rules` holds its
+/// rules, where the caller wants them.
+pub fn me(session: &Listed, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Failure> {
+    if let Some(rules) = rules {
+        return super::text(&lines_of(&as_one_text(rules)));
     }
     let scope = session.scope.as_deref().unwrap_or("-");
     let rows = [
@@ -100,8 +92,34 @@ pub fn me(me: &Me, only_rules: bool, as_json: bool) -> Result<(), Failure> {
         ("agent", &session.agent),
         ("state", session.state.name()),
     ];
+    let no_order = order.is_none().then_some(("order", "-"));
+    let rows = rows.into_iter().chain(no_order);
     let rows = rows.map(|(word, value)| vec![Cell::plain(word), Cell::plain(value)]);
-    super::text(&table(&rows))
+    let mut text = table(&rows.collect::<Vec<_>>());
+    if let Some(order) = order {
+        let _ = write!(text, "\nThe order:\n\n{}", lines_of(order));
+    }
+    super::text(&text)
+}
+
+/// Print the same as JSON, with the rules beside them.
+pub fn me_as_json(
+    session: &Listed,
+    order: Option<&str>,
+    rules: Option<&[Rule]>,
+) -> Result<(), Failure> {
+    #[derive(Serialize)]
+    struct Object<'a> {
+        session: &'a Listed,
+        order: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rules: Option<&'a [Rule]>,
+    }
+    super::json(&Object {
+        session,
+        order,
+        rules,
+    })
 }
 
 const fn color_of(state: State) -> Color {

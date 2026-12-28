@@ -23,6 +23,21 @@ pub fn lines_of(text: &str) -> String {
     text.lines().map(line).collect()
 }
 
+/// JSON with each control character in its strings as an escape. A reader gets the
+/// same values. JSON itself allows the ones from U+007F on, and a terminal can take
+/// one as a command.
+pub fn visible_json(json: &str) -> String {
+    let mut shown = String::with_capacity(json.len());
+    for sign in json.chars() {
+        if sign.is_control() {
+            let _ = write!(shown, "\\u{:04x}", u32::from(sign));
+        } else {
+            shown.push(sign);
+        }
+    }
+    shown
+}
+
 fn escaped(text: &str, in_quotes: bool) -> String {
     let mut shown = String::with_capacity(text.len());
     for sign in text.chars() {
@@ -43,6 +58,15 @@ fn escaped(text: &str, in_quotes: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_keeps_its_values_and_shows_no_control_character() {
+        let value = "a\u{1b}[0m\n\u{7f}\u{80}\u{9b}2J\u{9f}\u{a0}é".to_owned();
+        let json = visible_json(&serde_json::to_string(&value).unwrap());
+        assert!(json.contains(r"\u007f\u0080\u009b2J\u009f"), "{json}");
+        assert!(!json.contains(char::is_control), "{json}");
+        assert_eq!(serde_json::from_str::<String>(&json).unwrap(), value);
+    }
 
     #[test]
     fn no_control_character_is_left() {

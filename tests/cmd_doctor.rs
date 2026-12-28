@@ -262,8 +262,6 @@ fn a_problem_of_an_agent_names_its_next_step() {
     assert!(text.contains("it needs 99.2"), "{text}");
     world.write(file, &right.replace("\"--version\"", "\"--nothing\""));
     let _ = failed("version", "Run `claude --nothing`");
-    world.write(file, &right.replace("\"1.0.0\"", "\"new\""));
-    let _ = failed("version", "in the profile");
     world.write(file, &right);
 
     let settings = "~/.claude/hooks.json";
@@ -281,6 +279,79 @@ fn a_problem_of_an_agent_names_its_next_step() {
     world.uninstall("claude");
     let _ = failed("program", "Install `claude`");
     let _ = one(&world, "claude", "version", "skipped");
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn the_check_of_a_version_shows_what_its_command_printed() {
+    let world = World::new();
+    let file = "~/.config/agents-army/agents/claude.toml";
+    world.install_shell_program("robin-version", "exec sh ~/version.sh");
+    let right = AgentProfile::new("claude").toml();
+    let own = "command = [\"robin-version\"]";
+    let text = right.replace("command = [\"claude\", \"--version\"]", own);
+    world.write(file, &text);
+    let with = |script: &str, result: &str| {
+        world.write("~/version.sh", script);
+        one(&world, "claude", "version", result)
+    };
+    for script in [
+        "echo The clock is wrong.; echo Set it. >&2; exit 3",
+        "echo The clock is wrong.; echo Set it. >&2",
+    ] {
+        let shown = with(script, "failed");
+        assert!(shown.contains("The clock is wrong. Set it."), "{shown}");
+    }
+    assert!(with("exit 3", "failed").contains("It printed nothing"));
+    // A number in an error does not make a version of a command that failed.
+    assert!(with("echo 9.9; exit 1", "failed").contains("9.9"));
+    let _ = with("test ! -t 0 && echo robin 1.0.0-rc1", "ok");
+    let old = with("echo robin 0.9.9-rc1", "failed");
+    assert!(old.contains("its version is 0.9.9"), "{old}");
+
+    // No color and no other word is a version.
+    let version = right.replace("\"1.0.0\"", "\"1.4.0\"");
+    world.write(
+        file,
+        &version.replace("command = [\"claude\", \"--version\"]", own),
+    );
+    let old = with(r"printf '\033[32m1.3.9\033[0m\n'", "failed");
+    assert!(old.contains("its version is 1.3.9"), "{old}");
+    let new = with(r"printf '\033[1m1.5.0\033[0m\n'", "ok");
+    assert!(new.contains("its version is 1.5.0"), "{new}");
+    let none = with("echo claude build 3f2a9c", "failed");
+    assert!(none.contains("printed no version"), "{none}");
+    let old = with("echo claude 64bit, version 2.1rc1", "ok");
+    assert!(old.contains("its version is 2.1,"), "{old}");
+    let old = with("echo claude 64bit, version 1", "failed");
+    assert!(old.contains("its version is 1,"), "{old}");
+
+    // An older agent still opens.
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+}
+
+// VERIFIES agents:broken-profile-stops-only-itself
+#[test]
+fn a_lowest_version_with_no_number_is_a_mistake() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let right = AgentProfile::new("robin").toml();
+    for wrong in ["", "new"] {
+        let text = right.replace("\"1.0.0\"", &format!("\"{wrong}\""));
+        assert_ne!(text, right);
+        world.write("~/.config/agents-army/agents/robin.toml", &text);
+        let doctor = world.user(&["doctor", "config"]).failed();
+        assert!(doctor.text().contains("version.lowest"), "{doctor}");
+        let dir = shop.dir.display().to_string();
+        let words = ["open", "worker", &dir, "--agent", "robin"];
+        let _ = world
+            .user(&words)
+            .ends_with(78)
+            .error_says("agents/robin.toml")
+            .error_says("lowest");
+    }
+    assert_eq!(world.session_names(), [] as [String; 0]);
 }
 
 // VERIFIES doctor:doctor-runs-on-a-broken-host

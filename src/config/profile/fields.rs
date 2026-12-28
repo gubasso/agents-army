@@ -12,6 +12,7 @@ use crate::config::check::{self, holds_a_secret, line_at};
 use crate::config::key::nearest;
 use crate::config::problem::Problem;
 use crate::domain::path_pattern::is_full;
+use crate::domain::version::Version;
 
 /// One field, such as `message.way`.
 #[derive(Debug)]
@@ -23,6 +24,8 @@ pub struct Field {
 #[derive(Clone, Copy, Debug)]
 pub enum Takes {
     Text,
+    /// A text with a version, such as `1.2.3`.
+    Version,
     /// A path that starts with `/` or `~/`.
     Path,
     /// A list with the names or the paths of programs. Only a path holds `*`.
@@ -46,6 +49,7 @@ impl Takes {
     fn name(self) -> String {
         match self {
             Self::Text => "a text that is not empty".to_owned(),
+            Self::Version => "a version such as `1.2.3`".to_owned(),
             Self::Path => "a path that starts with `/` or `~/`".to_owned(),
             Self::Programs => "a list of names, or of paths that start with `/` or `~/`".to_owned(),
             Self::Command => {
@@ -64,6 +68,7 @@ impl Takes {
         let is_list = |value: &Value| value.as_array().is_some_and(|all| all.iter().all(is_text));
         match self {
             Self::Text => is_text(value),
+            Self::Version => value.as_str().and_then(Version::find).is_some(),
             Self::Path => value.as_str().is_some_and(is_full),
             Self::Programs => {
                 let is_program = |text: &str| is_full(text) || !text.contains(['/', '*']);

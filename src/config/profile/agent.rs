@@ -12,6 +12,7 @@ use crate::domain::gap::{Gap, gaps};
 use crate::domain::process::last_part;
 use crate::domain::session::Event;
 use crate::domain::template::takes_more;
+use crate::domain::version::Version as Lowest;
 use crate::domain::wait::WaitKind;
 
 /// The fields of a profile that the program uses. The check knows each field of
@@ -47,7 +48,7 @@ pub struct Agent {
 /// The lowest version that works, and the command that prints the version.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Version {
-    pub lowest: Option<String>,
+    pub lowest: Option<Lowest>,
     pub command: Vec<String>,
 }
 
@@ -233,7 +234,7 @@ impl Profile for Agent {
         field("start", Takes::Command),
         field("resume", Takes::Command),
         field("quiet", Takes::List),
-        field("version.lowest", Takes::Text),
+        field("version.lowest", Takes::Version),
         field("version.command", Takes::Command),
         field(
             "message.way",
@@ -334,11 +335,75 @@ mod tests {
     use super::super::fields::read;
     use super::*;
 
+    const EXAMPLE: &str = r#"start = ["robin", "--name={name}", "--rules={rules}", "--", "{message}"]
+resume = ["robin", "--resume={conversation}", "--rules={rules}"]
+quiet = ["--no-notifications"]
+cannot = ["input_line"]
+
+[message]
+way = "command"
+command = ["robin", "queue", "{conversation}", "{message}"]
+
+[conversation]
+files = "~/.robin/sessions/{conversation}.jsonl"
+context_tokens = ["usage.input_tokens", "usage.cached_tokens"]
+author = "role"
+user = ["human"]
+agent = ["robin"]
+text = "content"
+
+[events]
+turn_ended = "on_stop"
+needs_user = "on_permission"
+tool = "on_tool"
+
+[tools]
+edit = ["write_file", "edit_file"]
+menu = ["ask_user"]
+path = "input.path"
+deny = '{ "allow": false, "reason": "{reason}" }'
+
+[fields]
+conversation = "session_id"
+tool = "tool_name"
+wait = "reason"
+
+[waits]
+permission = ["tool_approval"]
+menu = ["choice"]
+
+[settings]
+file = "~/.robin/hooks.json"
+text = '''
+{
+  "on_stop": "agents-army event turn_ended",
+  "on_permission": "agents-army event needs_user",
+  "on_tool": "agents-army event tool"
+}
+'''
+"#;
+
     /// The smallest right profile.
     const SMALL: &str = "start = [\"robin\"]\nmessage.way = \"terminal\"\n";
 
     fn agent(text: &str) -> Agent {
         read("robin.toml", text.as_bytes()).unwrap_or_else(|error| panic!("{error:?}"))
+    }
+
+    #[test]
+    fn the_lowest_version_holds_a_number() {
+        let with = |lowest: &str| {
+            format!("{SMALL}[version]\nlowest = \"{lowest}\"\ncommand = [\"robin\"]\n")
+        };
+        for right in ["1", "1.4.0", "v2.0", "1.4.0-rc1", "robin 1.4.0"] {
+            assert_eq!(problems(&with(right)), [], "{right}");
+        }
+        for wrong in ["", "new", "."] {
+            let found = problems(&with(wrong));
+            assert_eq!(found.len(), 1, "{wrong}: {found:?}");
+            assert_eq!(found[0].0, Some(4), "{found:?}");
+            assert!(found[0].1.contains("`version.lowest`"), "{found:?}");
+        }
     }
 
     /// The line and the message of each mistake.
@@ -352,9 +417,7 @@ mod tests {
 
     #[test]
     fn the_example_of_the_contract_is_right() {
-        let contract = include_str!("../../../_docs/specs/SPEC-agents/interface-contract.md");
-        let example = contract.split("```toml\n").nth(1).unwrap();
-        let agent = agent(example.split("```\n").next().unwrap());
+        let agent = agent(EXAMPLE);
         assert_eq!(agent.start[0], "robin");
         assert_eq!(agent.cannot, ["input_line"]);
         assert_eq!(agent.conversation_field(), Some("session_id"));

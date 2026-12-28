@@ -69,7 +69,7 @@ Each session gets the rules of its rank as text. The shipped ones are in [`asset
 
 ```bash
 target/debug/agents-army rules show captain # the rules of a rank, each with its source
-target/debug/agents-army whoami             # in a session: its name, rank, and superior
+target/debug/agents-army whoami             # in a session: its name, rank, superior, and order
 ```
 
 ## Development

@@ -51,6 +51,5 @@ fn input<T: DeserializeOwned>() -> Result<T, String> {
 }
 
 fn print(content: impl Serialize) -> Result<(), String> {
-    let text = serde_json::to_string(&content).map_err(|error| error.to_string())?;
-    ui::text(&format!("{text}\n")).map_err(|failure| failure.why)
+    ui::json_as_it_is(&content).map_err(|failure| failure.why)
 }

@@ -25,6 +25,9 @@ use crate::domain::version;
 /// How long an agent can take to print its version.
 const LIMIT: Duration = Duration::from_secs(10);
 
+/// The most characters of an output that a check shows.
+const LONGEST_OUTPUT: usize = 2000;
+
 const NOT_CHECKED: &str = "The agent was not checked.";
 
 const fn check(
@@ -175,7 +178,7 @@ async fn of_the_program(name: &str, agent: &Agent, variables: &Variables) -> Vec
 async fn of_the_version(
     name: &str,
     version: &Version,
-    lowest: &str,
+    lowest: &version::Version,
     variables: &Variables,
 ) -> Check {
     let shown = visible(name);
@@ -191,22 +194,12 @@ async fn of_the_version(
             return failed(why, next);
         }
     };
-    let Some(needed) = version::Version::find(lowest) else {
-        let why = format!(
-            "`version.lowest` is `{}`, which is no version",
-            visible(lowest)
-        );
-        return failed(
-            why,
-            "Write a version such as `1.2.3` in the profile.".to_owned(),
-        );
-    };
-    if own.is_at_least(&needed) {
-        let text = format!("{shown}: its version is {own}, and the lowest one is {needed}");
+    if own.is_at_least(lowest) {
+        let text = format!("{shown}: its version is {own}, and the lowest one is {lowest}");
         check("version", CheckResult::Ok, text, None)
     } else {
-        let why = format!("its version is {own}, and it needs {needed}");
-        failed(why, format!("Install the version {needed} or a later one."))
+        let why = format!("its version is {own}, and it needs {lowest}");
+        failed(why, format!("Install the version {lowest} or a later one."))
     }
 }
 
@@ -223,14 +216,36 @@ async fn print_the_version(
     run.current_dir(variables.get("HOME").map_or("/", String::as_str));
     let words = visible(&command.join(" "));
     let done = process::run(run, b"", LIMIT).await;
-    let done = done.map_err(|error| format!("`{words}` did not work: {error}"))?;
+    let done = done.map_err(|error| {
+        let why = error.get_ref();
+        let slow = why.and_then(|why| why.downcast_ref::<process::TooSlow>());
+        let end = slow.map_or_else(String::new, |slow| {
+            format!(". {}", shown_output(&slow.stdout, &slow.stderr))
+        });
+        format!("`{words}` did not work: {error}{end}")
+    })?;
+    let output = shown_output(&done.stdout, &done.stderr);
     if !done.is_ok {
-        let cause = String::from_utf8_lossy(&done.stderr);
-        let cause = cause.lines().next().unwrap_or("it printed no cause");
-        return Err(format!("`{words}` failed: {}", visible(cause)));
+        return Err(format!("`{words}` failed. {output}"));
     }
     version::Version::find(&String::from_utf8_lossy(&done.stdout))
-        .ok_or_else(|| format!("`{words}` printed no version"))
+        .ok_or_else(|| format!("`{words}` printed no version. {output}"))
+}
+
+/// What a command printed, in one line.
+fn shown_output(stdout: &[u8], stderr: &[u8]) -> String {
+    let all = [stdout, stderr].map(String::from_utf8_lossy);
+    let lines = all.iter().flat_map(|text| text.lines()).map(str::trim);
+    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    if lines.is_empty() {
+        return "It printed nothing".to_owned();
+    }
+    let text = visible(&lines.join(" "));
+    let end = text.char_indices().nth(LONGEST_OUTPUT);
+    end.map_or_else(
+        || format!("It printed: {text}"),
+        |(end, _)| format!("It printed: {}…", &text[..end]),
+    )
 }
 
 fn of_the_settings(folders: &Folders, name: &str, settings: &Settings) -> Check {

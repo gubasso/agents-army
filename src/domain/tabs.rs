@@ -69,6 +69,7 @@ mod tests {
             has_events: false,
             process: None,
             wait: None,
+            instructions: None,
         }
     }
 

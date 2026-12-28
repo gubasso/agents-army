@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::name::SessionName;
 use super::process::ProcessId;
 use super::rank::Rank;
+use super::rule::Rule;
 use super::wait::Wait;
 
 /// The record of a session.
@@ -39,6 +40,18 @@ pub struct Session {
     /// Why it waits for the user, in the state `stuck`.
     #[serde(default)]
     pub wait: Option<Wait>,
+    /// What its agent got last. An older version of the program kept none.
+    #[serde(default)]
+    pub instructions: Option<Instructions>,
+}
+
+/// What an agent got last. Whoever gives it a new brief or new rules changes them
+/// here too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instructions {
+    /// The text of the brief, or `None` where the user gives the order.
+    pub order: Option<String>,
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -284,6 +297,7 @@ mod tests {
             has_events: false,
             process: None,
             wait: None,
+            instructions: None,
         }
     }
 

@@ -91,11 +91,12 @@ pub struct ListArgs {
 #[command(after_help = "\
 Exit codes:
   0  the session was shown
-  1  the command failed, or the user ran it
+  1  the command failed, the user ran it, or `--rules` found no kept rules
   2  wrong use")]
 pub struct WhoamiArgs {
-    /// Print the rules that a new session in this place would get.
-    #[arg(long, conflicts_with = "json")]
+    /// Print the rules that the session got last. With `--json`, they stand beside
+    /// the session and its order.
+    #[arg(long)]
     pub rules: bool,
     /// Print JSON.
     #[arg(long)]

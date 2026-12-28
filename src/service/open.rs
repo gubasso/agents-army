@@ -23,7 +23,7 @@ use crate::domain::brief::{Facts, first_message};
 use crate::domain::name::USER;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
-use crate::domain::session::{Session, SessionId, State, Tab};
+use crate::domain::session::{Instructions, Session, SessionId, State, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
@@ -279,6 +279,11 @@ fn create(
     mut env: Variables,
 ) -> Result<(Session, Start), Failure> {
     let program = agents::find_program(&new.agent, &new.profile.start[0], &env, NOT_OPENED)?;
+    let instructions = Instructions {
+        order: draft.brief.as_ref().map(|brief| brief.as_str().to_owned()),
+        rules: new.configuration.rules(draft.rank),
+    };
+    let rules = as_one_text(&instructions.rules);
     let session = Session {
         id: Sessions::new_id(&new.sessions),
         name: new.name.clone(),
@@ -299,9 +304,10 @@ fn create(
         has_events: false,
         process: None,
         wait: None,
+        instructions: Some(instructions),
     };
     let scratch = service.folders.scratch(session.name.as_str());
-    let command = command_of(new, draft, &session, &program, &scratch)?;
+    let command = command_of(new, draft, &session, &rules, &program, &scratch)?;
     for (name, path) in [
         ("AGENTS_ARMY_SOCKET", service.sessions.socket_of(&session)),
         ("AGENTS_ARMY_SCRATCH", scratch.clone()),
@@ -346,6 +352,7 @@ fn command_of(
     new: &New,
     draft: &Draft<'_>,
     session: &Session,
+    rules: &str,
     program: &Path,
     scratch: &Path,
 ) -> Result<Vec<String>, Failure> {
@@ -367,10 +374,9 @@ fn command_of(
         scratch: &scratch,
     };
     let message = first_message(&facts, draft.brief.as_ref());
-    let rules = as_one_text(&new.configuration.rules(session.rank));
     let words = [
         ("name", session.name.as_str()),
-        ("rules", &rules),
+        ("rules", rules),
         ("message", &message),
         ("dir", &dir),
     ];

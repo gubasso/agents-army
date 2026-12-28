@@ -32,8 +32,18 @@ pub struct Finished {
     pub stderr: Vec<u8>,
 }
 
+/// Why a program was stopped, with what it printed before.
+#[derive(Debug, thiserror::Error)]
+#[error("it did not end within {seconds} seconds")]
+pub struct TooSlow {
+    seconds: u64,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
 /// Run a program with this text on its stdin. After the limit, it ends with each
-/// program that it started, and the result is an error of the kind `TimedOut`.
+/// program that it started, and the result is an error of the kind `TimedOut`, which holds a
+/// `TooSlow`.
 pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Result<Finished> {
     let mut child = command
         .stdin(Stdio::piped())
@@ -73,7 +83,11 @@ pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Res
         if let Some(group) = group.and_then(Pid::from_raw) {
             let _ = kill_process_group(group, Signal::KILL);
         }
-        let why = format!("it did not end within {} seconds", limit.as_secs());
+        let why = TooSlow {
+            seconds: limit.as_secs(),
+            stdout,
+            stderr,
+        };
         return Err(io::Error::new(io::ErrorKind::TimedOut, why));
     };
     let is_ok = status?.success();
@@ -157,9 +171,14 @@ mod tests {
     async fn a_program_that_hangs_ends_with_its_children() {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("child");
-        let text = format!("sleep 600 & echo $! > {}; wait", file.display());
+        let text = format!("echo here; sleep 600 & echo $! > {}; wait", file.display());
         let error = run(shell(&text), b"", Duration::from_secs(1)).await;
-        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let error = error.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let why = error
+            .get_ref()
+            .and_then(|why| why.downcast_ref::<TooSlow>());
+        assert_eq!(why.unwrap().stdout, b"here\n");
         let child = std::fs::read_to_string(file).unwrap();
         // Its end takes a moment, and then a zombie with no command line can stay.
         let start = Instant::now();

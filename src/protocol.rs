@@ -13,7 +13,7 @@ use crate::config::{Context, Problem, Reading};
 use crate::domain::item::Item;
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
-use crate::domain::session::{Event, SessionId, State};
+use crate::domain::session::{Event, Instructions, SessionId, State};
 
 /// What a command asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,11 +170,11 @@ pub struct ListedAgent {
     pub problems: Vec<Problem>,
 }
 
-/// The session that called, with its rules.
+/// The session that called, with what its agent got last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
     pub session: Listed,
-    pub rules: ShownRules,
+    pub instructions: Option<Instructions>,
 }
 
 /// The rules of a rank.

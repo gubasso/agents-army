@@ -12,7 +12,7 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-use crate::domain::text::visible;
+use crate::domain::text::{visible, visible_json};
 use crate::protocol::{Exit, Failure};
 
 /// The version of each `--json` output. A field that changes its meaning or
@@ -63,11 +63,16 @@ pub fn json(content: &impl Serialize) -> Result<(), Failure> {
         schema_version: SCHEMA_VERSION,
         content,
     };
-    let line = serde_json::to_string(&object).map_err(|error| {
+    json_as_it_is(&object)
+}
+
+/// Print one value that has no version of its form.
+pub fn json_as_it_is(content: &impl Serialize) -> Result<(), Failure> {
+    let line = serde_json::to_string(content).map_err(|error| {
         let what = "The output was not written.";
         Failure::new(Exit::Failed, "program/output", what, error.to_string())
     })?;
-    text(&format!("{line}\n"))
+    text(&format!("{}\n", visible_json(&line)))
 }
 
 /// Tell on stderr why a command did not do its work, and also on stdout for a
@@ -101,7 +106,7 @@ pub fn failure(failure: &Failure, as_json: bool) {
 }
 
 /// Print each warning on stderr.
-fn warn(warnings: &[String]) {
+pub fn warn(warnings: &[String]) {
     for warning in warnings {
         message(&format!("warning: {}\n", visible(warning)));
     }

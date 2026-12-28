@@ -57,6 +57,10 @@ impl Brief {
             Err(NoBrief::Missing(missing))
         }
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// What the program writes into the first message.

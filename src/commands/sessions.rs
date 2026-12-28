@@ -8,7 +8,7 @@ use crate::adapters::{files, process};
 use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
 use crate::domain::text::visible;
-use crate::protocol::{Exit, Failure, GivenBrief, Opened, Order, Reply, Request, Start};
+use crate::protocol::{Exit, Failure, GivenBrief, Me, Opened, Order, Reply, Request, Start};
 use crate::ui;
 
 const NOT_OPENED: &str = "No session opened.";
@@ -147,12 +147,35 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
 pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
     let runtime = runtime_folder(NOT_KNOWN)?;
     match client::call(&runtime, &Request::Me, None, NOT_KNOWN)? {
-        Reply::Me(me) => {
-            ui::sessions::me(&me, args.rules, args.json)?;
-            Ok(Exit::Done)
-        }
+        Reply::Me(me) => show_me(&me, args),
         _ => Err(client::wrong_answer(NOT_KNOWN)),
     }
+}
+
+fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
+    let (session, kept) = (&me.session, me.instructions.as_ref());
+    if kept.is_none() {
+        let why = format!(
+            "an older version of the program opened `{}`, and kept neither its order nor its rules",
+            session.name
+        );
+        if args.rules {
+            let rank = session.rank.map_or("<rank>", Rank::name);
+            let failure = Failure::new(Exit::Failed, "sessions/not-kept", NOT_KNOWN, why);
+            return Err(failure.next(format!(
+                "Run `agents-army rules show {rank}`, which shows the rules of a new session."
+            )));
+        }
+        ui::warn(&[format!("The order is not known: {why}.")]);
+    }
+    let order = kept.and_then(|kept| kept.order.as_deref());
+    let rules = kept.filter(|_| args.rules).map(|kept| &kept.rules[..]);
+    if args.json {
+        ui::sessions::me_as_json(session, order, rules)?;
+    } else {
+        ui::sessions::me(session, order, rules)?;
+    }
+    Ok(Exit::Done)
 }
 
 fn no_folder(what: &str, why: String) -> Failure {
