@@ -231,6 +231,79 @@ fn no_start_without_the_sandbox() {
     world.install_cage(&[]);
     let _ = captain.run(&["task", "start", "add-login"]).ok();
     assert_eq!(task_status(&captain, "add-login"), "doing");
+    missing_profile_stops_only_its_own_openings();
+    session_comes_back_only_with_its_sandbox();
+}
+
+/// A resume and a restart take the sandbox from the key, and keep the agent.
+#[track_caller]
+fn session_comes_back_only_with_its_sandbox() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let runs = world.open("worker-runs", "worker", &shop.dir);
+    world.open("worker-ended", "worker", &shop.dir).end();
+    world.wait_for_session("worker-ended", "state", "ended");
+    let restart = ["restart", "worker-runs"];
+    let resume = ["resume", "worker-ended"];
+
+    world.configure("[ranks.worker]\nsandbox = \"nowhere\"\n");
+    let before = world.sessions();
+    for words in [restart, resume] {
+        let output = world.user(&words).ends_with(78);
+        let _ = output.says("ranks.worker.sandbox").says("nowhere");
+        assert_eq!(world.sessions(), before, "after {words:?}");
+        assert_eq!(world.agents().len(), 1, "after {words:?}");
+        assert!(runs.runs(), "after {words:?}");
+    }
+
+    world.configure("[ranks.worker]\nagent = \"nowhere\"\n");
+    for words in [restart, resume] {
+        let _ = world.user(&words).ok();
+        world.wait_for_session(words[1], "state", "idle");
+        assert_eq!(world.agent(words[1]).program(), "claude");
+    }
+}
+
+/// A key that names a sandbox that does not exist never means no sandbox.
+#[track_caller]
+fn missing_profile_stops_only_its_own_openings() {
+    let world = World::new();
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    let file = world.path("~/.config/agents-army/config.toml");
+    let file = file.display().to_string();
+    let open = |rank: &str, name: &str, more: &[&str]| {
+        let words = [&["open", rank, "--new", "--name", name][..], more].concat();
+        world.user_in(&shop.dir, &words)
+    };
+    for (number, (configuration, key)) in [
+        (
+            "[ranks.captain]\nsandbox = \"nowhere\"\n",
+            "ranks.captain.sandbox",
+        ),
+        (
+            "[sandbox]\ndefault = \"nowhere\"\n\n[ranks.worker]\nsandbox = \"cage\"\n",
+            "sandbox.default",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.configure(configuration);
+        // The worker takes its sandbox from another key.
+        let _ = open("worker", &format!("worker-{number}"), &[]).ok();
+        assert_eq!(world.cage_starts().len(), number);
+        let names = world.session_names();
+        let agents = world.agents().len();
+        let output = open("captain", "late", &[]).ends_with(78);
+        let _ = output.says(&file).says(key).says("nowhere");
+        assert_eq!(world.session_names(), names, "with {key}");
+        assert_eq!(world.agents().len(), agents, "with {key}");
+        // The user picks another one for this session.
+        let name = format!("captain-{number}");
+        let _ = open("captain", &name, &["--sandbox", "none"]).ok();
+        assert_eq!(world.cage_starts().len(), number);
+    }
 }
 
 // VERIFIES sandbox:commands-work-the-same-inside

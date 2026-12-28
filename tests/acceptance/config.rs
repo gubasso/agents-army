@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, Output, Project, World, wait_for, wait_up_to};
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Output, Project, WIDE, World, wait_for, wait_up_to,
+};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
 
@@ -376,6 +378,159 @@ fn mistake_is_found_before_the_start() {
     }
     let _ = world.open("other", "worker", &shop.dir);
     each_profile_of_a_session_counts(&world, &shop.dir);
+    missing_agent_stops_only_its_own_openings();
+    missing_default_agent_has_no_stand_in();
+    missing_place_stops_each_opening();
+    missing_profile_stops_no_script_without_need();
+}
+
+/// A command that the mistake in this line of the configuration stops.
+#[track_caller]
+fn stops(world: &World, output: Output, line: u32, key: &str) {
+    let output = output.ends_with(78).says(key).says("nowhere");
+    names_the_line(&output, &world.path(CONFIG), line);
+}
+
+/// The key of one rank, or of one project, names an agent that does not exist.
+#[track_caller]
+fn missing_agent_stops_only_its_own_openings() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let _ = world.open("worker-shop", "worker", &shop.dir);
+    let above = "\n".repeat(36);
+    world.configure(&format!("{above}[ranks.worker]\nagent = \"nowhere\"\n"));
+    let key = "ranks.worker.agent";
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let before = world.session_names();
+    let new = ["open", "worker", "--new", "--name", "late"];
+    stops(&world, world.user_in(&shop.dir, &new), 38, key);
+    let folder = blog.dir.display().to_string();
+    let words = ["open", "worker", &folder, "--brief", "-"];
+    stops(&world, captain.run_with_stdin(&words, BRIEF), 38, key);
+    // A session that fits changes nothing about the key of the call.
+    let fitting = ["open", "worker"];
+    stops(&world, world.user_in(&shop.dir, &fitting), 38, key);
+    assert_eq!(world.session_names(), before);
+    assert_eq!(world.agents().len(), 2);
+
+    // These calls do not take their agent from that key.
+    let option = ["--agent", "claude"];
+    let words = [&fitting[..], &option].concat();
+    let _ = world.user_in(&shop.dir, &words).ok().says("worker-shop");
+    let words = ["open", "captain"];
+    let _ = world.user_in(&shop.dir, &words).ok().says("captain-shop");
+    // Nobody gets the brief of this call.
+    let command = world.command(&["open", "captain", "--brief", "-"]);
+    let output = command.dir(&shop.dir).stdin(BRIEF).run().ends_with(1);
+    let _ = output.error_says("captain-shop");
+    assert_eq!(world.session_names(), before);
+    let words = [&new[..], &option].concat();
+    let _ = world.user_in(&shop.dir, &words).ok();
+    assert_eq!(world.session("late")["agent"], "claude");
+
+    let section = "[projects.\"~/Projects/shop\"]";
+    world.configure(&format!("{above}{section}\nagent = \"nowhere\"\n"));
+    let before = world.session_names();
+    let new = ["open", "worker", "--new", "--name", "later"];
+    stops(&world, world.user_in(&shop.dir, &new), 38, "agent");
+    assert_eq!(world.session_names(), before);
+    let _ = world.user_in(&blog.dir, &new).ok();
+    assert_eq!(world.session("later")["agent"], "claude");
+}
+
+/// No rank gets another agent in the place of the default.
+#[track_caller]
+fn missing_default_agent_has_no_stand_in() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin"));
+    let shop = world.project("shop");
+    let _ = world.open("general", "general", &shop.dir);
+    let above = "\n".repeat(36);
+    world.configure(&format!(
+        "{above}[agents]\ndefault = \"nowhere\"\n\n[ranks.captain]\nagent = \"robin\"\n"
+    ));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    assert_eq!(captain.program(), "robin");
+    let before = world.session_names();
+    for words in [
+        &["open", "colonel", "--scope", "news"][..],
+        &["open", "aide", "--scope", "news"],
+        &["open", "lieutenant"],
+        &["open", "worker"],
+    ] {
+        stops(
+            &world,
+            world.user_in(&shop.dir, words),
+            38,
+            "agents.default",
+        );
+        assert_eq!(world.session_names(), before, "after {words:?}");
+        assert_eq!(world.agents().len(), 2, "after {words:?}");
+    }
+}
+
+/// A script needs no agent and no sandbox.
+#[track_caller]
+fn missing_profile_stops_no_script_without_need() {
+    let world = World::new();
+    world.install_command_that_ends("serve", 0);
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    for (number, (section, key, runs)) in [
+        ("agents", "default", true),
+        ("ranks.worker", "agent", true),
+        ("sandbox", "default", true),
+        ("ranks.worker", "sandbox", true),
+        ("places", "terminal", false),
+        ("places", "desktop", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.configure("");
+        worker.send_script(&format!("serve-{number}"), &["serve"]);
+        world.configure(&format!("[{section}]\n{key} = \"nowhere\"\n"));
+        let name = format!("{section}.{key}");
+        let before = world.command_starts("serve").len();
+        let output = world.user(&["run", "--yes"]);
+        if runs {
+            let _ = output.ok();
+            assert_eq!(world.command_starts("serve").len(), before + 1, "{name}");
+        } else {
+            let _ = output.ends_with(78).says(&name);
+            assert_eq!(world.command_starts("serve").len(), before, "{name}");
+        }
+    }
+}
+
+/// Each opening depends on the terminal and the desktop, also one that stays in
+/// the terminal of the user.
+#[track_caller]
+fn missing_place_stops_each_opening() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let before = world.session_names();
+    let new = ["open", "worker", "--new", "--name", "late"];
+    for key in ["terminal", "desktop"] {
+        world.configure(&format!(
+            "{}[places]\n{key} = \"nowhere\"\n",
+            "\n".repeat(36)
+        ));
+        let name = format!("places.{key}");
+        for place in [&["--tab"][..], &["--here"], &[]] {
+            let words = [&["agents-army"], &new[..], place].concat();
+            let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+            let code = terminal.wait_for_the_end();
+            assert_eq!(code, 78, "{words:?}: {}", terminal.screen());
+        }
+        stops(&world, world.user_in(&shop.dir, &new), 38, &name);
+        let words = [&new[..], &["--brief", "-"]].concat();
+        stops(&world, captain.run_with_stdin(&words, BRIEF), 38, &name);
+        assert_eq!(world.session_names(), before, "with {name}");
+        assert_eq!(world.agents().len(), 1, "with {name}");
+    }
 }
 
 /// A mistake in the profile of a terminal, a sandbox, or a desktop stops each

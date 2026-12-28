@@ -217,6 +217,51 @@ fn superior_comes_first() {
     let agents = world.agents();
     let order: Vec<&str> = agents.iter().filter_map(Agent::session).collect();
     assert_eq!(order, ["general", "captain-blog", "worker-blog"]);
+    mistake_stops_only_what_needs_it();
+}
+
+/// Only a mistake that stops each opening stops the whole recovery.
+#[track_caller]
+fn mistake_stops_only_what_needs_it() {
+    const RULE: &str = "~/.config/agents-army/rules/mine.toml";
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    let _ = ready(&worker, "reboot");
+    let _ = ready(&other, "reboot");
+    world.restart_the_host();
+
+    for mistake in [
+        "[run]\njobs = \"many\"\n",
+        "[places]\nterminal = \"nowhere\"\n",
+        "[places]\ndesktop = \"nowhere\"\n",
+    ] {
+        world.configure(mistake);
+        let _ = world.user(&["recover"]).ends_with(78);
+        only_these_run(&world, &[]);
+    }
+    world.configure("");
+    world.write(RULE, "[mine]\nrank = [\"worker\"]\ntext = \"Rest.\"\n");
+    let _ = world.user(&["recover"]).ends_with(78);
+    only_these_run(&world, &[]);
+    world.write(RULE, "");
+
+    world.configure("[ranks.worker]\nsandbox = \"nowhere\"\n");
+    let output = world.user(&["recover"]).ends_with(1);
+    let failed = line(&output, "failed worker-shop");
+    assert!(failed.len() > 2, "no cause in {output}");
+    let _ = line(&output, "resumed captain-shop");
+    let _ = line(&output, "resumed captain-blog");
+    only_these_run(&world, &["captain-blog", "captain-shop"]);
+
+    // Each session keeps its agent, so this key stops none of them.
+    world.configure("[ranks.worker]\nagent = \"nowhere\"\n");
+    let _ = world.user(&["recover"]).ok();
+    only_these_run(&world, &["captain-blog", "captain-shop", "worker-shop"]);
+    assert_eq!(world.agent("worker-shop").program(), "claude");
 }
 
 // VERIFIES recovery:owner-continues-from-the-handoff
