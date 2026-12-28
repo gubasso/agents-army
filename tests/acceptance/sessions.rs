@@ -102,6 +102,31 @@ fn bare_command_opens_the_general() {
     assert_eq!(world.desktop.focus(), browser);
     assert_eq!(chain(&world), ["general"]);
     general_that_ended_comes_back(&world, &general);
+    missing_profile_leaves_the_general_in_reach();
+}
+
+/// Showing the general opens no session, so a name of a terminal or a desktop
+/// that nobody knows stops nothing.
+#[track_caller]
+fn missing_profile_leaves_the_general_in_reach() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("general", "general", &shop.dir);
+    let _ = world.open("worker-shop", "worker", &shop.dir);
+    let front = || world.terminal.front().unwrap().session;
+    for key in ["terminal", "desktop"] {
+        for words in [&[][..], &["open", "general"]] {
+            world.configure("");
+            let _ = world.user(&["focus", "worker-shop"]).ok();
+            assert_eq!(front().as_deref(), Some("worker-shop"));
+            world.configure(&format!("[places]\n{key} = \"nowhere\"\n"));
+            let _ = world.user(words).ends_with(0);
+            let case = format!("after {words:?} with `{key}`");
+            assert_eq!(front().as_deref(), Some("general"), "{case}");
+            assert_eq!(chain(&world), ["general", "worker-shop"], "{case}");
+            assert_eq!(world.agents().len(), 2, "{case}");
+        }
+    }
 }
 
 /// The general ended and did not retire, so the command alone resumes it.

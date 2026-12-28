@@ -244,6 +244,29 @@ fn only_a_profile_stops_the_focus() {
         world.configure(&format!("[places]\n{key} = \"nowhere\"\n"));
         let _ = stops(key);
     }
+    failed_focus_still_warns(&world);
+}
+
+/// The tab of `worker-shop` is gone, so nothing can show it.
+#[track_caller]
+fn failed_focus_still_warns(world: &World) {
+    world.configure("");
+    world.terminal.tab_of("worker-shop").close();
+    world.wait_for_session("worker-shop", "state", "ended");
+    let focus = ["focus", "worker-shop"];
+    let failure = world.user(&focus).ends_with(1).stderr;
+    assert!(!failure.trim().is_empty());
+
+    world.configure("[places]\nterminal = 5\n");
+    let output = world.user(&focus).ends_with(1);
+    let file = world.path("~/.config/agents-army/config.toml");
+    for part in [
+        failure.trim(),
+        &file.display().to_string(),
+        "places.terminal",
+    ] {
+        assert!(output.stderr.contains(part), "no `{part}` in {output}");
+    }
 }
 
 const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
