@@ -124,7 +124,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_the_fi
 
 When a brief holds a line that looks like an option or a command, the program MUST pass it to the agent as text.
 
-A session gives a brief from its own scratch folder or from stdin, and the program refuses each other file of a session. The user can give each file that the user can read.
+A session gives a brief from its own scratch folder or from stdin, and the program refuses each other file of a session, also through a link. The user can give each file that the user can read.
 
 #### Scenario: A brief that starts with two dashes
 

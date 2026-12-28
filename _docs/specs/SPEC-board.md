@@ -51,7 +51,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_or
 
 While the selected script needs input or its output has the focus, the program MUST keep it selected.
 
-The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When another script starts to need input, the terminal rings once, and its title names that script. The program selects it at once, or as soon as it no longer must keep the selection. Of several scripts, it selects the one that asked first, and none that no longer needs input.
+The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When a script starts to need input and its output has no focus, the terminal rings once, and its title names that script. If it is another one than the selected one, the program selects it at once, or as soon as it no longer must keep the selection. Of several scripts, it selects the one that asked first, and none that no longer needs input.
 
 #### Scenario: A second script asks at the wrong moment
 
