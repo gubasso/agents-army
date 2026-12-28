@@ -65,7 +65,8 @@ impl AgentProfile {
     }
 
     /// Leave out an ability: a field of the profile, such as `resume`,
-    /// `input_line`, or `conversation`, or an event, such as `turn_ended`.
+    /// `input_line`, `waits`, or `conversation`, or an event, such as
+    /// `turn_ended`.
     #[must_use]
     pub fn without(mut self, ability: &str) -> Self {
         self.lacks.push(ability.to_owned());
@@ -116,7 +117,8 @@ impl AgentProfile {
             let _ = writeln!(text, "cannot = {:?}", self.lacks);
         }
         if self.has("input_line") {
-            text += "input_line = '(?m)^> (.+)$'\n";
+            // A terminal cuts the space at the end of an empty input line.
+            text += "input_line = '^> ?(.*)$'\n";
         }
         text += "\n[version]\nlowest = \"1.0.0\"\n";
         let _ = writeln!(text, "command = [\"{name}\", \"--version\"]");
@@ -164,6 +166,16 @@ impl AgentProfile {
             text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
         }
         text += "\n[fields]\nconversation = \"session_id\"\ntool = \"tool_name\"\n";
+        if self.has("needs_user") && self.has("waits") {
+            text += "wait = \"reason\"\n\n[waits]\n";
+            for (kind, wait) in [
+                ("permission", Wait::Permission),
+                ("dialog", Wait::Dialog),
+                ("menu", Wait::Menu),
+            ] {
+                let _ = writeln!(text, "{kind} = [\"{}\"]", wait.own_word());
+            }
+        }
         if let Some(settings) = self.settings() {
             let _ = writeln!(
                 text,

@@ -105,6 +105,18 @@ pub enum Wait {
     Menu,
 }
 
+impl Wait {
+    /// The word of the agent for this wait. Only its profile tells the kind.
+    #[must_use]
+    pub const fn own_word(self) -> &'static str {
+        match self {
+            Self::Permission => "tool_approval",
+            Self::Dialog => "trust_question",
+            Self::Menu => "choice",
+        }
+    }
+}
+
 /// One thing that a test makes a fake program do.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

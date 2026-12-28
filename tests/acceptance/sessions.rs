@@ -114,7 +114,12 @@ fn fitting_session_is_reused() {
     let open = ["open", "worker", &folder, "--brief", "-"];
     let before = chain(&world);
 
-    let _ = captain.run_with_stdin(&open, BRIEF).says("idle-worker");
+    // Nobody gets the brief of this call, so it ends as refused.
+    let _ = captain
+        .run_with_stdin(&open, BRIEF)
+        .refused()
+        .error_says("idle-worker");
+    let _ = captain.run(&open[..3]).refused();
     assert_eq!(chain(&world), before);
     assert_eq!(world.agents().len(), 2);
     assert_eq!(worker.turns(), 1);
@@ -137,10 +142,20 @@ fn fitting_session_is_reused() {
     let before = chain(&world);
     let _ = world
         .user_in(&login, &["open", "worker"])
+        .ok()
         .says(&of_the_user);
     assert_eq!(chain(&world), before);
     let front = world.terminal.front().expect("the terminal in front");
     assert_eq!(front.session.as_deref(), Some(of_the_user.as_str()));
+
+    let _ = world
+        .command(&["open", "worker", "--brief", "-"])
+        .dir(&login)
+        .stdin(BRIEF)
+        .run()
+        .refused()
+        .error_says(&of_the_user);
+    assert_eq!(chain(&world), before);
 
     // It fits for the user in a turn too, because the user asks for it.
     let busy = world.agent(&of_the_user);
@@ -159,7 +174,10 @@ fn fitting_session_is_reused() {
     let aide = ["open", "aide", "--scope", "login", "--brief", "-"];
     let name = opened(&world, || captain.run_with_stdin(&aide, BRIEF));
     let before = chain(&world);
-    let _ = captain.run_with_stdin(&aide, BRIEF).says(&name);
+    let _ = captain
+        .run_with_stdin(&aide, BRIEF)
+        .refused()
+        .error_says(&name);
     assert_eq!(chain(&world), before);
 }
 
@@ -171,9 +189,9 @@ fn unknown_session_is_offered_first() {
     let agent = by_hand(&world, &shop.dir);
     let name = world.unknown_session(&shop.dir);
 
-    let output = world.user_in(&shop.dir, &["open"]);
-    let text = output.text();
-    let lines: Vec<&str> = text
+    let output = world.user_in(&shop.dir, &["open"]).refused();
+    let lines: Vec<&str> = output
+        .stderr
         .lines()
         .filter(|line| line.contains("agents-army adopt"))
         .collect();
@@ -208,9 +226,13 @@ fn session_has_its_own_name() {
 
     let before = chain(&world);
     let long = "a".repeat(65);
-    for name in [
-        "Shop", "1-shop", "my_shop", "my shop", "", "user", "general", &long,
-    ] {
+    for name in ["Shop", "1-shop", "my_shop", "my shop", "", &long] {
+        let words = ["open", "worker", "--new", "--name", name];
+        let _ = world.user_in(&shop.dir, &words).ends_with(2);
+        assert_eq!(chain(&world), before, "after the name `{name}`");
+    }
+    // These two have the form of a name, and no worker can take them.
+    for name in ["user", "general"] {
         let words = ["open", "worker", "--new", "--name", name];
         let _ = world.user_in(&shop.dir, &words).failed();
         assert_eq!(chain(&world), before, "after the name `{name}`");
@@ -268,7 +290,7 @@ fn session_works_at_its_home() {
     fs::create_dir_all(&outside).unwrap();
     let before = chain(&world);
     for rank in ["captain", "lieutenant", "worker"] {
-        let _ = world.user_in(&outside, &["open", rank, "--new"]).failed();
+        let _ = world.user_in(&outside, &["open", rank, "--new"]).refused();
         assert_eq!(chain(&world), before, "after a {rank}");
     }
 }
@@ -287,14 +309,14 @@ fn brief_is_the_first_message() {
     let order = "## Order\n\nBuild the cart.\n";
     let _ = captain
         .run_with_stdin(&with_a_brief, order)
-        .failed()
+        .refused()
         .says("Done when");
     let condition = "## Done when\n\nThe tests of the cart pass.\n";
     let _ = captain
         .run_with_stdin(&with_a_brief, condition)
-        .failed()
+        .refused()
         .says("Order");
-    let _ = captain.run(&open).failed();
+    let _ = captain.run(&open).refused();
     assert_eq!(chain(&world), before);
     assert_eq!(world.agents().len(), 1);
 
@@ -383,7 +405,7 @@ fn start_is_confirmed() {
     let start = Instant::now();
     let _ = captain
         .run(&["task", "start", "add-login"])
-        .failed()
+        .refused()
         .says("Please log in");
     assert!(start.elapsed() < Duration::from_secs(60));
     assert_eq!(task_status(&captain, "add-login"), "todo");
@@ -391,7 +413,7 @@ fn start_is_confirmed() {
     let words = ["open", "worker", "--new", "--name", "late"];
     let _ = world
         .user_in(&shop.dir, &words)
-        .failed()
+        .refused()
         .says("Please log in");
     assert_eq!(chain(&world), ["captain-shop"]);
 
@@ -642,7 +664,7 @@ fn adoption_keeps_the_conversation() {
     let name = world.unknown_session(&shop.dir);
 
     agent.start_turn("One more thing.");
-    let _ = world.user(&["adopt", &name, "captain"]).failed();
+    let _ = world.user(&["adopt", &name, "captain"]).refused();
     assert!(agent.runs());
     assert!(chain(&world).is_empty());
     agent.end_turn();
@@ -674,7 +696,7 @@ fn adoption_keeps_the_conversation() {
             agent.end_turn();
         }
         let name = world.unknown_session(&project.dir);
-        let _ = world.user(&["adopt", &name, "captain"]).failed();
+        let _ = world.user(&["adopt", &name, "captain"]).refused();
         assert!(agent.runs());
         assert_eq!(chain(&world), ["captain-shop"]);
     }
@@ -713,7 +735,7 @@ fn a_terminal_out_of_reach_stops_the_change(world: &World) {
         &["restart", "far-away"][..],
         &["promote", "far-away", "lieutenant"],
     ] {
-        let output = world.user(words).failed().says("agents-army resume");
+        let output = world.user(words).refused().says("agents-army resume");
         assert!(output.text().contains("far-away"), "{output}");
         // The step before it is to end the agent in its terminal.
         assert!(output.text().to_lowercase().contains("end"), "{output}");
@@ -759,7 +781,7 @@ fn one_process_for_one_conversation() {
     let name = world.unknown_session(&shop.dir);
     let _ = world
         .user(&["adopt", &name, "captain"])
-        .failed()
+        .refused()
         .says("agents-army adopt")
         .says("--conversation")
         .says(&conversation);
@@ -817,7 +839,7 @@ fn conversation_stays_in_its_folder() {
     let login = shop.worktree("login");
     let cart = shop.worktree("cart");
     let names_the_home = |output: Output| {
-        let output = output.failed().says("agents-army open");
+        let output = output.refused().says("agents-army open");
         let text = output.text().replace("shop@login", "");
         let text = text.replace("shop@cart", "");
         assert!(text.contains("Projects/shop"), "{output}");
@@ -847,6 +869,17 @@ fn promotion_takes_everything_along() {
     let question = worker.ask("Which way?");
     worker.send_script("push-the-login", &["push"]);
     let _ = worker.run(&["handoff", "new", "--for", "reboot"]).ok();
+    let _ = world
+        .user(&["message", "worker-shop", "info: the shop moves"])
+        .ok();
+    let has_the_message = |agent: &Agent| {
+        let list = agent.run(&["message", "list", "--json"]).ok().json();
+        let messages = list["messages"].as_array().unwrap();
+        messages
+            .iter()
+            .any(|message| message["first_line"] == "info: the shop moves")
+    };
+    assert!(has_the_message(&worker));
     let handoffs = |agent: &Agent| {
         let list = agent.run(&["handoff", "list", "--json"]).ok().json();
         list["handoffs"]
@@ -873,6 +906,7 @@ fn promotion_takes_everything_along() {
     assert_eq!(captain.conversation(), worker.conversation());
     assert!(knows(&captain, "The word is heron."));
     assert_eq!(handoffs(&captain), before);
+    assert!(has_the_message(&captain));
 
     let _ = world.user(&["answer", &question, "2"]).ok();
     let _ = captain.wait_for_message("the second way");
@@ -898,7 +932,7 @@ fn promotion_takes_everything_along() {
     world.wait_for_session("head-shop", "state", "idle");
     let _ = world
         .user(&["promote", "head-shop", "lieutenant"])
-        .failed()
+        .refused()
         .says("lieutenant-shop");
     assert_eq!(world.session("head-shop")["rank"], "captain");
     assert!(head.runs());
@@ -926,7 +960,7 @@ fn failed_change_restores_the_session() {
         "--name",
         "captain-shop",
     ];
-    let failed = world.user(&words).failed();
+    let failed = world.user(&words).refused();
     let _ = failed.says("agents-army resume").says("worker-shop");
     assert_eq!(chain(&world), ["worker-shop"]);
     let session = world.session("worker-shop");
@@ -936,7 +970,7 @@ fn failed_change_restores_the_session() {
     // An adopted session had no rank before, so its own command brings it back.
     let _ = world
         .user(&["adopt", &name, "captain"])
-        .failed()
+        .refused()
         .says(&by_hand.conversation());
     assert_eq!(chain(&world), ["worker-shop"]);
 
@@ -947,7 +981,7 @@ fn failed_change_restores_the_session() {
     assert!(knows(&back, "The word is heron."));
     world.wait_for_session("worker-shop", "state", "idle");
     world.program_fails("claude", "Please log in");
-    let failed = world.user(&["restart", "worker-shop"]).failed();
+    let failed = world.user(&["restart", "worker-shop"]).refused();
     let _ = failed.says("agents-army resume").says("worker-shop");
     assert_eq!(world.session("worker-shop")["state"], "ended");
 }

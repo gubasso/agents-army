@@ -491,6 +491,16 @@ impl World {
         packages
     }
 
+    /// The package environments of the scripts in Python that exist now.
+    #[must_use]
+    pub fn package_environments(&self) -> Vec<PathBuf> {
+        let folder = self.path("~/.local/share/agents-army/python/envs");
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut all: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+        all.sort();
+        all
+    }
+
     /// Write the profile of `lark` with these actions only.
     #[track_caller]
     pub fn write_terminal_profile(&self, names: &[&str]) {

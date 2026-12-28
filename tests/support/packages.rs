@@ -6,6 +6,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -115,6 +116,18 @@ impl Packages {
             self.dir.display(),
         )
     }
+}
+
+/// Set the last use of a package environment to a time before now.
+#[track_caller]
+pub fn set_last_use(environment: &Path, ago: Duration) {
+    let file = environment.join("last-used");
+    let time = SystemTime::now() - ago;
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|file| file.set_modified(time))
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
 }
 
 /// The Python that `get-tools.sh` linked.

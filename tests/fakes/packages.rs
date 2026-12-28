@@ -1,6 +1,8 @@
 //! The folder of packages, with the real `uv` and no network.
 
-use crate::support::{PYTHON, World};
+use std::time::{Duration, SystemTime};
+
+use crate::support::{PYTHON, World, set_last_use};
 
 /// Run `uv` in an own network with no way out.
 fn uv(world: &World, words: &[&str]) -> (i32, String) {
@@ -95,4 +97,21 @@ fn the_environment_of_the_scripts_comes_from_the_folder() {
     assert_eq!(code, 0, "{text}");
     let version = format!("ruff {}", packages.version_of("ruff"));
     assert!(text.contains(&version), "{text}");
+}
+
+#[test]
+fn the_last_use_of_an_environment_goes_back_in_time() {
+    let world = World::before_setup();
+    assert!(world.package_environments().is_empty());
+    let folder = "~/.local/share/agents-army/python/envs/one";
+    world.write(&format!("{folder}/last-used"), "");
+    let environments = world.package_environments();
+    assert_eq!(environments, [world.path(folder)]);
+
+    let ago = Duration::from_hours(31 * 24);
+    set_last_use(&environments[0], ago);
+    let file = std::fs::metadata(environments[0].join("last-used")).unwrap();
+    let age = SystemTime::now().duration_since(file.modified().unwrap());
+    let age = age.unwrap();
+    assert!(age >= ago && age < ago + Duration::from_mins(1), "{age:?}");
 }

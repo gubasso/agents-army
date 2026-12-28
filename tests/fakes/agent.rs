@@ -63,6 +63,8 @@ fn the_profile_is_toml_with_each_field_of_the_contract() {
     assert_eq!(profile["message"]["when_idle"].as_str(), Some("terminal"));
     assert_eq!(profile["events"]["turn_ended"].as_str(), Some("on_stop"));
     assert!(profile["events"].get("compacted").is_none());
+    assert_eq!(profile["fields"]["wait"].as_str(), Some("reason"));
+    assert_eq!(profile["waits"]["menu"][0].as_str(), Some("choice"));
     assert_eq!(profile["cannot"][0].as_str(), Some("compacted"));
     let settings: Value =
         serde_json::from_str(profile["settings"]["text"].as_str().unwrap()).unwrap();
@@ -186,7 +188,9 @@ fn a_prompt_takes_the_keys_and_holds_each_message() {
 
     agent.wait_for_the_user(Wait::Permission);
     terminal.shows("[y/n]");
-    assert_eq!(event_names(&world).last().unwrap(), "needs_user");
+    let (name, event) = events(&world).pop().unwrap();
+    assert_eq!(name, "needs_user");
+    assert_eq!(event["reason"], "tool_approval");
     queue(&world, &agent, "later");
     assert_eq!(agent.messages(), ["one"]);
 

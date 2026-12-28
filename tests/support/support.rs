@@ -22,8 +22,9 @@
 //! - The name is the one in the `Verify:` line of the rule, in the module of its
 //!   area, and the marker `VERIFIES <rule-id>` stands above it.
 //! - The scenario of the rule comes first, then the other promises of its text.
-//! - Only words of the specs are in an assertion. Where the specs give no exit
-//!   code, use [`Output::failed`]. Where they give no wording, look for the name,
+//! - Only words of the specs are in an assertion. A refusal has the exit
+//!   code 1, which is [`Output::refused`], and a wrong use has 2. Where the specs
+//!   leave it open, use [`Output::failed`]. Where they give no wording, look for the name,
 //!   the path, or the command that the rule asks for.
 //! - No test sleeps. Wait for a visible state with [`wait_for`], with
 //!   [`wait_up_to`] where the rule gives a time, or with one of the methods
@@ -101,6 +102,9 @@
 //! let _ = captain.wait_for_message("done: it works");
 //! worker.wait_for_the_user(Wait::Permission); // `y` in its tab ends the wait
 //! ```
+//!
+//! The agent has words of its own for the kinds of a wait, and only its profile
+//! maps them. [`AgentProfile::without`] with `waits` leaves this map out.
 //!
 //! After a restart, a session has another process, so take its agent again with
 //! [`World::agent`]. `context`, `messages`, and `rules` show what an agent knows,
@@ -199,12 +203,16 @@
 //! let packages = world.install_python_scripts();
 //! packages.add_wheel("helper", "1.0.0", &["raw==1.0.0"], "BLUE = 'blue'\n");
 //! packages.add_source_only("raw", "1.0.0", &mark); // a build creates the file `mark`
+//! let environment = &world.package_environments()[0];
+//! set_last_use(environment, Duration::from_hours(31 * 24));
 //! ```
 //!
 //! # What no mechanic does
 //!
-//! The clock is the one of the host. A rule about days needs a way to state an
-//! earlier time in its contract. The time of the last start of the host stays the
+//! The clock is the one of the host. A rule about days works only where a file
+//! of its contract holds the time, as for a package environment. No second
+//! version of the program exists, so no test covers a command of another version
+//! than the service. The time of the last start of the host stays the
 //! same after [`World::restart_the_host`], and only the boot id changes.
 
 // Each test binary uses another part of this folder.
@@ -233,7 +241,7 @@ pub use agent::{Agent, AgentProfile, Background, Entry, Way};
 pub use desktop::{BROWSER, Desktop};
 pub use notifications::{Notification, Notifications};
 pub use output::Output;
-pub use packages::{PYTHON, Packages};
+pub use packages::{PYTHON, Packages, set_last_use};
 pub use process::{Process, family, is_running, processes, signal};
 pub use programs::{CommandRun, Editor, TypedAnswer};
 pub use project::Project;

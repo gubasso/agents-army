@@ -194,9 +194,7 @@ struct Agent {
 impl Agent {
     fn live(&mut self, options: &Options, input: &mpsc::Receiver<Input>) -> io::Result<i32> {
         if let Some(rules) = &options.rules {
-            // The word can stand for the text, or for a file with the text.
-            let text = fs::read_to_string(rules).unwrap_or_else(|_| rules.clone());
-            self.remember("rules", &text)?;
+            self.remember("rules", rules)?;
         }
         let context = self.event("started", &json!({}))?;
         self.take_context(&context)?;
@@ -338,7 +336,7 @@ impl Agent {
     fn wait_for_the_user(&mut self, kind: Wait) -> io::Result<()> {
         self.wait = Some(kind);
         self.set(Doing::WaitingForTheUser)?;
-        self.event("needs_user", &json!({ "kind": kind }))?;
+        self.event("needs_user", &json!({ "reason": kind.own_word() }))?;
         Ok(())
     }
 
