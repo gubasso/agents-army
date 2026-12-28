@@ -103,7 +103,8 @@ impl Stage {
         serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
     }
 
-    fn try_to_act(&self, profile: &str, action: &str, mut input: Value) -> Output {
+    /// As [`Stage::act`], where the action can fail.
+    pub fn try_to_act(&self, profile: &str, action: &str, mut input: Value) -> Output {
         input["schema_version"] = json!(1);
         let mut command = self.program();
         command.args(["adapter", profile, action]);
@@ -125,14 +126,15 @@ impl Stage {
         all.filter(is_own).cloned().collect()
     }
 
-    /// Press keys in a part of a tab, as `kitty @ send-text` writes them.
+    /// Press keys in a part of a tab, as `kitty @ send-text` writes them. The tab can
+    /// be gone, and the next look at it tells that.
     pub fn press(&self, pid: &Value, keys: &str) {
-        let done = Command::new("kitty")
+        let _ = Command::new("kitty")
             .arg("@")
             .arg(format!("--to=unix:{}", kitty_socket(self.folder.path())))
             .args(["send-text", &format!("--match=pid:{pid}"), "--", keys])
-            .status();
-        assert!(done.unwrap().success());
+            .status()
+            .unwrap();
     }
 
     pub fn start_the_service(&mut self) {

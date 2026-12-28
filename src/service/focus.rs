@@ -31,7 +31,7 @@ struct Found {
 
 /// Bring the tab to the front for the user. A session reads only its place.
 pub async fn focus(service: &Service, caller: &Caller, name: &str) -> Answer {
-    // Every context reads the same file, and the mistakes show also with a failure.
+    // The mistakes show also with a failure.
     let general = Configuration::load(&service.folders, &Context::General);
     let problems = general.map_or_else(|_| Vec::new(), |all| all.problems);
     let warnings = problems.iter().map(Problem::text);
@@ -81,17 +81,13 @@ async fn place_of(service: &Service, caller: &Caller, name: &str) -> Result<Show
     })
 }
 
-/// Bring the tab of a session to the front for the user, also where its desktop has
-/// no profile that works.
+/// Bring the tab of a session to the front for the user, also where a key names a
+/// missing profile.
 pub async fn show(service: &Service, session: &Session) -> Result<(), Failure> {
     let target = Target::Session(session);
     let configuration = configuration_of(service, target)?;
     let found = find(service, target, &configuration).await?;
-    let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN);
-    let desktop = desktop.unwrap_or_else(|failure| {
-        tracing::warn!("the desktop shows no window: {}", failure.why);
-        None
-    });
+    let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN)?;
     bring_to_the_front(desktop.as_ref(), &found).await
 }
 
@@ -129,7 +125,7 @@ async fn find(
     let own = kept.map(|tab| places::load(&service.folders, &tab.terminal, NOT_SHOWN));
     let terminal = match own.transpose()?.flatten() {
         Some(terminal) => Some(terminal),
-        None => places::terminal_that_is_there(&service.folders, configuration, NOT_SHOWN).await?,
+        None => places::terminal(&service.folders, configuration, NOT_SHOWN).await?,
     };
     let none = || {
         let why = format!("no tab of a known terminal holds `{name}`");

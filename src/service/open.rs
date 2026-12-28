@@ -7,13 +7,16 @@ mod plan;
 
 use std::path::Path;
 
+use super::config::missing_profiles;
 use super::focus;
 use super::sessions::{Sessions, failed};
 use super::{Caller, Service};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::{files, process};
+use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::name::USER;
+use crate::domain::rank::Rank;
 use crate::domain::session::{Session, SessionId, State, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
@@ -34,6 +37,12 @@ fn refused(code: &str, why: impl Into<String>) -> Failure {
 
 /// Open a session, or name the one that can take the order.
 pub async fn open(service: &Service, caller: &Caller, order: &Order) -> Answer {
+    if order.is_bare
+        && *caller == Caller::User
+        && let Some(general) = general_that_runs(service)?
+    {
+        return show_the_general(service, &general).await;
+    }
     let draft = Draft::check(service, caller, order)?;
     let new = match plan::plan(service, &draft)? {
         Plan::Fits(session) => return fits(service, &draft, &session).await,
@@ -48,6 +57,44 @@ pub async fn open(service: &Service, caller: &Caller, order: &Order) -> Answer {
     } else {
         open_in_a_tab(service, &draft, &new, variables).await
     }
+}
+
+/// One that still starts counts as an opening.
+fn general_that_runs(service: &Service) -> Result<Option<Session>, Failure> {
+    let sessions = service.sessions.all();
+    let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
+    let runs =
+        |one: &Session| one.rank == Rank::General && one.is_live() && one.state != State::Starting;
+    Ok(sessions.into_iter().find(runs))
+}
+
+/// Nothing opens, so only a mistake that hides the general stops this.
+async fn show_the_general(service: &Service, general: &Session) -> Answer {
+    let configuration = Configuration::load(&service.folders, &Context::General);
+    let mut problems = Vec::new();
+    if let Ok(mut configuration) = configuration {
+        problems.append(&mut configuration.problems);
+        problems.extend(missing_profiles(&service.folders, &configuration));
+    }
+    let warnings = problems.iter().map(Problem::text);
+    match focus::show(service, general).await {
+        Ok(()) => Ok(there_already(general, warnings.collect())),
+        Err(failure) => Err(Failure {
+            warnings: warnings.collect(),
+            ..failure
+        }),
+    }
+}
+
+fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
+    Reply::Opened(Opened {
+        name: session.name.to_string(),
+        dir: session.dir.display().to_string(),
+        instead_of: None,
+        was_there: true,
+        start: None,
+        warnings,
+    })
 }
 
 /// Make the session, and let the caller become its agent.
@@ -129,33 +176,29 @@ fn opened(session: &Session, new: &New) -> Opened {
 /// A live session can take the order.
 async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer {
     let name = &session.name;
+    let mut warnings = Vec::new();
     // Only a call of the user moves the focus, whatever its result is.
     if draft.caller.is_none()
         && let Err(failure) = focus::show(service, session).await
     {
-        tracing::warn!(
-            "the tab of `{name}` did not come to the front: {}",
-            failure.why
-        );
+        if draft.order.is_bare {
+            return Err(failure);
+        }
+        let why = failure.why;
+        warnings.push(format!("`{name}` did not come to the front: {why}"));
     }
     // A brief that reaches nobody is a lost order.
     if draft.caller.is_some() || draft.brief.is_some() {
         let why = format!("`{name}` runs already and can take the order");
-        let failure = refused("sessions/one-fits", why);
+        let mut failure = refused("sessions/one-fits", why);
+        failure.warnings = warnings.into();
         return Err(failure.next(if draft.order.is_new {
             format!("Use `{name}`. Only one runs at a time.")
         } else {
             format!("Use `{name}`, or open a new session with `--new`.")
         }));
     }
-    Ok(Reply::Opened(Opened {
-        name: name.to_string(),
-        dir: session.dir.display().to_string(),
-        instead_of: None,
-        was_there: true,
-        start: None,
-        warnings: Vec::new(),
-    }))
+    Ok(there_already(session, warnings))
 }
 
 /// Write the record of the session, and make its socket and its scratch folder.

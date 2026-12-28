@@ -48,21 +48,24 @@ async fn first_that_runs(folders: &Folders) -> Option<Named<Terminal>> {
     None
 }
 
-/// The profile that a key names, or `None` where the key has no value.
+/// The mistake of each key of the places that names a missing profile.
+pub fn missing_profiles(folders: &Folders, configuration: &Configuration) -> Vec<Problem> {
+    let terminal = unknown_profile::<Terminal>(folders, configuration, &TERMINAL);
+    let desktop = unknown_profile::<Desktop>(folders, configuration, &DESKTOP);
+    terminal.into_iter().chain(desktop).collect()
+}
+
+/// The profile that a key names, or `None` where the key has no value or no such
+/// profile exists.
 fn named<T: Profile>(
     folders: &Folders,
     configuration: &Configuration,
     key: &[&str],
     what: &str,
 ) -> Result<Option<Named<T>>, Failure> {
-    let Some(name) = configuration.text(key) else {
-        return Ok(None);
-    };
-    if let Some(found) = load(folders, &name, what)? {
-        return Ok(Some(found));
-    }
-    let problem = unknown_profile::<T>(folders, configuration, key);
-    Err(mistake(problem.as_ref(), what))
+    let name = configuration.text(key);
+    let named = name.map(|name| load(folders, &name, what)).transpose()?;
+    Ok(named.flatten())
 }
 
 /// Each profile that a key of the places names exists, used now or not.
@@ -71,9 +74,21 @@ pub fn must_exist(
     configuration: &Configuration,
     what: &str,
 ) -> Result<(), Failure> {
-    let terminal = unknown_profile::<Terminal>(folders, configuration, &TERMINAL);
-    let missing = terminal.or_else(|| unknown_profile::<Desktop>(folders, configuration, &DESKTOP));
-    missing.map_or(Ok(()), |problem| Err(mistake(Some(&problem), what)))
+    let missing = missing_profiles(folders, configuration);
+    missing
+        .first()
+        .map_or(Ok(()), |problem| Err(mistake(Some(problem), what)))
+}
+
+/// Each profile that a key of the places names holds no mistake.
+pub fn must_be_right(
+    folders: &Folders,
+    configuration: &Configuration,
+    what: &str,
+) -> Result<(), Failure> {
+    let _: Option<Named<Terminal>> = named(folders, configuration, &TERMINAL, what)?;
+    let _: Option<Named<Desktop>> = named(folders, configuration, &DESKTOP, what)?;
+    Ok(())
 }
 
 /// A profile by its name, or `None` where none has it.
@@ -107,21 +122,6 @@ pub async fn terminal(
     what: &str,
 ) -> Result<Option<Named<Terminal>>, Failure> {
     match named(folders, configuration, &TERMINAL, what)? {
-        Some(terminal) => Ok(Some(terminal)),
-        None => Ok(first_that_runs(folders).await),
-    }
-}
-
-/// The terminal of the configuration where that profile is there, else the first
-/// one that runs here.
-pub async fn terminal_that_is_there(
-    folders: &Folders,
-    configuration: &Configuration,
-    what: &str,
-) -> Result<Option<Named<Terminal>>, Failure> {
-    let name = configuration.text(&TERMINAL);
-    let named = name.map(|name| load(folders, &name, what)).transpose()?;
-    match named.flatten() {
         Some(terminal) => Ok(Some(terminal)),
         None => Ok(first_that_runs(folders).await),
     }

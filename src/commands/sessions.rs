@@ -16,6 +16,10 @@ const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The sessions were not shown.";
 
 pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
+    open_or_show(args, false)
+}
+
+fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
     let runtime = runtime_folder(NOT_OPENED)?;
     let from = current_folder(NOT_OPENED)?;
     let dir = args.dir.map(|dir| text_of(&from.join(dir), NOT_OPENED));
@@ -41,6 +45,7 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
         desktop: args.desktop,
         is_new: args.new,
         is_here,
+        is_bare,
     };
     match client::call(&runtime, &Request::Open(order), None, NOT_OPENED)? {
         Reply::Opened(opened) => {
@@ -56,10 +61,11 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
 
 /// Show the general that runs, or open one.
 pub fn show_the_general() -> Result<Exit, Failure> {
-    open(OpenArgs {
+    let general = OpenArgs {
         rank: Some(Rank::General),
         ..OpenArgs::default()
-    })
+    };
+    open_or_show(general, true)
 }
 
 pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {

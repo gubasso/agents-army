@@ -52,6 +52,8 @@ pub struct Order {
     pub is_new: bool,
     /// Whether the agent runs in the terminal of the caller.
     pub is_here: bool,
+    /// Whether the user gave no command, which shows the general that runs.
+    pub is_bare: bool,
 }
 
 /// A brief that the command read with the access of its caller.

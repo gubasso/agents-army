@@ -152,37 +152,239 @@ fn a_general_that_ended_comes_back_before_another_one_opens() {
     assert_eq!(world.session_names(), ["general", "general-2"]);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
-// VERIFIES sessions:fitting-session-is-reused
+/// Each one stops an opening, with a text that the error must hold.
+const MISTAKES: [(&str, &str); 6] = [
+    ("[places]\nterminal = \"nest\"\n", "places.terminal"),
+    ("[places]\ndesktop = \"nest\"\n", "places.desktop"),
+    ("[agents]\ndefault = \"nest\"\n", "`agents.default` names"),
+    ("[places]\nterminal = 5\n", "places.terminal"),
+    ("[run]\njobs = 0\n", "run.jobs"),
+    ("[places\n", "config.toml:1"),
+];
+
+// VERIFIES config:mistake-is-found-before-the-start
 #[test]
-fn a_missing_profile_does_not_hide_the_session_that_fits() {
+fn a_mistake_stops_open_also_where_a_session_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("general", "general", &shop.dir);
-    // This one has no tab that the program opened.
-    let words = ["agents-army", "open", "captain"];
-    let here = world.in_lark(&shop.dir, &words);
-    world.agent_on(here.main()).wait_until_idle();
-    for key in ["terminal", "desktop"] {
-        world.configure(&format!("[places]\n{key} = \"nest\"\n"));
-        for (words, name) in [
-            (&[][..], "general"),
-            (&["open", "general"], "general"),
-            (&["open", "captain"], "captain-shop"),
-        ] {
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    for (text, named) in MISTAKES {
+        world.configure(text);
+        world.desktop.focus_the_browser();
+        for rank in ["general", "captain", "worker"] {
+            let shown = world.user_in(&shop.dir, &["open", rank]).ends_with(78);
+            let _ = shown.error_says("config.toml").error_says(named);
+        }
+        let words = ["open", "worker", "--brief", "-"];
+        let _ = captain.run_with_stdin(&words, BRIEF).ends_with(78);
+        assert!(world.terminal.front().is_none(), "{text}");
+    }
+    // A key that this order does not use stops nothing.
+    world.configure("[ranks.aide]\nagent = \"nest\"\n");
+    let _ = world.user_in(&shop.dir, &["open", "captain"]).ok();
+    // The value of a project counts for its sessions only.
+    let project = shop.dir.display();
+    world.configure(&format!("[projects.\"{project}\"]\nagent = \"nest\"\n"));
+    let _ = world.user_in(&shop.dir, &["open", "captain"]).ends_with(78);
+    let _ = world.user_in(&shop.dir, &["open", "general"]).ok();
+    // The first key that gives the agent decides, and an option goes before it.
+    world.configure("[agents]\ndefault = \"nest\"\n[ranks.captain]\nagent = \"claude\"\n");
+    let open = |words: &[&str]| world.user_in(&shop.dir, &[&["open"], words].concat());
+    let _ = open(&["captain"]).ok();
+    let _ = open(&["worker"]).ends_with(78).error_says("agents.default");
+    let _ = open(&["worker", "--agent", "claude"]).ok();
+    world.configure("[ranks.captain]\nagent = \"nest\"\n");
+    let _ = open(&["captain"])
+        .ends_with(78)
+        .error_says("ranks.captain.agent");
+    assert_eq!(world.agents().len(), 3);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_general_that_runs_shows_with_a_warning() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("general", "general", &shop.dir);
+    let shows = |tab: &str| {
+        for (text, named) in MISTAKES {
+            world.configure(text);
             world.desktop.focus_the_browser();
-            assert!(world.terminal.front().is_none());
-            let _ = world.user_in(&shop.dir, words).ok().says(name);
-            let front = world.terminal.front();
-            let front = front.unwrap_or_else(|| panic!("no tab with `{key}` for {words:?}"));
-            let own = if name == "general" {
-                world.terminal.tab_of(name).id
-            } else {
-                here.id.clone()
-            };
-            assert_eq!(front.id, own, "with `{key}` for {words:?}");
+            let shown = world.user(&[]).ok().says("general");
+            let shown = shown.error_says("warning: ").error_says("config.toml");
+            let _ = shown.error_says(named);
+            assert_eq!(world.terminal.front().unwrap().id, tab, "{text}");
+        }
+    };
+    shows(&world.terminal.tab_of("general").id);
+    // One warning for each value of the file, with the key that holds it.
+    let ranks = "[ranks.captain]\nagent = \"nest\"\n[ranks.worker]\nagent = \"nest\"\n";
+    for (text, keys) in [
+        ("[agents]\ndefault = \"nest\"\n", &["agents.default"][..]),
+        (ranks, &["ranks.captain.agent", "ranks.worker.agent"]),
+    ] {
+        world.configure(text);
+        let stderr = world.user(&[]).ok().stderr;
+        assert_eq!(stderr.lines().count(), keys.len(), "{stderr}");
+        for (line, key) in stderr.lines().zip(keys) {
+            assert!(line.contains(&format!("`{key}` names")), "{stderr}");
         }
     }
+    world.configure("");
+    assert_eq!(world.user(&[]).ok().stderr, "");
+    assert_eq!(world.agents().len(), 1);
+
+    // The program did not open the tab of this one.
+    let world = World::new();
+    let here = world.in_lark(&world.path("~"), &["agents-army"]);
+    world.agent_on(here.main()).wait_until_idle();
+    world.configure("[places]\nterminal = \"nest\"\n");
+    world.desktop.focus_the_browser();
+    let _ = world.user(&[]).ok().error_says("places.terminal");
+    assert_eq!(world.terminal.front().unwrap().id, here.id);
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_mistake_opens_no_general_where_none_runs() {
+    let world = World::new();
+    let stops = |case: &str| {
+        for (text, named) in MISTAKES {
+            world.configure(text);
+            for words in [&[][..], &["open", "general"]] {
+                let shown = world.user(words).ends_with(78);
+                let _ = shown.error_says("config.toml").error_says(named);
+            }
+        }
+        world.configure(&format!("{ROOST}terminal = \"lark\"\n"));
+        for file in ["terminals/lark.toml", "desktops/roost.toml"] {
+            let path = format!("~/.config/agents-army/{file}");
+            let right = world.read(&path);
+            world.write(&path, "[actions]\nfocus = 7\n");
+            let _ = world.user(&[]).ends_with(78).error_says(file);
+            world.write(&path, &right);
+        }
+        world.configure("");
+        assert!(world.session_names().len() < 2, "{case}");
+    };
+    stops("never opened");
+    assert_eq!(world.session_names(), [] as [String; 0]);
+    let home = world.path("~");
+    let general = world.open("general", "general", &home);
+    general.end();
+    world.wait_for_session("general", "state", "ended");
+    stops("ended");
+
+    // A general in the terminal of the user needs no profile of a terminal.
+    let world = World::new();
+    world.write("~/.config/agents-army/terminals/lark.toml", "[broken\n");
+    world.configure("[places]\nterminal = \"lark\"\n");
+    let terminal = world.in_terminal_with(&["agents-army"], &world.path("~"), WIDE, &[]);
+    assert_eq!(world.agent_on(&terminal).session(), Some("general"));
+
+    // This agent never tells that it started.
+    let world = World::new();
+    world.install_shell_program("claude", "exec sleep 20\n");
+    let _ = world.user(&[]).ok();
+    world.wait_for_session("general", "state", "starting");
+    world.configure("[places]\ndesktop = \"nest\"\n");
+    world.desktop.focus_the_browser();
+    let _ = world.user(&[]).ends_with(78).error_says("places.desktop");
+    assert!(world.terminal.front().is_none());
+    world.configure("");
+    let _ = world.user(&[]).ok().says("general");
+    assert!(world.terminal.front().is_some());
+    world.configure(ROOST);
+    world.write("~/.config/agents-army/desktops/roost.toml", "[broken\n");
+    let _ = world.user(&[]).ends_with(78).error_says("roost.toml");
+    world.terminal.tab_of("general").close();
+}
+
+// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_mistake_in_the_agent_of_the_ended_general_shows() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin"));
+    let home = world.path("~");
+    let words = ["open", "general", "--agent", "robin"];
+    let _ = world.user_in(&home, &words).ok();
+    world.agent("general").end();
+    world.wait_for_session("general", "state", "ended");
+    // The general comes back with its own agent, and not with the one of the
+    // configuration.
+    for (agent, code) in [("robin", 78), ("claude", 1)] {
+        let path = format!("~/.config/agents-army/agents/{agent}.toml");
+        let right = (agent == "robin").then(|| world.read(&path));
+        world.write(&path, "[broken\n");
+        let shown = world.user(&[]).ends_with(code);
+        let named = if code == 78 {
+            "robin.toml:1"
+        } else {
+            "resume general"
+        };
+        let _ = shown.error_says(named);
+        world.write(&path, &right.unwrap_or_default());
+    }
+    // In the terminal of the user, it comes back without a profile of a terminal.
+    world.write("~/.config/agents-army/terminals/lark.toml", "[broken\n");
+    world.configure("[places]\nterminal = \"lark\"\n");
+    let _ = world.user(&[]).ends_with(78).error_says("lark.toml:1");
+    let terminal = world.in_terminal_with(&["agents-army"], &home, WIDE, &[]);
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    let _ = terminal.shows("resume general");
+    assert_eq!(world.session_names(), ["general"]);
+}
+
+// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES sessions:bare-command-opens-the-general
+#[test]
+fn a_session_that_nobody_can_show_still_fits() {
+    let is_reused = |world: &World, shop: &Path, why: &str| {
+        world.desktop.focus_the_browser();
+        for (rank, name) in [("general", "general"), ("captain", "captain-shop")] {
+            let shown = world.user_in(shop, &["open", rank]).ok();
+            let _ = shown.says(name).error_says("warning: ").error_says(why);
+        }
+        let command = world.command(&["open", "captain", "--brief", "-"]);
+        let shown = command.dir(shop).stdin(BRIEF).run().refused();
+        let _ = shown.error_says("captain-shop").error_says(why);
+        assert!(world.terminal.front().is_none(), "{why}");
+        assert_eq!(world.agents().len(), 2);
+    };
+    let world = World::new();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let _ = world.open("general", "general", &shop.dir);
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    for file in ["terminals/lark.toml", "desktops/roost.toml"] {
+        let path = format!("~/.config/agents-army/{file}");
+        let right = world.read(&path);
+        world.write(&path, "[actions]\nfocus = 7\n");
+        is_reused(&world, &shop.dir, &format!("{file}:2"));
+        // The command alone has nothing else to do.
+        let _ = world.user(&[]).ends_with(78).error_says(file);
+        // Another mistake shows beside the failure.
+        world.configure(&format!("{ROOST}[run]\njobs = 0\n"));
+        let shown = world.user(&[]).ends_with(78).error_says(file);
+        let _ = shown.error_says("run.jobs");
+        world.configure(ROOST);
+        assert!(world.terminal.front().is_none());
+        world.write(&path, &right);
+    }
+    // No profile knows these terminals, and no mistake is the cause.
+    let world = World::new();
+    let shop = world.project("shop");
+    for words in [&["agents-army"][..], &["agents-army", "open", "captain"]] {
+        let terminal = world.in_terminal_with(words, &shop.dir, WIDE, &[]);
+        world.agent_on(&terminal).wait_until_idle();
+    }
+    is_reused(&world, &shop.dir, "no tab");
+    let _ = world.user(&[]).refused().error_says("no tab");
 }
 
 // VERIFIES sessions:bare-command-opens-the-general

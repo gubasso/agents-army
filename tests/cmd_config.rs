@@ -483,12 +483,12 @@ fn list_holds_each_key() {
 fn the_longer_of_two_sections_wins() {
     let world = World::new();
     let shop = world.project("shop");
-    let short = "[projects.\"~/Projects/*\"]\nagent = \"short\"\n";
-    let long = "[projects.\"~/Projects/shop\"]\nagent = \"long\"\n";
+    let short = "[projects.\"~/Projects/*\"]\nagent = \"codex\"\n";
+    let long = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
     for text in [[short, long].concat(), [long, short].concat()] {
         world.configure(&text);
         let found = value_in(&world, &shop.dir, "agents.default");
-        assert_eq!(found, ("long".into(), "project".into()), "{text}");
+        assert_eq!(found, ("pi".into(), "project".into()), "{text}");
     }
 }
 
@@ -513,21 +513,21 @@ fn a_section_finds_its_project_through_a_link_and_a_worktree() {
 fn a_value_for_one_rank_counts_before_the_common_value() {
     let world = World::new();
     let shop = world.project("shop");
-    let user = "[agents]\ndefault = \"general\"\n[ranks.worker]\nagent = \"rank\"\n";
+    let user = "[agents]\ndefault = \"claude-session\"\n[ranks.worker]\nagent = \"codex\"\n";
     world.configure(user);
     let key = "ranks.worker.agent";
-    let of_the_user = (Value::from("rank"), Value::from("user"));
+    let of_the_user = (Value::from("codex"), Value::from("user"));
     assert_eq!(value_in(&world, &shop.dir, key), of_the_user);
 
     // The level of the project is above both of them.
-    let section = "[projects.\"~/Projects/shop\"]\nagent = \"shop\"\n";
+    let section = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
     world.configure(&[user, section].concat());
-    let of_the_project = (Value::from("shop"), Value::from("project"));
+    let of_the_project = (Value::from("pi"), Value::from("project"));
     assert_eq!(value_in(&world, &shop.dir, key), of_the_project);
 
-    let rank = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"both\"\n";
+    let rank = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"codex-session\"\n";
     world.configure(&[user, section, rank].concat());
-    let of_the_rank = (Value::from("both"), Value::from("project"));
+    let of_the_rank = (Value::from("codex-session"), Value::from("project"));
     assert_eq!(value_in(&world, &shop.dir, key), of_the_rank);
 }
 

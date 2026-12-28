@@ -15,6 +15,7 @@ use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_o
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
 use crate::service::by_hand::{ByHand, of_the_project};
 use crate::service::config::{must_be_right, unknown_profile};
+use crate::service::places;
 use crate::service::sessions::{failed, unknown};
 use crate::service::{Caller, Service};
 
@@ -192,6 +193,12 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         by_the_user: draft.caller.is_none(),
         names_the_superior: draft.order.superior.is_some(),
     };
+    let configuration = if home.project.is_some() {
+        load(service, &Context::Folder(home.dir.display().to_string()))?
+    } else {
+        general
+    };
+    must_name_profiles(service, draft, &configuration)?;
     // A second general is never an answer to `--new`.
     if (!draft.order.is_new || draft.rank == Rank::General)
         && let Some(session) = fitting(&sessions, &wanted)
@@ -199,7 +206,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         return Ok(Plan::Fits(Box::new(session.clone())));
     }
     if draft.rank == Rank::General && !draft.order.is_new {
-        must_not_wait_for_its_return(&sessions)?;
+        must_not_wait_for_its_return(service, draft, &sessions, &configuration)?;
     }
     let by_hand = service.by_hand.look(service, &sessions);
     if let Some(project) = &home.project
@@ -232,11 +239,6 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
             let after = after.filter(|_| draft.rank.needs_a_scope()).or(project);
             of_a_session(draft.rank, captain, after, is_in_use)
         }
-    };
-    let configuration = if home.project.is_some() {
-        load(service, &Context::Folder(home.dir.display().to_string()))?
-    } else {
-        general
     };
     let (agent, profile) = agent(service, draft, &configuration)?;
     must_need_no_sandbox(draft.rank, &configuration)?;
@@ -358,11 +360,23 @@ fn must_be_allowed(draft: &Draft<'_>, superior: Option<&Session>) -> Result<(), 
 
 /// A general that ended keeps its work, so another one takes its place only with
 /// `--new`.
-fn must_not_wait_for_its_return(sessions: &[Session]) -> Result<(), Failure> {
+fn must_not_wait_for_its_return(
+    service: &Service,
+    draft: &Draft<'_>,
+    sessions: &[Session],
+    configuration: &Configuration,
+) -> Result<(), Failure> {
     let mut newest_first = sessions.iter().rev();
     let Some(ended) = newest_first.find(|session| session.rank == Rank::General) else {
         return Ok(());
     };
+    if draft.order.is_bare {
+        // The way back needs the agent of the general, and a tab as an opening does.
+        must_have_no_mistake(service, &ended.agent)?;
+        if !draft.order.is_here {
+            places::must_be_right(&service.folders, configuration, NOT_OPENED)?;
+        }
+    }
     let name = &ended.name;
     let why = format!("`{name}` ended and did not retire");
     Err(refused("sessions/general-ended", why).next(format!(
@@ -436,21 +450,41 @@ fn home_of_the_general(service: &Service, general: &Configuration) -> Result<Pat
     }
 }
 
+/// Each profile that a key names for this order is there, also where a session fits
+/// and nothing opens.
+fn must_name_profiles(
+    service: &Service,
+    draft: &Draft<'_>,
+    configuration: &Configuration,
+) -> Result<(), Failure> {
+    let key = ["ranks", draft.rank.name(), "agent"];
+    if draft.order.agent.is_none()
+        && let Some(problem) = unknown_profile::<Agent>(&service.folders, configuration, &key)
+    {
+        return Err(wrong_agent(&problem));
+    }
+    places::must_exist(&service.folders, configuration, NOT_OPENED)
+}
+
+fn must_have_no_mistake(service: &Service, agent: &str) -> Result<(), Failure> {
+    let loaded = profile::load::<Agent>(&service.folders, agent);
+    let problems = loaded.and_then(|loaded| loaded.content.err());
+    let first = problems.as_ref().and_then(|all| all.first());
+    first.map_or(Ok(()), |problem| Err(wrong_agent(problem)))
+}
+
+fn wrong_agent(problem: &Problem) -> Failure {
+    let why = problem.text();
+    let failure = Failure::new(Exit::Configuration, "agents/mistake", NOT_OPENED, why);
+    failure.next(problem.next.clone())
+}
+
 /// The agent of the session, by the option or else by the configuration.
 fn agent(
     service: &Service,
     draft: &Draft<'_>,
     configuration: &Configuration,
 ) -> Result<(String, Agent), Failure> {
-    let of_a_problem = |problem: &Problem| {
-        let failure = Failure::new(
-            Exit::Configuration,
-            "agents/mistake",
-            NOT_OPENED,
-            problem.text(),
-        );
-        failure.next(problem.next.clone())
-    };
     let key = ["ranks", draft.rank.name(), "agent"];
     let name = draft
         .order
@@ -462,22 +496,15 @@ fn agent(
         .then(|| profile::load::<Agent>(&service.folders, &name))
         .flatten();
     let Some(loaded) = known else {
-        let problem = unknown_profile::<Agent>(&service.folders, configuration, &key);
-        let of_the_file = problem.filter(|_| draft.order.agent.is_none());
-        let unknown = || {
-            refused(
-                "agents/unknown",
-                format!("no agent profile is named `{name}`"),
-            )
-            .next("Run `agents-army agent list`, which shows each one.")
-        };
-        return Err(of_the_file.as_ref().map_or_else(unknown, of_a_problem));
+        let why = format!("no agent profile is named `{name}`");
+        let failure = refused("agents/unknown", why);
+        return Err(failure.next("Run `agents-army agent list`, which shows each one."));
     };
     match loaded.content {
         Ok(profile) => Ok((name, profile)),
         Err(problems) => Err(problems.first().map_or_else(
             || refused("agents/mistake", format!("the profile `{name}` is wrong")),
-            of_a_problem,
+            wrong_agent,
         )),
     }
 }

@@ -139,16 +139,12 @@ impl Configuration {
     /// The value of each level that gives one, with the one in use first. A key
     /// with no value has one reading that says so.
     pub fn every_value(&self, key: &Key) -> Vec<Reading> {
-        let fallback = key.setting().and_then(Setting::fallback);
-        let places: Vec<&[String]> = [Some(key.0.as_slice()), fallback.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
+        let places = places_of(key);
         let mut readings: Vec<Reading> = self
             .levels
             .iter()
             .flat_map(|(level, entries)| {
-                let found = places.iter().filter_map(|path| entries.get(*path));
+                let found = places.iter().filter_map(|path| entries.get(path));
                 found.map(|entry| self.reading(key, *level, entry))
             })
             .collect();
@@ -164,6 +160,18 @@ impl Configuration {
             readings.push(nothing);
         }
         readings
+    }
+
+    /// The key that gives the value in use. A key with no value of its own can take
+    /// the one of another key.
+    pub fn source(&self, key: &Key) -> Key {
+        let places = places_of(key);
+        let mut levels = self.levels.iter();
+        let own = levels.find_map(|(_, entries)| {
+            let mut places = places.iter();
+            places.find(|path| entries.contains_key(*path))
+        });
+        own.map_or_else(|| key.clone(), |path| Key(path.clone()))
     }
 
     /// The value in use as a text, where it is one.
@@ -261,6 +269,12 @@ impl Configuration {
             .collect();
         names.into_iter().cloned().collect()
     }
+}
+
+/// The paths where the value of a key can stand, the first one first.
+fn places_of(key: &Key) -> Vec<Vec<String>> {
+    let fallback = key.setting().and_then(Setting::fallback);
+    std::iter::once(key.0.clone()).chain(fallback).collect()
 }
 
 fn find_project(context: &Context) -> Result<Option<String>, NoProject> {

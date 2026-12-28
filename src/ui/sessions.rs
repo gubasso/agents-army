@@ -13,9 +13,11 @@ use crate::protocol::{Failure, Listed, Opened, ShownPlace};
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
     let (name, dir) = (&opened.name, visible(&opened.dir));
     if opened.was_there {
-        return super::text(&format!(
+        super::text(&format!(
             "`{name}` runs already, in `{dir}`. Nothing opened.\n"
-        ));
+        ))?;
+        super::warn(&opened.warnings);
+        return Ok(());
     }
     let mut text = format!("`{name}` opened in `{dir}`.\n");
     if let Some(given) = &opened.instead_of {

@@ -73,11 +73,35 @@ fn a_profile_that_does_not_exist_is_a_mistake_of_its_key() {
     for part in ["config.toml:2", "claud", "config.toml:5", "lrak"] {
         assert!(doctor.text().contains(part), "no `{part}` in {doctor}");
     }
-    // The value is still the one of the file.
-    let _ = world
-        .user(&["config", "get", "agents.default"])
-        .ok()
-        .says("claud");
+    // No other command shows a value that nothing can use.
+    let shop = world.project("shop");
+    let section = "[projects.\"~/Projects/shop\"]\nagent = \"nest\"\n";
+    for (text, key) in [
+        (section, "agents.default"),
+        ("[agents]\ndefault = \"nest\"\n", "agents.default"),
+        ("[ranks.captain]\nagent = \"nest\"\n", "ranks.captain.agent"),
+        ("[ranks.aide]\nagent = \"nest\"\n", "ranks.aide.agent"),
+        ("[places]\nterminal = \"nest\"\n", "places.terminal"),
+        ("[places]\ndesktop = \"nest\"\n", "places.desktop"),
+    ] {
+        world.configure(text);
+        for words in [
+            &["config", "list"][..],
+            &["config", "get", "run.jobs"],
+            &["config", "get", "agents.default"],
+            &["config", "get", "agents.default", "--all-levels"],
+        ] {
+            let shown = world.user_in(&shop.dir, words).ends_with(78);
+            let shown = shown.error_says("config.toml:2").error_says(key);
+            let _ = shown.error_says("agents-army doctor config");
+        }
+        let doctor = world.user_in(&shop.dir, &["doctor", "config"]);
+        let _ = doctor.ends_with(78).says("config.toml:2");
+    }
+    // The section of a project counts only there.
+    world.configure(section);
+    let _ = world.user(&["config", "list", "--general"]).ok();
+    let _ = world.user(&["config", "options"]).ok();
 }
 
 /// The service reads the profiles, so no file of them can hold it up.
