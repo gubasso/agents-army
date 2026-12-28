@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, Output, World, wait_for, wait_up_to};
+use crate::support::{Agent, AgentProfile, Output, Project, World, wait_for, wait_up_to};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
 
@@ -52,6 +52,104 @@ fn lines_of<'a>(output: &'a Output, key: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// A bare git folder `~/Projects/<name>/.bare`, which a `.git` file beside it
+/// names, and one folder for each worktree. The last one is `login`.
+#[track_caller]
+fn bare_with_worktrees(world: &World, of: &Project, name: &str) -> PathBuf {
+    let root = world.path(&format!("~/Projects/{name}"));
+    let bare = root.join(".bare").display().to_string();
+    of.git(&["clone", "--quiet", "--bare", ".", &bare]);
+    fs::write(root.join(".git"), "gitdir: ./.bare\n").unwrap();
+    let login = root.join("login").display().to_string();
+    let words = ["worktree", "add", "--quiet", "-b", "login", &login];
+    of.git_in(&root, &words);
+    root
+}
+
+/// The repository `of` as the submodule `lib` of a project.
+#[track_caller]
+fn submodule(project: &Project, of: &Project) -> PathBuf {
+    let from = of.dir.display().to_string();
+    let allow = "protocol.file.allow=always";
+    project.git(&["-c", allow, "submodule", "--quiet", "add", &from, "lib"]);
+    project.dir.join("lib")
+}
+
+/// The path of a section of a project stands for its repository with all of
+/// its worktrees. A `*` stands for text inside one folder name.
+#[track_caller]
+fn a_path_stands_for_its_repository(world: &World, shop: &Project, login: &Path) {
+    let deep = world.project_at("~/Projects/deep/shop");
+    let seal = world.project("seal");
+    let lib = submodule(shop, &seal);
+    let proj = bare_with_worktrees(world, &seal, "proj");
+    let of_proj = proj.join("login");
+    let folders = [
+        ("shop", shop.dir.as_path()),
+        ("shop@login", login),
+        ("deep/shop", &deep.dir),
+        ("seal", &seal.dir),
+        ("shop/lib", &lib),
+        ("proj/login", &of_proj),
+    ];
+    let one = |path: &str| format!("[projects.\"{path}\"]\nagent = \"codex\"\n");
+    let longer = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
+    let shorter = one("~/Projects/s*");
+    // The sections, then the folders where one of them holds. The others keep
+    // the default.
+    for (sections, holds) in [
+        (one("~/Projects/shop"), &["shop", "shop@login"][..]),
+        (one("~/Projects/s*"), &["shop", "shop@login", "seal"]),
+        (one("~/Projects/*op"), &["shop", "shop@login"]),
+        (
+            one("~/Projects/*"),
+            &["shop", "shop@login", "seal", "proj/login"],
+        ),
+        (one("~/Projects/*/shop"), &["deep/shop"]),
+        (one("~/Pro*op"), &[]),
+        (one("~/Projects/shop/lib"), &["shop/lib"]),
+        (one("~/Projects/proj"), &["proj/login"]),
+    ] {
+        world.configure(&sections);
+        for (name, folder) in &folders {
+            let agent = if holds.contains(name) {
+                "codex"
+            } else {
+                "claude"
+            };
+            let shown = agent_in(world, folder);
+            assert_eq!(shown, agent, "`{name}` with {sections}");
+        }
+    }
+    // Of two that match, the longer one wins, in each order of the file.
+    for sections in [format!("{shorter}{longer}"), format!("{longer}{shorter}")] {
+        world.configure(&sections);
+        assert_eq!(agent_in(world, login), "pi", "{sections}");
+        assert_eq!(agent_in(world, &seal.dir), "codex", "{sections}");
+    }
+    world.configure("");
+}
+
+/// The agent that `config get` names for the project of a folder.
+#[track_caller]
+fn agent_in(world: &World, folder: &Path) -> Value {
+    let words = ["config", "get", "agents.default", "--json"];
+    settings(&world.user_in(folder, &words).ok())[0]["value"].clone()
+}
+
+/// The keys of `config list`, in its order.
+#[track_caller]
+fn keys_of(output: &Output) -> Vec<String> {
+    let lines = output.stdout.lines();
+    let key = |line: &str| {
+        let value = line.split('\t').nth(2)?;
+        Some(value.split_once('=')?.0.to_owned())
+    };
+    lines
+        .map(|line| key(line).unwrap_or_else(|| panic!("no key in `{line}`")))
+        .collect()
+}
+
 // VERIFIES config:highest-level-wins
 #[test]
 fn highest_level_wins() {
@@ -79,6 +177,8 @@ fn highest_level_wins() {
     ];
     let _ = world.user_in(&login, &words).ok();
     assert_eq!(world.agent("option").program(), "claude");
+
+    a_path_stands_for_its_repository(&world, &shop, &login);
 }
 
 // VERIFIES config:user-file-replaces-a-shipped-one
@@ -138,6 +238,31 @@ fn project_changes_nothing() {
         ["default\t-\tagents.default=\"claude\""]
     );
     assert_eq!(lines_of(&list, "run.jobs"), ["default\t-\trun.jobs=4"]);
+}
+
+/// Each path of the file starts with `/` or `~/`. A pattern of `run.watch` is
+/// no path.
+#[track_caller]
+fn each_path_starts_at_a_root(world: &World, nothing_starts: &dyn Fn(u32, &str, &str)) {
+    // The line is far down, so that its number stands for nothing else.
+    let above = "\n".repeat(36);
+    for (table, line) in [
+        ("[projects]", "\"Projects/shop\" = { agent = \"claude\" }"),
+        ("[projects]", "\"*/shop\" = { agent = \"claude\" }"),
+        ("[projects]", "\"~shop/Projects\" = { agent = \"claude\" }"),
+        ("[places.projects]", "\"Projects/shop\" = \"2\""),
+        ("[general]", "home = \"agents-army/home\""),
+        ("[general]", "home = \"./home\""),
+    ] {
+        world.configure(&format!("{above}{table}\n{line}\n"));
+        nothing_starts(38, CONFIG, "~/");
+    }
+    world.configure(
+        "[general]\nhome = \"~/agents\"\n[places.projects]\n\"/srv/*\" = \"2\"\n\
+         [run]\nwatch = [\"src/\", \"*.nix\", \"!flake.nix\"]\n",
+    );
+    let _ = world.user(&["doctor", "config"]).ok();
+    world.configure("");
 }
 
 /// The commands of `script` print a warning about the mistake, and go on.
@@ -220,7 +345,7 @@ fn mistake_is_found_before_the_start() {
     nothing_starts(38, CONFIG, "");
     let output = worker.run(&["script", "show", "start-the-shop"]).ok();
     names_the_line(&output, &world.path(CONFIG), 38);
-    world.configure("");
+    each_path_starts_at_a_root(&world, &nothing_starts);
     let rule = "~/.config/agents-army/rules/mine.toml";
     let above = "\n".repeat(36);
     world.write(
@@ -324,6 +449,144 @@ fn change_needs_no_restart() {
     let _ = run.wait().ok();
 }
 
+const RANKS: [&str; 6] = [
+    "general",
+    "colonel",
+    "captain",
+    "lieutenant",
+    "aide",
+    "worker",
+];
+
+/// Each action of the dashboard that has a key.
+const ACTIONS: [&str; 27] = [
+    "answer",
+    "changes",
+    "edit",
+    "end",
+    "filter",
+    "go",
+    "help",
+    "history",
+    "leave",
+    "list",
+    "mark",
+    "message",
+    "next",
+    "next-box",
+    "next-tab",
+    "previous",
+    "previous-box",
+    "previous-tab",
+    "recover",
+    "scroll",
+    "scroll-down",
+    "scroll-up",
+    "start",
+    "start-all",
+    "stop",
+    "submit",
+    "take-back",
+];
+
+/// The key of `config options` that stands for a key of `config list`, and the
+/// part that varies.
+fn option_of<'a>(key: &'a str, options: &[String]) -> (String, Option<&'a str>) {
+    if options.iter().any(|option| option == key) {
+        return (key.to_owned(), None);
+    }
+    for (start, word) in [
+        ("inbox.keys.", "<action>"),
+        ("places.projects.", "\"<path>\""),
+        ("places.ranks.", "<rank>"),
+        ("places.sessions.", "<session>"),
+        ("scripts.checks.", "\"<id>\""),
+    ] {
+        if let Some(part) = key.strip_prefix(start) {
+            return (format!("{start}{word}"), Some(part));
+        }
+    }
+    let of_a_rank = key
+        .strip_prefix("ranks.")
+        .and_then(|key| key.split_once('.'));
+    let (rank, rest) = of_a_rank.unwrap_or_else(|| panic!("`{key}` is no option"));
+    (format!("ranks.<rank>.{rest}"), Some(rank))
+}
+
+/// A list holds each key of the program one time, in the order of
+/// `config options`. The keys of a section of a project show as the keys that
+/// they replace.
+#[track_caller]
+fn holds_each_key(world: &World, keys: &[String]) {
+    let options = world.user(&["config", "options", "--json"]).ok().json();
+    let options: Vec<String> = options["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["key"].as_str().unwrap().to_owned())
+        .filter(|key| !key.starts_with("projects."))
+        .collect();
+    let mut shown: Vec<(String, Vec<&str>)> = Vec::new();
+    for key in keys {
+        let (option, part) = option_of(key, &options);
+        if shown.last().is_none_or(|(last, _)| *last != option) {
+            shown.push((option, Vec::new()));
+        } else {
+            assert!(part.is_some(), "`{key}` shows more than one time");
+        }
+        shown.last_mut().unwrap().1.extend(part);
+    }
+    let order: Vec<&String> = shown.iter().map(|(option, _)| option).collect();
+    assert_eq!(order, options.iter().collect::<Vec<_>>());
+    for (option, mut parts) in shown {
+        parts.sort_unstable();
+        let mut all = if option.contains("<rank>") {
+            RANKS.to_vec()
+        } else if option.contains("<action>") {
+            ACTIONS.to_vec()
+        } else {
+            continue;
+        };
+        all.sort_unstable();
+        assert_eq!(parts, all, "the lines of `{option}`");
+    }
+}
+
+/// The context names the root of the project, from each of its folders.
+#[track_caller]
+fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
+    let context = |folder: &Path| {
+        let words = ["config", "list", "--json"];
+        world.user_in(folder, &words).ok().json()["context"]["project"].clone()
+    };
+    let deep = shop.dir.join("a/folder");
+    fs::create_dir_all(&deep).unwrap();
+    let seal = world.project("seal");
+    let lib = submodule(shop, &seal);
+    let proj = bare_with_worktrees(world, &seal, "proj");
+    // No `.git` file names this git folder.
+    let plain = world.path("~/Projects/plain.git");
+    let folder = plain.display().to_string();
+    seal.git(&["clone", "--quiet", "--bare", ".", &folder]);
+    let of_plain = world.path("~/Projects/plain-login");
+    let folder = of_plain.display().to_string();
+    let words = ["worktree", "add", "--quiet", "-b", "login", &folder];
+    seal.git_in(&plain, &words);
+    for (folder, root) in [
+        (deep.as_path(), &shop.dir),
+        (login, &shop.dir),
+        (&lib, &lib),
+        (&proj, &proj),
+        (&proj.join(".bare"), &proj),
+        (&proj.join("login"), &proj),
+        (&of_plain, &plain),
+    ] {
+        let root = root.display().to_string();
+        assert_eq!(context(folder), root, "in {}", folder.display());
+    }
+    assert_eq!(context(&world.path("~")), Value::Null);
+}
+
 // VERIFIES config:list-shows-the-values-in-use
 #[test]
 fn list_shows_the_values_in_use() {
@@ -334,7 +597,9 @@ fn list_shows_the_values_in_use() {
     let file = world.path(CONFIG).display().to_string();
     let above = "[run]\njobs = 6\n".to_owned() + &"\n".repeat(8);
     world.configure(&format!(
-        "{above}[projects.\"{}\"]\nagent = \"codex\"\n",
+        "{above}[projects.\"{}\"]\nagent = \"codex\"\n\
+         [places.sessions]\nwren = \"2\"\n[places.projects]\n\"~/Projects/*\" = \"3\"\n\
+         [scripts.checks]\n\"secret/literal\" = \"error\"\n",
         shop.dir.display()
     ));
     let of_the_project = format!("project\t{file}:12\tagents.default=\"codex\"");
@@ -349,11 +614,15 @@ fn list_shows_the_values_in_use() {
         assert_eq!(lines_of(list, "agents.default"), [of_the_project.as_str()]);
         assert_eq!(lines_of(list, "run.jobs"), [of_the_user.as_str()]);
         assert_eq!(lines_of(list, "sandbox.default"), [of_the_program]);
+        let unset = "default\t-\tplaces.desktop=<unset>";
+        assert_eq!(lines_of(list, "places.desktop"), [unset]);
+        holds_each_key(&world, &keys_of(list));
     }
 
     let general = world
         .user_in(&shop.dir, &["config", "list", "--general"])
         .ok();
+    holds_each_key(&world, &keys_of(&general));
     let default = "default\t-\tagents.default=\"claude\"";
     assert_eq!(lines_of(&general, "agents.default"), [default]);
 
@@ -376,6 +645,13 @@ fn list_shows_the_values_in_use() {
         "line": 12,
     });
     assert_eq!(*agent, expected);
+    let keys: Vec<String> = settings
+        .iter()
+        .map(|setting| setting["key"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(keys, keys_of(&from_the_project));
+
+    context_names_the_root(&world, &shop, &login);
 }
 
 // VERIFIES config:one-key-shows-every-level
@@ -401,6 +677,29 @@ fn one_key_shows_every_level() {
         .collect();
     assert_eq!(levels, ["user", "default"]);
     let _ = world.user(&["config", "get", "run.job"]).ends_with(2);
+
+    // The values of a section show as the keys that they replace, also in a
+    // file with a mistake.
+    let shop = world.project("shop");
+    let section = format!("projects.\"{}\"", shop.dir.display());
+    let right = format!("[{section}]\nagent = \"claude\"\n");
+    for file in [right.clone(), format!("{right}[run]\njob = 8\n")] {
+        world.configure(&file);
+        for key in [
+            &format!("{section}.agent"),
+            &format!("{section}.ranks.worker.agent"),
+            "projects.shop",
+        ] {
+            for more in [&[][..], &["--all-levels"], &["--json"]] {
+                let words = [&["config", "get", key][..], more].concat();
+                let _ = world
+                    .user_in(&shop.dir, &words)
+                    .ends_with(2)
+                    .says("agents-army config list --project");
+            }
+        }
+    }
+    let _ = world.user(&["config", "get", "run.jobs"]).ends_with(78);
 }
 
 // VERIFIES config:options-show-what-exists

@@ -391,6 +391,12 @@ fn track_is_optional() {
     let _ = captain.run(&cut).ok();
     let _ = captain.run(&["track", "remove", "words"]).ok();
     no_problem();
+    // The closed task keeps the name of its track until it opens again.
+    assert_eq!(field(&captain, "name-the-form", "track"), "words");
+    let reopen = ["task", "reopen", "name-the-form", "--reason", "A new name."];
+    let _ = captain.run(&reopen).ok();
+    assert_eq!(task(&captain, "name-the-form")["track"], Value::Null);
+    no_problem();
 }
 
 /// An empty value takes the branch away from the track `words`, and the track
@@ -453,20 +459,17 @@ fn add_domain(owner: &Agent, id: &str, summary: &str) {
 }
 
 /// `task list` prints each domain before the first task: its id, its text, and
-/// the number of its open tasks. The JSON holds the same, in the same order.
-/// `domains` goes by id, because only a hand-written file has a known order.
+/// the number of its open tasks. The JSON holds the same. Both have the order of
+/// the file, where a new domain stands at the end.
 #[track_caller]
 fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&str, &str, usize)]) {
     let json = run(&[&["task", "list", "--json"], more].concat());
     let json = json.ok().json();
-    let in_the_json = json["domains"].as_array().unwrap();
-    let mut listed = in_the_json.clone();
-    listed.sort_by_key(|domain| domain["id"].to_string());
     let expected: Vec<Value> = domains
         .iter()
         .map(|(id, summary, open)| json!({ "id": id, "summary": summary, "open": open }))
         .collect();
-    assert_eq!(listed, expected);
+    assert_eq!(json["domains"], json!(expected));
 
     let output = run(&[&["task", "list"], more].concat()).ok();
     let tasks = json["tasks"].as_array().unwrap();
@@ -482,38 +485,24 @@ fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&st
         .flat_map(str::split_whitespace)
         .collect();
     let head = head.join(" ");
-    assert!(
-        domains.iter().any(|(id, ..)| head.starts_with(id)),
-        "{output}"
-    );
-    let texts = in_the_json
-        .iter()
-        .map(|domain| head.find(domain["summary"].as_str().unwrap()));
-    assert!(texts.is_sorted(), "{json} and {output}");
-    for (id, summary, open) in domains {
-        let place = head.find(summary);
-        let place = place.unwrap_or_else(|| panic!("no text of `{id}` in {output}"));
-        // The other texts that stand before this one, and after it.
-        let ends = |text: &str| {
-            let others = domains.iter().filter(|(_, other, _)| other != summary);
-            let mut ends: Vec<usize> = others
-                .filter_map(|(_, other, _)| text.find(other).map(|start| start + other.len()))
-                .collect();
-            ends.sort_unstable();
-            ends
-        };
-        let before = &head[..place];
-        let before = &before[ends(before).last().copied().unwrap_or(0)..];
+    assert!(head.starts_with(domains[0].0), "{output}");
+    let mut rest = head.as_str();
+    for (at, (id, summary, open)) in domains.iter().enumerate() {
+        let (before, after) = rest
+            .split_once(summary)
+            .unwrap_or_else(|| panic!("no text of `{id}` in its place in {output}"));
         assert!(
             !places(before, id).is_empty(),
             "no `{id}` before its text in {output}"
         );
-        let after = &head[place + summary.len()..];
-        let after = &after[..ends(after).first().copied().unwrap_or(after.len())];
+        let next = domains.get(at + 1);
+        let next = next.and_then(|(_, text, _)| after.split_once(text));
+        let own = next.map_or(after, |(own, _)| own);
         assert!(
-            !places(after, &open.to_string()).is_empty(),
+            !places(own, &open.to_string()).is_empty(),
             "no {open} for `{id}` in {output}"
         );
+        rest = after;
     }
 }
 
@@ -818,23 +807,24 @@ fn validate_names_the_problems_of_domains(world: &World) {
         has_no_problem(&captain);
     }
 
-    // The list keeps the order of the file, and not the one of the ids.
-    let ids = ["leaves", "kettle", "sugar", "cups"];
-    let entries = ids.map(|id| format!("  - id: {id}\n    summary: \"All {id}.\"\n"));
-    let domains = "domains:\n".to_owned() + &entries.concat();
-    write(&[domains, track("kettle"), of_a_task("cups")]);
-    let list = captain.run(&["task", "list", "--json"]).ok().json();
-    let listed: Vec<&str> = list["domains"]
-        .as_array()
-        .unwrap()
+    // The list keeps the order of the file, and not the one of the ids. A new
+    // domain comes last.
+    let mut domains = vec![
+        ("leaves", "All leaves.", 0),
+        ("kettle", "The kettle.", 0),
+        ("sugar", "The sugar.", 0),
+        ("cups", "Each cup.", 1),
+    ];
+    let entries: Vec<String> = domains
         .iter()
-        .map(|domain| domain["id"].as_str().unwrap())
+        .map(|(id, summary, _)| format!("  - id: {id}\n    summary: \"{summary}\"\n"))
         .collect();
-    assert_eq!(listed, ids);
-    let text = captain.run(&["task", "list"]).ok();
-    let texts = ids.map(|id| text.stdout.find(&format!("All {id}.")));
-    assert!(texts.iter().all(Option::is_some), "{text}");
-    assert!(texts.is_sorted(), "{text}");
+    let of_the_file = "domains:\n".to_owned() + &entries.concat();
+    write(&[of_the_file, track("kettle"), of_a_task("cups")]);
+    shows_domains(|words| captain.run(words), &[], &domains);
+    add_domain(&captain, "biscuits", "The biscuits.");
+    domains.push(("biscuits", "The biscuits.", 0));
+    shows_domains(|words| captain.run(words), &[], &domains);
 }
 
 // VERIFIES tasks:worker-stays-in-its-track
@@ -1497,6 +1487,12 @@ fn an_edit_replaces_a_value(owner: &Agent, file: &Path) {
     let _ = edit(&["--agent", "claude"]).ok();
 
     let mut expected = task(owner, "west");
+    // Only spaces are an empty value too.
+    let note = expected["note"].take();
+    let _ = edit(&["--note", "  "]).ok();
+    same_task(&task(owner, "west"), &expected);
+    let _ = edit(&["--note", note.as_str().unwrap()]).ok();
+    expected["note"] = note;
     for (option, field) in [
         ("--branch", "branch"),
         ("--note", "note"),
@@ -1522,16 +1518,25 @@ fn an_edit_replaces_a_value(owner: &Agent, file: &Path) {
         let output = output.ends_with(2);
         assert_eq!(fs::read_to_string(file).unwrap(), before, "after {output}");
     };
-    for option in ["--summary", "--order", "--done-when"] {
-        is_a_wrong_use(edit(&[option, ""]));
+    // The agent gives an empty stdin to each command.
+    for (option, value) in [
+        ("--summary", ""),
+        ("--summary", "  "),
+        ("--order", ""),
+        ("--order", "-"),
+        ("--done-when", ""),
+    ] {
+        is_a_wrong_use(edit(&[option, value]));
         let with_nothing = |words: &[&str]| {
             let mut words = words.to_vec();
             let place = words.iter().position(|word| *word == option).unwrap();
-            words[place + 1] = "";
+            words[place + 1] = value;
             owner.run(&words)
         };
         is_a_wrong_use(try_add(with_nothing, "east", &[]));
     }
+    is_a_wrong_use(edit(&["--touches", "src/a.rs", "--touches", ""]));
+    is_a_wrong_use(edit(&["--owner", "", "--summary", "A line."]));
     for option in ["--branch", "--note"] {
         is_a_wrong_use(try_add(|words| owner.run(words), "east", &[option, ""]));
     }
