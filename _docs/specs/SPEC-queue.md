@@ -109,7 +109,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::needs_run_first)'`
 
 ### `queue:failed-need-blocks-only-its-chain` — A failure stops only what depends on it
 
-If a script does not end as `ok`, then the program MUST mark each script that needs it as `blocked`, tell each of their sessions once, and run the others.
+If a script does not end as `ok`, then the program MUST mark each script that needs it, directly or through other scripts, as `blocked`, tell each of their sessions once, and run the others.
 
 A script that is withdrawn stops them in the same way. A script that waits for the correction of a held need stays in its place. A blocked script is `waiting` again, with no action of its session, as soon as each script that it needs, directly or through other scripts, exists and is not `failed`, `interrupted`, or `withdrawn`. It then waits for a start of the user.
 
@@ -151,7 +151,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::queue_outlives_the
 
 When the host starts again, the program MUST move each script of the execution queue that did not run yet back to the waiting scripts.
 
-After a failure or a restart of the service alone, the queue goes on in its order.
+A script that needs an interrupted one is `blocked`, by `queue:failed-need-blocks-only-its-chain`. After a failure or a restart of the service alone, the queue goes on in its order.
 
 #### Scenario: The host restarts at night
 

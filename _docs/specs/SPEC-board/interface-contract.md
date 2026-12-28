@@ -6,13 +6,13 @@ The public interface of `SPEC-board.md`. Each entry serves the rule that its `Ru
 
 The keys of the list of scripts, beside the keys of each list:
 
-| Key     | Name        | Action                                                                                         | Rule                               |
-| ------- | ----------- | ---------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `r`     | `start`     | start the script, or each marked script                                                        | `board:start-is-one-key`           |
-| `R`     | `start-all` | start every script of the list                                                                 | `board:start-is-one-key`           |
-| `space` | `mark`      | mark a script                                                                                  | `board:start-is-one-key`           |
-| `u`     | `take-back` | take a script back from the queue                                                              | `queue:queued-script-can-go-back`  |
-| `enter` | `go`        | move the focus to the output of a running script, and back to the list after that script ended | `board:keys-reach-only-one-target` |
+| Key     | Name        | Action                                           | Rule                               |
+| ------- | ----------- | ------------------------------------------------ | ---------------------------------- |
+| `r`     | `start`     | start the script, or each marked script          | `board:start-is-one-key`           |
+| `R`     | `start-all` | start every script of the list                   | `board:start-is-one-key`           |
+| `space` | `mark`      | mark a script                                    | `board:start-is-one-key`           |
+| `u`     | `take-back` | take a script back from the queue                | `queue:queued-script-can-go-back`  |
+| `enter` | `go`        | move the focus to the output of a running script | `board:keys-reach-only-one-target` |
 
 While the live output of a script has the focus, each key below follows the prefix key `ctrl-b`. The prefix key twice sends it to the script once.
 
