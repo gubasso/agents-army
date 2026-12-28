@@ -9,7 +9,7 @@ The public interface of `SPEC-places.md`. Each entry serves the rule that its `R
 | `agents-army focus <session>`            | none             | none                  | none                   | `places:focus-command-moves-only-for-the-user` |
 | `agents-army open`, `agents-army resume` | `--desktop`      | the name of a desktop | from the configuration | `places:desktop-by-the-first-match`            |
 
-An aide and a colonel take no `--desktop`, because they open beside their superior. Without a desktop profile, `--desktop` ends with 1. For a session in the terminal of the user, it ends with 2 and names `--tab`.
+An aide and a colonel take no `--desktop`, because they open beside their superior. For a session in the terminal of the user, `--desktop` ends with 2 and names `--tab`. For each other session, it ends with 1 when no desktop profile is set.
 
 The program looks up the name of a desktop when a session opens, not when it reads the configuration. An unknown name stops only that session, with the exit code 78 when the configuration gives it, and 1 when `--desktop` or the earlier desktop of a resumed session gives it.
 
