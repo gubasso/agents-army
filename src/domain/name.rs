@@ -96,8 +96,26 @@ pub fn of_a_session(
     is_in_use: impl Fn(&str) -> bool,
 ) -> SessionName {
     let captain = captain.filter(|_| rank == Rank::Aide);
-    let mut name = rank.name().to_owned();
-    for part in [captain.map(SessionName::as_str), after] {
+    let captain = captain.map(SessionName::as_str);
+    not_in_use(rank.name(), [captain, after], is_in_use)
+}
+
+/// The name of an agent that the user started by hand in a folder.
+pub fn of_an_agent_started_by_hand(
+    folder: Option<&str>,
+    is_in_use: impl Fn(&str) -> bool,
+) -> SessionName {
+    not_in_use("agent", [folder, None], is_in_use)
+}
+
+/// A name from its parts, with a number after a name in use.
+fn not_in_use(
+    first: &str,
+    others: [Option<&str>; 2],
+    is_in_use: impl Fn(&str) -> bool,
+) -> SessionName {
+    let mut name = first.to_owned();
+    for part in others {
         let part = part.map_or_default(with_the_signs_of_a_name);
         if !part.is_empty() {
             name.push('-');

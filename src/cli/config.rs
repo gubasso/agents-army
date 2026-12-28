@@ -7,6 +7,12 @@ use clap::{Args, Subcommand};
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
     /// Show each value in use with its level and its place.
+    #[command(after_help = "\
+Exit codes:
+  0   the values were shown
+  1   the command failed
+  2   wrong use
+  78  the configuration holds a mistake")]
     List {
         #[command(flatten)]
         context: ContextArgs,
@@ -15,6 +21,12 @@ pub enum ConfigCommand {
         json: bool,
     },
     /// Show the value of one key.
+    #[command(after_help = "\
+Exit codes:
+  0   the value was shown
+  1   the command failed
+  2   wrong use, or an unknown key
+  78  the configuration holds a mistake")]
     Get {
         /// The key, such as `run.jobs`.
         key: String,
@@ -28,6 +40,11 @@ pub enum ConfigCommand {
         json: bool,
     },
     /// Show each key with its type, its accepted values, its default, and its meaning.
+    #[command(after_help = "\
+Exit codes:
+  0  the keys were shown
+  1  the command failed
+  2  wrong use, or an unknown key")]
     Options {
         /// A key, or the start of one.
         key: Option<String>,

@@ -20,6 +20,20 @@ fn token() -> String {
     ["ghp", "_", "x7Kq2ZtV9mWc4RbN8sLd3HfJ6gPy1TaE5uQo"].concat()
 }
 
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_mistake_about_a_desktop_is_named() {
+    let world = World::new();
+    world.configure("[places]\ndesktop = \"missing\"\n");
+    let shown = world.user(&["doctor", "config"]).ends_with(78);
+    let _ = shown.says("places.desktop").says("missing");
+    world.configure("");
+    let file = "~/.config/agents-army/desktops/swift.toml";
+    world.write(file, "[actions]\nplace = 7\n");
+    let shown = world.user(&["doctor", "config"]).ends_with(78);
+    let _ = shown.says("swift.toml:2");
+}
+
 // VERIFIES config:secret-is-no-value
 #[test]
 fn a_secret_shows_as_set_and_its_mistake_names_the_line() {

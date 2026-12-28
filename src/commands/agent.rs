@@ -28,11 +28,8 @@ pub fn run(command: &AgentCommand) -> Result<Exit, Failure> {
 }
 
 pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
+    let is_by_hand = client::own_socket().is_none();
     let runtime = runtime_folder(NOT_KEPT)?;
-    // The same settings serve an agent that no session started.
-    if client::own_socket().is_none() {
-        return Ok(Exit::Done);
-    }
     let text = if io::stdin().is_terminal() {
         Vec::new()
     } else {
@@ -45,6 +42,13 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         kind: args.kind,
         text: String::from_utf8_lossy(&text).into_owned(),
     };
-    client::call(&runtime, &request, Some(LIMIT), NOT_KEPT)?;
+    if is_by_hand {
+        // The same settings serve an agent that no session started. It works also
+        // without the service.
+        let socket = client::socket_of_the_caller(&runtime);
+        client::ask(&socket, &request, Some(LIMIT), NOT_KEPT).transpose()?;
+    } else {
+        client::call(&runtime, &request, Some(LIMIT), NOT_KEPT)?;
+    }
     Ok(Exit::Done)
 }

@@ -14,6 +14,7 @@ The program ships a profile for Codex. A wrong fact in it can lose a message or 
 Chosen option: the public documentation at `developers.openai.com/codex/`, read on 2026-12-28, and the help text of `codex-cli` 0.167.0.
 
 - `cli/reference` and the help text: `resume`, `queue --thread --message`, and `--config`.
+- `codex --help`, `codex resume --help`, `codex queue --help`, and the error texts of 0.167.0: `--config`, `--thread`, and `--message` take a value after `=`. `--config` also stands after the id of `resume`. An unknown option stops the program.
 - `hooks`: the events, their fields, the answers, and `hooks.json`. The user must trust each hook in `/hooks`.
 - `config-reference` and `config-advanced`: `developer_instructions` and `tui.notifications`.
 - `environment-variables`: `CODEX_HOME`, below which the conversations stand.

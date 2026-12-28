@@ -1,27 +1,38 @@
-//! The terminal where the tabs of the sessions open.
+//! The terminal where the tabs of the sessions open, and the desktop where their
+//! windows stand.
 
 use super::config::unknown_profile;
+use crate::adapters::action::ActionError;
+use crate::adapters::desktop::{self, Desktops, Move, Shown};
 use crate::adapters::folders::Folders;
-use crate::adapters::terminal::{self, ActionError};
-use crate::config::profile::{self, terminal::Terminal};
+use crate::adapters::terminal::{self, Windows};
+use crate::config::profile::{self, Profile, desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Problem};
-use crate::domain::session::Tab;
 use crate::protocol::{Exit, Failure};
 
 /// The key of the terminal.
 pub const TERMINAL: [&str; 2] = ["places", "terminal"];
+/// The key of the desktop profile.
+pub const DESKTOP: [&str; 2] = ["places", "desktop"];
+
+/// A profile with its name.
+#[derive(Clone, Debug)]
+pub struct Named<T> {
+    pub name: String,
+    pub profile: T,
+}
 
 /// Where no value names a terminal, the first one that runs here is the default.
 pub async fn set_the_default(folders: &Folders, configuration: &mut Configuration) {
     if configuration.text(&TERMINAL).is_some() {
         return;
     }
-    if let Some((name, _)) = first_that_runs(folders).await {
-        configuration.set_default(&TERMINAL, name);
+    if let Some(first) = first_that_runs(folders).await {
+        configuration.set_default(&TERMINAL, first.name);
     }
 }
 
-async fn first_that_runs(folders: &Folders) -> Option<(String, Terminal)> {
+async fn first_that_runs(folders: &Folders) -> Option<Named<Terminal>> {
     for name in profile::names::<Terminal>(folders) {
         let loaded = profile::load::<Terminal>(folders, &name);
         // A profile with a mistake stops only the sessions that name it.
@@ -31,62 +42,158 @@ async fn first_that_runs(folders: &Folders) -> Option<(String, Terminal)> {
         if let Some(list) = &profile.actions.list
             && terminal::is_there(list).await
         {
-            return Some((name, profile));
+            return Some(Named { name, profile });
         }
     }
     None
 }
 
-/// The terminal for a new tab, with its command `open`.
-pub async fn for_a_tab(
+/// The profile that a key names, or `None` where the key has no value.
+fn named<T: Profile>(
+    folders: &Folders,
+    configuration: &Configuration,
+    key: &[&str],
+    what: &str,
+) -> Result<Option<Named<T>>, Failure> {
+    let Some(name) = configuration.text(key) else {
+        return Ok(None);
+    };
+    if let Some(found) = load(folders, &name, what)? {
+        return Ok(Some(found));
+    }
+    let problem = unknown_profile::<T>(folders, configuration, key);
+    Err(mistake(problem.as_ref(), what))
+}
+
+/// Each profile that a key of the places names exists, used now or not.
+pub fn must_exist(
     folders: &Folders,
     configuration: &Configuration,
     what: &str,
-) -> Result<(String, Vec<String>), Failure> {
-    let none = |why: String| {
-        Failure::new(Exit::Failed, "places/no-terminal", what, why).next(
-            "Name a terminal profile in `places.terminal`, or let the user open the session with \
-             `--here`.",
-        )
+) -> Result<(), Failure> {
+    let terminal = unknown_profile::<Terminal>(folders, configuration, &TERMINAL);
+    let missing = terminal.or_else(|| unknown_profile::<Desktop>(folders, configuration, &DESKTOP));
+    missing.map_or(Ok(()), |problem| Err(mistake(Some(&problem), what)))
+}
+
+/// A profile by its name, or `None` where none has it.
+pub fn load<T: Profile>(
+    folders: &Folders,
+    name: &str,
+    what: &str,
+) -> Result<Option<Named<T>>, Failure> {
+    let Some(loaded) = profile::load::<T>(folders, name) else {
+        return Ok(None);
     };
-    let (name, profile) = match configuration.text(&TERMINAL) {
-        Some(name) => {
-            let mistake = |problem: Option<&Problem>| {
-                let why = problem.map_or_else(String::new, Problem::text);
-                let failure = Failure::new(Exit::Configuration, "places/mistake", what, why);
-                match problem {
-                    Some(problem) => failure.next(problem.next.clone()),
-                    None => failure,
-                }
-            };
-            let Some(loaded) = profile::load::<Terminal>(folders, &name) else {
-                let problem = unknown_profile::<Terminal>(folders, configuration, &TERMINAL);
-                return Err(mistake(problem.as_ref()));
-            };
-            let profile = loaded.content.map_err(|all| mistake(all.first()))?;
-            (name, profile)
-        }
-        None => first_that_runs(folders)
-            .await
-            .ok_or_else(|| none("no terminal with a profile runs here".to_owned()))?,
-    };
-    match profile.actions.open {
-        Some(open) => Ok((name, open)),
-        None => Err(none(format!("the profile `{name}` has no action `open`"))),
+    let profile = loaded.content;
+    let profile = profile.map_err(|all| mistake(all.first(), what))?;
+    let name = name.to_owned();
+    Ok(Some(Named { name, profile }))
+}
+
+fn mistake(problem: Option<&Problem>, what: &str) -> Failure {
+    let why = problem.map_or_else(String::new, Problem::text);
+    let failure = Failure::new(Exit::Configuration, "places/mistake", what, why);
+    match problem {
+        Some(problem) => failure.next(problem.next.clone()),
+        None => failure,
     }
 }
 
-/// Bring a tab to the front. A terminal that cannot do it leaves the focus where
-/// it is.
-pub async fn show(folders: &Folders, tab: &Tab) -> Result<(), ActionError> {
-    let loaded = profile::load::<Terminal>(folders, &tab.terminal);
-    let profile = loaded.and_then(|loaded| loaded.content.ok());
-    let Some(focus) = profile.and_then(|profile| profile.actions.focus) else {
+/// The terminal of the configuration, else the first one that runs here.
+pub async fn terminal(
+    folders: &Folders,
+    configuration: &Configuration,
+    what: &str,
+) -> Result<Option<Named<Terminal>>, Failure> {
+    match named(folders, configuration, &TERMINAL, what)? {
+        Some(terminal) => Ok(Some(terminal)),
+        None => Ok(first_that_runs(folders).await),
+    }
+}
+
+/// The terminal of the configuration where that profile is there, else the first
+/// one that runs here.
+pub async fn terminal_that_is_there(
+    folders: &Folders,
+    configuration: &Configuration,
+    what: &str,
+) -> Result<Option<Named<Terminal>>, Failure> {
+    let name = configuration.text(&TERMINAL);
+    let named = name.map(|name| load(folders, &name, what)).transpose()?;
+    match named.flatten() {
+        Some(terminal) => Ok(Some(terminal)),
+        None => Ok(first_that_runs(folders).await),
+    }
+}
+
+/// The desktop profile of the configuration.
+pub fn desktop(
+    folders: &Folders,
+    configuration: &Configuration,
+    what: &str,
+) -> Result<Option<Named<Desktop>>, Failure> {
+    named(folders, configuration, &DESKTOP, what)
+}
+
+/// The windows of a terminal, or `None` where it cannot list them.
+pub async fn windows(terminal: &Named<Terminal>) -> Result<Option<Windows>, ActionError> {
+    match &terminal.profile.actions.list {
+        Some(list) => terminal::list(list).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The desktops, or `None` where nothing can list them.
+pub async fn desktops(desktop: Option<&Named<Desktop>>) -> Result<Option<Desktops>, ActionError> {
+    match desktop.and_then(|desktop| desktop.profile.actions.desktops.as_ref()) {
+        Some(command) => desktop::desktops(command).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Put a window on a desktop, where both can do it.
+pub async fn place(
+    desktop: Option<&Named<Desktop>>,
+    window: Option<&str>,
+    on: &str,
+) -> Result<(), ActionError> {
+    let place = desktop.and_then(|desktop| desktop.profile.actions.place.as_ref());
+    let (Some(place), Some(window)) = (place, window) else {
         return Ok(());
     };
-    let input = terminal::Focus {
-        window: &tab.window,
-        tab: &tab.id,
+    let input = Move {
+        window: window.to_owned(),
+        desktop: on.to_owned(),
     };
-    terminal::focus(&focus, &input).await
+    desktop::place(place, &input).await
+}
+
+/// Bring a window to the front of its desktop, where the desktop can do it.
+pub async fn show_the_window(
+    desktop: Option<&Named<Desktop>>,
+    window: Option<&str>,
+) -> Result<(), ActionError> {
+    let focus = desktop.and_then(|desktop| desktop.profile.actions.focus.as_ref());
+    let (Some(focus), Some(window)) = (focus, window) else {
+        return Ok(());
+    };
+    let input = Shown {
+        window: window.to_owned(),
+    };
+    desktop::focus(focus, &input).await
+}
+
+/// The failure of a terminal or a desktop.
+pub fn failed(kind: &str, name: &str, error: &ActionError, what: &str) -> Failure {
+    let code = format!("places/{kind}");
+    let profile = format!("the {kind} or its profile, `{kind}s/{name}.toml`");
+    let next = match error {
+        ActionError::Missing(_) => format!("Correct {profile}, and try it again."),
+        // A window can close during the action, and then nothing is wrong.
+        ActionError::Failed(..) => {
+            format!("Try it again. If it fails again, correct {profile}.")
+        }
+    };
+    Failure::new(Exit::Failed, &code, what, format!("`{name}`: {error}")).next(next)
 }

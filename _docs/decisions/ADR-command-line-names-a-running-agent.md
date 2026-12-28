@@ -12,7 +12,9 @@ A running process must lead to its agent profile. Several agents run in an inter
 
 ## Decision Outcome
 
-Chosen option: compare the command line with `process` — an entry with a `/` is a pattern for the whole path, and another entry is the name of a file. For an interpreter, the program knows which options take a value and which ones take the place of a script, such as `-c` of a shell and `-m` of Python. Where several profiles match, the one whose files hold the conversation wins. After it comes the default agent, and then the first name of the alphabet.
+Chosen option: compare the command line with `process` — an entry with a `/` is a pattern for the whole path, and another entry is the name of a file. For an interpreter, the program knows which options take a value and which ones take the place of a script, such as `-c` of a shell and `-m` of Python. Where several profiles match, only those whose files hold the conversation count, or all of them where none does. Among these, the default agent wins, and then the first name of the alphabet.
+
+The options come from the help of each interpreter, and a trial of each option with a value and a script behind it, on 2026-12-28: bash 5.3.20, dash 0.5.13.6, zsh 5.9, ksh 2020.0.0, fish 4.8.1, Python 3.13.18, Node.js 26.15.1, bun 1.4.5, deno 2.9.8, perl 5.44.0, and Ruby 4.0.10. An option of bun or deno that takes its value only after `=` has no entry.
 
 Enforced by `agents:profile-adds-an-agent`.
 

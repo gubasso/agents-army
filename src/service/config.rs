@@ -2,7 +2,7 @@
 
 use super::places;
 use crate::adapters::folders::Folders;
-use crate::config::profile::{self, Profile, agent::Agent, terminal::Terminal};
+use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Key, Problem, Reading, unknown_key};
 use crate::domain::rank::Rank;
 use crate::protocol::{Answer, Exit, Failure, Reply, Settings};
@@ -40,6 +40,7 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
     let mut configuration = load(folders, context)?;
     let mut problems = of_the_profiles::<Agent>(folders);
     problems.extend(of_the_profiles::<Terminal>(folders));
+    problems.extend(of_the_profiles::<Desktop>(folders));
     let mut agents = vec![vec!["agents", "default"]];
     agents.extend(Rank::ALL.map(|rank| vec!["ranks", rank.name(), "agent"]));
     for key in agents {
@@ -47,6 +48,8 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
     }
     let terminal = unknown_profile::<Terminal>(folders, &configuration, &places::TERMINAL);
     problems.extend(terminal);
+    let desktop = unknown_profile::<Desktop>(folders, &configuration, &places::DESKTOP);
+    problems.extend(desktop);
     // Several keys can have the same value from one line.
     for problem in problems {
         if !configuration.problems.contains(&problem) {

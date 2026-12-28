@@ -1,6 +1,6 @@
 # Pi.
 
-start = ["pi", "--name={name}", "--append-system-prompt", "{rules}", "--", "{message}"]
+start = ["pi", "--name", "{name}", "--append-system-prompt", "{rules}", "--", "{message}"]
 resume = ["pi", "--session", "{conversation}", "--append-system-prompt", "{rules}"]
 process = ["pi"]
 skills = "~/.agents/skills"

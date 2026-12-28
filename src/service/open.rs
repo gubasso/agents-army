@@ -1,21 +1,26 @@
 //! The start of a session.
 
+mod first_tab;
 mod home;
+mod place;
 mod plan;
 
 use std::path::Path;
 
-use super::places;
+use super::focus;
 use super::sessions::{Sessions, failed};
 use super::{Caller, Service};
 use crate::adapters::environment::{self, Variables};
-use crate::adapters::{files, process, terminal};
+use crate::adapters::{files, process};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::name::USER;
 use crate::domain::session::{Session, SessionId, State, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
+use place::Screen;
 use plan::{Draft, New, Plan};
+
+pub use place::Openings;
 
 const NOT_OPENED: &str = "No session opened.";
 
@@ -34,40 +39,91 @@ pub async fn open(service: &Service, caller: &Caller, order: &Order) -> Answer {
         Plan::Fits(session) => return fits(service, &draft, &session).await,
         Plan::New(new) => new,
     };
-    let tab = if order.is_here {
-        None
-    } else {
-        Some(places::for_a_tab(&service.folders, &new.configuration, NOT_OPENED).await?)
-    };
     let variables = environment::of_a_login().await.map_err(|error| {
         refused("sessions/no-environment", error.to_string())
             .next("Start a login shell of your own, and correct what it reports.")
     })?;
+    if order.is_here {
+        open_here(service, &draft, variables).await
+    } else {
+        open_in_a_tab(service, &draft, &new, variables).await
+    }
+}
+
+/// Make the session, and let the caller become its agent.
+async fn open_here(service: &Service, draft: &Draft<'_>, mut variables: Variables) -> Answer {
     // Other requests ran during the waits, and nothing waits from here to the
     // record of the session.
-    let new = match plan::plan(service, &draft)? {
-        Plan::Fits(session) => return fits(service, &draft, &session).await,
+    let new = match plan::plan(service, draft)? {
+        Plan::Fits(session) => return fits(service, draft, &session).await,
         Plan::New(new) => new,
     };
-    let (session, start) = create(service, &draft, &new, variables)?;
-    let opened = Opened {
+    give_the_desktop(&mut variables, &new);
+    let (session, start) = create(service, draft, &new, variables)?;
+    Ok(Reply::Opened(Opened {
+        start: Some(start),
+        ..opened(&session, &new)
+    }))
+}
+
+/// Make the session, and start its agent in a tab. `planned` tells which programs
+/// show it.
+async fn open_in_a_tab(
+    service: &Service,
+    draft: &Draft<'_>,
+    planned: &New,
+    mut variables: Variables,
+) -> Answer {
+    let screen = Screen::look(service, draft, planned).await?;
+    // As in a terminal, nothing waits from here to the record of the session.
+    let new = match plan::plan(service, draft)? {
+        Plan::Fits(session) => return fits(service, draft, &session).await,
+        Plan::New(new) => new,
+    };
+    let target = screen.target(service, draft, &new)?;
+    give_the_desktop(&mut variables, &new);
+    let (session, start) = create(service, draft, &new, variables.clone())?;
+    let shown = screen.open(service, &new, &session, &start, &target, &variables);
+    let kept = shown.await.and_then(|(tab, warnings)| {
+        service.sessions.change(&session.id, |session| {
+            session.tab = Some(Tab {
+                terminal: screen.terminal().to_owned(),
+                window: tab.window,
+                id: tab.tab,
+            });
+        })?;
+        Ok(warnings)
+    });
+    drop(screen);
+    match kept {
+        Ok(warnings) => {
+            let mut opened = opened(&session, &new);
+            opened.warnings.extend(warnings);
+            Ok(Reply::Opened(opened))
+        }
+        Err(failure) => {
+            forget(service, &session);
+            Err(failure)
+        }
+    }
+}
+
+/// Add what a program needs to show itself on this desktop.
+fn give_the_desktop(variables: &mut Variables, new: &New) {
+    let wanted = new.configuration.texts(&["run", "variables"]);
+    environment::add_of_the_desktop(variables, &wanted);
+    environment::remove_the_marks_of_a_wrapper(variables);
+}
+
+fn opened(session: &Session, new: &New) -> Opened {
+    Opened {
         name: session.name.to_string(),
         dir: session.dir.display().to_string(),
         instead_of: new.home.instead_of.clone(),
         was_there: false,
         start: None,
-    };
-    let Some((terminal, open)) = tab else {
-        return Ok(Reply::Opened(Opened {
-            start: Some(start),
-            ..opened
-        }));
-    };
-    if let Err(failure) = open_the_tab(service, &session, &start, terminal, &open).await {
-        forget(service, &session);
-        return Err(failure);
+        warnings: new.warnings.clone(),
     }
-    Ok(Reply::Opened(opened))
 }
 
 /// A live session can take the order.
@@ -75,10 +131,12 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
     let name = &session.name;
     // Only a call of the user moves the focus, whatever its result is.
     if draft.caller.is_none()
-        && let Some(tab) = &session.tab
-        && let Err(error) = places::show(&service.folders, tab).await
+        && let Err(failure) = focus::show(service, session).await
     {
-        tracing::warn!("the tab of `{name}` did not come to the front: {error}");
+        tracing::warn!(
+            "the tab of `{name}` did not come to the front: {}",
+            failure.why
+        );
     }
     // A brief that reaches nobody is a lost order.
     if draft.caller.is_some() || draft.brief.is_some() {
@@ -96,6 +154,7 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
         instead_of: None,
         was_there: true,
         start: None,
+        warnings: Vec::new(),
     }))
 }
 
@@ -142,9 +201,6 @@ fn create(
     };
     let scratch = service.folders.scratch(session.name.as_str());
     let command = command_of(new, draft, &session, &program, &scratch)?;
-    let wanted = new.configuration.texts(&["run", "variables"]);
-    environment::add_of_the_desktop(&mut env, &wanted);
-    environment::remove_the_marks_of_a_wrapper(&mut env);
     for (name, path) in [
         ("AGENTS_ARMY_SOCKET", service.sessions.socket_of(&session)),
         ("AGENTS_ARMY_SCRATCH", scratch.clone()),
@@ -241,38 +297,6 @@ fn command_of(
         return Err(failure.next("Put the details into a file, and name it in the brief."));
     }
     Ok(command)
-}
-
-async fn open_the_tab(
-    service: &Service,
-    session: &Session,
-    start: &Start,
-    terminal: String,
-    open: &[String],
-) -> Result<(), Failure> {
-    let name = session.name.as_str();
-    let input = terminal::Open {
-        window: None,
-        position: None,
-        title: name,
-        session: name,
-        dir: &session.dir.display().to_string(),
-        commands: std::slice::from_ref(&start.command),
-        env: &start.env,
-    };
-    let opened = terminal::open(open, &input).await.map_err(|error| {
-        refused("places/terminal", format!("`{terminal}`: {error}")).next(format!(
-            "Correct the terminal or its profile, `terminals/{terminal}.toml`, and open the \
-             session again."
-        ))
-    })?;
-    service.sessions.change(&session.id, |session| {
-        session.tab = Some(Tab {
-            terminal,
-            window: opened.window,
-            id: opened.tab,
-        });
-    })
 }
 
 /// The caller did not become the agent, so the session never ran.

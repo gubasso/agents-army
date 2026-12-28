@@ -1,6 +1,7 @@
 //! The commands. Each one reads what the caller gave, asks the service, and
 //! shows the answer.
 
+mod adapter;
 mod agent;
 mod client;
 mod config;
@@ -12,7 +13,7 @@ mod usage;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{CommandFactory as _, Parser};
 
 use crate::adapters::folders;
 use crate::cli::{Cli, Command};
@@ -28,7 +29,7 @@ pub fn run(args: Vec<OsString>) -> Exit {
     // Another code can stop the agent that reports the event.
     let is_event = args.get(1).is_some_and(|word| word == "event");
     let result = match Cli::try_parse_from(args) {
-        Ok(cli) => dispatch(cli.command),
+        Ok(cli) => cli.command.map_or_else(alone, dispatch),
         Err(error) => usage::explain(&error),
     };
     let exit = result.unwrap_or_else(|failure| {
@@ -38,12 +39,24 @@ pub fn run(args: Vec<OsString>) -> Exit {
     if is_event { Exit::Done } else { exit }
 }
 
+/// The name of the program with no command.
+fn alone() -> Result<Exit, Failure> {
+    if client::own_socket().is_none() {
+        return sessions::show_the_general();
+    }
+    // A session finds here what it can do.
+    ui::text(&Cli::command().render_help().to_string())?;
+    Ok(Exit::Done)
+}
+
 fn dispatch(command: Command) -> Result<Exit, Failure> {
     match command {
         Command::Open(args) => sessions::open(args),
+        Command::Focus(args) => sessions::focus(args),
         Command::List(args) => sessions::list(args),
         Command::Agent(command) => agent::run(&command),
         Command::Event(args) => agent::event(&args),
+        Command::Adapter(command) => Ok(adapter::run(command)),
         Command::Config(command) => config::run(command),
         Command::Doctor(command) => doctor::run(command),
         Command::Service(command) => service::run(&command),

@@ -5,8 +5,10 @@
 //! use case reads and changes the state with no wait between them.
 
 mod agents;
+mod by_hand;
 mod config;
 mod event;
+mod focus;
 mod list;
 mod open;
 mod places;
@@ -30,6 +32,8 @@ use crate::adapters::{files, log, socket};
 use crate::config::Context;
 use crate::domain::session::SessionId;
 use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
+use by_hand::AllByHand;
+use open::Openings;
 use sessions::Sessions;
 
 /// How long an answer can take to reach its caller after a stop.
@@ -52,6 +56,8 @@ type Connection = (Caller, UnixStream);
 struct Service {
     folders: Folders,
     sessions: Sessions,
+    by_hand: AllByHand,
+    openings: Openings,
 }
 
 /// Run until a signal stops it.
@@ -128,6 +134,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let service = Rc::new(Service {
         folders: folders.clone(),
         sessions: Sessions::new(state, runtime, sender),
+        by_hand: AllByHand::default(),
+        openings: Openings::default(),
     });
     service.sessions.listen_for_each();
     tracing::info!("the service listens on {}", socket.display());
@@ -168,6 +176,9 @@ async fn close(listener: UnixListener, socket: &Path, mut callers: JoinSet<()>) 
 }
 
 async fn answer((caller, stream): Connection, service: Rc<Service>) {
+    // The caller waits for the answer, so its process is there during the request.
+    let caller_pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
+    let caller_pid = caller_pid.and_then(|pid| u32::try_from(pid).ok());
     let mut stream = BufReader::new(stream);
     let mut line = Vec::new();
     match stream.read_until(b'\n', &mut line).await {
@@ -176,7 +187,7 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
         _ => return,
     }
     let answer = match decode::<Request>(&line) {
-        Ok(request) => handle(&service, &caller, request).await,
+        Ok(request) => handle(&service, &caller, caller_pid, request).await,
         Err(error) => Err(Failure::new(
             Exit::Failed,
             "service/unknown-request",
@@ -194,7 +205,12 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
     }
 }
 
-async fn handle(service: &Service, caller: &Caller, request: Request) -> Answer {
+async fn handle(
+    service: &Service,
+    caller: &Caller,
+    caller_pid: Option<u32>,
+    request: Request,
+) -> Answer {
     let folders = &service.folders;
     match request {
         Request::Config { context, ask } => match ask {
@@ -203,12 +219,15 @@ async fn handle(service: &Service, caller: &Caller, request: Request) -> Answer 
             Ask::Check => config::check(folders, &context).await,
         },
         Request::Open(order) => open::open(service, caller, &order).await,
+        Request::Focus { name } => focus::focus(service, caller, &name).await,
         Request::NotStarted { id } => open::not_started(service, caller, &id),
         Request::List { live, dir } => list::list(service, live, dir.as_deref()),
         Request::Agents => agents::list(service),
         Request::Event { kind, text } => {
-            if let Caller::Session(id) = caller {
-                event::take(service, id, kind, &text)?;
+            match (caller, caller_pid) {
+                (Caller::Session(id), _) => event::take(service, id, kind, &text)?,
+                (Caller::User, Some(pid)) => event::take_by_hand(service, pid, kind, &text)?,
+                (Caller::User, None) => {}
             }
             Ok(Reply::Nothing)
         }

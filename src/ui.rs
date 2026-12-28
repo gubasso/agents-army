@@ -80,15 +80,28 @@ pub fn failure(failure: &Failure, as_json: bool) {
         // The error below says more than a second one about the output.
         let _ = json(&ErrorObject { error });
     }
+    warn(&failure.warnings);
     let next = failure.next.as_ref();
     let next = next.map_or_else(String::new, |next| format!("next: {}\n", visible(next)));
+    let commands = failure.commands.iter();
+    let commands: Vec<String> = commands
+        .map(|command| format!("run: {}\n", visible(command)))
+        .collect();
+    let commands = commands.concat();
     let shown = format!(
-        "error: {}\nwhy: {}\n{next}code: {}\n",
+        "error: {}\nwhy: {}\n{next}{commands}code: {}\n",
         visible(&failure.what),
         visible(&failure.why),
         failure.code
     );
     message(&shown);
+}
+
+/// Print each warning on stderr.
+fn warn(warnings: &[String]) {
+    for warning in warnings {
+        message(&format!("warning: {}\n", visible(warning)));
+    }
 }
 
 /// Print a text on stderr.

@@ -8,21 +8,46 @@ struct Interpreter {
     names: &'static [&'static str],
     /// The options that take the place of a script, such as a text to run.
     instead: &'static [&'static str],
-    /// The options whose value can be the next word.
+    /// The options whose value is the rest of the word, or else the next word.
     with_a_value: &'static [&'static str],
-    /// Whether the letters of one word go on after a letter with a value, as in
-    /// `-oe pipefail`, and whether an option can start with `+`.
-    is_a_shell: bool,
+    /// The options whose value is only the rest of the word. It can be missing.
+    with_a_value_inside: &'static [&'static str],
+    /// Whether the letters of a word go on after a letter with a value, as in
+    /// `-oe pipefail`.
+    letters_go_on: bool,
+    /// Whether an option can start with `+`.
+    has_plus: bool,
     /// The command that can stand before the script.
     command: Option<&'static str>,
 }
 
-const INTERPRETERS: [Interpreter; 7] = [
+/// The decision record about the command line names the source of each entry.
+const INTERPRETERS: [Interpreter; 10] = [
     Interpreter {
-        names: &["bash", "dash", "ksh", "sh", "zsh"],
+        names: &["bash", "dash", "sh"],
         instead: &["-c", "-s"],
         with_a_value: &["-o", "-O", "--rcfile", "--init-file"],
-        is_a_shell: true,
+        with_a_value_inside: &[],
+        letters_go_on: true,
+        has_plus: true,
+        command: None,
+    },
+    Interpreter {
+        names: &["zsh"],
+        instead: &["-c", "-s"],
+        with_a_value: &["-o", "--emulate"],
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: true,
+        command: None,
+    },
+    Interpreter {
+        names: &["ksh"],
+        instead: &["-c", "-s"],
+        with_a_value: &["-o", "-R", "-T"],
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: true,
         command: None,
     },
     Interpreter {
@@ -30,24 +55,31 @@ const INTERPRETERS: [Interpreter; 7] = [
         instead: &["-c", "--command"],
         with_a_value: &[
             "-C",
+            "-D",
             "-d",
             "-f",
             "-o",
+            "-p",
             "--debug",
             "--debug-output",
+            "--debug-stack-frames",
             "--features",
             "--init-command",
             "--profile",
             "--profile-startup",
         ],
-        is_a_shell: false,
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: false,
         command: None,
     },
     Interpreter {
         names: &["python"],
         instead: &["-c", "-m"],
         with_a_value: &["-W", "-X", "--check-hash-based-pycs"],
-        is_a_shell: false,
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: false,
         command: None,
     },
     Interpreter {
@@ -57,55 +89,194 @@ const INTERPRETERS: [Interpreter; 7] = [
             "-C",
             "-r",
             "--conditions",
+            "--cpu-prof-dir",
+            "--cpu-prof-interval",
+            "--cpu-prof-name",
+            "--debug-port",
             "--diagnostic-dir",
+            "--disable-proto",
             "--disable-warning",
+            "--dns-result-order",
             "--env-file",
             "--env-file-if-exists",
             "--experimental-config-file",
+            "--experimental-default-config-file",
+            "--config-file",
             "--experimental-loader",
+            "--experimental-package-map",
+            "--experimental-test-isolation",
+            "--experimental-test-tag-filter",
+            "--heap-prof-dir",
+            "--heap-prof-interval",
+            "--heap-prof-name",
+            "--heapsnapshot-near-heap-limit",
+            "--heapsnapshot-signal",
             "--icu-data-dir",
             "--import",
             "--input-type",
             "--inspect-port",
+            "--inspect-publish-uid",
             "--loader",
+            "--localstorage-file",
             "--max-http-header-size",
+            "--max-old-space-size-percentage",
+            "--network-family-autoselection-attempt-timeout",
             "--openssl-config",
+            "--process-timeout",
             "--redirect-warnings",
+            "--report-dir",
+            "--report-directory",
+            "--report-filename",
+            "--report-signal",
             "--require",
+            "--secure-heap",
+            "--secure-heap-min",
+            "--snapshot-blob",
+            "--test-concurrency",
+            "--test-coverage-branches",
+            "--test-coverage-exclude",
+            "--test-coverage-functions",
+            "--test-coverage-include",
+            "--test-coverage-lines",
+            "--test-global-setup",
+            "--test-isolation",
+            "--test-name-pattern",
+            "--test-random-seed",
+            "--test-reporter",
+            "--test-reporter-destination",
+            "--test-rerun-failures",
+            "--test-shard",
+            "--test-skip-pattern",
+            "--test-timeout",
             "--title",
+            "--tls-cipher-list",
+            "--tls-keylog",
+            "--trace-event-categories",
+            "--trace-event-file-pattern",
+            "--trace-require-module",
             "--unhandled-rejections",
+            "--use-largepages",
+            "--v8-pool-size",
+            "--vfs-load",
+            "--watch-kill-signal",
+            "--watch-path",
         ],
-        is_a_shell: false,
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: false,
         command: None,
     },
     Interpreter {
-        names: &["bun", "deno"],
+        names: &["bun"],
         instead: &["-e", "-p", "--eval", "--print"],
         with_a_value: &[
-            "-c",
+            "-F",
+            "-d",
+            "-l",
             "-r",
-            "--cert",
-            "--config",
+            "--conditions",
+            "--console-depth",
+            "--cpu-prof-dir",
+            "--cpu-prof-interval",
+            "--cpu-prof-name",
+            "--cron-period",
+            "--cron-title",
             "--cwd",
+            "--define",
+            "--disable-warning",
+            "--dns-result-order",
+            "--drop",
+            "--elide-lines",
             "--env-file",
-            "--import-map",
+            "--extension-order",
+            "--feature",
+            "--fetch-preconnect",
+            "--filter",
+            "--heap-prof-dir",
+            "--heap-prof-interval",
+            "--heap-prof-name",
+            "--import",
+            "--install",
+            "--jsx-factory",
+            "--jsx-fragment",
+            "--jsx-import-source",
+            "--jsx-runtime",
+            "--loader",
+            "--main-fields",
+            "--max-http-header-size",
+            "--port",
             "--preload",
+            "--redirect-warnings",
+            "--require",
+            "--shell",
+            "--title",
+            "--tsconfig-override",
+            "--unhandled-rejections",
+            "--user-agent",
+            "--watch-kill-signal",
         ],
-        is_a_shell: false,
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: false,
+        command: Some("run"),
+    },
+    Interpreter {
+        names: &["deno"],
+        instead: &[],
+        with_a_value: &[
+            "-L",
+            "-c",
+            "--cert",
+            "--conditions",
+            "--config",
+            "--ext",
+            "--import-map",
+            "--inspect-publish-uid",
+            "--location",
+            "--lock",
+            "--log-level",
+            "--min-dep-age",
+            "--node-modules-linker",
+            "--preload",
+            "--require",
+            "--seed",
+        ],
+        with_a_value_inside: &[],
+        letters_go_on: false,
+        has_plus: false,
         command: Some("run"),
     },
     Interpreter {
         names: &["perl"],
         instead: &["-e", "-E"],
-        with_a_value: &["-I"],
-        is_a_shell: false,
+        with_a_value: &["-I", "-M", "-m"],
+        with_a_value_inside: &["-C", "-D", "-F", "-V", "-i", "-x", "-:"],
+        letters_go_on: false,
+        has_plus: false,
         command: None,
     },
     Interpreter {
         names: &["ruby"],
         instead: &["-e"],
-        with_a_value: &["-C", "-E", "-I", "-r", "--encoding"],
-        is_a_shell: false,
+        with_a_value: &[
+            "-C",
+            "-E",
+            "-I",
+            "-X",
+            "-r",
+            "--backtrace-limit",
+            "--crash-report",
+            "--disable",
+            "--dump",
+            "--enable",
+            "--encoding",
+            "--external-encoding",
+            "--internal-encoding",
+            "--parser",
+        ],
+        with_a_value_inside: &["-F", "-K", "-i", "-x", "-:"],
+        letters_go_on: false,
+        has_plus: false,
         command: None,
     },
 ];
@@ -123,13 +294,13 @@ impl Interpreter {
         let mut words = arguments.iter().map(String::as_str);
         let mut command = self.command;
         while let Some(word) = words.next() {
-            if word == "--" || (word == "-" && self.is_a_shell) {
+            if word == "--" || (word == "-" && self.has_plus) {
                 return words.next();
             }
             if word == "-" {
                 return None;
             }
-            let is_option = word.starts_with('-') || (self.is_a_shell && word.starts_with('+'));
+            let is_option = word.starts_with('-') || (self.has_plus && word.starts_with('+'));
             if !is_option {
                 if command.take() == Some(word) {
                     continue;
@@ -137,10 +308,11 @@ impl Interpreter {
                 return Some(word);
             }
             match self.meaning(word) {
-                Meaning::Alone => {}
                 Meaning::Instead => return None,
-                Meaning::WithTheNextWord => {
-                    words.next();
+                Meaning::Takes(values) => {
+                    for _ in 0..values {
+                        words.next();
+                    }
                 }
             }
         }
@@ -152,14 +324,14 @@ impl Interpreter {
             return Meaning::Instead;
         }
         if self.with_a_value.contains(&word) {
-            return Meaning::WithTheNextWord;
+            return Meaning::Takes(1);
         }
         if word.starts_with("--") {
             let name = word.split('=').next().unwrap_or(word);
             return if self.instead.contains(&name) {
                 Meaning::Instead
             } else {
-                Meaning::Alone
+                Meaning::Takes(0)
             };
         }
         // Several letters can share one `-`.
@@ -167,30 +339,33 @@ impl Interpreter {
             let mut short = options.iter().filter(|option| option.len() == 2);
             short.any(|option| option.ends_with(letter))
         };
-        let mut meaning = Meaning::Alone;
+        let mut values = 0;
         for (place, letter) in word.char_indices().skip(1) {
             if has(self.instead, letter) {
                 return Meaning::Instead;
             }
             if has(self.with_a_value, letter) {
                 let is_last = place + letter.len_utf8() == word.len();
-                if self.is_a_shell || is_last {
-                    meaning = Meaning::WithTheNextWord;
+                if self.letters_go_on || is_last {
+                    values += 1;
                 }
-                if !self.is_a_shell {
+                if !self.letters_go_on {
                     // The rest of the word is the value.
-                    return meaning;
+                    return Meaning::Takes(values);
                 }
             }
+            if has(self.with_a_value_inside, letter) {
+                return Meaning::Takes(values);
+            }
         }
-        meaning
+        Meaning::Takes(values)
     }
 }
 
 /// What an option means for the words after it.
 enum Meaning {
-    Alone,
-    WithTheNextWord,
+    /// So many words after it are values.
+    Takes(usize),
     /// No script follows.
     Instead,
 }
@@ -205,13 +380,6 @@ pub struct Known {
 /// The agent that a process is. Where several match, the one that finds the
 /// conversation of the process comes first, then the default agent, and then the
 /// order of the alphabet counts. A name with a `/` is a path below `home`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the search for the agents that the user started by hand calls it"
-    )
-)]
 pub fn agent_of<'a>(
     command: &[String],
     known: &'a [Known],
@@ -321,12 +489,45 @@ mod tests {
             &["python3", "-uWignore", "/opt/claude", "-c"],
             &["python3", "-uX", "dev", "/opt/claude"],
             &["bash", "-eo", "pipefail", "/opt/claude"],
+            &["bash", "-oO", "pipefail", "extglob", "/opt/claude"],
             &["bash", "-oe", "pipefail", "+o", "posix", "/opt/claude"],
             &["sh", "-", "/opt/claude"],
             &["bun", "run", "/opt/claude"],
             &["deno", "run", "-A", "--config", "x.json", "/opt/claude"],
             &["perl", "-w", "-I", "/lib", "/opt/claude"],
+            &["perl", "-Mstrict", "-MList::Util=sum", "/opt/claude"],
+            &["perl", "-M", "strict", "/opt/claude"],
+            &["perl", "-i.back", "-F/e/", "-CSE", "/opt/claude"],
+            &["perl", "-d:Trace", "-De", "-x/dev", "/opt/claude"],
             &["ruby", "-rjson", "/opt/claude"],
+            &["ruby", "-W:experimental", "-W1", "/opt/claude"],
+            &["ruby", "-Fe", "-ie", "-Ke", "-xe", "/opt/claude"],
+            &["ruby", "--enable", "gems", "/opt/claude"],
+            &["zsh", "-oerrexit", "/opt/claude"],
+            &["zsh", "-eo", "errexit", "/opt/claude"],
+            &["zsh", "--emulate", "sh", "+O", "/opt/claude"],
+            &["ksh", "-T", "1", "-oerrexit", "/opt/claude"],
+            &["fish", "-p", "/x/times", "/opt/claude"],
+            &["fish", "-NP", "/opt/claude"],
+            &["node", "--watch-path", "/x", "--watch", "/opt/claude"],
+            &["node", "--cpu-prof-dir", "/x", "/opt/claude"],
+            &["node", "--test-reporter", "spec", "/opt/claude"],
+            &["node", "--localstorage-file", "/x", "/opt/claude"],
+            &["bun", "--require", "x", "--import", "y", "/opt/claude"],
+            &["bun", "-c", "--port", "80", "/opt/claude"],
+            &[
+                "bun",
+                "-d",
+                "A:1",
+                "--tsconfig-override",
+                "x",
+                "/opt/claude",
+            ],
+            &["bun", "run", "--conditions", "x", "/opt/claude"],
+            &["bun", "--inspect", "/opt/claude"],
+            &["deno", "run", "-r", "/opt/claude"],
+            &["deno", "run", "--env-file", "--reload=x", "/opt/claude"],
+            &["deno", "-L", "info", "run", "--ext", "js", "/opt/claude"],
         ] {
             let found = agent(command, "", "");
             assert_eq!(found.as_deref(), Some("claude"), "{command:?}");
@@ -346,6 +547,13 @@ mod tests {
             &["node", "-r", "/x/claude"],
             &["bun", "/x/run", "claude"],
             &["perl", "-ne", "1", "claude"],
+            &["perl", "-m", "/x/claude", "app.pl"],
+            &["ruby", "-W1e", "1", "claude"],
+            &["ruby", "-le", "1", "claude"],
+            &["fish", "-p", "/x/claude", "app.fish"],
+            &["node", "--test-reporter", "/x/claude", "app.js"],
+            &["bun", "--preload", "/x/claude", "app.js"],
+            &["deno", "run", "-c", "/x/claude", "app.js"],
         ] {
             assert_eq!(agent(command, "", ""), None, "{command:?}");
         }
@@ -382,5 +590,19 @@ mod tests {
         assert_eq!(of("heron", "robin").as_deref(), Some("robin"));
         assert_eq!(of("robin", "claude").as_deref(), Some("robin"));
         assert_eq!(of("claude", "").as_deref(), Some("heron"));
+    }
+
+    /// The default agent wins only among those that find the conversation.
+    #[test]
+    fn a_default_agent_that_finds_no_conversation_does_not_win() {
+        let known = known(&[("finch", "heron"), ("heron", "heron"), ("ibis", "heron")]);
+        let of = |default: &str, finds: &[&str]| {
+            let finds = |agent: &str| finds.contains(&agent);
+            agent_of(&words(&["heron"]), &known, "/home/me", finds, default).map(str::to_owned)
+        };
+        assert_eq!(of("finch", &["heron", "ibis"]).as_deref(), Some("heron"));
+        assert_eq!(of("ibis", &["heron", "ibis"]).as_deref(), Some("ibis"));
+        assert_eq!(of("finch", &["ibis"]).as_deref(), Some("ibis"));
+        assert_eq!(of("ibis", &[]).as_deref(), Some("ibis"));
     }
 }

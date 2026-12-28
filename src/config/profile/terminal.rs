@@ -28,7 +28,10 @@ const fn action(path: &'static str) -> Field {
 
 impl Profile for Terminal {
     const FOLDER: &'static str = "terminals";
-    const SHIPPED: &'static [(&'static str, &'static str)] = &[];
+    const SHIPPED: &'static [(&'static str, &'static str)] = &[(
+        "kitty",
+        include_str!("../../../assets/terminals/kitty.toml"),
+    )];
     const FIELDS: &'static [Field] = &[
         action("actions.list"),
         action("actions.open"),

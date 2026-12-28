@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::path_pattern::fits;
+
 /// The size of the largest file that a person writes for the program.
 pub const BY_HAND: u64 = 1024 * 1024;
 
@@ -96,6 +98,29 @@ pub fn remove_folder(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether a file fits a full path, where `*` stands for any text inside one name.
+pub fn is_there(pattern: &str) -> bool {
+    fn is_below(place: &Path, names: &[&str]) -> bool {
+        let Some((name, rest)) = names.split_first() else {
+            return place.is_file();
+        };
+        if !name.contains('*') {
+            return is_below(&place.join(name), rest);
+        }
+        let entries = fs::read_dir(place).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|own| fits(name, own))
+            })
+            .any(|entry| is_below(&entry.path(), rest))
+    }
+    let names: Vec<&str> = pattern.split('/').filter(|name| !name.is_empty()).collect();
+    is_below(Path::new("/"), &names)
+}
+
 /// Whether this user can start the file as a program.
 pub fn is_program(path: &Path) -> bool {
     path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
@@ -159,5 +184,24 @@ pub fn remove_empty_folder(path: &Path) -> io::Result<()> {
             Err(error)
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_star_leads_to_each_fitting_file() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("me/projects/shop");
+        fs::create_dir_all(folder.join("b.jsonl")).unwrap();
+        fs::write(folder.join("a-1.jsonl"), "").unwrap();
+        let is_there = |pattern: &str| is_there(&format!("{}/{pattern}", root.path().display()));
+        assert!(is_there("me/projects/shop/a-1.jsonl"));
+        assert!(is_there("*/projects/s*/*-1.jsonl"));
+        for pattern in ["*/a-1.jsonl", "*/projects/*/b.jsonl", "none/*/*/a-1.jsonl"] {
+            assert!(!is_there(pattern), "{pattern}");
+        }
     }
 }

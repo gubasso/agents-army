@@ -1,10 +1,16 @@
 //! The only code that touches the file system, a socket, or another process.
 
+pub mod action;
+pub mod desktop;
+pub mod dwm;
 pub mod environment;
+pub mod ewmh;
 pub mod files;
 pub mod folders;
+pub mod kitty;
 pub mod log;
 pub mod process;
+pub mod processes;
 pub mod project;
 pub mod socket;
 pub mod state;

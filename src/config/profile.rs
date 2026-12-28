@@ -1,7 +1,8 @@
-//! The profiles: one file for each agent and each terminal. A file of the user
+//! The profiles: one file for each agent, terminal, and desktop. A file of the user
 //! replaces the shipped one with its name.
 
 pub mod agent;
+pub mod desktop;
 mod fields;
 pub mod terminal;
 
@@ -115,6 +116,10 @@ mod tests {
         }
         for (name, text) in terminal::Terminal::SHIPPED {
             let content = fields::read::<terminal::Terminal>(name, text.as_bytes());
+            assert!(content.is_ok(), "{name}: {content:?}");
+        }
+        for (name, text) in desktop::Desktop::SHIPPED {
+            let content = fields::read::<desktop::Desktop>(name, text.as_bytes());
             assert!(content.is_ok(), "{name}: {content:?}");
         }
     }

@@ -1,0 +1,6 @@
+# dwm with the EWMH messages for the desktops and for the active window.
+
+[actions]
+desktops = ["agents-army", "adapter", "dwm", "desktops"]
+place = ["agents-army", "adapter", "dwm", "place"]
+focus = ["agents-army", "adapter", "dwm", "focus"]

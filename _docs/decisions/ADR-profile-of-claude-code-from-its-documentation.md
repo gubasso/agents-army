@@ -14,6 +14,7 @@ The program ships a profile for Claude Code. A wrong fact in it can lose a messa
 Chosen option: the public documentation at `code.claude.com/docs/en/`, read on 2026-12-28, with version 2.1.358.
 
 - `cli-reference`: `--name`, `--append-system-prompt`, `--resume`, and the message as the last word.
+- `claude --help` and the error texts of 2.1.358: `--name`, `--append-system-prompt`, `--resume`, and `--settings` take a value after `=`. An unknown option stops the program.
 - `hooks`: the events, their fields, and the answers. `Interrupt` exists since 2.1.335, so this is the lowest version.
 - `settings` and `settings-reference`: the settings file, `--settings`, and `preferredNotifChannel`.
 - `sessions`: the file of a conversation. The page calls its entries internal, so each field for them is in `cannot`.

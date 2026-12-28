@@ -39,12 +39,17 @@ In another terminal, open a session in a folder of a git repository. The session
 ```bash
 target/debug/agents-army open worker      # a worker in this checkout
 target/debug/agents-army list             # each session with its rank, its superior, and its state
+target/debug/agents-army focus worker-shop # the tab of this session in front
 target/debug/agents-army agent list       # each coding agent that a session can use
 ```
 
 An agent reports its state only with the settings of its profile. Each profile in [`assets/agents/`](./assets/agents/) names the file and the text for them. The settings call `agents-army event`, so put the program on the `PATH`.
 
-A file `agents/<name>.toml` or `terminals/<name>.toml` in the configuration folder adds an agent or a terminal, or replaces one with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
+With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default your editor and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
+
+`list` also shows each agent that you started by hand. It has no rank, and it stands under you.
+
+A file `agents/<name>.toml`, `terminals/<name>.toml`, or `desktops/<name>.toml` in the configuration folder adds an agent, a terminal, or a desktop, or replaces one with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
 
 The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. These commands show it:
 

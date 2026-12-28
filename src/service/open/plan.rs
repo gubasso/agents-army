@@ -8,13 +8,14 @@ use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::Brief;
 use crate::domain::home::Home;
-use crate::domain::name::{NoName, SessionName, of_a_session};
+use crate::domain::name::{NoName, SessionName, USER, of_a_session};
 use crate::domain::path_pattern::PathPattern;
 use crate::domain::rank::Rank;
-use crate::domain::session::{Session, Superior, Wanted, fitting};
+use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_of_the_chain};
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
+use crate::service::by_hand::{ByHand, of_the_project};
 use crate::service::config::{must_be_right, unknown_profile};
-use crate::service::sessions::failed;
+use crate::service::sessions::{failed, unknown};
 use crate::service::{Caller, Service};
 
 /// The only sandbox that this version can use.
@@ -45,6 +46,8 @@ pub struct New {
     pub agent: String,
     pub profile: Agent,
     pub configuration: Configuration,
+    /// What the caller has to know about the new session.
+    pub warnings: Vec<String>,
     /// Every session that exists.
     pub sessions: Vec<Session>,
 }
@@ -94,9 +97,17 @@ impl<'a> Draft<'a> {
             let why = "only the user can use `--here`";
             return Err(refused("service/only-the-user", why).next("Leave `--here` out."));
         }
-        if caller.is_some() && rank == Rank::General {
-            let why = "the general stands directly under the user, so only the user opens it";
-            return Err(refused("chain/superior", why).next("Ask the user to open it."));
+        if rank.needs_a_scope() && order.desktop.is_some() {
+            let why = format!(
+                "the rank `{}` opens beside its superior, so it takes no desktop",
+                rank.name()
+            );
+            return Err(wrong_use("places/desktop", why).next("Leave `--desktop` out."));
+        }
+        if caller.is_some() && order.superior.is_some() {
+            let why = "a session opens each session under itself, so only the user can use \
+                       `--superior`";
+            return Err(refused("service/only-the-user", why).next("Leave `--superior` out."));
         }
         let brief = match (&order.brief, &caller) {
             (None, None) => None,
@@ -147,6 +158,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     let sessions = service.sessions.all();
     let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
     let above = superior(draft, &sessions)?;
+    must_be_allowed(draft, above.as_ref())?;
     let above_rank = above.as_ref().map(|session| session.rank);
     let captain = above
         .as_ref()
@@ -178,6 +190,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         project: home.project.as_ref(),
         scope: draft.order.scope.as_deref(),
         by_the_user: draft.caller.is_none(),
+        names_the_superior: draft.order.superior.is_some(),
     };
     // A second general is never an answer to `--new`.
     if (!draft.order.is_new || draft.rank == Rank::General)
@@ -188,8 +201,24 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     if draft.rank == Rank::General && !draft.order.is_new {
         must_not_wait_for_its_return(&sessions)?;
     }
+    let by_hand = service.by_hand.look(service, &sessions);
+    if let Some(project) = &home.project
+        && draft.caller.is_none()
+        && !draft.order.is_new
+    {
+        must_not_leave_out(&of_the_project(&by_hand, project), draft)?;
+    }
+    let warnings = match &home.project {
+        Some(project) if draft.rank == Rank::Captain => {
+            other_captains(&sessions, project, above.as_ref())?
+        }
+        _ => Vec::new(),
+    };
 
-    let is_in_use = |name: &str| sessions.iter().any(|one| one.name.as_str() == name);
+    let is_in_use = |name: &str| {
+        sessions.iter().any(|one| one.name.as_str() == name)
+            || by_hand.iter().any(|one| one.name.as_str() == name)
+    };
     let name = match &draft.name {
         Some(name) if is_in_use(name.as_str()) => {
             let why = format!("another session has the name `{name}`");
@@ -210,14 +239,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         general
     };
     let (agent, profile) = agent(service, draft, &configuration)?;
-    let sandbox = configuration.text(&["ranks", draft.rank.name(), "sandbox"]);
-    if let Some(sandbox) = sandbox.filter(|sandbox| sandbox != NO_SANDBOX) {
-        let why = format!("the session needs the sandbox `{sandbox}`, and no sandbox works yet");
-        return Err(refused("sandbox/none-works", why).next(format!(
-            "Set `ranks.{}.sandbox` to `{NO_SANDBOX}`, where the session can work with no sandbox.",
-            draft.rank.name()
-        )));
-    }
+    must_need_no_sandbox(draft.rank, &configuration)?;
     Ok(Plan::New(Box::new(New {
         name,
         superior,
@@ -226,8 +248,112 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         agent,
         profile,
         configuration,
+        warnings,
         sessions,
     })))
+}
+
+/// No sandbox works in this version.
+fn must_need_no_sandbox(rank: Rank, configuration: &Configuration) -> Result<(), Failure> {
+    let sandbox = configuration.text(&["ranks", rank.name(), "sandbox"]);
+    if let Some(sandbox) = sandbox.filter(|sandbox| sandbox != NO_SANDBOX) {
+        let why = format!("the session needs the sandbox `{sandbox}`, and no sandbox works yet");
+        return Err(refused("sandbox/none-works", why).next(format!(
+            "Set `ranks.{}.sandbox` to `{NO_SANDBOX}`, where the session can work with no sandbox.",
+            rank.name()
+        )));
+    }
+    Ok(())
+}
+
+/// The user can adopt an agent of the project in place of a new session.
+fn must_not_leave_out(agents: &[&ByHand], draft: &Draft<'_>) -> Result<(), Failure> {
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let command = |agent: &&ByHand| {
+        let mut words = vec![
+            "agents-army",
+            "adopt",
+            agent.name.as_str(),
+            draft.rank.name(),
+        ];
+        for (option, value) in [
+            ("--superior", &draft.order.superior),
+            ("--scope", &draft.order.scope),
+        ] {
+            if let Some(value) = value {
+                words.extend([option, value]);
+            }
+        }
+        // No argument of a command holds a NUL character.
+        shlex::try_join(words).unwrap_or_default()
+    };
+    let why = "agents that you started by hand run in this project";
+    let mut failure = refused("sessions/by-hand", why)
+        .next("Adopt one with its command below, or open a new session with `--new`.");
+    failure.commands = agents.iter().map(command).collect();
+    Err(failure)
+}
+
+/// Warn about each captain of the project in another chain. One in the same chain
+/// is a refusal.
+fn other_captains(
+    sessions: &[Session],
+    project: &Path,
+    superior: Option<&Session>,
+) -> Result<Vec<String>, Failure> {
+    let captains = captains(sessions, project, superior);
+    if let Some(first) = captains.in_the_chain {
+        let name = &first.name;
+        let why = format!("`{name}` is the captain of this project in the same chain");
+        return Err(refused("chain/captain", why).next(format!("Use `{name}`.")));
+    }
+    let others = captains.in_other_chains.into_iter();
+    let warning = |captain: &Session| {
+        let top = top_of_the_chain(sessions, captain);
+        let chain = if top.id == captain.id {
+            format!("and leads a chain of its own under the {USER}")
+        } else {
+            format!("in the chain of `{}`", top.name)
+        };
+        format!(
+            "`{}` is a captain of this project too, {chain}",
+            captain.name
+        )
+    };
+    Ok(others.map(warning).collect())
+}
+
+/// Refuse a superior that the table of the ranks does not allow.
+fn must_be_allowed(draft: &Draft<'_>, superior: Option<&Session>) -> Result<(), Failure> {
+    let rank = draft.rank;
+    if rank.stands_under(superior.map(|session| session.rank)) {
+        return Ok(());
+    }
+    let mut allowed: Vec<String> = rank
+        .superiors()
+        .iter()
+        .map(|rank| format!("a {}", rank.name()))
+        .collect();
+    if rank.stands_under(None) {
+        allowed.push(format!("the {USER}"));
+    }
+    let own = superior.map_or_else(
+        || format!("the {USER}"),
+        |session| format!("`{}`, a {}", session.name, session.rank.name()),
+    );
+    let why = format!(
+        "the rank `{}` cannot stand under {own}. It stands under {}",
+        rank.name(),
+        allowed.join(" or ")
+    );
+    let next = if draft.caller.is_some() {
+        "Open a session of another rank, or ask your superior."
+    } else {
+        "Name another session with `--superior`."
+    };
+    Err(refused("chain/superior", why).next(next))
 }
 
 /// A general that ended keeps its work, so another one takes its place only with
@@ -251,12 +377,10 @@ fn load(service: &Service, context: &Context) -> Result<Configuration, Failure> 
 
 /// The session above the new one, or `None` for the user.
 fn superior(draft: &Draft<'_>, sessions: &[Session]) -> Result<Option<Session>, Failure> {
-    let is_under_the_general = match draft.rank {
-        Rank::Colonel => true,
-        Rank::Aide => draft.caller.is_none(),
-        _ => false,
-    };
-    if !is_under_the_general {
+    if let Some(name) = &draft.order.superior {
+        return named_superior(name, sessions);
+    }
+    if draft.caller.is_some() || !draft.rank.needs_a_scope() {
         return Ok(draft.caller.clone());
     }
     let mut live = sessions.iter().filter(|session| session.is_live());
@@ -269,6 +393,23 @@ fn superior(draft: &Draft<'_>, sessions: &[Session]) -> Result<Option<Session>, 
         refused("chain/no-general", why).next("Open one with `agents-army open general`.")
     })?;
     Ok(Some(general.clone()))
+}
+
+/// The superior that the user names.
+fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, Failure> {
+    if name == USER {
+        return Ok(None);
+    }
+    let Some(superior) = sessions.iter().find(|one| one.name.as_str() == name) else {
+        let live = sessions.iter().filter(|session| session.is_live());
+        let names: Vec<String> = live.map(|session| session.name.to_string()).collect();
+        return Err(unknown(name, &names, NOT_OPENED));
+    };
+    if !superior.is_live() {
+        let why = format!("`{name}` ended, so it can lead no session");
+        return Err(refused("chain/ended", why).next("Name a session that runs."));
+    }
+    Ok(Some(superior.clone()))
 }
 
 fn home_of_the_general(service: &Service, general: &Configuration) -> Result<PathBuf, Failure> {

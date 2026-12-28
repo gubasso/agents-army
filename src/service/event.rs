@@ -36,8 +36,24 @@ pub fn take(service: &Service, id: &SessionId, event: Event, text: &str) -> Resu
     })
 }
 
+/// Take an event of an agent that the user started by hand. `caller` is the
+/// process that reports it.
+pub fn take_by_hand(
+    service: &Service,
+    caller: u32,
+    event: Event,
+    text: &str,
+) -> Result<(), Failure> {
+    let sessions = service.sessions.all();
+    let sessions = sessions.map_err(|error| failed("The event was not kept.", &error))?;
+    service
+        .by_hand
+        .take(service, &sessions, caller, event, text);
+    Ok(())
+}
+
 /// The id of the conversation in the field of an event, such as `session.id`.
-fn conversation(text: &str, field: &str) -> Option<String> {
+pub fn conversation(text: &str, field: &str) -> Option<String> {
     let event: Value = serde_json::from_str(text).ok()?;
     let id = field
         .split('.')

@@ -1,0 +1,282 @@
+//! The agents that the user started by hand. They stand under the user with no
+//! rank, and the program keeps nothing about them after its end.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use super::Service;
+use super::event::conversation;
+use crate::adapters::files;
+use crate::adapters::processes::{Process, Processes, folder, variable};
+use crate::adapters::project::checkout_of;
+use crate::config::profile::{self, agent::Agent};
+use crate::config::{Configuration, Context};
+use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
+use crate::domain::process::{Known, agent_of};
+use crate::domain::session::{Event, Session, State};
+use crate::domain::template::fill;
+
+/// An agent that no session started.
+#[derive(Clone, Debug)]
+pub struct ByHand {
+    pub name: SessionName,
+    pub pid: u32,
+    /// The name of the agent profile.
+    pub agent: String,
+    pub state: State,
+    pub dir: PathBuf,
+    pub project: Option<PathBuf>,
+}
+
+/// A process, which no later one can be: its id, and its start.
+type Id = (u32, u64);
+
+/// What the program knows about such an agent beside its process.
+#[derive(Clone, Debug)]
+struct Kept {
+    name: SessionName,
+    state: State,
+    /// The id of the conversation, as each agent profile reads it.
+    conversations: BTreeMap<String, String>,
+}
+
+/// The names and the events of these agents, as long as each one runs.
+#[derive(Debug, Default)]
+pub struct AllByHand(RefCell<BTreeMap<Id, Kept>>);
+
+/// The profiles as they are now.
+struct Profiles {
+    all: BTreeMap<String, Agent>,
+    known: Vec<Known>,
+    home: String,
+    default: String,
+}
+
+impl Profiles {
+    fn load(service: &Service) -> Self {
+        let folders = &service.folders;
+        let names = profile::names::<Agent>(folders).into_iter();
+        // A profile with a mistake names no agent that runs.
+        let all: BTreeMap<String, Agent> = names
+            .filter_map(|name| {
+                let profile = profile::load::<Agent>(folders, &name)?.content.ok()?;
+                Some((name, profile))
+            })
+            .collect();
+        let known = all.iter().map(|(name, profile)| Known {
+            agent: name.clone(),
+            process: profile.process(),
+        });
+        let configuration = Configuration::load(folders, &Context::General).ok();
+        let default = configuration.and_then(|all| all.text(&["agents", "default"]));
+        Self {
+            known: known.collect(),
+            home: folders.home.display().to_string(),
+            default: default.unwrap_or_default(),
+            all,
+        }
+    }
+
+    /// The agent that a process is.
+    fn agent_of(&self, process: &Process, kept: Option<&Kept>) -> Option<&str> {
+        let finds = |agent: &str| {
+            let files = self.all.get(agent).and_then(Agent::conversation_files);
+            let id = kept.and_then(|kept| kept.conversations.get(agent));
+            let (Some(files), Some(id)) = (files, id) else {
+                return false;
+            };
+            let words = [("conversation", id.as_str())];
+            let path = fill(&[files.to_owned()], &words).swap_remove(0);
+            let path = path
+                .strip_prefix("~/")
+                .map_or_else(|| path.clone(), |rest| format!("{}/{rest}", self.home));
+            // A star in the id fits the file of another conversation.
+            !id.contains('*') && files::is_there(&path)
+        };
+        agent_of(
+            &process.command,
+            &self.known,
+            &self.home,
+            finds,
+            &self.default,
+        )
+    }
+}
+
+fn is_of_a_session(process: &Process) -> bool {
+    variable(process.pid, "AGENTS_ARMY_SOCKET").is_some_and(|socket| !socket.is_empty())
+}
+
+impl AllByHand {
+    /// Look for the agents that run now. `sessions` holds the names in use.
+    pub fn look(&self, service: &Service, sessions: &[Session]) -> Vec<ByHand> {
+        let processes = Processes::look();
+        self.among(&processes, &Profiles::load(service), sessions)
+    }
+
+    fn among(
+        &self,
+        processes: &Processes,
+        profiles: &Profiles,
+        sessions: &[Session],
+    ) -> Vec<ByHand> {
+        let mut kept = self.0.borrow_mut();
+        let id = |process: &Process| (process.pid, process.started);
+        kept.retain(|(pid, started), _| {
+            let process = processes.get(*pid);
+            process.is_some_and(|process| process.started == *started)
+        });
+        let is_an_agent =
+            |process: &Process| profiles.agent_of(process, kept.get(&id(process))).is_some();
+        let outer: Vec<&Process> = processes
+            .all()
+            .filter(|process| is_an_agent(process) && !is_of_a_session(process))
+            .filter(|process| {
+                let above = processes.above(process.pid);
+                !above.into_iter().any(&is_an_agent)
+            })
+            .collect();
+        let mut found = Vec::new();
+        for process in outer {
+            // The process ended during the look.
+            let Some(dir) = folder(process.pid) else {
+                continue;
+            };
+            let Some(agent) = profiles.agent_of(process, kept.get(&id(process))) else {
+                continue;
+            };
+            let checkout = checkout_of(&dir).ok().flatten();
+            let is_in_use = |name: &str| {
+                sessions.iter().any(|one| one.name.as_str() == name)
+                    || kept.values().any(|one| one.name.as_str() == name)
+            };
+            let name = kept.get(&id(process)).map(|one| one.name.clone());
+            let name = name.unwrap_or_else(|| {
+                // Each worktree has the name of the main checkout.
+                let main = checkout.as_ref().map(|own| {
+                    let main = own.main(std::slice::from_ref(&dir)).ok().flatten();
+                    main.unwrap_or_else(|| own.root.clone())
+                });
+                let place = main.as_deref().unwrap_or(&dir);
+                let place = place.file_name().map(|name| name.to_string_lossy());
+                of_an_agent_started_by_hand(place.as_deref(), is_in_use)
+            });
+            let own = kept.entry(id(process)).or_insert_with(|| Kept {
+                name,
+                state: State::Unknown,
+                conversations: BTreeMap::new(),
+            });
+            found.push(ByHand {
+                name: own.name.clone(),
+                pid: process.pid,
+                agent: agent.to_owned(),
+                state: own.state,
+                dir,
+                project: checkout.map(|own| own.root),
+            });
+        }
+        found
+    }
+
+    /// Take an event of the agent above a process, whatever else the text says.
+    pub fn take(
+        &self,
+        service: &Service,
+        sessions: &[Session],
+        caller: u32,
+        event: Event,
+        text: &str,
+    ) {
+        let processes = Processes::look();
+        let profiles = Profiles::load(service);
+        let found = self.among(&processes, &profiles, sessions);
+        let above = processes.above(caller);
+        let agent = found
+            .iter()
+            .find(|agent| above.iter().any(|one| one.pid == agent.pid));
+        let Some(agent) = agent else {
+            return;
+        };
+        let mut kept = self.0.borrow_mut();
+        let own = kept.iter_mut().find(|((pid, _), _)| *pid == agent.pid);
+        let Some((_, own)) = own else {
+            return;
+        };
+        for (name, profile) in &profiles.all {
+            let field = profile.conversation_field();
+            if let Some(id) = field.and_then(|field| conversation(text, field)) {
+                own.conversations.insert(name.clone(), id);
+            }
+        }
+        // The id can tell another agent.
+        let process = processes.get(agent.pid);
+        let now = process.and_then(|process| profiles.agent_of(process, Some(own)));
+        let now = now.and_then(|agent| profiles.all.get(agent));
+        own.state = match own.state.after(event, now.is_some_and(Agent::tells_turns)) {
+            // The process runs on, and can start another conversation.
+            State::Ended => State::Unknown,
+            state => state,
+        };
+    }
+}
+
+/// The agents of one project.
+pub fn of_the_project<'a>(all: &'a [ByHand], project: &Path) -> Vec<&'a ByHand> {
+    let own = |agent: &&ByHand| agent.project.as_deref() == Some(project);
+    all.iter().filter(own).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    // VERIFIES chain:unknown-session-stands-under-user
+    #[test]
+    fn a_later_process_with_the_same_id_is_another_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("shop");
+        std::fs::create_dir(&dir).unwrap();
+        let mut child = Command::new("sleep")
+            .arg("600")
+            .current_dir(&dir)
+            .env_remove("AGENTS_ARMY_SOCKET")
+            .spawn()
+            .unwrap();
+        let profiles = Profiles {
+            all: BTreeMap::new(),
+            known: vec![Known {
+                agent: "heron".to_owned(),
+                process: vec!["heron".to_owned()],
+            }],
+            home: String::new(),
+            default: String::new(),
+        };
+        let all = AllByHand::default();
+        let look = |started: u64| {
+            let process = Process {
+                pid: child.id(),
+                parent: 0,
+                started,
+                command: vec!["heron".to_owned()],
+            };
+            let found = all.among(&Processes::of([process]), &profiles, &[]);
+            (found[0].name.to_string(), found[0].state)
+        };
+        let first = look(1);
+        for kept in all.0.borrow_mut().values_mut() {
+            kept.state = State::Working;
+        }
+        let again = look(1);
+        // The first process ended, and its id and its name are free.
+        let other = look(2);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let name = "agent-shop".to_owned();
+        assert_eq!(first, (name.clone(), State::Unknown));
+        assert_eq!(again, (name.clone(), State::Working));
+        assert_eq!(other, (name, State::Unknown));
+    }
+}

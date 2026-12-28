@@ -36,7 +36,7 @@ acceptance *args:
     cargo build
     cargo nextest run --test acceptance {{ args }}
 
-# Run the tests with a real desktop. They open windows and use paid agents.
+# Run the tests with a real desktop. They open windows, use paid agents, and leave a trust entry of a temporary folder in the file of the agent.
 host-test *args:
     cargo build
     cargo nextest run --test host {{ args }}

@@ -1,4 +1,4 @@
-//! The command lines of `open` and `list`.
+//! The command lines of `open`, `focus`, and `list`.
 
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ fn rank() -> impl clap::builder::TypedValueParser<Value = Rank> {
         .try_map(|text| Rank::parse(&text).ok_or("no rank"))
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 #[command(after_help = "\
 Exit codes:
   0   a session opened, or one of the user already fits
@@ -35,9 +35,17 @@ pub struct OpenArgs {
     /// The part of the work in one line. An aide and a colonel need one.
     #[arg(long, allow_hyphen_values = true)]
     pub scope: Option<String>,
+    /// The session above this one, or `user`. Only the user can give it. By default,
+    /// it is the caller, and for a colonel and an aide the general.
+    #[arg(long, value_name = "SESSION")]
+    pub superior: Option<String>,
     /// The agent profile. By default, it is the one of the rank.
     #[arg(long)]
     pub agent: Option<String>,
+    /// The desktop of the window. An aide and a colonel take none, because they open
+    /// beside their superior.
+    #[arg(long)]
+    pub desktop: Option<String>,
     /// Open a session also where another one can take the order.
     #[arg(long)]
     pub new: bool,
@@ -47,6 +55,18 @@ pub struct OpenArgs {
     /// Run the session in a tab.
     #[arg(long)]
     pub tab: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0   the tab is in front, or its place was printed
+  1   no session has the name, or no tab holds it
+  2   wrong use
+  78  a profile holds a mistake")]
+pub struct FocusArgs {
+    /// The name of the session.
+    pub session: String,
 }
 
 #[derive(Debug, Args)]

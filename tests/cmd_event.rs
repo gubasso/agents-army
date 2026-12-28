@@ -76,7 +76,8 @@ fn an_event_ends_well_in_each_case() {
     // An agent of the user that no session started.
     assert_eq!(world.user(&["event", "prompt"]).ok().stdout, "");
     let alone = world.command(&["event", "prompt"]);
-    let _ = alone.without_env("XDG_RUNTIME_DIR").run().ok();
+    let alone = alone.without_env("XDG_RUNTIME_DIR").run().ok();
+    let _ = alone.error_says("XDG_RUNTIME_DIR");
     assert_eq!(world.session("worker-shop")["state"], "idle");
 
     world.service.stop();

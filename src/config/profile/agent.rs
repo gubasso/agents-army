@@ -21,12 +21,19 @@ pub struct Agent {
     events: BTreeMap<String, String>,
     #[serde(default)]
     fields: Fields,
+    #[serde(default)]
+    conversation: Conversation,
     process: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct Fields {
     conversation: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+struct Conversation {
+    files: Option<String>,
 }
 
 impl Agent {
@@ -50,14 +57,12 @@ impl Agent {
         self.fields.conversation.as_deref()
     }
 
+    /// The path of the files with a conversation.
+    pub fn conversation_files(&self) -> Option<&str> {
+        self.conversation.files.as_deref()
+    }
+
     /// The names of the program of a running agent.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the search for the agents that the user started by hand calls it"
-        )
-    )]
     pub fn process(&self) -> Vec<String> {
         let own = || vec![last_part(&self.start[0]).to_owned()];
         self.process.clone().unwrap_or_else(own)

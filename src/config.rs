@@ -8,7 +8,7 @@ mod problem;
 pub mod profile;
 mod types;
 
-pub use key::{Key, unknown_key};
+pub use key::{Key, nearest, unknown_key};
 pub use levels::{Configuration, Context, Reading};
 pub use options::{Default, Setting, settings};
 pub use problem::Problem;

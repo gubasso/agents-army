@@ -28,7 +28,7 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
             let socket = client::socket_of_the_caller(&runtime);
             client::ask(&socket, &request, Some(LIMIT), NOT_CHECKED)
         })
-        .filter(|answer| !matches!(answer, Err(failure) if failure.code == client::NO_ANSWER));
+        .filter(|answer| !matches!(answer, Err(failure) if *failure.code == *client::NO_ANSWER));
     let answer = match answer {
         Some(answer) => answer,
         None => service::check_configuration(&find_folders()?, &context),

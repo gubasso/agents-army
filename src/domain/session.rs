@@ -1,6 +1,6 @@
 //! One session: what the program keeps about it, and what its events change.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +132,8 @@ pub struct Wanted<'a> {
     pub scope: Option<&'a str>,
     /// Whether the user calls, and not a session.
     pub by_the_user: bool,
+    /// Whether the caller named the superior.
+    pub names_the_superior: bool,
 }
 
 impl Session {
@@ -148,7 +150,7 @@ impl Session {
             // Only one runs at a time, also after a change of its folder.
             Rank::General => true,
             Rank::Aide | Rank::Colonel => has_the_superior && self.scope.as_deref() == wanted.scope,
-            Rank::Worker | Rank::Lieutenant if wanted.by_the_user => {
+            Rank::Worker | Rank::Lieutenant if wanted.by_the_user && !wanted.names_the_superior => {
                 self.project.as_ref() == wanted.project
             }
             _ => {
@@ -173,6 +175,35 @@ pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a S
                 &session.id,
             )
         })
+}
+
+/// The live captains of a project, for a new one below a superior.
+#[derive(Debug, Default)]
+pub struct Captains<'a> {
+    /// The one in the chain of the new captain.
+    pub in_the_chain: Option<&'a Session>,
+    pub in_other_chains: Vec<&'a Session>,
+}
+
+/// Find the captains of a project. Under the user, a new captain is the top of a
+/// chain of its own.
+pub fn captains<'a>(
+    sessions: &'a [Session],
+    project: &Path,
+    superior: Option<&Session>,
+) -> Captains<'a> {
+    let top = superior.map(|superior| &top_of_the_chain(sessions, superior).id);
+    let live = sessions.iter().filter(|session| {
+        session.rank == Rank::Captain
+            && session.is_live()
+            && session.project.as_deref() == Some(project)
+    });
+    let (own, in_other_chains): (Vec<_>, Vec<_>) =
+        live.partition(|session| Some(&top_of_the_chain(sessions, session).id) == top);
+    Captains {
+        in_the_chain: own.first().copied(),
+        in_other_chains,
+    }
 }
 
 /// The session directly under the user at the top of the chain of a session.
@@ -226,6 +257,7 @@ mod tests {
             project: Some(&"/shop".into()),
             scope: Some("login"),
             by_the_user: superior.is_none(),
+            names_the_superior: false,
         };
         fitting(sessions, &wanted).map(|session| session.id.0.clone())
     }
@@ -270,6 +302,57 @@ mod tests {
             one.project = Some("/blog".into());
         }
         assert_eq!(worker(&all, "/shop"), None);
+    }
+
+    #[test]
+    fn with_a_named_superior_only_its_own_worker_fits() {
+        let all = [
+            session("1", Rank::Worker, under("0"), "/shop"),
+            session("2", Rank::Worker, Superior::User, "/shop"),
+            session("3", Rank::Worker, Superior::User, "/shop@a"),
+        ];
+        let worker = |superior: &Superior, dir: &str| {
+            let wanted = Wanted {
+                rank: Rank::Worker,
+                superior,
+                dir: &dir.into(),
+                project: Some(&"/shop".into()),
+                scope: None,
+                by_the_user: true,
+                names_the_superior: true,
+            };
+            fitting(&all, &wanted).map(|session| session.id.0.clone())
+        };
+        assert_eq!(worker(&Superior::User, "/shop").as_deref(), Some("2"));
+        assert_eq!(worker(&under("0"), "/shop").as_deref(), Some("1"));
+        assert_eq!(worker(&under("0"), "/shop@a"), None);
+    }
+
+    // VERIFIES chain:one-captain-per-project
+    #[test]
+    fn a_project_has_one_captain_in_each_chain() {
+        let mut all = vec![
+            session("1", Rank::General, Superior::User, "/home"),
+            session("2", Rank::Colonel, under("1"), "/home"),
+            session("3", Rank::Captain, under("2"), "/shop"),
+            session("4", Rank::Captain, Superior::User, "/shop"),
+        ];
+        let ids = |all: &[Session], superior: Option<usize>| {
+            let found = captains(all, Path::new("/shop"), superior.map(|one| &all[one]));
+            let others = found.in_other_chains.iter();
+            let others: String = others.map(|one| one.id.0.as_str()).collect();
+            (found.in_the_chain.map(|one| one.id.0.clone()), others)
+        };
+        // The colonel stands in the chain of the general too.
+        for superior in [0, 1] {
+            let expected = (Some("3".to_owned()), "4".to_owned());
+            assert_eq!(ids(&all, Some(superior)), expected);
+        }
+        assert_eq!(ids(&all, None), (None, "34".to_owned()));
+        // One that ended leads nothing, and another project does not count.
+        all[2].state = State::Ended;
+        all[3].project = Some("/blog".into());
+        assert_eq!(ids(&all, Some(0)), (None, String::new()));
     }
 
     #[test]

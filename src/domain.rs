@@ -10,5 +10,6 @@ pub mod process;
 pub mod rank;
 pub mod secret;
 pub mod session;
+pub mod tabs;
 pub mod template;
 pub mod text;

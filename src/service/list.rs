@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::Service;
+use super::by_hand::ByHand;
 use super::sessions::failed;
 use crate::adapters::project::root_of;
 use crate::domain::name::USER;
@@ -21,7 +22,13 @@ pub fn list(service: &Service, live: bool, dir: Option<&str>) -> Answer {
         (!live || session.is_live()) && (project.is_none() || session.project == project)
     });
     let shown = shown.map(|session| listed(&sessions, session));
-    Ok(Reply::Sessions(shown.collect()))
+    let by_hand = service.by_hand.look(service, &sessions);
+    let by_hand = by_hand
+        .iter()
+        .filter(|agent| project.is_none() || agent.project == project);
+    Ok(Reply::Sessions(
+        shown.chain(by_hand.map(by_the_user)).collect(),
+    ))
 }
 
 fn root_for_the_filter(dir: &str) -> Result<std::path::PathBuf, Failure> {
@@ -47,6 +54,24 @@ fn listed(all: &[Session], session: &Session) -> Listed {
         generation: session.generation,
         context_tokens: None,
         chain: top_of_the_chain(all, session).name.to_string(),
+        older_rules: false,
+    }
+}
+
+/// An agent that the user started by hand.
+fn by_the_user(agent: &ByHand) -> Listed {
+    Listed {
+        name: agent.name.to_string(),
+        rank: None,
+        superior: USER.to_owned(),
+        task: None,
+        agent: agent.agent.clone(),
+        state: agent.state,
+        dir: agent.dir.display().to_string(),
+        scope: None,
+        generation: 1,
+        context_tokens: None,
+        chain: agent.name.to_string(),
         older_rules: false,
     }
 }

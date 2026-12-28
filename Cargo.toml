@@ -69,9 +69,11 @@ regex = "1.13.2"
 rustix = { version = "1.1.7", features = ["fs", "process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+shlex = "2.0.1"
 strsim = "0.11.1"
 thiserror = "2.0.27"
 tokio = { version = "1.55.1", default-features = false, features = ["rt", "net", "signal", "io-util", "macros", "time", "process", "sync"] }
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
+x11rb = "0.14.0"

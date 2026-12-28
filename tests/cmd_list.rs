@@ -7,7 +7,7 @@ mod support;
 
 use std::fs;
 
-use support::{WIDE, World};
+use support::{AgentProfile, WIDE, World, wait_for};
 
 // VERIFIES program:output-fits-its-reader
 #[test]
@@ -78,6 +78,126 @@ fn the_options_leave_sessions_out() {
     fs::create_dir_all(&outside).unwrap();
     let words = ["list", "--dir", &outside.display().to_string()];
     let _ = world.user(&words).refused().error_says("Downloads");
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn an_agent_of_the_user_shows_as_long_as_it_runs() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let tab = world.in_lark(&shop.dir, &["claude"]);
+    let agent = world.agent_on(tab.main());
+    let name = world.unknown_session(&shop.dir);
+    let session = world.session(&name);
+    assert_eq!(session["superior"], "user");
+    assert_eq!(session["agent"], "claude");
+    assert_eq!(session["chain"], name);
+    // Its events tell what it does, as in a session.
+    agent.start_turn("Look at the cart.");
+    world.wait_for_session(&name, "state", "working");
+    agent.end_turn();
+    world.wait_for_session(&name, "state", "idle");
+    // After the end of a conversation, the process can start another one.
+    let _ = agent.run(&["event", "ended"]).ok();
+    world.wait_for_session(&name, "state", "unknown");
+    let row = world.user(&["list", "--live"]).ok();
+    assert!(
+        row.stdout.starts_with(&format!("{name}\t-\tuser\t")),
+        "{row}"
+    );
+
+    // Another one of the project has another name.
+    let second = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    wait_for("second agent", || {
+        (world.sessions().len() == 2).then_some(())
+    });
+    let mut names = world.session_names();
+    names.dedup();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&name));
+    second.end();
+    second.wait_for_the_end();
+    assert_eq!(world.session_names(), [name]);
+    let blog = world.project("blog");
+    let words = ["list", "--dir", &blog.dir.display().to_string()];
+    assert_eq!(world.user(&words).ok().stdout, "");
+    agent.end();
+    agent.wait_for_the_end();
+    assert_eq!(world.session_names(), [] as [String; 0]);
+}
+
+// VERIFIES sessions:session-has-its-own-name
+#[test]
+fn an_agent_of_the_user_has_the_name_of_its_folder() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    // The files of git stand apart from this checkout.
+    let apart = world.path("~/Projects/apart");
+    let git = format!("--separate-git-dir={}", world.path("~/vault.git").display());
+    let folder = apart.display().to_string();
+    shop.git(&["clone", "--quiet", &git, ".", &folder]);
+    let outside = world.path("~/Downloads");
+    fs::create_dir_all(&outside).unwrap();
+    for (dir, name) in [
+        (&login, "agent-shop"),
+        (&shop.dir, "agent-shop-2"),
+        (&apart, "agent-apart"),
+        (&outside, "agent-downloads"),
+    ] {
+        let _ = world.agent_on(world.in_lark(dir, &["claude"]).main());
+        assert_eq!(world.unknown_session(dir), name);
+    }
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn of_two_agents_one_inside_the_other_only_the_outer_one_shows() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = AgentProfile::new("robin").without_its_settings();
+    world.install_agent(&agent);
+    let outer = AgentProfile::new("heron").without_its_settings();
+    world.install_agent(&outer);
+    // The outer program is a script, and the inner agent is its child.
+    world.install_shell_program("heron", "robin\ntrue\n");
+    let tab = world.in_lark(&shop.dir, &["heron"]);
+    let inner = world.agent_on(tab.main());
+    assert_eq!(inner.program(), "robin");
+    let name = world.unknown_session(&shop.dir);
+    assert_eq!(world.session(&name)["agent"], "heron");
+    assert_eq!(world.session_names(), [name]);
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn the_conversation_tells_which_profile_an_agent_has() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let heron = AgentProfile::new("heron");
+    world.install_agent(&heron);
+    let finch = AgentProfile::new("finch").process(&["heron"]);
+    world.install_agent(&finch);
+    // `ibis` finds each conversation of `heron` too.
+    let ibis = AgentProfile::new("ibis").process(&["heron"]);
+    world.install_agent(&ibis);
+    let files = |name: &str| format!("~/.{name}/sessions/{{conversation}}.jsonl");
+    let text = ibis.toml().replace(&files("ibis"), &files("heron"));
+    assert_ne!(text, ibis.toml());
+    world.write("~/.config/agents-army/agents/ibis.toml", &text);
+    world.configure("[agents]\ndefault = \"finch\"\n");
+
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    agent.start_turn("Hello.");
+    agent.end_turn();
+    world.wait_for_session(&name, "agent", "heron");
+    // Of the two that find it, the default one counts.
+    world.configure("[agents]\ndefault = \"ibis\"\n");
+    assert_eq!(world.session(&name)["agent"], "ibis");
+    fs::remove_dir_all(world.path("~/.heron/sessions")).unwrap();
+    world.configure("[agents]\ndefault = \"finch\"\n");
+    assert_eq!(world.session(&name)["agent"], "finch");
 }
 
 // VERIFIES service:missing-service-is-named

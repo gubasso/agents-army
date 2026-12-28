@@ -1,17 +1,18 @@
-//! `open` and `list`.
+//! `open`, `focus`, and `list`.
 
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 
 use super::{client, runtime_folder};
 use crate::adapters::{files, process};
-use crate::cli::sessions::{ListArgs, OpenArgs};
+use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs};
 use crate::domain::rank::Rank;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Opened, Order, Reply, Request, Start};
 use crate::ui;
 
 const NOT_OPENED: &str = "No session opened.";
+const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The sessions were not shown.";
 
 pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
@@ -23,6 +24,11 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
     let has_a_terminal = || io::stdin().is_terminal() && io::stdout().is_terminal();
     let is_here = args.here
         || (!args.tab && !opens_beside && client::own_socket().is_none() && has_a_terminal());
+    if is_here && args.desktop.is_some() {
+        let why = "the session would run in this terminal, which stays on its desktop";
+        let failure = Failure::new(Exit::WrongUse, "places/desktop", NOT_OPENED, why);
+        return Err(failure.next("Give `--tab` with `--desktop`."));
+    }
     let order = Order {
         rank: args.rank,
         dir,
@@ -30,7 +36,9 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
         name: args.name,
         brief: args.brief.as_deref().map(brief).transpose()?,
         scope: args.scope,
+        superior: args.superior,
         agent: args.agent,
+        desktop: args.desktop,
         is_new: args.new,
         is_here,
     };
@@ -43,6 +51,26 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
             })
         }
         _ => Err(client::wrong_answer(NOT_OPENED)),
+    }
+}
+
+/// Show the general that runs, or open one.
+pub fn show_the_general() -> Result<Exit, Failure> {
+    open(OpenArgs {
+        rank: Some(Rank::General),
+        ..OpenArgs::default()
+    })
+}
+
+pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {
+    let runtime = runtime_folder(NOT_FOCUSED)?;
+    let request = Request::Focus { name: args.session };
+    match client::call(&runtime, &request, None, NOT_FOCUSED)? {
+        Reply::Place(place) => {
+            ui::sessions::place(&place)?;
+            Ok(Exit::Done)
+        }
+        _ => Err(client::wrong_answer(NOT_FOCUSED)),
     }
 }
 

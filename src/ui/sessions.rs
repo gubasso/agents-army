@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::table::{Cell, Color, table};
 use crate::domain::session::State;
 use crate::domain::text::visible;
-use crate::protocol::{Failure, Listed, Opened};
+use crate::protocol::{Failure, Listed, Opened, ShownPlace};
 
 /// Tell which session takes the order, and where it works.
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
@@ -22,7 +22,27 @@ pub fn opened(opened: &Opened) -> Result<(), Failure> {
         let given = visible(given);
         let _ = writeln!(text, "This is the home of its rank, and not `{given}`.");
     }
-    super::text(&text)
+    super::text(&text)?;
+    super::warn(&opened.warnings);
+    Ok(())
+}
+
+/// Tell where the tab of a session is.
+pub fn place(place: &ShownPlace) -> Result<(), Failure> {
+    let end = if place.in_front {
+        " It is in front now."
+    } else {
+        ""
+    };
+    super::text(&format!(
+        "`{}` runs in the tab `{}` of the window `{}` in `{}`.{end}\n",
+        place.name,
+        visible(&place.tab),
+        visible(&place.window),
+        visible(&place.terminal),
+    ))?;
+    super::warn(&place.warnings);
+    Ok(())
 }
 
 /// Print one line for each session, with its name first.

@@ -1,0 +1,56 @@
+//! The actions of the shipped terminal and desktop profiles. Each one reads one
+//! JSON object from stdin and prints one.
+
+use std::io;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::adapters::action::Input;
+use crate::adapters::{dwm, files, kitty};
+use crate::cli::adapter::{AdapterCommand, Dwm, Kitty};
+use crate::protocol::Exit;
+use crate::ui;
+
+/// The most bytes that an action gets.
+const LARGEST: u64 = 16 * 1024 * 1024;
+
+pub fn run(command: AdapterCommand) -> Exit {
+    let done = match command {
+        AdapterCommand::Kitty(action) => match action {
+            Kitty::List => kitty::list().and_then(print),
+            Kitty::Open => input().and_then(|input| print(kitty::open(&input)?)),
+            Kitty::Focus => input().and_then(|input| kitty::focus(&input)),
+            Kitty::Close => input().and_then(|input| kitty::close(&input)),
+            Kitty::Screen => input().and_then(|input| print(kitty::screen(&input)?)),
+            Kitty::Type => input().and_then(|input| kitty::enter(&input)),
+            Kitty::Start { file } => Err(kitty::become_the_program(&file)),
+        },
+        AdapterCommand::Dwm(action) => match action {
+            Dwm::Desktops => dwm::desktops().and_then(print),
+            Dwm::Place => input().and_then(|input| dwm::place(&input)),
+            Dwm::Focus => input().and_then(|input| dwm::focus(&input)),
+        },
+    };
+    match done {
+        Ok(()) => Exit::Done,
+        // The program that called the action shows the text as the cause.
+        Err(why) => {
+            ui::message(&format!("{why}\n"));
+            Exit::Failed
+        }
+    }
+}
+
+fn input<T: DeserializeOwned>() -> Result<T, String> {
+    let text = files::read_up_to(io::stdin().lock(), LARGEST);
+    let text = text.map_err(|error| format!("stdin cannot be read: {error}"))?;
+    let input = serde_json::from_slice::<Input<T>>(&text);
+    let input = input.map_err(|error| format!("stdin holds no input of the action: {error}"))?;
+    Ok(input.content)
+}
+
+fn print(content: impl Serialize) -> Result<(), String> {
+    let text = serde_json::to_string(&content).map_err(|error| error.to_string())?;
+    ui::text(&format!("{text}\n")).map_err(|failure| failure.why)
+}

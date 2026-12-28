@@ -20,6 +20,8 @@ pub enum Request {
     Config { context: Context, ask: Ask },
     /// A session for an order.
     Open(Order),
+    /// The place of a session, and for the user its tab in front.
+    Focus { name: String },
     /// The caller could not become the agent of a session that opened with
     /// `--here`.
     NotStarted { id: SessionId },
@@ -43,7 +45,10 @@ pub struct Order {
     pub name: Option<String>,
     pub brief: Option<GivenBrief>,
     pub scope: Option<String>,
+    /// The name of the superior, or `user`. Only the user can give it.
+    pub superior: Option<String>,
     pub agent: Option<String>,
+    pub desktop: Option<String>,
     pub is_new: bool,
     /// Whether the agent runs in the terminal of the caller.
     pub is_here: bool,
@@ -77,6 +82,7 @@ pub type Answer = Result<Reply, Failure>;
 pub enum Reply {
     Config(Settings),
     Opened(Opened),
+    Place(ShownPlace),
     Sessions(Vec<Listed>),
     Agents(Vec<ListedAgent>),
     Nothing,
@@ -92,6 +98,21 @@ pub struct Opened {
     /// Whether it ran before.
     pub was_there: bool,
     pub start: Option<Start>,
+    /// What the caller has to know about a session that opened.
+    pub warnings: Vec<String>,
+}
+
+/// The tab of a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownPlace {
+    pub name: String,
+    /// The name of the terminal profile.
+    pub terminal: String,
+    pub window: String,
+    pub tab: String,
+    pub in_front: bool,
+    /// The mistakes of the configuration that did not stop the command.
+    pub warnings: Vec<String>,
 }
 
 /// The program that the caller becomes.
@@ -145,10 +166,14 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     /// A fixed name, such as `config/mistake`.
-    pub code: String,
+    pub code: Box<str>,
     pub what: String,
     pub why: String,
-    pub next: Option<String>,
+    pub next: Option<Box<str>>,
+    /// Commands for the caller, each on a line of its own.
+    pub commands: Box<[String]>,
+    /// The mistakes of the configuration that did not cause the failure.
+    pub warnings: Box<[String]>,
     pub exit: Exit,
 }
 
@@ -168,17 +193,19 @@ pub enum Exit {
 impl Failure {
     pub fn new(exit: Exit, code: &str, what: &str, why: impl Into<String>) -> Self {
         Self {
-            code: code.to_owned(),
+            code: code.into(),
             what: what.to_owned(),
             why: why.into(),
             next: None,
+            commands: Box::default(),
+            warnings: Box::default(),
             exit,
         }
     }
 
     #[must_use]
     pub fn next(mut self, step: impl Into<String>) -> Self {
-        self.next = Some(step.into());
+        self.next = Some(step.into().into());
         self
     }
 }
@@ -204,7 +231,7 @@ mod tests {
         #[test]
         fn a_message_is_one_line_and_arrives_as_it_was(why in ".*", next in prop::option::of(".*")) {
             let mut failure = Failure::new(Exit::Failed, "a/b", "Nothing.", why);
-            failure.next = next;
+            failure.next = next.map(Into::into);
             let sent: Answer = Err(failure);
             let line = encode(&sent).unwrap();
             prop_assert_eq!(line.iter().position(|byte| *byte == b'\n'), Some(line.len() - 1));

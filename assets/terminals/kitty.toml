@@ -1,0 +1,10 @@
+# kitty, through its remote control. It needs `allow_remote_control` and
+# `listen_on` in kitty.conf.
+
+[actions]
+list = ["agents-army", "adapter", "kitty", "list"]
+open = ["agents-army", "adapter", "kitty", "open"]
+focus = ["agents-army", "adapter", "kitty", "focus"]
+close = ["agents-army", "adapter", "kitty", "close"]
+screen = ["agents-army", "adapter", "kitty", "screen"]
+type = ["agents-army", "adapter", "kitty", "type"]

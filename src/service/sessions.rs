@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::sleep;
@@ -13,7 +15,9 @@ use super::{Caller, Connection};
 use crate::adapters::folders::session_socket;
 use crate::adapters::state::{Change, State, StateError};
 use crate::adapters::{files, socket};
+use crate::config::nearest;
 use crate::domain::session::{Session, SessionId};
+use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
 
 /// The folder of the state with one folder for each session.
@@ -57,6 +61,21 @@ impl Sessions {
             }
         }
         Ok(all)
+    }
+
+    /// A value in a file of the state, or `None` where no file is.
+    pub fn read<T: DeserializeOwned>(&self, file: &str) -> Result<Option<T>, StateError> {
+        let file = Path::new(file);
+        let text = self.state.borrow_mut().read(file)?;
+        let value = text.map(|text| serde_json::from_slice(&text)).transpose();
+        value.map_err(|error| StateError::Damaged(file.to_owned(), error))
+    }
+
+    pub fn write(&self, file: &str, value: &impl Serialize) -> Result<(), StateError> {
+        let file = PathBuf::from(file);
+        let text = serde_json::to_vec_pretty(value)
+            .map_err(|error| StateError::Damaged(file.clone(), error))?;
+        self.state.borrow_mut().commit(&[Change::Write(file, text)])
     }
 
     pub fn save(&self, session: &Session) -> Result<(), StateError> {
@@ -160,4 +179,14 @@ fn file_of(id: &SessionId) -> PathBuf {
 pub fn failed(what: &str, error: &StateError) -> Failure {
     Failure::new(Exit::Failed, "service/state", what, error.to_string())
         .next("Make sure that this user can read and write there, and that the disk has space.")
+}
+
+/// The failure of a name that no session has.
+pub fn unknown(name: &str, names: &[String], what: &str) -> Failure {
+    let why = format!("no session has the name `{}`", visible(name));
+    let failure = Failure::new(Exit::Failed, "sessions/unknown", what, why);
+    failure.next(nearest(names, name).map_or_else(
+        || "Run `agents-army list`, which shows each session.".to_owned(),
+        |near| format!("Use `{near}`, if you mean that session."),
+    ))
 }

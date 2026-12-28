@@ -1,0 +1,213 @@
+//! `focus`: the place of a session, and its way to the front.
+
+use std::path::Path;
+
+use super::by_hand::ByHand;
+use super::places::{self, Named, failed};
+use super::sessions::{failed as not_read, unknown};
+use super::{Caller, Service};
+use crate::adapters::processes::variable;
+use crate::adapters::terminal::{self, Place, Tab, Windows};
+use crate::config::profile::{desktop::Desktop, terminal::Terminal};
+use crate::config::{Configuration, Context, Problem};
+use crate::domain::session::Session;
+use crate::protocol::{Answer, Exit, Failure, Reply, ShownPlace};
+
+const NOT_SHOWN: &str = "Nothing came to the front.";
+
+/// What the tab of the program that the caller looks for holds.
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    Session(&'a Session),
+    ByHand(&'a ByHand),
+}
+
+/// The tab of a session as it is now.
+struct Found {
+    terminal: Named<Terminal>,
+    place: Place,
+    desktop_window: Option<String>,
+}
+
+/// Bring the tab to the front for the user. A session reads only its place.
+pub async fn focus(service: &Service, caller: &Caller, name: &str) -> Answer {
+    // Every context reads the same file, and the mistakes show also with a failure.
+    let general = Configuration::load(&service.folders, &Context::General);
+    let problems = general.map_or_else(|_| Vec::new(), |all| all.problems);
+    let warnings = problems.iter().map(Problem::text);
+    match place_of(service, caller, name).await {
+        Ok(place) => Ok(Reply::Place(ShownPlace {
+            warnings: warnings.collect(),
+            ..place
+        })),
+        Err(failure) => Err(Failure {
+            warnings: warnings.collect(),
+            ..failure
+        }),
+    }
+}
+
+async fn place_of(service: &Service, caller: &Caller, name: &str) -> Result<ShownPlace, Failure> {
+    let sessions = service.sessions.all();
+    let sessions = sessions.map_err(|error| not_read(NOT_SHOWN, &error))?;
+    let by_hand = service.by_hand.look(service, &sessions);
+    let session = sessions.iter().find(|one| one.name.as_str() == name);
+    let session = session.map(Target::Session);
+    let target = session.or_else(|| {
+        let mut all = by_hand.iter();
+        all.find(|one| one.name.as_str() == name)
+            .map(Target::ByHand)
+    });
+    let Some(target) = target else {
+        let names = sessions.iter().map(|one| &one.name);
+        let names = names.chain(by_hand.iter().map(|one| &one.name));
+        let names: Vec<String> = names.map(ToString::to_string).collect();
+        return Err(unknown(name, &names, NOT_SHOWN));
+    };
+    let configuration = configuration_of(service, target)?;
+    places::must_exist(&service.folders, &configuration, NOT_SHOWN)?;
+    let found = find(service, target, &configuration).await?;
+    if *caller == Caller::User {
+        let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN)?;
+        bring_to_the_front(desktop.as_ref(), &found).await?;
+    }
+    Ok(ShownPlace {
+        name: name.to_owned(),
+        terminal: found.terminal.name,
+        window: found.place.window,
+        tab: found.place.tab,
+        in_front: *caller == Caller::User,
+        warnings: Vec::new(),
+    })
+}
+
+/// Bring the tab of a session to the front for the user, also where its desktop has
+/// no profile that works.
+pub async fn show(service: &Service, session: &Session) -> Result<(), Failure> {
+    let target = Target::Session(session);
+    let configuration = configuration_of(service, target)?;
+    let found = find(service, target, &configuration).await?;
+    let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN);
+    let desktop = desktop.unwrap_or_else(|failure| {
+        tracing::warn!("the desktop shows no window: {}", failure.why);
+        None
+    });
+    bring_to_the_front(desktop.as_ref(), &found).await
+}
+
+fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configuration, Failure> {
+    let project = match target {
+        Target::Session(session) => session.project.as_deref(),
+        Target::ByHand(agent) => agent.project.as_deref(),
+    };
+    // The values of a project that is gone count no more.
+    let project = project.filter(|project| project.is_dir());
+    let context = project.map_or(Context::General, |project| {
+        Context::Folder(project.display().to_string())
+    });
+    Configuration::load(&service.folders, &context).map_err(|error| {
+        Failure::new(
+            Exit::Failed,
+            "sessions/no-folder",
+            NOT_SHOWN,
+            error.to_string(),
+        )
+    })
+}
+
+/// Look for the tab where the session runs now.
+async fn find(
+    service: &Service,
+    target: Target<'_>,
+    configuration: &Configuration,
+) -> Result<Found, Failure> {
+    let (name, kept) = match target {
+        Target::Session(session) => (&session.name, session.tab.as_ref()),
+        Target::ByHand(agent) => (&agent.name, None),
+    };
+    // A later change of the configuration moves no tab.
+    let own = kept.map(|tab| places::load(&service.folders, &tab.terminal, NOT_SHOWN));
+    let terminal = match own.transpose()?.flatten() {
+        Some(terminal) => Some(terminal),
+        None => places::terminal_that_is_there(&service.folders, configuration, NOT_SHOWN).await?,
+    };
+    let none = || {
+        let why = format!("no tab of a known terminal holds `{name}`");
+        Failure::new(Exit::Failed, "places/no-tab", NOT_SHOWN, why)
+            .next("Go to the terminal where the session runs.")
+    };
+    let terminal = terminal.ok_or_else(none)?;
+    let windows = places::windows(&terminal).await;
+    let windows = windows.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
+    let (place, desktop_window) = if let Some(windows) = &windows {
+        in_the_windows(service, target, windows).ok_or_else(none)?
+    } else {
+        // This terminal cannot list its tabs.
+        let tab = kept.ok_or_else(none)?;
+        let place = Place {
+            window: tab.window.clone(),
+            tab: tab.id.clone(),
+        };
+        (place, None)
+    };
+    Ok(Found {
+        terminal,
+        place,
+        desktop_window,
+    })
+}
+
+fn in_the_windows(
+    service: &Service,
+    target: Target<'_>,
+    windows: &Windows,
+) -> Option<(Place, Option<String>)> {
+    let holds = |tab: &Tab| match target {
+        Target::Session(session) => {
+            holds_the_session(tab, session, &service.sessions.socket_of(session))
+        }
+        Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.pid),
+    };
+    windows.windows.iter().find_map(|window| {
+        let tab = window.tabs.iter().find(|tab| holds(tab))?;
+        let place = Place {
+            window: window.window.clone(),
+            tab: tab.tab.clone(),
+        };
+        Some((place, window.desktop_window.clone()))
+    })
+}
+
+/// Whether a session runs in a tab: one that opened for it, or one where the user
+/// started it.
+pub fn holds_the_session(tab: &Tab, session: &Session, socket: &Path) -> bool {
+    if let Some(name) = &tab.session {
+        return name == session.name.as_str();
+    }
+    // The process of an ended session can be another program now.
+    session.is_live()
+        && tab.processes.iter().any(|process| {
+            variable(process.pid, "AGENTS_ARMY_SOCKET").is_some_and(|own| Path::new(&own) == socket)
+        })
+}
+
+async fn bring_to_the_front(
+    desktop: Option<&Named<Desktop>>,
+    found: &Found,
+) -> Result<(), Failure> {
+    let terminal = &found.terminal;
+    let Some(focus) = &terminal.profile.actions.focus else {
+        let why = format!("the profile `{}` has no action `focus`", terminal.name);
+        return Err(
+            Failure::new(Exit::Failed, "places/terminal", NOT_SHOWN, why).next(format!(
+                "Go to the tab `{}` in the window `{}`.",
+                found.place.tab, found.place.window
+            )),
+        );
+    };
+    let shown = terminal::focus(focus, &found.place).await;
+    shown.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
+    let shown = places::show_the_window(desktop, found.desktop_window.as_deref()).await;
+    let name = desktop.map_or("", |desktop| &desktop.name);
+    shown.map_err(|error| failed("desktop", name, &error, NOT_SHOWN))
+}

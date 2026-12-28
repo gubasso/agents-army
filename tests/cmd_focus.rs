@@ -1,0 +1,182 @@
+//! The command `focus` of the real binary.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/support.rs"]
+mod support;
+
+use support::{BROWSER, WIDE, World};
+
+const ROOST: &str = "[places]\ndesktop = \"roost\"\n";
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn the_tab_of_a_session_comes_to_the_front_wherever_it_started() {
+    let world = World::new();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    // The user starts one agent by hand, and one session in a terminal.
+    let by_hand = world.in_lark(&shop.dir, &["claude"]);
+    world.agent_on(by_hand.main()).wait_until_idle();
+    let unknown = world.unknown_session(&shop.dir);
+    let words = ["agents-army", "open", "worker", "--new", "--name=here"];
+    let here = world.in_lark(&shop.dir, &words);
+    world.agent_on(here.main()).wait_until_idle();
+
+    for (name, tab) in [(unknown.as_str(), &by_hand), ("here", &here)] {
+        world.desktop.focus_the_browser();
+        let place = captain.run(&["focus", name]).ok();
+        let _ = place.says(&tab.window).says(&tab.id);
+        assert_eq!(world.desktop.focus(), BROWSER);
+        let _ = world.user(&["focus", name]).ok();
+        let front = world.terminal.front().unwrap();
+        assert_eq!(front.id, tab.id, "for {name}");
+        assert_eq!(world.desktop.focus(), tab.desktop_window);
+    }
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn the_desktop_shows_the_window_of_the_tab() {
+    let world = World::new();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let shown = || {
+        let mut actions = world.actions_of("roost");
+        actions.retain(|(action, _)| action == "focus");
+        actions
+    };
+    let _ = captain.run(&["focus", "captain-shop"]).ok();
+    assert_eq!(shown().len(), 0);
+    let _ = world.user(&["focus", "captain-shop"]).ok();
+    let actions = shown();
+    assert_eq!(actions.len(), 1);
+    let window = world.terminal.tab_of("captain-shop").desktop_window;
+    assert_eq!(actions[0].1["window"], window);
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn a_process_of_an_ended_session_is_no_place_of_it() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let words = ["agents-army", "open", "worker", "--name=here"];
+    let here = world.in_lark(&shop.dir, &words);
+    let agent = world.agent_on(here.main());
+    agent.wait_until_idle();
+    let _ = world.user(&["focus", "here"]).ok();
+    let _ = agent.run(&["event", "ended"]).ok();
+    world.wait_for_session("here", "state", "ended");
+    assert!(agent.runs());
+    let _ = world.user(&["focus", "here"]).refused();
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn a_session_with_no_tab_has_no_place() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("worker-shop", "worker", &shop.dir);
+    let words = ["agents-army", "open", "worker", "--new", "--name=outside"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    world.agent_on(&terminal).wait_until_idle();
+    let _ = world
+        .user(&["focus", "outside"])
+        .refused()
+        .error_says("outside");
+    assert!(terminal.end().is_none());
+
+    // A typing error leads to the session with the nearest name.
+    let _ = world
+        .user(&["focus", "worker-shpo"])
+        .refused()
+        .error_says("worker-shop");
+    let _ = world.user(&["focus"]).ends_with(2);
+
+    // The user closed the tab.
+    world.terminal.tab_of("worker-shop").close();
+    let _ = world.user(&["focus", "worker-shop"]).refused();
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn only_a_mistake_in_a_profile_in_use_stops_the_way_to_a_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let focus = || {
+        world.desktop.focus_the_browser();
+        world.user(&["focus", "one"])
+    };
+    // The default takes the place of each key that nobody can read.
+    world.write("~/.config/agents-army/rules/own.toml", "[broken\n");
+    for (text, named) in [
+        ("[places]\nterminal = 5\n", "places.terminal"),
+        ("[places]\ndesktop = 7\n", "places.desktop"),
+        ("[run]\njobs = 0\n", "run.jobs"),
+        ("[places\n", "config.toml:1"),
+    ] {
+        world.configure(text);
+        let shown = focus().ok().error_says("config.toml");
+        let _ = shown.error_says(named);
+        let front = world.terminal.front().unwrap();
+        assert_eq!(front.session.as_deref(), Some("one"), "{text}");
+    }
+
+    let desktop = "~/.config/agents-army/desktops/roost.toml";
+    let right = world.read(desktop);
+    world.write(desktop, "[actions]\nfocus = 7\n");
+    world.configure("");
+    let _ = focus().ok();
+    world.configure(ROOST);
+    let _ = focus().ends_with(78).error_says("roost.toml:2");
+    world.write(desktop, &right);
+    // The tab stands in a terminal that is there, and the key counts all the same.
+    for key in ["terminal", "desktop"] {
+        world.configure(&format!("[places]\n{key} = \"nest\"\n"));
+        let _ = focus().ends_with(78).error_says("nest");
+    }
+    world.configure(ROOST);
+    // The profile of the tab counts, and no other one takes its place.
+    let terminal = "~/.config/agents-army/terminals/lark.toml";
+    world.write(terminal, "[actions]\nfocus = 7\n");
+    let _ = focus().ends_with(78).error_says("lark.toml:2");
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_failure_hides_no_mistake_of_the_configuration() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    world.terminal.tab_of("one").close();
+    world.configure("[places]\nterminal = 5\n");
+    for name in ["one", "nobody"] {
+        let shown = world.user(&["focus", name]).refused();
+        let shown = shown.error_says("warning: ").error_says("config.toml");
+        let _ = shown.error_says("places.terminal").error_says("error: ");
+    }
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_terminal_shows_only_what_its_profile_can_do() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.write_terminal_profile(&["list", "open"]);
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let tab = world.terminal.tab_of("captain-shop");
+    // The user reads where the tab is.
+    let _ = world
+        .user(&["focus", "captain-shop"])
+        .refused()
+        .error_says(&tab.id);
+    // The program knows the tab that it opened also where no list shows it.
+    world.write_terminal_profile(&["open", "focus"]);
+    let _ = captain.run(&["focus", "captain-shop"]).ok().says(&tab.id);
+    let _ = world.user(&["focus", "captain-shop"]).ok();
+    let front = world.terminal.front().unwrap();
+    assert_eq!(front.id, tab.id);
+}

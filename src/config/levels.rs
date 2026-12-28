@@ -181,6 +181,30 @@ impl Configuration {
         all.filter_map(Value::as_str).map(str::to_owned).collect()
     }
 
+    /// The names in use below a table, such as the paths of `places.projects`.
+    fn names_below(&self, table: &[&str]) -> Vec<String> {
+        let paths = self.levels.iter().flat_map(|(_, entries)| entries.keys());
+        let below = paths.filter_map(|path| {
+            let (name, above) = path.split_last()?;
+            (above == table).then_some(name)
+        });
+        let names: BTreeSet<&String> = below.collect();
+        names.into_iter().cloned().collect()
+    }
+
+    /// The key in a table whose path fits a project. Of two that fit, the longer
+    /// path counts.
+    pub fn key_for_the_project(
+        &self,
+        folders: &Folders,
+        table: &[&str],
+        project: &Path,
+    ) -> Option<Key> {
+        let names = self.names_below(table);
+        let name = section(&names, folders, &project.display().to_string())?;
+        Some(Key::of(&[table, &[name.as_str()]].concat()))
+    }
+
     /// Give a key the default that only the host knows.
     pub fn set_default(&mut self, path: &[&str], value: String) {
         if let Some((_, entries)) = self.levels.last_mut() {
