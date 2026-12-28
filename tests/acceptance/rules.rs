@@ -1,6 +1,7 @@
 //! The rules of `_docs/specs/SPEC-rules.md`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -146,6 +147,38 @@ fn user_changes_any_rule() {
         .ends_with(78)
         .says("rules/words.toml")
         .says("rules/more.toml");
+    overlapping_projects_conflict(&world, &blog.dir);
+}
+
+/// Two files change one rule, each for the projects of a pattern.
+#[track_caller]
+fn overlapping_projects_conflict(world: &World, dir: &Path) {
+    let change = |file: &str, projects: &str| {
+        let text = format!("[name-stays]\ntext = \"From {file}.\"\nprojects = [\"{projects}\"]\n");
+        world.write(&format!("~/.config/agents-army/rules/{file}.toml"), &text);
+    };
+    let words = |name| ["open", "worker", "--new", "--name", name];
+    let before = world.session_names();
+    // No project has a path that both match, but one can.
+    for (one, other) in [
+        ("~/Projects/c*", "~/Projects/*t"),
+        ("~/Projects/c*", "~/Projects/cart"),
+        ("~/Projects/cart", "~/Projects/cart"),
+    ] {
+        change("words", one);
+        change("more", other);
+        let _ = world
+            .user_in(dir, &words("late"))
+            .ends_with(78)
+            .says("rules/words.toml")
+            .says("rules/more.toml");
+        assert_eq!(world.session_names(), before, "{one} and {other}");
+    }
+
+    // No path matches both of these.
+    change("words", "~/Projects/c*");
+    change("more", "~/Projects/d*");
+    let _ = world.user_in(dir, &words("late")).ok();
 }
 
 // VERIFIES rules:mistyped-rule-is-an-error

@@ -85,6 +85,51 @@ fn shows(output: &Output, check: &Value) {
     }
 }
 
+/// The profile of `claude` needs 1.4.0. A word after the numbers of a version
+/// does not count.
+#[track_caller]
+fn version_of_an_agent_fits(world: &World) {
+    let file = "~/.config/agents-army/agents/claude.toml";
+    let profile = world.read(file);
+    let with = |command: &str| {
+        let mut table: toml::Table = profile.parse().unwrap();
+        let words = ["sh", "-c", command].map(toml::Value::from).to_vec();
+        let version = table["version"].as_table_mut().unwrap();
+        version.insert("lowest".into(), "1.4.0".into());
+        version.insert("command".into(), words.into());
+        world.write(file, &table.to_string());
+        checks(world)
+    };
+    for fits in ["1.4.0", "1.4.0-rc1", "1.10.0"] {
+        let checks = with(&format!("echo claude {fits}"));
+        let failed = with_result(&checks, "agents", "failed");
+        assert!(failed.is_empty(), "{fits}: {failed:?}");
+    }
+    for old in ["1.3.9", "1.3.9-rc1"] {
+        let checks = with(&format!("echo claude {old}"));
+        let check = failure(&checks, "agents", &["claude"]);
+        let next = check["next"].as_str().unwrap();
+        assert!(next.contains("1.4.0"), "{old}: {check}");
+    }
+    for wrong in [
+        "echo The clock is wrong.; exit 3",
+        "echo The clock is wrong.",
+    ] {
+        let _ = failure(&with(wrong), "agents", &["The clock is wrong."]);
+    }
+
+    // The command has no terminal on stdin, also when the user has one.
+    let _ = with("if [ -t 0 ]; then echo yes; else echo no; fi >> ~/has-a-terminal; echo 1.4.0");
+    let seen = "~/has-a-terminal";
+    world.write(seen, "");
+    let doctor = world.in_terminal(&["agents-army", "doctor", "agents"]);
+    let _ = doctor.wait_for_the_end();
+    let seen = world.read(seen);
+    assert!(!seen.is_empty(), "no version in {}", doctor.screen());
+    assert!(seen.lines().all(|line| line == "no"), "{seen}");
+    world.write(file, &profile);
+}
+
 // VERIFIES doctor:each-problem-has-a-next-step
 #[test]
 fn each_problem_has_a_next_step() {
@@ -102,6 +147,8 @@ fn each_problem_has_a_next_step() {
     world.uninstall("claude");
     problem("agents", &["claude"]);
     world.install_agent_program("claude");
+
+    version_of_an_agent_fits(&world);
 
     world.uninstall("lark");
     problem("places", &["lark"]);

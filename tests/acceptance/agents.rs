@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
 };
 
 const PROFILE: &str = "~/.config/agents-army/agents/robin.toml";
@@ -180,6 +180,28 @@ fn agents_mix_in_one_chain() {
     }
 }
 
+/// The rules of `whoami --rules --json`, one of them from the file `mine.toml`.
+#[track_caller]
+fn rules_have_their_source(world: &World, agent: &Agent, name: &str, text: &str) {
+    let me = agent.run(&["whoami", "--rules", "--json"]).ok().json();
+    assert_eq!(me["session"]["name"], agent.session().unwrap(), "{me}");
+    assert!(me["order"].is_string(), "{me}");
+    let file = world.path("~/.config/agents-army/rules/mine.toml");
+    let file = file.display().to_string();
+    let rules = me["rules"].as_array().unwrap();
+    let own = rules.iter().find(|rule| rule["name"] == name);
+    let own = own.unwrap_or_else(|| panic!("no `{name}` in {me}"));
+    assert_eq!(own["text"], text, "{me}");
+    assert_eq!(own["source"], file, "{me}");
+    let got = agent.rules();
+    for rule in rules {
+        let text = rule["text"].as_str().unwrap();
+        assert!(got.contains(text), "the agent did not get {rule}");
+    }
+    let shipped = |rule: &&Value| rule["source"] == "shipped";
+    assert!(rules.iter().any(|rule| shipped(&rule)), "{me}");
+}
+
 // VERIFIES agents:session-gets-the-rules-of-its-rank
 #[test]
 fn session_gets_the_rules_of_its_rank() {
@@ -224,6 +246,7 @@ fn session_gets_the_rules_of_its_rank() {
         &["--agent", "pi"],
     );
     let rules = has_the_rules(&first, of_worker, of_lieutenant);
+    rules_have_their_source(&world, &first, "paint-it", of_worker);
     assert_eq!(has_the_rules(&second, of_worker, of_lieutenant), rules);
 
     // A resume gives the rules of now.
@@ -232,6 +255,9 @@ fn session_gets_the_rules_of_its_rank() {
     let later = "Paint the button green.";
     let file = "~/.config/agents-army/rules/mine.toml";
     world.write(file, &world.read(file).replace(of_worker, later));
+    // A session prints the rules that it got, and not the ones of now.
+    assert_eq!(has_the_rules(&first, of_worker, later), rules);
+    rules_have_their_source(&world, &first, "paint-it", of_worker);
     let _ = world.user(&["resume", "worker-two"]).ok();
     world.wait_for_session("worker-two", "state", "idle");
     let _ = has_the_rules(&world.agent("worker-two"), later, of_worker);
@@ -391,6 +417,87 @@ fn event_counts_for_its_own_session() {
     world.wait_for_session("worker-login", "state", "idle");
     let _ = captain.run(&["restart", "worker-login"]).ok();
     let again = world.agent("worker-login");
+    assert_eq!(again.conversation(), conversation);
+    event_of_another_agent_never_counts();
+    event_below_a_launcher_counts();
+}
+
+/// A launcher starts a script, the script starts the agent, and both stay. They
+/// send no event, and the profile names all three programs.
+#[track_caller]
+fn event_below_a_launcher_counts() {
+    let world = World::new();
+    let swan = AgentProfile::new("swan").process(&["swan-start", "swan.js", "swan"]);
+    world.install_agent(&swan);
+    // The last command keeps each shell from becoming the next program.
+    world.install_shell_program("swan-start", "swan.js \"$@\"\nexit $?\n");
+    world.install_shell_program("swan.js", "swan \"$@\"\nexit $?\n");
+    let profile = swan
+        .toml()
+        .replace("start = [\"swan\"", "start = [\"swan-start\"")
+        .replace("resume = [\"swan\"", "resume = [\"swan-start\"");
+    assert_eq!(profile.matches("= [\"swan-start\", \"--").count(), 2);
+    world.write("~/.config/agents-army/agents/swan.toml", &profile);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "swan"];
+    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
+    assert_eq!(worker.program(), "swan");
+    world.wait_for_session("worker-login", "state", "idle");
+    worker.set_context_tokens(1234);
+    worker.start_turn("Look for the cause.");
+    world.wait_for_session("worker-login", "state", "working");
+
+    // An agent below that one is another agent.
+    let words = ["claude", "--once", "--", "A small question."];
+    let _ = worker.run_program(&words).ok();
+    never_within(Duration::from_secs(1), "event of the inner agent", || {
+        let state = world.session("worker-login")["state"].clone();
+        (state != "working").then_some(state)
+    });
+    worker.end_turn();
+    world.wait_for_session("worker-login", "state", "idle");
+    assert_eq!(world.session("worker-login")["context_tokens"], 1234);
+}
+
+/// A session of one agent asks another agent a small question, before and after
+/// its own first event. No profile names both programs.
+#[track_caller]
+fn event_of_another_agent_never_counts() {
+    let world = World::new();
+    // Its first event is the end of its first turn.
+    let heron = AgentProfile::new("heron")
+        .without("started")
+        .without("prompt");
+    world.install_agent(&heron);
+    world.long_turns_from_the_start("heron");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = open_words(&dir, "worker-login", &["--agent", "heron"]);
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let worker = world.agent("worker-login");
+    let _ = worker.wait_until(Doing::Working);
+    let conversation = worker.conversation();
+    let ask_another = |is_wrong: fn(&Value) -> bool| {
+        let words = ["claude", "--once", "--", "A small question."];
+        let _ = worker.run_program(&words).ok();
+        never_within(Duration::from_secs(1), "event of the inner agent", || {
+            let session = world.session("worker-login");
+            is_wrong(&session).then_some(session)
+        });
+    };
+    // The first turn still runs.
+    ask_another(|session| session["state"] == "idle");
+
+    worker.set_context_tokens(1234);
+    worker.end_turn();
+    world.wait_for_session("worker-login", "state", "idle");
+    assert_eq!(world.session("worker-login")["context_tokens"], 1234);
+    ask_another(|session| session["state"] != "idle" || session["context_tokens"] != 1234);
+    let _ = captain.run(&["restart", "worker-login"]).ok();
+    let again = world.agent("worker-login");
+    assert_eq!(again.program(), "heron");
     assert_eq!(again.conversation(), conversation);
 }
 
@@ -717,6 +824,17 @@ fn broken_profile_stops_only_itself() {
     );
     let _ = stops("heron", 1).error_says("heron");
 
+    // The lowest version holds a number.
+    for wrong in ["", "new"] {
+        let lowest = format!("lowest = \"{wrong}\"");
+        let text = robin.toml().replacen("lowest = \"1.0.0\"", &lowest, 1);
+        assert!(text.contains(&lowest), "{text}");
+        world.write(PROFILE, &text);
+        let _ = stops("robin", 78)
+            .error_says("agents/robin.toml")
+            .error_says("lowest");
+    }
+
     // Every other agent works, for this captain too.
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     assert_eq!(worker.program(), "claude");
@@ -724,4 +842,13 @@ fn broken_profile_stops_only_itself() {
     let more = ["--agent", "robin"];
     let next = open_with(&world, &captain, "worker-cart", &shop.dir, &more);
     assert_eq!(next.program(), "robin");
+
+    // An agent below the lowest version still opens.
+    let text = robin
+        .toml()
+        .replacen("lowest = \"1.0.0\"", "lowest = \"99.0.0\"", 1);
+    assert!(text.contains("99.0.0"), "{text}");
+    world.write(PROFILE, &text);
+    let old = open_with(&world, &captain, "worker-old", &shop.dir, &more);
+    assert_eq!(old.program(), "robin");
 }

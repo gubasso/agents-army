@@ -1121,6 +1121,26 @@ fn scratch_belongs_to_the_session() {
     assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
 }
 
+/// The user opens one session with no brief, and that one opens another.
+#[track_caller]
+fn whoami_gives_the_last_brief(world: &World) {
+    let blog = world.project("blog");
+    let captain = world.open("captain-blog", "captain", &blog.dir);
+    let me = captain.run(&["whoami", "--json"]).ok().json();
+    assert_eq!(me.get("order"), Some(&serde_json::Value::Null), "{me}");
+
+    let worker = world.open_under(&captain, "worker-blog", "worker", &blog.dir);
+    let me = worker.run(&["whoami", "--json"]).ok().json();
+    let order = me["order"].as_str().unwrap_or_default();
+    assert_eq!(order.trim_end(), BRIEF.trim_end(), "{me}");
+    let _ = worker
+        .run(&["whoami"])
+        .ok()
+        .says("worker-blog")
+        .says("Do the work.")
+        .says("The work is done.");
+}
+
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
 fn list_shows_the_real_state() {
@@ -1178,6 +1198,7 @@ fn list_shows_the_real_state() {
     assert_eq!(session["generation"], 1, "{session}");
     let me = worker.run(&["whoami", "--json"]).ok().json();
     assert_eq!(me["session"]["name"], "worker-add-login");
+    whoami_gives_the_last_brief(&world);
 
     worker.kill();
     state("ended");

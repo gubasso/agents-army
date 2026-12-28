@@ -852,6 +852,11 @@ fn worker_stays_in_its_track() {
     let _ = captain.run(&["task", "start", "the-button"]).ok();
     let message = worker.wait_for_message("Do the-button.");
     assert!(message.contains("the-button works."), "{message}");
+    let me = worker.run(&["whoami", "--json"]).ok().json();
+    let order = me["order"].as_str().unwrap_or_default();
+    assert!(order.contains("Do the-button."), "{me}");
+    assert!(order.contains("the-button works."), "{me}");
+    assert!(!order.contains("Do the-form."), "the first brief in {me}");
     assert_eq!(world.session_names(), before);
     assert_eq!(world.agents().len(), 2);
     let name = worker.session().unwrap();

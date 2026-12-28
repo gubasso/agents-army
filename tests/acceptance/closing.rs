@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::dashboard;
 use crate::support::{
-    Agent, AgentProfile, Output, World, is_running, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Output, World, is_running, never_within, wait_for, wait_up_to,
 };
 
 #[track_caller]
@@ -517,8 +517,9 @@ fn restart_keeps_the_place() {
     let world = World::new();
     world.configure("[places]\ndesktop = \"roost\"\n");
     let shop = world.project("shop");
-    let words = ["open", "captain", "--new", "--desktop", "3"];
-    let _ = world.user_in(&shop.dir, &words).ok();
+    let words = ["open", "captain", "--new", "--desktop", "3", "--brief", "-"];
+    let command = world.command(&words);
+    let _ = command.dir(&shop.dir).stdin(BRIEF).run().ok();
     world.wait_for_session("captain-shop", "state", "idle");
     let captain = world.agent("captain-shop");
     // Two tabs after its own, so that the order can change.
@@ -565,6 +566,9 @@ fn restart_keeps_the_place() {
     assert!(again.argv().iter().any(|word| word == "--model=blue"));
     assert_eq!(place(), before);
     assert_eq!(world.session("captain-shop")["generation"], 1);
+    let me = again.run(&["whoami", "--json"]).ok().json();
+    let order = me["order"].as_str().unwrap_or_default();
+    assert_eq!(order.trim_end(), BRIEF.trim_end(), "{me}");
 }
 
 /// The lines of an output that name a session, in the list of the closed ones
