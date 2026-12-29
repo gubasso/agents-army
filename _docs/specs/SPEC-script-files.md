@@ -79,11 +79,25 @@ When a session queues a script, the program MUST run every check first and refus
 
 Each finding has an id, a level, a line, and the way to correct it. A warning shows, and the script is queued.
 
+A check that cannot run counts as a check that failed, with the finding `check/failed`. It names the check and the cause, and says that the check itself failed. So the script is not queued, and a start holds it, by `scripts:runs-exactly-as-checked`. In a script in Python, the program refuses input of the user that does not come through the library, with `input/outside-library`. It also refuses code that no check reads, with `dynamic/code`: code from a text, and code from a file that is not the Python standard library, the library, or a package of the header. A test file can import its script.
+
 #### Scenario: A token in the text
 
 - GIVEN a script that holds a token of a forge
 - WHEN the session queues it
 - THEN no script is queued, and the finding `secret/literal` shows the line with the token hidden
+
+#### Scenario: Input and code that no check reads
+
+- GIVEN a script in Python with the lines `import steps` and `token = input("Token: ")`, and `steps.py` beside it
+- WHEN the session queues it
+- THEN no script is queued. `dynamic/code` names `steps`, and `input/outside-library` names `secret`
+
+#### Scenario: A checker that fails
+
+- GIVEN a script in Python with no mistake, and a `mypy` that ends with an error of its own
+- WHEN the session queues it
+- THEN no script is queued, and the finding `check/failed` names `types/mypy` and says that the check itself failed
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::queue_refuses_a_failed_check)'`
 
@@ -119,7 +133,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::session_cod
 
 Where a comment directly above a line names a finding and a reason, the program MUST show that finding as accepted, with the reason, and not count it as an error.
 
-No comment accepts a finding of the groups `secret`, `integrity`, or `shape`, the findings `package/not-built` and `package/other-source`, or the finding `command/not-fixed` in a script of steps.
+Several comments can stand directly above one another, and each one counts for the first line below them. A comment for a finding on the whole script, with the line 0, can stand on any line. No comment accepts a finding of the groups `secret`, `integrity`, `shape`, `allow`, or `check`, the findings `text/control`, `package/not-built`, and `package/other-source`, or the finding `command/not-fixed` in a script of steps.
 
 #### Scenario: A forced push that is right
 
@@ -131,7 +145,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::one_finding
 
 ### `script-files:secret-checks-stay-on` — The checks for secrets stay on
 
-If the configuration turns off a check of the group `secret` or `integrity`, or the check `package/not-built` or `package/other-source`, then the program MUST reject that setting and keep the check.
+If the configuration turns off the finding `check/failed`, a check of the group `secret` or `integrity`, or the check `input/outside-library`, `package/not-built`, or `package/other-source`, then the program MUST reject that setting and keep the check.
 
 The configuration can turn each other check off, or make it a warning.
 

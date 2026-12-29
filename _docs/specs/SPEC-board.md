@@ -37,13 +37,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::start_is_one_key)'
 
 While the box `Queue` is open, the program MUST show each script below the script that it needs, with its state, its place in the order, and what it waits for.
 
-A running script shows its live output. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`.
+A running script shows its live output. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`, also after its session cleaned it up. When a new version takes its place, the history of the item shows the output of the earlier one.
 
 #### Scenario: Two scripts run and two wait
 
 - GIVEN `run.jobs` is 2, two running scripts, `docs` that needs nothing, and `deploy` that needs the running `push`
 - WHEN the user opens `Queue`
 - THEN `docs` shows that it waits for a free place, and `deploy` stands below `push` and waits for it
+
+#### Scenario: The session cleans up at once
+
+- GIVEN `push`, which failed
+- WHEN its session runs `agents-army script done push` before the user looked at it
+- THEN `push` is in `Done`, and shows its output
 
 Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_order)'`
 

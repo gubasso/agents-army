@@ -70,13 +70,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::only_the_user_st
 
 Before the user starts a script, the program MUST show its session, reason, folder, needs, commands or Python code, findings, and kinds of input.
 
-A script stands below the script that it needs.
+A script stands below the script that it needs. Where a command calls `sudo`, directly or behind another program, the script also shows `sudo?` beside its kinds of input, because it can ask for a password.
 
 #### Scenario: Two chains of two sessions
 
 - GIVEN `deploy` needs `push`, and another session sent `rotate-token`, which asks for a secret
 - WHEN the user opens the list of the scripts
 - THEN `deploy` stands below `push`, and `rotate-token` shows that it asks for one secret
+
+#### Scenario: A command that can ask for a password
+
+- GIVEN a script with the step `run: [sudo, systemctl, restart, nginx]` and no prompt
+- WHEN the user opens the list of the scripts
+- THEN the script shows `sudo?`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::script_is_shown_before_the_start)'`
 
@@ -98,11 +104,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::changed_tools_sh
 
 The program MUST run each script at most once, also when two terminals start it together or the program ends during the script.
 
+When the program finds a script whose run ended with no result, it first ends each process that the script left behind, as a stop does. Only then does it record `interrupted` and tell the session. It ends no process of anything else, also when such a process now has the number of an earlier one.
+
 #### Scenario: The host loses its power
 
 - GIVEN a script that runs when the host stops
 - WHEN the service starts again
 - THEN the script is `interrupted`, its session gets that result, and it does not run again by itself
+
+#### Scenario: The service fails during a deploy
+
+- GIVEN a script whose command `deploy` runs on after the service was ended by force
+- WHEN the service starts again
+- THEN `deploy` is gone before the session gets the result `interrupted`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::each_script_runs_once)'`
 
@@ -160,6 +174,8 @@ When a session sends a slug again, withdraws it, or cleans it up, the program MU
 | `failed`, `interrupted`, `blocked` | replaces it                 | no                | removes it    |
 | `withdrawn`                        | sends a new script          | no                | removes it    |
 
+If a session does one of the three with a script of another session, then the program refuses it with the exit code 1. A script that `script done` removes leaves the queue, with its files. Its item stays in `Done`, by `board:queue-shows-the-order`.
+
 A withdrawn script never runs. A new version waits for its own start, and keeps the scripts that need it. A start of the earlier version does not count for it.
 
 #### Scenario: A session corrects a script in the queue
@@ -168,18 +184,30 @@ A withdrawn script never runs. A new version waits for its own start, and keeps 
 - WHEN its session sends a new version of `deploy`
 - THEN the old one never runs, and the new one waits for a start
 
+#### Scenario: A worker names the script of another worker
+
+- GIVEN `deploy` of `worker-cart`, which waits
+- WHEN `worker-login` runs `agents-army script withdraw worker-cart/deploy`
+- THEN the exit code is 1, and `deploy` still waits
+
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::withdrawn_script_is_skipped)'`
 
 ### `scripts:done-keeps-a-needed-script` — A clean-up keeps what another script needs
 
 When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST keep it and name the script that needs it.
 
-The command then ends with 0, because it refuses nothing: the clean-up works after the other script ended.
+A script needs another one until it ends as `ok`, is withdrawn, or is cleaned up, or until a new version of it no longer names the other one. So a failed or blocked script still needs it. The command then ends with 0, because it refuses nothing: the clean-up works as soon as no script needs this one.
 
 #### Scenario: The need ends first
 
 - GIVEN `push` ended as `ok`, and `deploy` still waits and needs it
 - WHEN the session of `push` runs `agents-army script done push`
 - THEN `push` stays, and the output names `deploy`
+
+#### Scenario: The script that needs it failed
+
+- GIVEN `push` ended as `ok`, and `deploy`, which needs it, ended as `failed`
+- WHEN the session runs `agents-army script done push`, and then sends a new version of `deploy` that needs `push`
+- THEN `push` stays, and the new version is accepted
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::done_keeps_a_needed_script)'`
