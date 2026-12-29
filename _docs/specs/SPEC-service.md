@@ -137,11 +137,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_valu
 
 If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
 
-No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. The commands of the sessions wait up to ten seconds for the service.
+No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the windows end with it. The commands of the sessions wait up to ten seconds for the service.
 
 #### Scenario: An editor in a window of the program
 
-- GIVEN a window that the program opened, with a session and an editor with unsaved text
+- GIVEN no terminal that runs yet, and then a window that the program opens, with a session and an editor with unsaved text
 - WHEN the service fails, and later an update restarts it
 - THEN both run on each time, and the editor still holds its text
 
@@ -159,11 +159,19 @@ When the user restarts the service for a new version, the program MUST start no 
 
 A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`, except a `message wait` that started before the update, which goes on.
 
+When the service gets a stop in another way, such as from systemd, it first ends each running script, as `scripts:stop-ends-only-one-script` says for a stop of the user. The session of the script gets the result when the service runs again, and the queue goes on by `queue:restart-empties-the-queue`. Such a stop ends only the scripts. The windows, with everything in them, and the sessions run on, by `service:failure-loses-nothing`.
+
 #### Scenario: A long backup runs
 
 - GIVEN a new version, and a script that copies a disk
 - WHEN the user restarts the service
 - THEN the output names the script that it waits for, and the copy ends first
+
+#### Scenario: The user stops the unit
+
+- GIVEN a running script, a script in the queue that does not need it, and a window of the program with a session and an editor
+- WHEN the user runs `systemctl --user stop agents-army`, and later starts the unit again
+- THEN no process of the first script is left after the stop, and the session and the editor run on. After the start, the session of the first script gets the result `interrupted` one time, and the second script runs
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::update_waits_for_the_scripts)'`
 

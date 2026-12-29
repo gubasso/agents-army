@@ -265,7 +265,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::preview_cha
 
 If a command of a script fails, then the program MUST stop the script there, end it with the exit code 1, and record the command, its exit code, and its error output.
 
-A command fails with another exit code than 0, without its expected text, or after its time limit. Each command has a limit: its own, else the one of the script, else the one in `run.command_timeout`. The time that it waits for the user does not count.
+A command fails with another exit code than 0, without its expected text, or after its time limit. A command that cannot start, because its folder or its program does not exist, fails too. The record names what is missing, and the command runs in no other folder instead. Each command has a limit: its own, else the one of the script, else the one in `run.command_timeout`. The time that it waits for the user does not count.
 
 #### Scenario: The push fails before the deploy
 

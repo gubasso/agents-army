@@ -15,7 +15,7 @@ The public interface of `SPEC-scripts.md`. Each entry serves the rule that its `
 | `agents-army script show <slug>`     | `--json`         | none                                                                               | off                              | `scripts:result-reaches-its-session-once`  |
 | `agents-army script show <slug>`     | `--output`       | the number of a step                                                               | none                             | `scripts:result-reaches-its-session-once`  |
 
-When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`.
+When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`. Only a session with a rank can send a script. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`.
 
 A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
 

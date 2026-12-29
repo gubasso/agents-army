@@ -34,6 +34,8 @@ The public interface of `SPEC-prompts.md`. Each entry serves the rule that its `
 | `choose`  | `default` | yes      | the value that Enter takes, one of the possible options          |
 | `choose`  | `options` | yes      | two or more values, each with an optional `impossible` reason    |
 
+A name in `save` has the form that the contract of `SPEC-script-files.md` gives for the name of a value. Another form gives `shape/invalid`. An empty `default` of `ask` counts as no default, also in Python, so Enter asks again.
+
 ### A prompt in Python
 
 - Encoding and syntax: functions of the module `agents_army`

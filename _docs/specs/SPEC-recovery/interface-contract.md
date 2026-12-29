@@ -18,6 +18,8 @@ The public interface of `SPEC-recovery.md`. Each entry serves the rule that its 
 - Format: one line for each item, with a tab between its id, `ready`, `waiting`, or `unplanned`, the session, and the title of the item. With no item, it prints nothing
 - Rule: `recovery:restart-is-detected`
 
+For a session, it lists only the items of itself and of the sessions below it. The general and the user get all.
+
 ### `agents-army recover`
 
 - Stream: stdout

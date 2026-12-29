@@ -60,7 +60,7 @@ Where the terminal can order its tabs, the program MUST place a new or a resumed
 
 The new tab stands directly before the first tab of a session with a lower rank, and at the end where none exists. So it stands after the tabs of its own rank. Each tab with no session keeps its place, and does not count.
 
-A restart or a refresh keeps the place.
+A restart, a refresh, or a promotion that keeps the rank keeps the place.
 
 #### Scenario: A captain refreshes
 
@@ -124,6 +124,12 @@ Where the desktop profile gives no names, the program does not check the name, p
 - WHEN a worker opens
 - THEN no session opens, and the error names the nine desktops and the key
 
+#### Scenario: A promotion to a rank with a typing error
+
+- GIVEN the rank `captain` on desktop `11`, nine desktops, and an idle worker in a tab, in the main checkout of `shop`
+- WHEN the user promotes the worker to captain
+- THEN the command ends with 78, the error names the nine desktops and the key, and the same process of the worker runs on
+
 Verify: `cargo nextest run --test acceptance -E 'test(=places::unknown_desktop_opens_nothing)'`
 
 ### `places:any-terminal-works` — A session opens in any terminal
@@ -131,6 +137,14 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::unknown_desktop_o
 Where no terminal profile fits, the program MUST open the session in the terminal of the user, and name the command for a session that another session opens.
 
 If the user makes the call with no terminal, the program opens nothing, ends with 1, and names `places.terminal` and `--here`.
+
+A terminal that does not run yet still fits. The program then starts it with the first window.
+
+#### Scenario: The first opening of the day
+
+- GIVEN a desktop with `kitty`, where no terminal runs
+- WHEN the user opens `captain-shop` with an entry of the desktop menu
+- THEN a window of `shop` opens with its first tab and the tab of the captain
 
 #### Scenario: A captain on a server
 
