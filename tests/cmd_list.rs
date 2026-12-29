@@ -211,12 +211,12 @@ fn each_command_names_a_missing_service() {
     };
     each(&World::before_setup(), "agents-army setup");
     let world = World::without_service();
-    each(&world, "agents-army service run");
+    each(&world, "agents-army setup");
 
     // A service that ended by force leaves its socket.
     world.start_service();
     world.service.stop();
-    each(&world, "agents-army service run");
+    each(&world, "agents-army setup");
 }
 
 // VERIFIES service:missing-service-is-named

@@ -3,8 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::question::Question;
 use super::text::visible;
-use super::wait::{Wait, WaitKind};
+use super::wait::{Draft, Wait, WaitKind};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -24,12 +25,14 @@ pub struct Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemKind {
+    Decision,
     Stuck,
 }
 
 impl ItemKind {
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Decision => "decision",
             Self::Stuck => "stuck",
         }
     }
@@ -40,6 +43,8 @@ impl ItemKind {
 #[serde(rename_all = "lowercase")]
 pub enum ItemBox {
     Inbox,
+    /// The user answered, and the session works on it.
+    Sent,
 }
 
 impl Item {
@@ -57,6 +62,36 @@ impl Item {
             title: visible(&format!("{}: {text}", wait.kind.name())),
             mark: None,
             since: wait.since.clone(),
+        }
+    }
+
+    /// The item of a session whose input line holds a text that stops a message.
+    pub fn draft(session: &str, draft: &Draft) -> Self {
+        Self {
+            id: format!("w{}", draft.number),
+            kind: ItemKind::Stuck,
+            r#box: ItemBox::Inbox,
+            session: Some(session.to_owned()),
+            title: visible(&format!("draft: {}", draft.text)),
+            mark: None,
+            since: draft.since.clone(),
+        }
+    }
+
+    /// The item of a question. `asker` is its present name.
+    pub fn decision(question: &Question, asker: &str) -> Self {
+        Self {
+            id: question.id(),
+            kind: ItemKind::Decision,
+            r#box: if question.decision.is_some() {
+                ItemBox::Sent
+            } else {
+                ItemBox::Inbox
+            },
+            session: Some(asker.to_owned()),
+            title: visible(&question.content.question),
+            mark: None,
+            since: question.at.clone(),
         }
     }
 
@@ -98,6 +133,22 @@ mod tests {
         assert_eq!(title(WaitKind::Dialog), "dialog: one");
         let settings = "events: agents-army agent settings ro\\nbin";
         assert_eq!(title(WaitKind::Events), settings);
+    }
+
+    // VERIFIES inbox:go-to-a-stuck-session
+    #[test]
+    fn a_draft_shows_its_text_in_one_line() {
+        let draft = Draft {
+            number: 4,
+            since: String::new(),
+            text: "please\u{1b} also".to_owned(),
+        };
+        let item = Item::draft("one", &draft);
+        assert_eq!(
+            (&*item.id, &*item.title),
+            ("w4", "draft: please\\u001b also")
+        );
+        assert_eq!(item.kind, ItemKind::Stuck);
     }
 
     // VERIFIES inbox:one-place-for-everything

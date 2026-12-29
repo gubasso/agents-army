@@ -17,6 +17,8 @@ pub struct Actions {
     pub list: Option<Vec<String>>,
     pub open: Option<Vec<String>>,
     pub focus: Option<Vec<String>>,
+    pub screen: Option<Vec<String>>,
+    pub r#type: Option<Vec<String>>,
 }
 
 const fn action(path: &'static str) -> Field {

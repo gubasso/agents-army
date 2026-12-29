@@ -23,9 +23,9 @@ pub enum Target<'a> {
 }
 
 /// The tab of a session as it is now.
-struct Found {
-    terminal: Named<Terminal>,
-    place: Place,
+pub struct Found {
+    pub terminal: Named<Terminal>,
+    pub place: Place,
     desktop_window: Option<String>,
 }
 
@@ -91,7 +91,8 @@ pub async fn show(service: &Service, session: &Session) -> Result<(), Failure> {
     bring_to_the_front(desktop.as_ref(), &found).await
 }
 
-fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configuration, Failure> {
+/// The configuration of the project of a session.
+pub fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configuration, Failure> {
     let project = match target {
         Target::Session(session) => session.project.as_deref(),
         Target::ByHand(agent) => agent.project.as_deref(),
@@ -112,7 +113,7 @@ fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configurati
 }
 
 /// Look for the tab where the session runs now.
-async fn find(
+pub async fn find(
     service: &Service,
     target: Target<'_>,
     configuration: &Configuration,
@@ -162,7 +163,7 @@ fn in_the_windows(
         Target::Session(session) => {
             holds_the_session(tab, session, &service.sessions.socket_of(session))
         }
-        Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.pid),
+        Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.id.pid),
     };
     windows.windows.iter().find_map(|window| {
         let tab = window.tabs.iter().find(|tab| holds(tab))?;

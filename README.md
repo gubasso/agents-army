@@ -48,12 +48,24 @@ An agent reports its state only with the settings of its profile. Each profile i
 ```bash
 target/debug/agents-army agent settings claude # the text to add, and its file
 target/debug/agents-army doctor agents         # each agent in use: its program, version, settings, and gaps
-target/debug/agents-army pending               # each session that waits for you, with the oldest one first
+target/debug/agents-army pending               # each question and each session that waits for you, with the oldest one first
 ```
 
 With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default your editor and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
 
 `list` also shows each agent that you started by hand. It has no rank, and it stands under you.
+
+You and each session can write to any session. A session asks you a question with a context and with options, and only you can answer it:
+
+```bash
+target/debug/agents-army message worker-shop "Use the new logo." # the agent gets it now or with its next event
+target/debug/agents-army message list                            # each message that you sent or got
+target/debug/agents-army ask "Which login method?" --context "The shop has none." --option "password" --option "magic link" # in a session
+target/debug/agents-army answer d12 2                            # the number of an option, or a text for an open question
+target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes over the question
+```
+
+The questions need `git`, which keeps the history of each item in the state folder.
 
 A file `agents/<name>.toml`, `terminals/<name>.toml`, or `desktops/<name>.toml` in the configuration folder adds an agent, a terminal, or a desktop, or replaces one with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
 

@@ -1,0 +1,123 @@
+//! The command lines of `message`, `ask`, `answer`, and `assign`.
+
+use clap::{Args, Subcommand};
+
+use crate::domain::question::WantedAction;
+
+#[derive(Debug, Args)]
+#[command(
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true,
+    disable_help_subcommand = true,
+    override_usage = "agents-army message <SESSION> <TEXT>\n       \
+                      agents-army message show <ID>\n       \
+                      agents-army message list [--json]",
+    after_help = "\
+Exit codes:
+  0  the message is on its way, or it waits for its receiver
+  1  no session has the name, or the command was refused or failed
+  2  wrong use, or the text starts with no word of the list"
+)]
+pub struct MessageArgs {
+    #[command(subcommand)]
+    pub command: Option<MessageCommand>,
+    /// The name of the receiver.
+    #[arg(required = true)]
+    pub session: Option<String>,
+    /// The text, or `-` for stdin. For a session, it starts with `order:`, `done:`,
+    /// `blocked:`, `question:`, or `info:`. Only the direct superior gives an order.
+    #[arg(required = true, allow_hyphen_values = true)]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MessageCommand {
+    /// Print one message in full.
+    #[command(after_help = "\
+Exit codes:
+  0  the message was shown
+  1  you sent and got no such message, or the command failed
+  2  wrong use")]
+    Show {
+        /// The id of the message, such as `m42`.
+        id: String,
+    },
+    /// Show each message that you sent or got. You have each waiting one after it.
+    #[command(after_help = "\
+Exit codes:
+  0  the messages were shown
+  1  the command failed
+  2  wrong use")]
+    List {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0  the user has the question, and its id was printed
+  1  the command was refused or failed
+  2  wrong use, or a part of the question is missing")]
+pub struct AskArgs {
+    /// The question in one line.
+    #[arg(required_unless_present = "authorize", allow_hyphen_values = true)]
+    pub question: Option<String>,
+    /// What the user needs to know, or `-` for stdin. They read it without your
+    /// conversation.
+    #[arg(
+        long,
+        value_name = "TEXT",
+        required_unless_present = "authorize",
+        allow_hyphen_values = true
+    )]
+    pub context: Option<String>,
+    /// One possible answer in one line. Give it two times or more.
+    #[arg(long = "option", value_name = "TEXT", allow_hyphen_values = true)]
+    pub options: Vec<String>,
+    /// The number of the option that you recommend.
+    #[arg(long, value_name = "NUMBER")]
+    pub recommend: Option<usize>,
+    /// Take a text as the answer.
+    #[arg(long)]
+    pub open: bool,
+    /// Ask for one action: `retire <session>`, `restart <session>`,
+    /// `adopt <session> <rank> <superior>`, `promote <session> <rank> <superior>`, or
+    /// `move <session> <superior>`. The question and the context are then the reason.
+    #[arg(
+        long,
+        value_name = "ACTION",
+        value_parser = WantedAction::parse,
+        conflicts_with_all = ["options", "recommend", "open"]
+    )]
+    pub authorize: Option<WantedAction>,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0  the answer is on its way to the session that asked
+  1  the answer was refused, or the command failed
+  2  wrong use")]
+pub struct AnswerArgs {
+    /// The id of the question, such as `d12`.
+    pub id: String,
+    /// The number of an option, or the text for an open question.
+    #[arg(allow_hyphen_values = true)]
+    pub answer: String,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Exit codes:
+  0  the aide gets the question
+  1  the command was refused or failed
+  2  wrong use")]
+pub struct AssignArgs {
+    /// The id of the question, such as `d12`.
+    pub id: String,
+    /// The name of the aide.
+    pub aide: String,
+}

@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::sleep;
 
+use super::records::write;
 use super::{Caller, Connection};
 use crate::adapters::folders::session_socket;
 use crate::adapters::state::{Change, State, StateError};
@@ -72,18 +73,26 @@ impl Sessions {
     }
 
     pub fn write(&self, file: &str, value: &impl Serialize) -> Result<(), StateError> {
-        let file = PathBuf::from(file);
-        let text = serde_json::to_vec_pretty(value)
-            .map_err(|error| StateError::Damaged(file.clone(), error))?;
-        self.state.borrow_mut().commit(&[Change::Write(file, text)])
+        self.commit(&[write(file.into(), value)?])
     }
 
-    pub fn save(&self, session: &Session) -> Result<(), StateError> {
-        let file = file_of(&session.id);
-        let text = serde_json::to_vec_pretty(session)
-            .map_err(|error| StateError::Damaged(file.clone(), error))?;
-        let change = Change::Write(file, text);
-        self.state.borrow_mut().commit(&[change])
+    /// The names in a folder of the state.
+    pub fn names_in(&self, folder: &str) -> Result<Vec<String>, StateError> {
+        self.state.borrow_mut().names_in(Path::new(folder))
+    }
+
+    /// Make all of these changes, or none of them.
+    pub fn commit(&self, changes: &[Change]) -> Result<(), StateError> {
+        self.state.borrow_mut().commit(changes)
+    }
+
+    fn save(&self, session: &Session) -> Result<(), StateError> {
+        self.commit(&[Self::change_of(session)?])
+    }
+
+    /// The change that writes the record of a session.
+    pub fn change_of(session: &Session) -> Result<Change, StateError> {
+        write(file_of(&session.id), session)
     }
 
     /// Change the record as it is now, where the session still exists.

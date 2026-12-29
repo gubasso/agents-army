@@ -9,8 +9,8 @@ use super::rank::Rank;
 /// The name that stands for the user where a session can stand.
 pub const USER: &str = "user";
 
-/// The names that no session takes.
-const RESERVED: [&str; 2] = [USER, "agents-army"];
+/// The names that no session takes, because `message` takes these words itself.
+const RESERVED: [&str; 5] = [USER, "agents-army", "list", "show", "wait"];
 
 const LONGEST: usize = 64;
 
@@ -172,7 +172,7 @@ mod tests {
         ] {
             assert_eq!(SessionName::parse(text), Err(NoName::Form), "{text}");
         }
-        for text in ["user", "agents-army"] {
+        for text in ["user", "agents-army", "list", "show", "wait"] {
             let reserved = NoName::Reserved(text.to_owned());
             assert_eq!(SessionName::parse(text), Err(reserved));
         }

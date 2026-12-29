@@ -11,6 +11,8 @@ use crate::adapters::files::Source;
 use crate::config::profile::agent::Settings;
 use crate::config::{Context, Problem, Reading};
 use crate::domain::item::Item;
+use crate::domain::message::Status;
+use crate::domain::question::{Content, Decision, WantedAction};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
 use crate::domain::session::{Event, Instructions, SessionId, State};
@@ -40,6 +42,18 @@ pub enum Request {
     Pending,
     /// The rules of a rank in one context.
     Rules { rank: Rank, context: Context },
+    /// A message from the caller. The text is there, and no path.
+    Message { to: String, text: String },
+    /// The messages that the caller sent or got.
+    Messages,
+    /// One message in full.
+    ShowMessage { id: String },
+    /// A question of the caller to the user.
+    Question(Asked),
+    /// The answer of the user.
+    Answer { id: String, text: String },
+    /// An aide gets a question.
+    Assign { id: String, aide: String },
     /// The agent of the session reports something, in its own words.
     Event { kind: Event, text: String },
 }
@@ -65,6 +79,18 @@ pub struct Order {
     pub is_here: bool,
     /// Whether the user gave no command, which shows the general that runs.
     pub is_bare: bool,
+}
+
+/// What a session asks the user for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+    Question(Content),
+    /// The program writes the question, and the texts of the caller are the reason.
+    Authorization {
+        action: WantedAction,
+        reason: Vec<String>,
+    },
 }
 
 /// A brief that the command read with the access of its caller.
@@ -102,7 +128,48 @@ pub enum Reply {
     Settings(Settings),
     Me(Me),
     Items(Vec<Item>),
+    Sent(Sent),
+    Messages(Vec<ListedMessage>),
+    Message(ShownMessage),
+    /// The id of a new question.
+    Asked(String),
+    Answered(Sent),
+    /// The first answer, which counts.
+    AnsweredBefore(Decision),
+    Assigned(Sent),
+    /// The answer to an event, for the agent.
+    ForTheAgent(String),
     Nothing,
+}
+
+/// What is on its way to a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// The id of the message or of the question.
+    pub id: String,
+    /// The name of the receiver.
+    pub to: String,
+    /// Why it does not arrive at once.
+    pub note: Option<String>,
+}
+
+/// A message of `message list`, with its fields in their order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedMessage {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub at: String,
+    pub state: Option<Status>,
+    pub first_line: String,
+    pub delivered: bool,
+}
+
+/// One message in full.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownMessage {
+    pub heading: String,
+    pub text: String,
 }
 
 /// The session that takes the order.

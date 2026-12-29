@@ -1,0 +1,423 @@
+//! The messages: each one is a record of the state until and after it arrived.
+//!
+//! A message waits, moves, and arrives. It moves only after the disk has that
+//! word. After a crash or a hand-over with no known end, it is in doubt, and then
+//! its receiver gets a line that names it in place of its text. So no message goes
+//! away without a word, and no text arrives two times.
+
+mod delivery;
+mod typing;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+use tokio::sync::Notify;
+
+use super::people::People;
+use super::records::Records;
+use super::sessions::{Sessions, failed, unknown};
+use super::{Caller, Given, Service, focus};
+use crate::adapters::clock;
+use crate::adapters::state::{Change, StateError};
+use crate::config::profile::agent::Agent;
+use crate::config::{Configuration, Key};
+use crate::domain::message::{Delivery, Form, Message, NoMessage, Status, text_of};
+use crate::domain::party::{Party, PartyId};
+use crate::domain::session::Event;
+use crate::domain::text::visible;
+use crate::protocol::{Answer, Exit, Failure, ListedMessage, Reply, Sent, ShownMessage};
+
+pub use delivery::{note, watch};
+
+const NOT_SENT: &str = "The message was not sent.";
+const NOT_SHOWN: &str = "The messages were not shown.";
+
+/// The value of `messages.inline` where the configuration cannot be read.
+const INLINE: usize = 4000;
+
+/// The messages that a caller or an agent gets now, each one with its state before.
+pub type Handed = Vec<(u64, Delivery)>;
+
+pub struct Messages {
+    records: Records<Message>,
+    /// Who gets a message through a command or the terminal now.
+    busy: RefCell<BTreeSet<PartyId>>,
+    /// When the next try can start, after one that ended without a hand-over.
+    pauses: RefCell<BTreeMap<PartyId, delivery::Pause>>,
+    /// How many events of each agent arrived since the start of the service.
+    events: RefCell<BTreeMap<PartyId, u64>>,
+    wake: Notify,
+    stops: Cell<bool>,
+}
+
+impl Messages {
+    pub fn load(sessions: &Sessions) -> Result<Self, StateError> {
+        let records = Records::<Message>::load(sessions, "messages")?;
+        let cut: Vec<Message> = records
+            .all()
+            .values()
+            .filter(|message| message.delivery == Delivery::Moves)
+            .cloned()
+            .collect();
+        for mut message in cut {
+            message.delivery = Delivery::InDoubt;
+            records.save(sessions, message.number, message)?;
+        }
+        Ok(Self {
+            records,
+            busy: RefCell::default(),
+            pauses: RefCell::default(),
+            events: RefCell::default(),
+            wake: Notify::new(),
+            stops: Cell::new(false),
+        })
+    }
+
+    /// A message that no change holds yet.
+    pub fn draw_up(&self, from: Party, to: Party, form: Form, text: String) -> Message {
+        Message {
+            number: self.records.new_number(),
+            from,
+            to,
+            at: clock::now(),
+            form,
+            text,
+            delivery: Delivery::Waits,
+        }
+    }
+
+    /// Make the change of a new message together with others, and take it.
+    pub fn send_with(
+        &self,
+        sessions: &Sessions,
+        message: Message,
+        mut changes: Vec<Change>,
+    ) -> Result<(), StateError> {
+        changes.extend(self.records.change(message.number, &message)?);
+        sessions.commit(&changes)?;
+        self.records.set(message.number, message);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Give each message another state. The memory takes it also where the disk
+    /// refuses it, so that nothing arrives two times.
+    fn set_delivery(&self, sessions: &Sessions, all: &[(u64, Delivery)]) -> Result<(), StateError> {
+        let mut changes = Vec::new();
+        let mut messages = Vec::new();
+        for (number, delivery) in all {
+            let Some(mut message) = self.records.all().get(number).cloned() else {
+                continue;
+            };
+            message.delivery = *delivery;
+            changes.extend(self.records.change(*number, &message)?);
+            messages.push(message);
+        }
+        let done = sessions.commit(&changes);
+        for message in messages {
+            self.records.set(message.number, message);
+        }
+        done
+    }
+
+    /// Say that these messages move now. After an error, none of them moves.
+    fn start(&self, sessions: &Sessions, numbers: &[u64]) -> Option<Handed> {
+        let all = self.records.all();
+        let handed = numbers.iter().filter_map(|number| {
+            let message = all.get(number)?;
+            Some((*number, message.delivery))
+        });
+        let handed: Handed = handed.collect();
+        drop(all);
+        let moves: Handed = handed.iter().map(|one| (one.0, Delivery::Moves)).collect();
+        if let Err(error) = self.set_delivery(sessions, &moves) {
+            tracing::error!("a message waits: {error}");
+            self.end(sessions, &handed, End::Not);
+            return None;
+        }
+        Some(handed)
+    }
+
+    /// Say how a hand-over ended.
+    pub fn end(&self, sessions: &Sessions, handed: &[(u64, Delivery)], end: End) {
+        if handed.is_empty() {
+            return;
+        }
+        let all: Handed = handed
+            .iter()
+            .map(|(number, before)| match end {
+                End::Arrived => (*number, Delivery::Arrived),
+                End::Not => (*number, *before),
+                End::Unknown => (*number, Delivery::InDoubt),
+            })
+            .collect();
+        if let Err(error) = self.set_delivery(sessions, &all) {
+            tracing::error!("the state of a message was not kept: {error}");
+        }
+        self.wake.notify_one();
+    }
+
+    /// The numbers of the messages that a receiver did not get, in their order.
+    fn waiting(&self, to: &PartyId) -> Vec<u64> {
+        let all = self.records.all();
+        let own = all.values().filter(|one| one.to.id == *to && waits(one));
+        own.map(|message| message.number).collect()
+    }
+
+    /// Whether some message is with an agent or a caller, and its end is not known.
+    pub fn moves(&self) -> bool {
+        let all = self.records.all();
+        all.values().any(|one| one.delivery == Delivery::Moves)
+    }
+
+    /// Start no other hand-over.
+    pub fn stop(&self) {
+        self.stops.set(true);
+    }
+
+    /// Count an event. The next hand-over looks again at the agent.
+    pub fn count_the_event(&self, from: &PartyId) {
+        *self.events.borrow_mut().entry(from.clone()).or_default() += 1;
+        self.pauses.borrow_mut().remove(from);
+        self.wake.notify_one();
+    }
+
+    fn events_of(&self, id: &PartyId) -> u64 {
+        self.events.borrow().get(id).copied().unwrap_or_default()
+    }
+
+    /// Whether an agent reports a text that the program gave to it.
+    pub fn is_a_text_of_the_program(&self, to: &PartyId, report: &Value) -> bool {
+        let all = self.records.all();
+        let own: Vec<&Message> = all.values().filter(|one| one.to.id == *to).collect();
+        let is_one = |text: &str| own.iter().any(|message| message.is_in(text));
+        holds_a_text(report, &is_one)
+    }
+}
+
+/// How a hand-over ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Arrived,
+    /// The receiver did not get it.
+    Not,
+    Unknown,
+}
+
+const fn waits(message: &Message) -> bool {
+    matches!(message.delivery, Delivery::Waits | Delivery::InDoubt)
+}
+
+fn holds_a_text(value: &Value, is_one: &dyn Fn(&str) -> bool) -> bool {
+    match value {
+        Value::String(text) => is_one(text),
+        Value::Array(all) => all.iter().any(|one| holds_a_text(one, is_one)),
+        Value::Object(all) => all.values().any(|one| holds_a_text(one, is_one)),
+        _ => false,
+    }
+}
+
+/// The texts of the waiting messages that the answer to an event can carry.
+pub fn for_an_event(
+    service: &Service,
+    people: &People,
+    to: &PartyId,
+    profile: &Agent,
+    event: Event,
+) -> (Vec<String>, Handed) {
+    let messages = &service.messages;
+    let is_busy = messages.busy.borrow().contains(to);
+    if is_busy || messages.stops.get() || profile.answer(event, "").is_none() {
+        return Default::default();
+    }
+    let numbers = messages.waiting(to);
+    if numbers.is_empty() {
+        return Default::default();
+    }
+    let texts = texts(service, people, to, &numbers);
+    let handed = messages.start(&service.sessions, &numbers);
+    handed.map_or_else(Default::default, |handed| (texts, handed))
+}
+
+/// What a receiver gets of each message.
+fn texts(service: &Service, people: &People, to: &PartyId, numbers: &[u64]) -> Vec<String> {
+    let configuration = people
+        .receiver(to)
+        .and_then(|receiver| focus::configuration_of(service, receiver.target).ok());
+    let inline = configuration.as_ref().and_then(inline_of).unwrap_or(INLINE);
+    let all = service.messages.records.all();
+    let messages = numbers.iter().filter_map(|number| all.get(number));
+    let text = |message: &Message| {
+        let from = people.now(&message.from);
+        let is_the_superior = people.is_the_superior(&from.id, to);
+        message.as_it_arrives(&from, is_the_superior, inline)
+    };
+    messages.map(text).collect()
+}
+
+fn inline_of(configuration: &Configuration) -> Option<usize> {
+    let key = Key::of(&["messages", "inline"]);
+    let value = configuration.value(&key).value?;
+    value.as_u64()?.try_into().ok()
+}
+
+/// `message <session> <text>`.
+pub async fn send(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    to: &str,
+    text: &str,
+) -> Answer {
+    let people = People::look(service).map_err(|error| failed(NOT_SENT, &error))?;
+    let from = caller_of(service, &people, caller, pid, NOT_SENT)?;
+    let to = people
+        .find(to)
+        .ok_or_else(|| unknown(to, &people.names(), NOT_SENT))?;
+    let is_the_superior = people.is_the_superior(&from.id, &to.id);
+    let text = text_of(text, &from.id, is_the_superior).map_err(not_sent)?;
+    let messages = &service.messages;
+    let message = messages.draw_up(from, to.clone(), Form::Message, text);
+    let id = message.id();
+    messages
+        .send_with(&service.sessions, message, Vec::new())
+        .map_err(|error| failed(NOT_SENT, &error))?;
+    let note = note(service, &people, &to).await;
+    Ok(Reply::Sent(Sent {
+        id,
+        to: to.name,
+        note,
+    }))
+}
+
+/// The one who calls, which can be a session that is gone.
+pub fn caller_of(
+    service: &Service,
+    people: &People,
+    caller: &Caller,
+    pid: Option<u32>,
+    what: &str,
+) -> Result<Party, Failure> {
+    people.caller(service, caller, pid).ok_or_else(|| {
+        let why = "the service knows no session with this socket";
+        Failure::new(Exit::Failed, "service/unknown-session", what, why)
+    })
+}
+
+fn not_sent(error: NoMessage) -> Failure {
+    let refused = |exit, code: &str| Failure::new(exit, code, NOT_SENT, error.to_string());
+    match error {
+        NoMessage::NoStatus => {
+            let words = Status::ALL.map(|word| format!("`{}:`", word.name()));
+            refused(Exit::WrongUse, "messages/no-state")
+                .next(format!("Start the text with one of {}.", words.join(", ")))
+        }
+        NoMessage::NoSuperior => refused(Exit::Failed, "messages/no-superior")
+            .next("Send it as `question:` or `info:`, or ask the superior of that session."),
+        NoMessage::Empty | NoMessage::Nul => {
+            refused(Exit::WrongUse, "messages/no-text").next("Correct the text.")
+        }
+    }
+}
+
+/// `message list`: each message that the caller sent or got. The caller has each
+/// waiting one after that.
+pub fn list(service: &Service, caller: &Caller, pid: Option<u32>) -> Result<Given, Failure> {
+    let people = People::look(service).map_err(|error| failed(NOT_SHOWN, &error))?;
+    let own = caller_of(service, &people, caller, pid, NOT_SHOWN)?.id;
+    let all = service.messages.records.all();
+    let listed = all
+        .values()
+        .filter(|one| one.from.id == own || one.to.id == own)
+        .map(|message| ListedMessage {
+            id: message.id(),
+            from: people.now(&message.from).name,
+            to: people.now(&message.to).name,
+            at: message.at.clone(),
+            state: Status::of(&message.text),
+            first_line: message.first_line().to_owned(),
+            delivered: message.delivery == Delivery::Arrived,
+        });
+    let reply = Reply::Messages(listed.collect());
+    drop(all);
+    let numbers = service.messages.waiting(&own);
+    Ok(read_by_the_caller(service, reply, &numbers))
+}
+
+/// `message show <id>`: one of these messages in full.
+pub fn show(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    id: &str,
+) -> Result<Given, Failure> {
+    let people = People::look(service).map_err(|error| failed(NOT_SHOWN, &error))?;
+    let own = caller_of(service, &people, caller, pid, NOT_SHOWN)?.id;
+    let number = id.strip_prefix('m').and_then(|id| id.parse::<u64>().ok());
+    let all = service.messages.records.all();
+    let message = number.and_then(|number| all.get(&number)).filter(|one| {
+        let is_own = one.from.id == own || one.to.id == own;
+        is_own || own == PartyId::User
+    });
+    let Some(message) = message else {
+        let why = format!("you sent and got no message `{}`", visible(id));
+        return Err(
+            Failure::new(Exit::Failed, "messages/unknown", NOT_SHOWN, why)
+                .next("Run `agents-army message list`, which shows each one."),
+        );
+    };
+    let from = people.now(&message.from);
+    let is_the_superior = people.is_the_superior(&from.id, &message.to.id);
+    let reply = Reply::Message(ShownMessage {
+        heading: message.heading(&from, is_the_superior),
+        text: message.text.clone(),
+    });
+    let read = (message.to.id == own && waits(message)).then_some(message.number);
+    drop(all);
+    Ok(read_by_the_caller(service, reply, read.as_slice()))
+}
+
+fn read_by_the_caller(service: &Service, reply: Reply, numbers: &[u64]) -> Given {
+    let handed = if numbers.is_empty() {
+        None
+    } else {
+        service.messages.start(&service.sessions, numbers)
+    };
+    Given {
+        reply,
+        handed: handed.unwrap_or_default(),
+    }
+}
+
+/// Forget the first message of a session that never ran, and tell each sender of
+/// another one that nobody got it.
+pub fn forget(service: &Service, session: &Party) {
+    let messages = &service.messages;
+    let all = messages.records.all();
+    let own = all.values().filter(|one| one.to.id == session.id);
+    let (first, others): (Vec<Message>, Vec<Message>) = own
+        .cloned()
+        .partition(|message| message.from.id == PartyId::Program);
+    drop(all);
+    for message in first {
+        if let Err(error) = messages.records.remove(&service.sessions, message.number) {
+            tracing::error!("a message of `{}` stays: {error}", session.name);
+        }
+    }
+    for message in others.into_iter().filter(waits) {
+        let text = format!(
+            "info: `{}` did not start, so it did not get your message {}.",
+            session.name,
+            message.id()
+        );
+        let number = message.id();
+        let news = messages.draw_up(Party::program(), message.from, Form::Message, text);
+        // The user sees the message in their list, and that it waits.
+        if news.to.id != PartyId::User
+            && let Err(error) = messages.send_with(&service.sessions, news, Vec::new())
+        {
+            tracing::error!("the sender of {number} knows nothing: {error}");
+        }
+    }
+}

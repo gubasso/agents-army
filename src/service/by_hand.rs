@@ -20,17 +20,23 @@ use crate::domain::process::{
 };
 use crate::domain::session::{Event, Session, State};
 use crate::domain::template::fill;
-use crate::domain::wait::Wait;
+use crate::domain::wait::{Draft, Wait};
 
 /// An agent that no session started.
 #[derive(Clone, Debug)]
 pub struct ByHand {
     pub name: SessionName,
-    pub pid: u32,
+    pub id: ProcessId,
     /// The name of the agent profile.
     pub agent: String,
     pub state: State,
     pub wait: Option<Wait>,
+    /// The unsent text that stops a message.
+    pub draft: Option<Draft>,
+    /// Whether an event of the agent arrived.
+    pub has_events: bool,
+    /// The id of the conversation, as its profile reads it.
+    pub conversation: Option<String>,
     pub dir: PathBuf,
     pub project: Option<PathBuf>,
 }
@@ -41,6 +47,7 @@ struct Kept {
     name: SessionName,
     state: State,
     wait: Option<Wait>,
+    draft: Option<Draft>,
     /// The process of the agent that sent its last event.
     sender: Option<ProcessId>,
     /// The id of the conversation, as each agent profile reads it.
@@ -201,15 +208,19 @@ impl AllByHand {
                 name,
                 state: State::Unknown,
                 wait: None,
+                draft: None,
                 sender: None,
                 conversations: BTreeMap::new(),
             });
             found.push(ByHand {
                 name: own.name.clone(),
-                pid: process.pid,
+                id: process.id(),
+                conversation: own.conversations.get(agent).cloned(),
                 agent: agent.to_owned(),
                 state: own.state,
                 wait: own.wait.clone(),
+                draft: own.draft.clone(),
+                has_events: own.sender.is_some(),
                 dir,
                 project: checkout.map(|own| own.root),
             });
@@ -217,48 +228,58 @@ impl AllByHand {
         found
     }
 
-    /// Take an event of the agent above a process, whatever else the text says.
+    /// Change the unsent text of an agent that still runs.
+    pub fn change_draft(&self, id: ProcessId, new: impl FnOnce(Option<&Draft>) -> Option<Draft>) {
+        if let Some(kept) = self.0.borrow_mut().get_mut(&id) {
+            kept.draft = new(kept.draft.as_ref());
+        }
+    }
+
+    /// The agents whose input line holds a text that stops a message.
+    pub fn with_a_draft(&self) -> Vec<ProcessId> {
+        let all = self.0.borrow();
+        let own = all.iter().filter(|(_, kept)| kept.draft.is_some());
+        own.map(|(id, _)| *id).collect()
+    }
+
+    /// Take an event of the agent above a process, whatever else the report says. The
+    /// result is that agent, where the event counts.
     pub fn take(
         &self,
         service: &Service,
         sessions: &[Session],
         caller: u32,
         event: Event,
-        text: &str,
-    ) {
+        report: &Value,
+    ) -> Option<ProcessId> {
         let processes = Processes::look();
         let profiles = Profiles::load(service);
         let found = self.among(&processes, &profiles, sessions);
         let above = processes.above(caller);
         let agent = found
             .iter()
-            .find(|agent| above.iter().any(|one| one.pid == agent.pid));
-        let Some(agent) = agent else {
-            return;
-        };
+            .find(|agent| above.iter().any(|one| one.id() == agent.id));
+        let agent = agent?;
         let senders = profiles.senders_above(caller, |_| true);
         let mut kept = self.0.borrow_mut();
-        let own = kept.iter_mut().find(|(id, _)| id.pid == agent.pid);
-        let Some((_, own)) = own else {
-            return;
-        };
+        let own = kept.iter_mut().find(|(id, _)| **id == agent.id);
+        let (_, own) = own?;
         let line = own.sender.map_or_else(Vec::new, processes::line_of);
         if is_inside_another(&senders, own.sender, &line) {
-            return;
+            return None;
         }
         own.sender = senders.first().map(|sender| sender.id).or(own.sender);
-        let report: Value = serde_json::from_str(text).unwrap_or_default();
         for (name, profile) in &profiles.all {
             let field = profile.conversation_field();
-            if let Some(id) = field.and_then(|field| conversation(&report, field)) {
+            if let Some(id) = field.and_then(|field| conversation(report, field)) {
                 own.conversations.insert(name.clone(), id);
             }
         }
         // The id can tell another agent.
-        let process = processes.get(agent.pid);
+        let process = processes.get(agent.id.pid);
         let now = process.and_then(|process| profiles.agent_of(process, Some(own)));
         let now = now.and_then(|agent| profiles.all.get(agent));
-        let told = now.and_then(|agent| agent.wait_in(event, &report));
+        let told = now.and_then(|agent| agent.wait_in(event, report));
         own.wait = Wait::after(own.wait.as_ref(), event, told, |kind| Wait {
             number: stuck::next_number(service),
             kind,
@@ -268,13 +289,14 @@ impl AllByHand {
         });
         if own.wait.is_some() {
             own.state = State::Stuck;
-            return;
+            return Some(agent.id);
         }
         own.state = match own.state.after(event, now.is_some_and(Agent::tells_turns)) {
             // The process runs on, and can start another conversation.
             State::Ended => State::Unknown,
             state => state,
         };
+        Some(agent.id)
     }
 }
 

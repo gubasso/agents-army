@@ -67,7 +67,15 @@ pub struct State {
     root: PathBuf,
     /// A failed change whose old files are not all back.
     failed: Option<Vec<Step>>,
-    _lock: File,
+    lock: File,
+}
+
+/// A child process holds a copy of the file until its program starts, and a closed
+/// file alone would keep the lock until then.
+impl Drop for State {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 impl State {
@@ -93,7 +101,7 @@ impl State {
         let mut state = Self {
             root: root.to_owned(),
             failed,
-            _lock: lock,
+            lock,
         };
         state.settle()?;
         Ok(state)
@@ -415,7 +423,7 @@ mod tests {
         State {
             root: root.to_owned(),
             failed: None,
-            _lock: File::open(root).unwrap(),
+            lock: File::open(root).unwrap(),
         }
     }
 

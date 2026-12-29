@@ -4,6 +4,7 @@ pub mod adapter;
 pub mod agent;
 pub mod config;
 pub mod doctor;
+pub mod messages;
 pub mod pending;
 pub mod rules;
 pub mod service;
@@ -43,6 +44,14 @@ pub enum Command {
     Whoami(sessions::WhoamiArgs),
     /// Show each item that waits for the user.
     Pending(pending::PendingArgs),
+    /// Send a message to a session, or show the messages.
+    Message(messages::MessageArgs),
+    /// Ask the user a question, or for an authorization.
+    Ask(messages::AskArgs),
+    /// Answer a question. Only the user can use it.
+    Answer(messages::AnswerArgs),
+    /// Give a question to an aide.
+    Assign(messages::AssignArgs),
     /// Show the coding agents that a session can use.
     #[command(
         subcommand,

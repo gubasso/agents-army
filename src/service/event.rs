@@ -5,16 +5,18 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::by_hand::Profiles;
+use super::people::People;
 use super::sessions::failed;
-use super::{Service, stuck};
+use super::{Caller, Given, Service, messages, pending, stuck};
 use crate::adapters::clock;
 use crate::adapters::processes::{self, Process, variable};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::field as field_of;
+use crate::domain::party::PartyId;
 use crate::domain::process::is_inside_another;
-use crate::domain::session::{Event, SessionId, State};
-use crate::domain::wait::Wait;
-use crate::protocol::Failure;
+use crate::domain::session::{Event, Session, SessionId, State};
+use crate::domain::wait::{Wait, WaitKind};
+use crate::protocol::{Failure, Reply};
 
 /// The variable that leads each process of a session to its socket.
 pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
@@ -22,20 +24,109 @@ pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 /// The most bytes of the id of a conversation. A longer one is no id.
 const LONGEST_ID: usize = 1024;
 
+/// Why the program denies a menu. The agent reads it.
+const HOW_TO_ASK: &str = "The user does not see a menu of this session. Ask them with \
+    `agents-army ask \"<question>\" --context \"<what they need to know>\" --option \"<one>\" \
+    --option \"<other>\"`. The answer comes to you as a message.";
+
+/// Take an event, and give what the agent gets for it.
+pub fn take(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    event: Event,
+    text: &str,
+) -> Result<Given, Failure> {
+    let not_kept = |error| failed("The event was not kept.", &error);
+    let sessions = service.sessions.all().map_err(not_kept)?;
+    let report: Value = serde_json::from_str(text).unwrap_or_default();
+    let taken = match (caller, pid) {
+        (Caller::Session(id), pid) => {
+            take_of_a_session(service, &sessions, id, pid, event, &report)?
+        }
+        (Caller::User, Some(pid)) => {
+            let by_hand = &service.by_hand;
+            let agent = by_hand.take(service, &sessions, pid, event, &report);
+            agent.map(|id| Taken {
+                from: PartyId::ByHand(id),
+                denial: None,
+            })
+        }
+        (Caller::User, None) => None,
+    };
+    let Some(taken) = taken else {
+        return Ok(Reply::Nothing.into());
+    };
+    service.messages.count_the_event(&taken.from);
+    if let Some(denial) = taken.denial {
+        // A waiting text comes with the next event.
+        return Ok(Reply::ForTheAgent(denial).into());
+    }
+    let people = People::look(service).map_err(not_kept)?;
+    Ok(texts(service, &people, &taken.from, event, &report))
+}
+
+/// An event that counts.
+struct Taken {
+    from: PartyId,
+    /// The answer that denies the tool of the event.
+    denial: Option<String>,
+}
+
+/// Each text that waits for an agent at its event, as one text.
+fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report: &Value) -> Given {
+    let profile = people.receiver(to).and_then(|receiver| {
+        let loaded = profile::load::<Agent>(&service.folders, receiver.agent)?;
+        loaded.content.ok()
+    });
+    let Some(profile) = profile else {
+        return Reply::Nothing.into();
+    };
+    let (mut texts, handed) = messages::for_an_event(service, people, to, &profile, event);
+    let is_with_the_user = people
+        .session(to)
+        .is_none_or(|session| session.is_with_the_user(&people.sessions));
+    // The turn of a message of the program is no text of the user.
+    if event == Event::Prompt
+        && is_with_the_user
+        && !service.messages.is_a_text_of_the_program(to, report)
+    {
+        texts.extend(reminder(pending::count(service, people)));
+    }
+    if texts.is_empty() {
+        return Reply::Nothing.into();
+    }
+    let answer = profile.answer(event, &texts.join("\n\n"));
+    Given {
+        reply: answer.map_or(Reply::Nothing, Reply::ForTheAgent),
+        handed,
+    }
+}
+
+fn reminder(count: usize) -> Option<String> {
+    let (items, them) = match count {
+        0 => return None,
+        1 => ("1 item waits".to_owned(), "it"),
+        count => (format!("{count} items wait"), "them"),
+    };
+    Some(format!(
+        "{items} for the user, who opens {them} with `agents-army inbox`."
+    ))
+}
+
 /// Take an event of this session, whatever else the text says. `caller` is the
 /// process that reports it. An agent that runs inside the one of the session
 /// changes nothing.
-pub fn take(
+fn take_of_a_session(
     service: &Service,
+    sessions: &[Session],
     id: &SessionId,
     caller: Option<u32>,
     event: Event,
-    text: &str,
-) -> Result<(), Failure> {
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed("The event was not kept.", &error))?;
+    report: &Value,
+) -> Result<Option<Taken>, Failure> {
     let Some(session) = sessions.iter().find(|session| session.id == *id) else {
-        return Ok(());
+        return Ok(None);
     };
     let socket = service.sessions.socket_of(session);
     let profiles = Profiles::load(service);
@@ -51,7 +142,7 @@ pub fn take(
         .or_else(|| profiles.oldest(is_of_the_session));
     let line = known.map_or_else(Vec::new, processes::line_of);
     if is_inside_another(&senders, session.process, &line) {
-        return Ok(());
+        return Ok(None);
     }
     let sender = senders.first().map(|sender| sender.id);
     let loaded = profile::load::<Agent>(&service.folders, &session.agent);
@@ -60,12 +151,19 @@ pub fn take(
     let tells_turns = profile
         .as_ref()
         .map_or(session.state != State::Unknown, Agent::tells_turns);
-    let report: Value = serde_json::from_str(text).unwrap_or_default();
     let conversation = profile
         .as_ref()
         .and_then(Agent::conversation_field)
-        .and_then(|field| conversation(&report, field));
-    let told = profile.and_then(|profile| profile.wait_in(event, &report));
+        .and_then(|field| conversation(report, field));
+    let told = profile
+        .as_ref()
+        .and_then(|profile| profile.wait_in(event, report));
+    let opens_a_menu = event == Event::Tool && told == Some(WaitKind::Menu);
+    let denial = profile
+        .filter(|_| opens_a_menu && !session.is_with_the_user(sessions))
+        .and_then(|profile| profile.denial(HOW_TO_ASK));
+    // The menu does not open, so nobody waits.
+    let told = told.filter(|_| denial.is_none());
     service.sessions.change(id, |session| {
         session.has_events = true;
         session.process = sender.or(session.process);
@@ -85,23 +183,14 @@ pub fn take(
         if conversation.is_some() {
             session.conversation = conversation;
         }
-    })
-}
-
-/// Take an event of an agent that the user started by hand. `caller` is the
-/// process that reports it.
-pub fn take_by_hand(
-    service: &Service,
-    caller: u32,
-    event: Event,
-    text: &str,
-) -> Result<(), Failure> {
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed("The event was not kept.", &error))?;
-    service
-        .by_hand
-        .take(service, &sessions, caller, event, text);
-    Ok(())
+        if event == Event::Ended {
+            session.draft = None;
+        }
+    })?;
+    Ok(Some(Taken {
+        from: PartyId::Session(id.clone()),
+        denial,
+    }))
 }
 
 /// The id of the conversation in the field of an event, such as `session.id`.

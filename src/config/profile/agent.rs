@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,7 +12,7 @@ use crate::domain::conversation::{Form, field as field_of};
 use crate::domain::gap::{Gap, gaps};
 use crate::domain::process::last_part;
 use crate::domain::session::Event;
-use crate::domain::template::takes_more;
+use crate::domain::template::{Word, fill, fill_json, takes_more};
 use crate::domain::version::Version as Lowest;
 use crate::domain::wait::WaitKind;
 
@@ -52,11 +53,24 @@ pub struct Version {
     pub command: Vec<String>,
 }
 
+/// One way of a message to the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    /// With the answer to an event.
+    Event,
+    /// Through a command of the agent.
+    Command,
+    /// Typed into the terminal.
+    Terminal,
+}
+
 /// How a message arrives.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Message {
-    way: String,
-    when_idle: Option<String>,
+    way: Way,
+    command: Option<Vec<String>>,
+    when_idle: Option<Way>,
     #[serde(default)]
     answers: BTreeMap<String, String>,
 }
@@ -85,6 +99,7 @@ struct Conversation {
 struct Tools {
     edit: Vec<String>,
     menu: Vec<String>,
+    deny: Option<String>,
 }
 
 /// The values that mean each kind of wait.
@@ -153,6 +168,43 @@ impl Agent {
         }
     }
 
+    /// The way of a message now. `a_turn_runs` is false also where nobody knows it.
+    pub fn way(&self, a_turn_runs: bool) -> Way {
+        match self.message.when_idle {
+            Some(way) if self.message.way == Way::Event && !a_turn_runs => way,
+            _ => self.message.way,
+        }
+    }
+
+    /// The command that gives a message to the agent.
+    pub fn message_command(&self, words: &[Word<'_>]) -> Option<Vec<String>> {
+        Some(fill(self.message.command.as_ref()?, words))
+    }
+
+    /// The answer to an event that adds a text to the context of the agent, or
+    /// `None` where this event carries none.
+    pub fn answer(&self, event: Event, text: &str) -> Option<String> {
+        let answer = self.message.answers.get(event.name())?;
+        Some(fill_json(answer, ("message", text)))
+    }
+
+    /// The answer to an event that denies a tool.
+    pub fn denial(&self, reason: &str) -> Option<String> {
+        Some(fill_json(self.tools.deny.as_ref()?, ("reason", reason)))
+    }
+
+    /// The text of the input line on a screen, or `None` where no line shows it.
+    pub fn unsent_text(&self, screen: &str) -> Option<String> {
+        let line = Regex::new(self.input_line.as_ref()?).ok()?;
+        let found = screen.lines().rev().find_map(|one| line.captures(one))?;
+        Some(found.get(1).map_or("", |text| text.as_str()).to_owned())
+    }
+
+    /// Whether the profile shows a wait for the user and an unsent text.
+    pub fn shows_when_to_type(&self) -> bool {
+        self.input_line.is_some() && self.reports(Event::NeedsUser)
+    }
+
     /// How to read a conversation, where the profile tells who wrote an entry.
     pub fn conversation_form(&self) -> Option<Form> {
         let own = &self.conversation;
@@ -182,7 +234,9 @@ impl Agent {
             "resume" => self.resume.is_some(),
             "quiet" => !self.quiet.is_empty(),
             // Each other way reaches an idle session.
-            "message.when_idle" => self.message.way != "event" || self.message.when_idle.is_some(),
+            "message.when_idle" => {
+                self.message.way != Way::Event || self.message.when_idle.is_some()
+            }
             "message.answers.prompt" => self.message.answers.contains_key("prompt"),
             "message.answers.compacted" => self.message.answers.contains_key("compacted"),
             "input_line" => self.input_line.is_some(),
@@ -459,6 +513,42 @@ text = '''
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].1.contains("`start`"), "{found:?}");
         assert!(found[1].1.contains("`message.command`"), "{found:?}");
+    }
+
+    // VERIFIES messages:message-arrives-once
+    #[test]
+    fn the_way_of_a_message_follows_the_turn() {
+        let ways = |more: &str| {
+            let agent = agent(&format!("start = [\"robin\"]\n{more}"));
+            (agent.way(true), agent.way(false))
+        };
+        let answers = "message.answers.prompt = \"{message}\"\n";
+        let event = format!("message.way = \"event\"\n{answers}");
+        assert_eq!(ways(&event), (Way::Event, Way::Event));
+        let typed = format!("{event}message.when_idle = \"terminal\"\n");
+        assert_eq!(ways(&typed), (Way::Event, Way::Terminal));
+        let command = "message.way = \"command\"\nmessage.command = [\"robin\"]\n";
+        assert_eq!(ways(command), (Way::Command, Way::Command));
+        // The field is for the way `event` alone.
+        let both = format!("{command}message.when_idle = \"terminal\"\n");
+        assert_eq!(ways(&both), (Way::Command, Way::Command));
+    }
+
+    // VERIFIES messages:message-never-answers-a-prompt
+    #[test]
+    fn the_last_input_line_of_the_screen_counts() {
+        let robin = agent(&format!("{SMALL}input_line = '^> ?(.*)$'\n"));
+        let text = |screen: &str| robin.unsent_text(screen);
+        assert_eq!(
+            text("> old\n\n> please also\nready"),
+            Some("please also".to_owned())
+        );
+        assert_eq!(text("> old\n>"), Some(String::new()));
+        assert_eq!(text("nothing here"), None);
+        assert_eq!(agent(SMALL).unsent_text("> a"), None);
+        assert!(!robin.shows_when_to_type());
+        let more = "input_line = '^> ?(.*)$'\nevents.needs_user = \"wait\"\n";
+        assert!(agent(&format!("{SMALL}{more}")).shows_when_to_type());
     }
 
     // VERIFIES agents:agents-stay-quiet

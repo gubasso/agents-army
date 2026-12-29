@@ -4,6 +4,7 @@ pub mod agents;
 pub mod checks;
 pub mod config;
 pub mod items;
+pub mod messages;
 pub mod rules;
 pub mod sessions;
 mod table;

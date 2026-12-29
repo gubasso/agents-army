@@ -218,7 +218,7 @@ fn without_the_folder_of_the_sockets_each_command_names_it() {
 fn without_a_service_the_error_names_the_next_step() {
     let world = World::without_service();
     let list = world.user(&["config", "list"]).ends_with(1);
-    let _ = list.error_says("agents-army service run");
+    let _ = list.error_says("agents-army setup");
 }
 
 // VERIFIES config:one-key-shows-every-level

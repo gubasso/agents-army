@@ -8,6 +8,7 @@ pub mod environment;
 pub mod ewmh;
 pub mod files;
 pub mod folders;
+pub mod history;
 pub mod kitty;
 pub mod log;
 pub mod process;

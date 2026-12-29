@@ -1,0 +1,336 @@
+//! The command `ask` of the real binary, with the file and the history of an item.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/support.rs"]
+mod support;
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt as _;
+
+use serde_json::Value;
+use support::{Agent, Output, Project, World, wait_for};
+
+const CONTEXT: [&str; 2] = ["--context", "Any word works."];
+
+#[track_caller]
+fn id_of(output: &Output) -> String {
+    let id = output
+        .stdout
+        .strip_prefix("id=")
+        .and_then(|id| id.strip_suffix('\n'));
+    id.unwrap_or_else(|| panic!("no id alone in {output}"))
+        .to_owned()
+}
+
+#[track_caller]
+fn ask_openly(agent: &Agent, question: &str) -> String {
+    let words = [&["ask", question, "--open"][..], &CONTEXT].concat();
+    id_of(&agent.run(&words).ok())
+}
+
+/// Wait until the history of the items has this many versions, and give each one
+/// from the first on: its author, the e-mail address, its committer, its signature,
+/// its encoding, and its title.
+#[track_caller]
+fn versions(world: &World, project: &Project, count: usize) -> Vec<String> {
+    let items = world.state_dir().join("items");
+    wait_for("versions of the items", || {
+        if !items.join(".git/refs/heads/items").exists() {
+            return None;
+        }
+        let form = "--format=%an|%ae|%cn|%G?|%e|%s";
+        let log = project.git_in(&items, &["log", "--reverse", form]);
+        let all: Vec<String> = log.lines().map(str::to_owned).collect();
+        (all.len() >= count).then_some(all)
+    })
+}
+
+// VERIFIES questions:question-carries-its-context
+#[test]
+fn a_question_is_an_item_with_a_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let words = [
+        "ask",
+        "Which door?",
+        "--context",
+        "-",
+        "--option",
+        "--left",
+        "--option",
+        "right",
+        "--recommend",
+        "2",
+    ];
+    let context = "The shop has two doors.\n## Options\nBoth work.\n";
+    let id = id_of(&one.run_with_stdin(&words, context).ok());
+    let items = world.pending();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["id"], *id);
+    assert_eq!(item["kind"], "decision");
+    assert_eq!(item["session"], "one");
+    assert_eq!(item["box"], "inbox");
+    assert!(
+        item["title"].as_str().unwrap().contains("Which door?"),
+        "{item}"
+    );
+
+    let folder = world.state_dir().join("items");
+    let place = folder.join(format!("{id}.md"));
+    let text = std::fs::read_to_string(&place).unwrap();
+    let expected = format!(
+        "# {id}: Which door?\n\n## Context\n\nThe shop has two doors.\n\\## Options\nBoth \
+         work.\n\n## Options\n\n1. --left\n2. right (recommended)\n\n## Notes\n\n## Messages\n"
+    );
+    assert_eq!(text, expected);
+    let mode = place.metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "{mode:o}");
+
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    let text = std::fs::read_to_string(&place).unwrap();
+    let start = expected.trim_end();
+    let messages = text.strip_prefix(start).unwrap_or_else(|| panic!("{text}"));
+    assert!(messages.contains("### user, "), "{messages}");
+    assert!(messages.ends_with("\n\nanswer: 1, --left\n"), "{messages}");
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn the_history_uses_nothing_of_the_user() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let hook = "#!/bin/sh\ntouch \"$HOME/hook-ran\"\nexit 1\n";
+    for name in [
+        "pre-commit",
+        "commit-msg",
+        "post-commit",
+        "reference-transaction",
+    ] {
+        let path = format!("~/hooks/{name}");
+        world.write(&path, hook);
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(world.path(&path), mode).unwrap();
+    }
+    let hooks = world.path("~/hooks");
+    world.write(
+        "~/.gitconfig",
+        &format!(
+            "[user]\n\tname = Me\n\temail = me@example.com\n[commit]\n\tgpgSign = true\n[core]\n\
+             \thooksPath = {}\n\tfsmonitor = {}\n[i18n]\n\tcommitEncoding = ISO-8859-1\n",
+            hooks.display(),
+            hooks.join("pre-commit").display()
+        ),
+    );
+    let one = world.open("one", "captain", &shop.dir);
+    let id = ask_openly(&one, "Which bird?");
+    let _ = world.user(&["answer", &id, "a heron"]).ok();
+    let all = versions(&world, &shop, 2);
+    let expected = [
+        format!("one||agents-army|N||{id}: a new question"),
+        format!("user||agents-army|N||{id}: the answer of the user"),
+    ];
+    assert_eq!(all, expected);
+    assert!(!world.path("~/hook-ran").exists());
+    let items = world.state_dir().join("items");
+    let file = format!("{id}.md");
+    let first = shop.git_in(&items, &["show", &format!("items~1:{file}")]);
+    assert!(!first.contains("a heron"), "{first}");
+    assert_eq!(shop.git_in(&items, &["status", "--porcelain"]).trim(), "");
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_crash_before_the_history_loses_no_version() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let tries = world.path("~/tries");
+    let script = format!("echo x >> '{}'; exit 1", tries.display());
+    world.install_shell_program("git", &script);
+    let id = ask_openly(&one, "Which bird?");
+    // The history stops no question and no answer.
+    let _ = world.user(&["answer", &id, "a heron"]).ok();
+    wait_for("try of git", || tries.exists().then_some(()));
+    world.uninstall("git");
+    world.install_host_tool("git");
+    world.service.crash();
+    let all = versions(&world, &shop, 2);
+    assert_eq!(all.len(), 2);
+    assert!(all[0].ends_with("a new question"), "{all:?}");
+    assert!(all[1].ends_with("the answer of the user"), "{all:?}");
+}
+
+// VERIFIES program:missing-tool-is-named-first
+#[test]
+fn a_question_needs_git() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    world.uninstall("git");
+    let words = [&["ask", "Which bird?", "--open"][..], &CONTEXT].concat();
+    let _ = one.run(&words).refused().error_says("`git`");
+    assert_eq!(world.pending(), [] as [Value; 0]);
+    assert!(!world.state_dir().join("items").exists());
+}
+
+// VERIFIES questions:question-carries-its-context
+#[test]
+fn no_id_comes_two_times() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let two = world.open("two", "captain", &shop.dir);
+    let words = [&["ask", "Which bird?", "--open"][..], &CONTEXT].concat();
+    let calls: Vec<_> = (0..3)
+        .flat_map(|_| [one.start(&words, ""), two.start(&words, "")])
+        .collect();
+    let all: Vec<String> = calls
+        .into_iter()
+        .map(|call| id_of(&call.wait().ok()))
+        .collect();
+    let mut ids: BTreeSet<String> = all.iter().cloned().collect();
+    assert_eq!(ids.len(), 6, "{all:?}");
+    world.service.crash();
+    world.service.wait_until_ready();
+    assert!(ids.insert(ask_openly(&one, "Which tree?")), "{ids:?}");
+    // The number counts also where no record of it is left.
+    let last = ids.len();
+    let record = format!("questions/{last}.json");
+    world.service.stop();
+    std::fs::remove_file(world.state_dir().join(record)).unwrap();
+    world.start_service();
+    assert!(ids.insert(ask_openly(&one, "Which tree?")), "{ids:?}");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_question_stops_only_itself() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let first = ask_openly(&one, "Which bird?");
+    let second = ask_openly(&one, "Which tree?");
+    world.service.stop();
+    let folder = world.state_dir().join("questions");
+    let record = folder.join(format!("{}.json", &first[1..]));
+    let counter = folder.join("last-number");
+    std::fs::write(&record, "{ half").unwrap();
+    std::fs::write(&counter, "x").unwrap();
+    world.start_service();
+    let all = world.pending();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["id"], *second);
+    let third = ask_openly(&one, "Which stone?");
+    assert!(third != first && third != second, "{third}");
+    let _ = world.user(&["answer", &second, "an oak"]).ok();
+    let _ = world.user(&["answer", &first, "a heron"]).refused();
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{ half");
+    assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+}
+
+// VERIFIES questions:question-carries-its-context
+#[test]
+fn a_question_with_a_missing_part_asks_nobody() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let options = ["--option", "left", "--option", "right"];
+    let open = ["--open"];
+    for (words, missing) in [
+        (&["Which door?"][..], "--context"),
+        (&["Which door?", "--context", "Two."], "--open"),
+        (
+            &["Which door?", "--context", "Two.", "--option", "left"],
+            "--option",
+        ),
+        (&["Which door?", "--context", " ", "--open"], "--context"),
+        (&["--context", "Two.", "--open"], "QUESTION"),
+        (&["", "--context", "Two.", "--open"], "question"),
+        (&["a\nb", "--context", "Two.", "--open"], "one line"),
+        (
+            &[
+                "Which door?",
+                "--context",
+                "Two.",
+                "--open",
+                "--recommend",
+                "1",
+            ],
+            "--recommend",
+        ),
+    ] {
+        let words = [&["ask"], words].concat();
+        let _ = one.run(&words).ends_with(2).says(missing);
+    }
+    let words = [&["ask", "Which door?", "--context", "-"][..], &open].concat();
+    let _ = one.run_with_stdin(&words, "").ends_with(2).says("context");
+    // The answer goes to a session, so the user asks nobody.
+    let words = [&["ask", "Which door?"][..], &CONTEXT, &options].concat();
+    let _ = world.user(&words).refused();
+    assert_eq!(world.pending(), [] as [Value; 0]);
+}
+
+// VERIFIES questions:authorization-names-one-action
+#[test]
+fn an_authorization_names_the_action_and_the_reason() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let authorize = |words: &[&str]| captain.run(&[&["ask", "--authorize"], words].concat());
+    for (action, title) in [
+        (
+            "retire captain-shop",
+            "Can `captain-shop` retire `captain-shop`, which stands under `general`?",
+        ),
+        (
+            "restart general",
+            "Can `captain-shop` restart `general`, which stands under `user`?",
+        ),
+        (
+            "adopt captain-shop captain user",
+            "Can `captain-shop` adopt `captain-shop` as `captain` under `user`?",
+        ),
+        (
+            "promote captain-shop colonel general",
+            "Can `captain-shop` promote `captain-shop` to `colonel` under `general`?",
+        ),
+        (
+            "move captain-shop user",
+            "Can `captain-shop` move `captain-shop` to the superior `user`?",
+        ),
+    ] {
+        let id = id_of(&authorize(&[action, "Can it?", "--context", "The shop closed."]).ok());
+        let items = world.pending();
+        let item = items.iter().find(|item| item["id"] == *id).unwrap();
+        assert!(item["title"].as_str().unwrap().contains(title), "{item}");
+        let file = world.state_dir().join(format!("items/{id}.md"));
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.contains("\n\nCan it?\n\nThe shop closed.\n"), "{text}");
+        assert!(text.contains("\n1. yes\n2. no\n"), "{text}");
+    }
+    let count = world.pending().len();
+    for wrong in [
+        "",
+        "retire",
+        "praise general",
+        "move general",
+        "adopt general king user",
+    ] {
+        let _ = authorize(&[wrong]).ends_with(2).says("retire <session>");
+    }
+    for wrong in [&["--open"][..], &["--recommend", "1"], &["--option", "a"]] {
+        let words = [&["retire general"], wrong].concat();
+        let _ = authorize(&words).ends_with(2);
+    }
+    let _ = authorize(&["retire captain-shpo"])
+        .refused()
+        .says("captain-shop");
+    let _ = authorize(&["move captain-shop genera"])
+        .refused()
+        .says("general");
+    assert_eq!(world.pending().len(), count);
+}

@@ -91,7 +91,7 @@ fn no_service(runtime: &Path, what: &str) -> Failure {
         socket_of_the_caller(runtime).display()
     );
     let next = if folders::service_unit().is_some_and(|unit| unit.exists()) {
-        "Start the service with `agents-army service run`."
+        "Repair and start the service with `agents-army setup`."
     } else {
         "Install the service with `agents-army setup`."
     };

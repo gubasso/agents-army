@@ -10,10 +10,15 @@ mod config;
 mod doctor;
 mod event;
 mod focus;
+mod items;
 mod list;
+mod messages;
 mod open;
 mod pending;
+mod people;
 mod places;
+mod questions;
+mod records;
 mod rules;
 mod sessions;
 mod stuck;
@@ -36,14 +41,21 @@ use crate::adapters::state::{State, StateError};
 use crate::adapters::{files, log, socket};
 use crate::config::Context;
 use crate::domain::check::Check;
+use crate::domain::question::Question;
 use crate::domain::session::SessionId;
 use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
 use by_hand::AllByHand;
+use items::Items;
+use messages::{End, Handed, Messages};
 use open::{OpeningOfTheGeneral, Openings};
+use records::Records;
 use sessions::Sessions;
 
 /// How long an answer can take to reach its caller after a stop.
 const LAST_ANSWERS: Duration = Duration::from_secs(1);
+
+/// How often the end looks whether each message has a known end.
+const LOOK_AT_THE_MESSAGES: Duration = Duration::from_millis(10);
 
 /// The pause after a caller that could not connect.
 const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
@@ -58,11 +70,29 @@ pub enum Caller {
 /// A connection, with the caller that its socket belongs to.
 type Connection = (Caller, UnixStream);
 
+/// An answer, and the messages that reach the caller with it.
+struct Given {
+    reply: Reply,
+    handed: Handed,
+}
+
+impl From<Reply> for Given {
+    fn from(reply: Reply) -> Self {
+        Self {
+            reply,
+            handed: Handed::new(),
+        }
+    }
+}
+
 /// What each request can use.
 struct Service {
     folders: Folders,
     sessions: Sessions,
     by_hand: AllByHand,
+    messages: Messages,
+    questions: Records<Question>,
+    items: Items,
     openings: Openings,
     general: OpeningOfTheGeneral,
 }
@@ -149,18 +179,26 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let (Some(mut interrupt), Some(mut terminate)) = (interrupt, terminate) else {
         return Ok(());
     };
-    let listener = socket::listen(socket).map_err(no_socket)?;
     let (sender, mut of_sessions) = mpsc::channel(16);
+    let sessions = Sessions::new(state, runtime, sender);
+    let not_read = |error: StateError| not_started("service/state", error.to_string());
     let service = Rc::new(Service {
         folders: folders.clone(),
-        sessions: Sessions::new(state, runtime, sender),
+        messages: Messages::load(&sessions).map_err(not_read)?,
+        questions: Records::load(&sessions, "questions").map_err(not_read)?,
+        items: Items::load(&sessions).map_err(not_read)?,
+        sessions,
         by_hand: AllByHand::default(),
         openings: Openings::default(),
         general: OpeningOfTheGeneral::default(),
     });
     service.sessions.listen_for_each();
+    // It comes last, so who reaches it finds the socket of each session too.
+    let listener = socket::listen(socket).map_err(no_socket)?;
     spawn_local(stuck::watch_the_ends(service.clone()));
     spawn_local(stuck::watch_the_silent(service.clone()));
+    spawn_local(messages::watch(service.clone()));
+    spawn_local(items::keep_the_history(service.clone()));
     tracing::info!("the service listens on {}", socket.display());
     let mut callers = JoinSet::new();
     loop {
@@ -183,17 +221,23 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
             _ = interrupt.recv() => break,
         }
     }
-    close(listener, socket, callers).await;
+    close(&service, listener, socket, callers).await;
     Ok(())
 }
 
-/// Take no other caller, and give the last answers.
-async fn close(listener: UnixListener, socket: &Path, mut callers: JoinSet<()>) {
+/// Take no other caller, and give the last answers and the last messages.
+async fn close(service: &Service, listener: UnixListener, socket: &Path, mut callers: JoinSet<()>) {
     drop(listener);
     if let Err(error) = files::remove_if_any(socket) {
         tracing::warn!("the socket stays: {error}");
     }
-    let answers = async { while callers.join_next().await.is_some() {} };
+    service.messages.stop();
+    let answers = async {
+        while callers.join_next().await.is_some() {}
+        while service.messages.moves() {
+            sleep(LOOK_AT_THE_MESSAGES).await;
+        }
+    };
     // A caller that sent no whole request gets no answer.
     let _ = timeout(LAST_ANSWERS, answers).await;
 }
@@ -209,7 +253,7 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
         // The caller went away before its request was whole.
         _ => return,
     }
-    let answer = match decode::<Request>(&line) {
+    let given = match decode::<Request>(&line) {
         Ok(request) => handle(&service, &caller, caller_pid, request).await,
         Err(error) => Err(Failure::new(
             Exit::Failed,
@@ -219,10 +263,17 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
         )
         .next("Restart the service, so that it has the version of the command.")),
     };
+    let (answer, handed): (Answer, Handed) = match given {
+        Ok(given) => (Ok(given.reply), given.handed),
+        Err(failure) => (Err(failure), Handed::new()),
+    };
     let sent = match encode(&answer) {
         Ok(line) => stream.write_all(&line).await,
         Err(error) => Err(error.into()),
     };
+    // A command prints nothing of an answer that is not whole.
+    let end = if sent.is_ok() { End::Arrived } else { End::Not };
+    service.messages.end(&service.sessions, &handed, end);
     if let Err(error) = sent {
         tracing::warn!("an answer did not reach its caller: {error}");
     }
@@ -231,9 +282,22 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
 async fn handle(
     service: &Service,
     caller: &Caller,
-    caller_pid: Option<u32>,
+    pid: Option<u32>,
     request: Request,
-) -> Answer {
+) -> Result<Given, Failure> {
+    match request {
+        Request::Event { kind, text } => event::take(service, caller, pid, kind, &text),
+        Request::Message { to, text } => messages::send(service, caller, pid, &to, &text)
+            .await
+            .map(Given::from),
+        Request::Messages => messages::list(service, caller, pid),
+        Request::ShowMessage { id } => messages::show(service, caller, pid, &id),
+        request => ask(service, caller, pid, request).await.map(Given::from),
+    }
+}
+
+/// A request whose answer carries no message.
+async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Request) -> Answer {
     let folders = &service.folders;
     match request {
         Request::Config { context, ask } => match ask {
@@ -241,7 +305,7 @@ async fn handle(
             Ask::Get { key, all_levels } => config::get(folders, &context, &key, all_levels).await,
             Ask::Check => config::check(folders, &context).await,
         },
-        Request::Open(order) => open::open(service, caller, caller_pid, &order).await,
+        Request::Open(order) => open::open(service, caller, pid, &order).await,
         Request::Focus { name } => focus::focus(service, caller, &name).await,
         Request::NotStarted { id } => open::not_started(service, caller, &id),
         Request::List { live, dir } => list::list(service, live, dir.as_deref()),
@@ -250,13 +314,13 @@ async fn handle(
         Request::Me => list::me(service, caller),
         Request::Pending => pending::list(service),
         Request::Rules { rank, context } => rules::show(folders, rank, &context),
-        Request::Event { kind, text } => {
-            match (caller, caller_pid) {
-                (Caller::Session(id), pid) => event::take(service, id, pid, kind, &text)?,
-                (Caller::User, Some(pid)) => event::take_by_hand(service, pid, kind, &text)?,
-                (Caller::User, None) => {}
-            }
-            Ok(Reply::Nothing)
-        }
+        Request::Question(asked) => questions::ask(service, caller, pid, asked),
+        Request::Answer { id, text } => questions::answer(service, caller, pid, &id, &text).await,
+        Request::Assign { id, aide } => questions::assign(service, caller, pid, &id, &aide).await,
+        // `handle` takes these.
+        Request::Event { .. }
+        | Request::Message { .. }
+        | Request::Messages
+        | Request::ShowMessage { .. } => Ok(Reply::Nothing),
     }
 }

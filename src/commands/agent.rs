@@ -66,13 +66,16 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         kind: args.kind,
         text: String::from_utf8_lossy(&text).into_owned(),
     };
-    if is_by_hand {
+    let reply = if is_by_hand {
         // The same settings serve an agent that no session started. It works also
         // without the service.
         let socket = client::socket_of_the_caller(&runtime);
-        client::ask(&socket, &request, Some(LIMIT), NOT_KEPT).transpose()?;
+        client::ask(&socket, &request, Some(LIMIT), NOT_KEPT).transpose()?
     } else {
-        client::call(&runtime, &request, Some(LIMIT), NOT_KEPT)?;
+        Some(client::call(&runtime, &request, Some(LIMIT), NOT_KEPT)?)
+    };
+    if let Some(Reply::ForTheAgent(answer)) = reply {
+        ui::text(&format!("{answer}\n"))?;
     }
     Ok(Exit::Done)
 }

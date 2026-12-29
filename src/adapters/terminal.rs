@@ -70,6 +70,39 @@ pub struct Place {
     pub tab: String,
 }
 
+/// One part of a tab: the one where a process runs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Part {
+    pub window: String,
+    pub tab: String,
+    pub pid: u32,
+}
+
+#[derive(Deserialize)]
+struct Screen {
+    text: String,
+}
+
+/// What `type` gets.
+#[derive(Serialize)]
+struct Typing<'a> {
+    #[serde(flatten)]
+    at: &'a Part,
+    text: &'a str,
+}
+
+/// The text on the screen.
+pub async fn screen(command: &[String], at: &Part) -> Result<String, ActionError> {
+    let printed = act("screen", command, at, LIMIT).await?;
+    parse("screen", &printed).map(|screen: Screen| screen.text)
+}
+
+/// Type a text as one paste, and then Enter.
+pub async fn enter(command: &[String], at: &Part, text: &str) -> Result<(), ActionError> {
+    let input = Typing { at, text };
+    act("type", command, &input, LIMIT).await.map(drop)
+}
+
 pub async fn list(command: &[String]) -> Result<Windows, ActionError> {
     let printed = act("list", command, &NothingMore {}, LIMIT).await?;
     parse("list", &printed)

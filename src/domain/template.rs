@@ -9,6 +9,15 @@ pub fn fill(command: &[String], words: &[Word<'_>]) -> Vec<String> {
     command.iter().map(|part| fill_one(part, words)).collect()
 }
 
+/// A text of JSON with a value in the place of its word. The value becomes the
+/// content of a JSON string.
+pub fn fill_json(text: &str, (word, value): Word<'_>) -> String {
+    let quoted = serde_json::Value::from(value).to_string();
+    // The template holds the quotes of the string itself.
+    let inner = &quoted[1..quoted.len() - 1];
+    fill_one(text, &[(word, inner)])
+}
+
 fn fill_one(text: &str, words: &[Word<'_>]) -> String {
     let mut filled = String::with_capacity(text.len());
     let mut rest = text;
@@ -76,6 +85,24 @@ mod tests {
 
     fn words(all: &[&str]) -> Vec<String> {
         all.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    // VERIFIES messages:message-arrives-once
+    #[test]
+    fn a_value_in_json_changes_none_of_its_fields() {
+        let form = r#"{ "context": "{message}", "other": "{reason}" }"#;
+        for text in [
+            "plain",
+            "\"",
+            "\\",
+            "\", \"other\": \"x",
+            "{message} {reason}\n\u{1b}[201~\r\t\0",
+        ] {
+            let filled = fill_json(form, ("message", text));
+            let filled: serde_json::Value = serde_json::from_str(&filled).unwrap();
+            assert_eq!(filled["context"], text);
+            assert_eq!(filled["other"], "{reason}");
+        }
     }
 
     #[test]

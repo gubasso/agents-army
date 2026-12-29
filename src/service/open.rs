@@ -13,14 +13,17 @@ use tokio::time::sleep;
 
 use super::config::missing_profiles;
 use super::focus;
+use super::people::of_a_session as party_of;
 use super::sessions::{Sessions, failed};
-use super::{Caller, Service, agents};
+use super::{Caller, Service, agents, messages, questions};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
 use crate::adapters::processes::is_running;
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
+use crate::domain::message::{Delivery, Form, with_no_false_heading};
 use crate::domain::name::USER;
+use crate::domain::party::Party;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
 use crate::domain::session::{Instructions, Session, SessionId, State, Tab};
@@ -34,7 +37,7 @@ pub use place::Openings;
 const NOT_OPENED: &str = "No session opened.";
 
 /// The most bytes of one argument that Linux gives to a program.
-const LONGEST_ARGUMENT: usize = 131_071;
+pub const LONGEST_ARGUMENT: usize = 131_071;
 
 /// A refusal or a failure of an opening.
 fn refused(code: &str, why: impl Into<String>) -> Failure {
@@ -304,10 +307,13 @@ fn create(
         has_events: false,
         process: None,
         wait: None,
+        draft: None,
         instructions: Some(instructions),
     };
     let scratch = service.folders.scratch(session.name.as_str());
-    let command = command_of(new, draft, &session, &rules, &program, &scratch)?;
+    let message = message_of(new, draft, &session, &scratch);
+    let given = with_no_false_heading(&message);
+    let command = command_of(new, &session, &rules, &program, &given)?;
     for (name, path) in [
         ("AGENTS_ARMY_SOCKET", service.sessions.socket_of(&session)),
         ("AGENTS_ARMY_SCRATCH", scratch.clone()),
@@ -328,7 +334,19 @@ fn create(
     // Only the home of the general can be missing.
     files::create_folder(&session.dir).map_err(at(&session.dir))?;
     let not_kept = |error| failed(NOT_OPENED, &error);
-    service.sessions.save(&session).map_err(not_kept)?;
+    let own = Sessions::change_of(&session).map_err(not_kept)?;
+    let mut first = service.messages.draw_up(
+        Party::program(),
+        party_of(&session),
+        Form::Bare,
+        message.trim_end().to_owned(),
+    );
+    // It is an argument of the agent, so it is there from the start.
+    first.delivery = Delivery::Arrived;
+    let kept = service
+        .messages
+        .send_with(&service.sessions, first, vec![own]);
+    kept.map_err(not_kept)?;
     let made = files::create_empty_folder(&scratch)
         .map_err(at(&scratch))
         .and_then(|()| {
@@ -347,15 +365,8 @@ fn create(
     Ok((session, start))
 }
 
-/// The command of the agent, with its first message.
-fn command_of(
-    new: &New,
-    draft: &Draft<'_>,
-    session: &Session,
-    rules: &str,
-    program: &Path,
-    scratch: &Path,
-) -> Result<Vec<String>, Failure> {
+/// The first message of a session.
+fn message_of(new: &New, draft: &Draft<'_>, session: &Session, scratch: &Path) -> String {
     let (dir, scratch) = (
         session.dir.display().to_string(),
         scratch.display().to_string(),
@@ -373,11 +384,22 @@ fn command_of(
         dir: &dir,
         scratch: &scratch,
     };
-    let message = first_message(&facts, draft.brief.as_ref());
+    first_message(&facts, draft.brief.as_ref())
+}
+
+/// The command of the agent, with its first message.
+fn command_of(
+    new: &New,
+    session: &Session,
+    rules: &str,
+    program: &Path,
+    message: &str,
+) -> Result<Vec<String>, Failure> {
+    let dir = session.dir.display().to_string();
     let words = [
         ("name", session.name.as_str()),
         ("rules", rules),
-        ("message", &message),
+        ("message", message),
         ("dir", &dir),
     ];
     let template = &new.profile.start;
@@ -447,4 +469,7 @@ fn forget(service: &Service, session: &Session) {
     if let Err(error) = service.sessions.remove(session) {
         tracing::error!("`{}` stays in the list: {error}", session.name);
     }
+    let party = party_of(session);
+    messages::forget(service, &party);
+    questions::take_back(service, &party);
 }

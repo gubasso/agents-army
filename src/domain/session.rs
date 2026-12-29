@@ -8,7 +8,7 @@ use super::name::SessionName;
 use super::process::ProcessId;
 use super::rank::Rank;
 use super::rule::Rule;
-use super::wait::Wait;
+use super::wait::{Draft, Wait};
 
 /// The record of a session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,9 @@ pub struct Session {
     /// Why it waits for the user, in the state `stuck`.
     #[serde(default)]
     pub wait: Option<Wait>,
+    /// The unsent text that stops a message.
+    #[serde(default)]
+    pub draft: Option<Draft>,
     /// What its agent got last. An older version of the program kept none.
     #[serde(default)]
     pub instructions: Option<Instructions>,
@@ -195,6 +198,20 @@ impl Session {
         self.state != State::Ended
     }
 
+    /// Whether the user works in this session: with the general, with its aides and
+    /// its colonels, and with each session directly under the user.
+    pub fn is_with_the_user(&self, sessions: &[Self]) -> bool {
+        match &self.superior {
+            Superior::User => true,
+            Superior::Session(id) => {
+                let superior = sessions.iter().find(|session| session.id == *id);
+                self.rank == Rank::General
+                    || matches!(self.rank, Rank::Aide | Rank::Colonel)
+                        && superior.is_some_and(|superior| superior.rank == Rank::General)
+            }
+        }
+    }
+
     fn fits(&self, wanted: &Wanted<'_>) -> bool {
         if !self.is_live() || self.rank != wanted.rank {
             return false;
@@ -297,8 +314,29 @@ mod tests {
             has_events: false,
             process: None,
             wait: None,
+            draft: None,
             instructions: None,
         }
+    }
+
+    // VERIFIES questions:menus-only-where-the-user-works
+    #[test]
+    fn the_user_works_only_with_the_top_and_its_helpers() {
+        let sessions = [
+            session("1", Rank::General, Superior::User, "/home"),
+            session("2", Rank::Captain, under("1"), "/shop"),
+            session("3", Rank::Aide, under("1"), "/home"),
+            session("4", Rank::Colonel, under("1"), "/home"),
+            session("5", Rank::Aide, under("2"), "/shop"),
+            session("6", Rank::Worker, under("1"), "/shop"),
+            session("7", Rank::Worker, Superior::User, "/shop"),
+            session("8", Rank::Aide, under("0"), "/shop"),
+        ];
+        let with_the_user = sessions
+            .iter()
+            .filter(|one| one.is_with_the_user(&sessions));
+        let ids: Vec<&str> = with_the_user.map(|one| one.id.0.as_str()).collect();
+        assert_eq!(ids, ["1", "3", "4", "7"]);
     }
 
     fn under(id: &str) -> Superior {

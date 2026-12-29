@@ -41,6 +41,16 @@ pub struct Wait {
     pub process: Option<ProcessId>,
 }
 
+/// A text in the input line of a session that stops a message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// No wait and no other draft has it.
+    pub number: u64,
+    /// When the program found it, in UTC and in whole seconds.
+    pub since: String,
+    pub text: String,
+}
+
 impl Wait {
     /// The wait after an event. `told` is the kind that the event tells, or a
     /// menu for a tool that opens one. Only another event than `needs_user` shows
