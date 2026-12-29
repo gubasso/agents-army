@@ -5,6 +5,7 @@
 - [Purpose](#purpose)
 - [Requirements](#requirements)
   - [`closing:retirement-waits-for-the-report` — A session retires after its final report](#closingretirement-waits-for-the-report--a-session-retires-after-its-final-report)
+  - [`closing:report-carries-the-work` — The final report says where the work is](#closingreport-carries-the-work--the-final-report-says-where-the-work-is)
   - [`closing:open-work-stops-a-retirement` — Open work stops a retirement](#closingopen-work-stops-a-retirement--open-work-stops-a-retirement)
   - [`closing:go-before-a-close` — The user agrees before a session that they work with closes](#closinggo-before-a-close--the-user-agrees-before-a-session-that-they-work-with-closes)
   - [`closing:unsent-text-stops-a-close` — Text that the user did not send stops a close](#closingunsent-text-stops-a-close--text-that-the-user-did-not-send-stops-a-close)
@@ -26,7 +27,7 @@ How a session ends or restarts without a loss: the final report, the work that s
 
 When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
 
-One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. The option `--now` skips the report, sets a task in `doing` back to `todo`, and ends a turn that goes on after the time of `--wait`.
+One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, and ends a turn that goes on after the time of `--wait`.
 
 #### Scenario: A worker finished its work
 
@@ -35,6 +36,20 @@ One command does all of it. The session sends the report with a message to its s
 - THEN the captain gets the report of the worker, and then the worker is out of the list
 
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::retirement_waits_for_the_report)'`
+
+### `closing:report-carries-the-work` — The final report says where the work is
+
+When a session sends its final report, the program MUST add each worktree that the session works in, with its branch, its commits since the default branch, and its uncommitted changes.
+
+The request for the report names the parts of the contract, and says that the scratch folder goes with the session. The program refuses no report for a missing part. The command that sends the report reads the worktrees, as `handoff:state-is-recorded` says. Uncommitted changes stop no retirement, because the superior sees them.
+
+#### Scenario: A worker forgets a file
+
+- GIVEN a worker with one uncommitted file, whose report does not mention it
+- WHEN its captain retires it
+- THEN the report that the captain gets names the worktree and the file
+
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::report_carries_the_work)'`
 
 ### `closing:open-work-stops-a-retirement` — Open work stops a retirement
 

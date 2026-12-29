@@ -9,6 +9,7 @@
   - [`handoff:each-handoff-has-an-id` — A session can hold several handoffs](#handoffeach-handoff-has-an-id--a-session-can-hold-several-handoffs)
   - [`handoff:evidence-is-copied` — The evidence is in the handoff](#handoffevidence-is-copied--the-evidence-is-in-the-handoff)
   - [`handoff:state-is-recorded` — The program records the state itself](#handoffstate-is-recorded--the-program-records-the-state-itself)
+  - [`handoff:words-of-the-user-are-kept` — Every word of the user stays readable](#handoffwords-of-the-user-are-kept--every-word-of-the-user-stays-readable)
   - [`handoff:first-read-is-short` — The next session reads the story and the changes first](#handofffirst-read-is-short--the-next-session-reads-the-story-and-the-changes-first)
   - [`handoff:log-only-grows` — The log of a handoff only grows](#handofflog-only-grows--the-log-of-a-handoff-only-grows)
   - [`handoff:secret-is-refused` — A handoff holds no secret](#handoffsecret-is-refused--a-handoff-holds-no-secret)
@@ -26,7 +27,7 @@ The folder that carries work to a session with an empty context: after a refresh
 
 If a handoff lacks a part of the story that the contract names, then the program MUST fail its check, and name the part.
 
-The story holds the goal, what is done, why the work waits, the findings, the next steps, the check with its expected result, what to do when the check fails, and the words of the user that still bind.
+The story holds the goal, what is done, why the work waits, the findings, the next steps, the check with its expected result, and what to do when the check fails. It also holds the orders of the superior and the words of the user that still bind, and what runs or waits outside the session, such as a pull request or a command in the background.
 
 #### Scenario: A story with no way to check
 
@@ -78,7 +79,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::evidence_is_copi
 
 ### `handoff:state-is-recorded` — The program records the state itself
 
-When a handoff passes its check, the program MUST add the state of the work: the tasks, the open questions, the scripts, the subordinates, each worktree with its branch, its commits, and its uncommitted changes, and the conversation where the agent can give it.
+When a handoff passes its check, the program MUST add the state of the work: the tasks, the open questions, the scripts, the subordinates, the orders that the session received, each worktree with its branch, its commits, and its uncommitted changes, and the conversation where the agent can give it.
 
 `agents-army handoff check` reads the worktrees itself and sends the result, by `service:service-starts-nothing-of-a-session`. It names each worktree that the session cannot read, and the check passes with it.
 
@@ -91,6 +92,20 @@ The story links to the task file and repeats no task.
 - THEN the state in the handoff lists both
 
 Verify: `cargo nextest run --test acceptance -E 'test(=handoff::state_is_recorded)'`
+
+### `handoff:words-of-the-user-are-kept` — Every word of the user stays readable
+
+When a handoff passes its check, the program MUST store each text that the user wrote in the conversation of this generation, and each answer and message of the user to this session, word for word with its time.
+
+The session writes nothing for this, and it can forget nothing. For a refresh, the program makes this file and the copy of the conversation again when the old conversation ended. Where the agent does not give its conversation, the file holds the answers and the messages, and its first line says so. The first message of the next session names the file.
+
+#### Scenario: A wish that the story leaves out
+
+- GIVEN the user wrote `never touch the invoices` early in the conversation of a captain, and the story does not mention it
+- WHEN the captain refreshes, and its next generation runs `agents-army handoff show --file user-words.md`
+- THEN the output holds these words with their time
+
+Verify: `cargo nextest run --test acceptance -E 'test(=handoff::words_of_the_user_are_kept)'`
 
 ### `handoff:first-read-is-short` — The next session reads the story and the changes first
 

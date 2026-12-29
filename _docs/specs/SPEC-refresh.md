@@ -13,7 +13,7 @@
   - [`refresh:messages-wait-for-the-next-generation` — A message during a refresh is not lost](#refreshmessages-wait-for-the-next-generation--a-message-during-a-refresh-is-not-lost)
   - [`refresh:stopped-refresh-waits` — A refresh that cannot finish waits](#refreshstopped-refresh-waits--a-refresh-that-cannot-finish-waits)
   - [`refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back](#refreshcompaction-gives-the-story-back--a-compaction-by-the-agent-gives-the-story-back)
-  - [`refresh:earlier-generations-stay` — The earlier handoffs stay for a while](#refreshearlier-generations-stay--the-earlier-handoffs-stay-for-a-while)
+  - [`refresh:earlier-generations-stay` — The earlier handoffs stay](#refreshearlier-generations-stay--the-earlier-handoffs-stay)
 
 <!--TOC-->
 
@@ -131,7 +131,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_
 
 ### `refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back
 
-When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, and the story of its last handoff again.
+When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
+
+The texts of the user stand word for word, and of more than 4 KiB the last 4 KiB show. `agents-army whoami --words` prints all of them. A session with no handoff gets the texts since its start, and no story.
 
 Where the agent does not report a compaction, `agents-army whoami` gives the same text.
 
@@ -141,16 +143,24 @@ Where the agent does not report a compaction, `agents-army whoami` gives the sam
 - WHEN its agent compacts the conversation
 - THEN its next turn starts with its rank, its task, and the story
 
+#### Scenario: The user changed the plan after the last handoff
+
+- GIVEN a captain whose user wrote `use the blue design` after its last handoff
+- WHEN its agent compacts the conversation
+- THEN its next turn starts with the story and with these words
+
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::compaction_gives_the_story_back)'`
 
-### `refresh:earlier-generations-stay` — The earlier handoffs stay for a while
+### `refresh:earlier-generations-stay` — The earlier handoffs stay
 
-When a refresh ends, the program MUST keep the handoffs of the last three generations, and delete older ones.
+When a refresh ends, the program MUST keep the story, the evidence, the log, the state, and the words of the user of each earlier generation, and the copy of the conversation of the last three.
 
-#### Scenario: A detail from yesterday
+They stay as long as the program has a record of the session, also after its retirement. Only the older copies of the conversation go, because they are large.
 
-- GIVEN a captain of the fifth generation
-- WHEN it runs `agents-army handoff list`
-- THEN the handoffs of the generations 3, 4, and 5 show
+#### Scenario: A detail from last week
+
+- GIVEN a captain of the sixth generation, with a log in the handoff that generation 2 started from
+- WHEN it runs `agents-army handoff list`, and then shows that log
+- THEN the handoffs of the generations 2 to 6 show, and the log is there
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::earlier_generations_stay)'`

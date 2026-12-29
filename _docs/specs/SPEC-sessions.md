@@ -164,15 +164,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::environment_is_
 
 ### `sessions:scratch-belongs-to-the-session` — Each session has one scratch folder
 
-When a session opens, the program MUST create a folder for its temporary files outside every project, and delete it when the session retires.
+When a session opens, the program MUST create a folder for its temporary files outside every project, and delete it when the session retires after its final report.
 
-A retired session that comes back gets a new empty one.
+With no report, such as after `--now`, a prune, or the retirement of a session that ended, the folder stays in the archive for 30 days. A session that comes back in this time gets it back, and each other one gets a new empty one.
 
 #### Scenario: A worker leaves files behind
 
 - GIVEN a worker with three files in its scratch folder
-- WHEN it retires
+- WHEN it retires after its final report
 - THEN the folder is gone
+
+#### Scenario: A worker crashed
+
+- GIVEN a worker whose agent ended with an error, with a log in its scratch folder
+- WHEN the user runs `agents-army prune`, and resumes the worker a day later
+- THEN the log is in its scratch folder
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::scratch_belongs_to_the_session)'`
 

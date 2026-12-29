@@ -24,14 +24,15 @@ The public interface of `SPEC-handoff.md`. Each entry serves the rule that its `
 - Encoding and syntax: the files below
 - Rule: `handoff:evidence-is-copied`
 
-| File           | Written by      | Holds                                                           |
-| -------------- | --------------- | --------------------------------------------------------------- |
-| `story.md`     | `handoff story` | the story, at most 24 KiB                                       |
-| `files/`       | `handoff add`   | the copies of the evidence                                      |
-| `files.md`     | the program     | one line for each file, with what it shows                      |
-| `state.json`   | the program     | the state of the work                                           |
-| `conversation` | the program     | the conversation in the form of the agent, where it can give it |
-| `log.md`       | `handoff log`   | the dated log                                                   |
+| File            | Written by      | Holds                                                           |
+| --------------- | --------------- | --------------------------------------------------------------- |
+| `story.md`      | `handoff story` | the story, at most 24 KiB                                       |
+| `files/`        | `handoff add`   | the copies of the evidence                                      |
+| `files.md`      | the program     | one line for each file, with what it shows                      |
+| `state.json`    | the program     | the state of the work                                           |
+| `conversation`  | the program     | the conversation in the form of the agent, where it can give it |
+| `user-words.md` | the program     | the words of the user, by `handoff:words-of-the-user-are-kept`  |
+| `log.md`        | `handoff log`   | the dated log                                                   |
 
 The last exchange of `handoff:first-read-is-short` is the last text of the user in the conversation, and each text of the agent after it. A text that the program itself gave to the session is no text of the user. If the conversation holds no text of the user, the last message of another session stands in its place, with its first line that names the sender. If it holds neither, the first message holds the line `Nobody wrote to this session yet.` A summary that the agent wrote when it shortened its context is no text of the user. Of a longer side, the last 4 KiB show, below the line `[cut: <number> bytes before this]`. If the profile of the agent has no `conversation.author`, the first message holds the line `The last exchange is missing, because the agent does not give it.`, and `agents-army doctor agents` states the gap.
 
@@ -46,6 +47,7 @@ The last exchange of `handoff:first-read-is-short` is the last text of the user 
 | `questions`    | list of objects | `id` and `question` of each open question                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `scripts`      | list of objects | `id`, `slug`, and `state` of each script that did not end                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `subordinates` | list of strings | the names of the live sessions directly below it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `orders`       | list of objects | `id`, `from`, and `text` of each message that starts with `order:` and that the session received in this generation                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `worktrees`    | list of objects | for a captain, each worktree of its project, the main checkout included. For a lieutenant, its folder and each worktree of its task file. For each other session, its folder, when it is in a git repository. The fields are `dir`, `branch`, or null with no branch, `commits`, a list of the full ids since the default branch, empty with no default branch, and `changes`, a list of the paths with uncommitted changes, relative to `dir`. A worktree that the session cannot read has only `dir`, and `unread` with the value `true` |
 | `conversation` | string or null  | the id of the conversation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -56,15 +58,17 @@ The last exchange of `handoff:first-read-is-short` is the last text of the user 
 - Encoding and syntax: UTF-8 Markdown, with the headings below in this order
 - Rule: `handoff:story-is-complete`
 
-| Heading                 | Required for | Holds                                                           |
-| ----------------------- | ------------ | --------------------------------------------------------------- |
-| `## Goal`               | both         | what the work must reach                                        |
-| `## Done`               | both         | what is done, with its result                                   |
-| `## Why it waits`       | `reboot`     | why the host must restart                                       |
-| `## Findings`           | both         | the facts, the errors, and what did not work                    |
-| `## Next steps`         | both         | the first action, and the ones after it                         |
-| `## Check`              | `reboot`     | how to check the result, and what it must show                  |
-| `## If the check fails` | `reboot`     | what to look at, and how to go back                             |
-| `## Words of the user`  | both         | each instruction that still binds, word for word, with its date |
+| Heading                 | Required for | Holds                                                                                                                                                                |
+| ----------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `## Goal`               | both         | what the work must reach                                                                                                                                             |
+| `## Done`               | both         | what is done, with its result                                                                                                                                        |
+| `## Why it waits`       | `reboot`     | why the host must restart                                                                                                                                            |
+| `## Findings`           | both         | the facts, the errors, and what did not work                                                                                                                         |
+| `## Orders that bind`   | both         | each order of the superior that still binds, word for word, with the id of its message, or with its brief as the source                                              |
+| `## Running work`       | both         | each pull request, command in the background, and thing that the session watches, with its path or address, and how to start it again when the next process loses it |
+| `## Next steps`         | both         | the first action, and the ones after it                                                                                                                              |
+| `## Check`              | `reboot`     | how to check the result, and what it must show                                                                                                                       |
+| `## If the check fails` | `reboot`     | what to look at, and how to go back                                                                                                                                  |
+| `## Words of the user`  | both         | each instruction that still binds, word for word, with its date                                                                                                      |
 
 A part with nothing to say holds the word `None`.

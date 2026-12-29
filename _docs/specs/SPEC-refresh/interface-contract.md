@@ -4,12 +4,19 @@ The public interface of `SPEC-refresh.md`. Each entry serves the rule that its `
 
 ## Commands and flags
 
-| Command               | Flag or argument | Value          | Default    | Rule                              |
-| --------------------- | ---------------- | -------------- | ---------- | --------------------------------- |
-| `agents-army refresh` | `<session>`      | a session name | the caller | `refresh:session-or-user-decides` |
+| Command               | Flag or argument | Value          | Default    | Rule                                      |
+| --------------------- | ---------------- | -------------- | ---------- | ----------------------------------------- |
+| `agents-army refresh` | `<session>`      | a session name | the caller | `refresh:session-or-user-decides`         |
+| `agents-army whoami`  | `--words`        | none           | off        | `refresh:compaction-gives-the-story-back` |
 
 ## Configuration keys
 
 | Key                 | Type    | Default | Allowed values                         | Rule                            |
 | ------------------- | ------- | ------- | -------------------------------------- | ------------------------------- |
 | `refresh.notice_at` | integer | 200000  | a number of tokens, or 0 for no notice | `refresh:size-gives-one-notice` |
+
+### `agents-army whoami --words`
+
+- Stream: stdout
+- Format: each text of the user to this session since the start of its generation, oldest first, each one below a line with its time
+- Rule: `refresh:compaction-gives-the-story-back`
