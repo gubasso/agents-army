@@ -42,4 +42,4 @@ Each code is on stderr, with the exit code 1.
 | `closing/unsent-text`    | the input line holds text that nobody sent, or the user did not agree where the agent cannot show it | `closing:unsent-text-stops-a-close`       |
 | `closing/still-working`  | the turn did not end in the time of `--wait`                                                         | `closing:close-waits-for-the-turn`        |
 | `closing/no-report`      | the session sent no report in the time of `--wait`                                                   | `closing:retirement-waits-for-the-report` |
-| `closing/no-terminal`    | the report is there, but the program cannot reach the terminal of the session                        | `closing:retirement-waits-for-the-report` |
+| `closing/no-terminal`    | the program cannot reach the terminal of the session, after its report or with `--now`               | `closing:retirement-waits-for-the-report` |

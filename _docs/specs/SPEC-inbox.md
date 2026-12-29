@@ -221,7 +221,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::focus_stays_with_t
 
 ### `inbox:text-is-shown-safely` — Text of a session cannot disturb the screen
 
-When the program shows text that a session wrote, it MUST print each control character in a visible form.
+When the program shows text that a session wrote, it MUST print each control character other than a line end or a tab in a visible form.
 
 #### Scenario: A reason with an escape code
 

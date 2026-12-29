@@ -27,7 +27,7 @@ How a session ends or restarts without a loss: the final report, the work that s
 
 When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
 
-One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md`, and ends a turn that goes on after the time of `--wait`.
+One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. With `--now`, the program then refuses, changes nothing, and names the same two steps. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md`, and ends a turn that goes on after the time of `--wait`.
 
 #### Scenario: A worker finished its work
 
@@ -125,6 +125,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::restart_keeps_th
 
 When a session closes, the program MUST record its name, the action, the caller, the reason, the authorization, and the time, and print that line.
 
+The line of a refresh stands in the first message of the next generation.
+
 #### Scenario: A session disappeared from the list
 
 - GIVEN the general retired `captain-shop` yesterday
@@ -137,23 +139,32 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::each_close_is_re
 
 When the user or the general runs `agents-army prune`, the program MUST archive each session whose agent no longer runs, and print one line for each.
 
-| What the session held                           | After the prune                                                                                                                                                         |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a question with its answer, not closed          | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
-| a question with no answer, a script not started | withdrawn                                                                                                                                                               |
-| a script that runs                              | runs on, and its result stays in the archive                                                                                                                            |
-| a task in `doing`                               | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
-| a task in `review`                              | stays for its owner                                                                                                                                                     |
-| a task file                                     | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
-| a handoff for a restart of the host             | the session is not archived                                                                                                                                             |
+It also prints one line for each session that moves, by `chain:orphan-moves-to-allowed-superior`, with its new superior. With `--dry-run`, it prints the same lines as a preview and changes nothing.
 
-Each other session is refused. An archived session can come back with `agents-army resume`, with its task file.
+| What the session held                  | After the prune                                                                                                                                                         |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a question with its answer, not closed | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
+| a question with no answer              | stays in the inbox, and its answer waits until `agents-army resume`                                                                                                     |
+| a script that waits                    | stays, the user can start it, and its result waits until `agents-army resume`                                                                                           |
+| a script that runs                     | runs on, and its result waits until `agents-army resume`                                                                                                                |
+| a task in `doing`                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
+| a task in `review`                     | stays for its owner                                                                                                                                                     |
+| a task file                            | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
+| a handoff for a restart of the host    | stays, and the recovery brings the session back, by `recovery:user-starts-the-recovery`                                                                                 |
+
+Every session can run the preview. A prune by another session than the general is refused, and the error names the user, the general, and the preview. An archived session can come back with `agents-army resume`, with its task file.
 
 #### Scenario: Three terminals closed last week
 
-- GIVEN three ended workers, one of which owns a handoff for a restart of the host
+- GIVEN three ended workers with tasks in `doing`, one of which also has an open question, and one a handoff for a restart of the host
 - WHEN the user runs `agents-army prune`
-- THEN two are archived, their tasks are `todo`, and the third one stays in the list
+- THEN all three are archived, their tasks are `todo`, and the dashboard still shows the question and the handoff
+
+#### Scenario: A captain looks first
+
+- GIVEN a captain, and an ended worker of another captain
+- WHEN the captain runs `agents-army prune --dry-run`, and then `agents-army prune`
+- THEN the first command names the worker, the second one is refused, and nothing changes
 
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_ended_sessions)'`
 

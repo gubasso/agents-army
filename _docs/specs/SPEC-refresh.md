@@ -145,7 +145,7 @@ If the next generation cannot start, then the program MUST keep the handoff, lis
 When unsent text was the cause, the next step depends on what the user does with it:
 
 - If the user deletes the text, the refresh goes on by itself.
-- If the user sends the text, the handoff is older than the last words of the user, so no generation starts from it. The session answers first. The program then asks it once for a new handoff, and the refresh goes on after that handoff passes its check. Until then, each message reaches the session as usual.
+- If the user sends the text, the handoff is older than the last words of the user, so no generation starts from it. The session answers first. The program then asks it once to write the story of the handoff again, and the refresh goes on after the handoff passes its check. Until then, each message reaches the session as usual.
 
 If the program cannot tell which of the two happened, it treats the text as sent. For each other cause, the next restart or resume finishes the refresh, with no authorization.
 
@@ -159,7 +159,7 @@ If the program cannot tell which of the two happened, it treats the text as sent
 
 - GIVEN a refresh that waits, because the input line holds `use the blue design`
 - WHEN the user sends that text
-- THEN the session answers it, writes a new handoff, and the next generation starts from the new one
+- THEN the session answers it, writes its story again, and the next generation starts from the new story, with that text as the last message
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_waits)'`
 

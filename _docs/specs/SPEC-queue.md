@@ -81,7 +81,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::yes_holds_the_uncl
 
 When the user runs `agents-army run` in a terminal, the program MUST show the scripts, ask once, start them on a yes, and wait until they end.
 
-Enter means no, and a no starts nothing. Each line of output carries the name of its script. When a script needs input, it alone gets the keys until the user answered, and the others wait for their turn. Ctrl-C goes to the script that has the keys. Without one, it leaves the view, and the scripts run on. The command ends with 1 when, at its end, one of its scripts stayed back or ended in another way than `ok`, also after Ctrl-C left the view. Otherwise it ends with 0. With no terminal and no `--yes`, it starts nothing, says why, and ends with 1.
+Enter means no, and a no starts nothing. Another answer asks again, and after three of them nothing starts. Each line of output carries the name of its script. When a script needs input, it alone gets the keys until the user answered, and the others wait for their turn. Ctrl-C goes to the script that has the keys. Without one, it leaves the view, and the scripts run on. The command ends with 1 when, at its end, one of the scripts that it started ended in another way than `ok`, also after Ctrl-C left the view. Otherwise it ends with 0, also after a no, and when each script stayed back. With no terminal and no `--yes`, it starts nothing, says why, names `--yes`, and ends with 0.
 
 #### Scenario: Two scripts, one of which fails
 
@@ -125,7 +125,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::failed_need_blocks
 
 While the execution queue holds a script whose needs ended well, and fewer scripts run than `run.jobs` allows, the program MUST start the next one with no action of the user.
 
-The script that the user started first is the next one. A script whose need still runs keeps its turn, and takes no place.
+The script that the user started first is the next one. Of scripts that one start covers, the one that its session sent first is the next one. `agents-army run` lists the waiting scripts in the order in which their sessions sent them. A script whose need still runs keeps its turn, and takes no place.
 
 #### Scenario: Six scripts and four places
 

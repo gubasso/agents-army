@@ -74,7 +74,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::idle_session_wa
 
 When a session gets another superior, rank, or name, the program MUST send one message to that session, to its earlier superior, and to its new one, and none to the user.
 
-A message to the old name arrives at the session under its new name, until another session takes the old name.
+The message names the session, what changed, its earlier and its new superior, and the authorization, when there was one. A message to the old name arrives at the session under its new name, until another session takes the old name.
 
 #### Scenario: A captain moves under a colonel
 

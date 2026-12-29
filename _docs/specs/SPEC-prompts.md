@@ -75,7 +75,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=prompts::enter_is_the_saf
 
 When a script asks a yes or no question, the program MUST take only `y` and `yes`, in any case, as a yes.
 
-A No stops the script, unless a step states `else: skip` or a script in Python asks for the answer as a value.
+`n` and `no`, in any case, are a no. Spaces around the answer do not count. A no stops the script, unless a step states `else: skip` or a script in Python asks for the answer as a value.
 
 #### Scenario: Another word
 

@@ -77,7 +77,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::tree_stays_valid)'
 
 When a superior is retired by a prune and a live session stands under it, the program MUST move that session to the nearest superior above that runs and that the table allows, or to the user.
 
-When a superior retires, each ended session under it moves in the same way. Until a prune, a session keeps a superior that ended, because that superior can come back. A colonel stands only under a general, so it keeps its place until a general runs again.
+When a superior retires, each ended session under it moves to the nearest superior above that the table allows, also when that one ended, or to the user. Until a prune, a session keeps a superior that ended, because that superior can come back. A colonel stands only under a general, so it keeps its place until a general runs again.
 
 #### Scenario: A captain under a colonel ends without a retirement
 

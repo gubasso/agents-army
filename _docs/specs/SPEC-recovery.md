@@ -38,7 +38,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::restart_is_dete
 
 When the user starts the recovery with one key or command, the program MUST bring back the owner of each ready handoff, and each of its superiors that does not run.
 
-It brings back no other session. Without the go of the user, no session starts after a restart.
+A session that a prune archived comes back too. The recovery brings back no other session. Without the go of the user, no session starts after a restart.
 
 #### Scenario: One of five sessions has a handoff
 

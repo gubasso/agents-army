@@ -111,6 +111,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::words_of_the_use
 
 When a session starts from a handoff, the program MUST give it the story, the last exchange, the list of the other files, and what changed since the handoff: the tasks, the answers, the new commits, and the uncommitted changes.
 
+After a refresh, the first message starts with the name, the rank, the generation, the superior, and the scope of the session.
+
 If the program cannot read a worktree in the way of `service:service-starts-nothing-of-a-session`, the first message names that worktree and `agents-army handoff show`, which reads it for the session.
 
 The session opens each other file when it needs it. The last exchange holds at most 4 KiB of each side. The program refuses a story above the limit of the contract, because its details belong in files.

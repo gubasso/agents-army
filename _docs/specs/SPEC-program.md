@@ -106,7 +106,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::output_fits_its_
 
 ### `program:help-is-at-every-level` — Help is at every level
 
-When a caller passes `--help`, or runs `agents-army help <command>`, the program MUST print the use of that command, its options, one example, and its exit codes, and do nothing else.
+When a caller passes `--help` or `-h`, or runs `agents-army help <command>`, the program MUST print the use of that command, its options, one example, and its exit codes, and do nothing else.
 
 #### Scenario: An agent learns a command
 

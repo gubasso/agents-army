@@ -124,7 +124,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::each_script_runs
 
 When the user stops a script, the program MUST end every process of that script, record `interrupted`, keep its last output lines, and let the other scripts run.
 
-It asks the processes to end, and ends them by force after two seconds. In the same way, a script that ends by itself takes each process with it that it left behind.
+It asks the processes to end, and ends them by force after two seconds. In the same way, a script that ends by itself takes each process with it that it left behind. A script that ended by itself before the stop reached it keeps its own result.
 
 #### Scenario: A script ignores the request to end
 
@@ -138,7 +138,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::stop_ends_only_o
 
 If a script runs longer than its time limit, then the program MUST end it and record `failed` with the limit as the reason.
 
-The time that a script waits for the user counts for no limit.
+The time that a script waits for the user counts for no limit. The script ends in the same way as at a stop, by `scripts:stop-ends-only-one-script`. A script that ended as `ok` before the limit ended it stays `ok`.
 
 #### Scenario: A command that never returns
 

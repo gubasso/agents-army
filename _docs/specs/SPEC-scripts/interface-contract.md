@@ -4,16 +4,16 @@ The public interface of `SPEC-scripts.md`. Each entry serves the rule that its `
 
 ## Commands and flags
 
-| Command                              | Flag or argument | Value                                     | Default                          | Rule                                       |
-| ------------------------------------ | ---------------- | ----------------------------------------- | -------------------------------- | ------------------------------------------ |
-| `agents-army script new <slug>`      | `<file>`         | a script file, or `-` for steps on stdin  | required                         | `scripts:script-is-shown-before-the-start` |
-| `agents-army script new <slug>`      | `--reason`       | one line                                  | the reason in the file           | `scripts:script-is-shown-before-the-start` |
-| `agents-army script new <slug>`      | `--needs`        | a slug, or `<session>/<slug>`, repeatable | none                             | `queue:needs-run-first`                    |
-| `agents-army script new <slug>`      | `--timeout`      | a duration, such as `90s`, `30m`, or `2h` | the limit in the file, else none | `scripts:time-limit-ends-a-script`         |
-| `agents-army script done <slug>`     | none             | none                                      | none                             | `scripts:done-keeps-a-needed-script`       |
-| `agents-army script withdraw <slug>` | none             | none                                      | none                             | `scripts:withdrawn-script-is-skipped`      |
-| `agents-army script show <slug>`     | `--json`         | none                                      | off                              | `scripts:result-reaches-its-session-once`  |
-| `agents-army script show <slug>`     | `--output`       | the number of a step                      | none                             | `scripts:result-reaches-its-session-once`  |
+| Command                              | Flag or argument | Value                                                                              | Default                          | Rule                                       |
+| ------------------------------------ | ---------------- | ---------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------ |
+| `agents-army script new <slug>`      | `<file>`         | a script file, or `-` for steps on stdin                                           | required                         | `scripts:script-is-shown-before-the-start` |
+| `agents-army script new <slug>`      | `--reason`       | one line                                                                           | the reason in the file           | `scripts:script-is-shown-before-the-start` |
+| `agents-army script new <slug>`      | `--needs`        | a slug, or `<session>/<slug>`, repeatable                                          | none                             | `queue:needs-run-first`                    |
+| `agents-army script new <slug>`      | `--timeout`      | a duration, such as `90s`, `30m`, or `2h`. A number with no unit counts as seconds | the limit in the file, else none | `scripts:time-limit-ends-a-script`         |
+| `agents-army script done <slug>`     | none             | none                                                                               | none                             | `scripts:done-keeps-a-needed-script`       |
+| `agents-army script withdraw <slug>` | none             | none                                                                               | none                             | `scripts:withdrawn-script-is-skipped`      |
+| `agents-army script show <slug>`     | `--json`         | none                                                                               | off                              | `scripts:result-reaches-its-session-once`  |
+| `agents-army script show <slug>`     | `--output`       | the number of a step                                                               | none                             | `scripts:result-reaches-its-session-once`  |
 
 When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`.
 

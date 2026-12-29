@@ -206,15 +206,15 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process. When that process is gone, the session is `ended`, also when it was retired. Until then, it is `starting`. It keeps everything that it held.
+The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While an opening of the session or a process of it still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process. When that process is gone, the session is `ended`, also when it was retired. Until then, it is `starting`. It keeps everything that it held.
 
 If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
 #### Scenario: A terminal closed by mistake
 
 - GIVEN the tab of `captain-shop` closed
-- WHEN the user runs `agents-army resume captain-shop`
-- THEN the conversation goes on, and the workers of the captain still stand under it
+- WHEN the user runs `agents-army resume captain-shop`, and then runs it again
+- THEN the conversation goes on in one process, the workers of the captain still stand under it, and the second command is refused
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_back_as_it_was)'`
 
@@ -248,7 +248,7 @@ For a refresh, the old process ends after the accepted refresh. If the program c
 
 If it cannot reach the terminal for one of the other three actions, it refuses, and names the steps for the user: end the agent there, and run `agents-army resume`, or `agents-army adopt` with the id of the conversation.
 
-If the old process still runs 15 seconds after the program ended it, the program starts no new one, and the error names the process. A refresh then waits as `refresh:stopped-refresh-waits` says.
+A resume ends no process: while one runs, it is refused, by `sessions:session-comes-back-as-it-was`. If the old process still runs 15 seconds after the program ended it, the program starts no new one, and the error names the process. A refresh then waits as `refresh:stopped-refresh-waits` says.
 
 #### Scenario: An agent in an unknown terminal
 

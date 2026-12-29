@@ -148,13 +148,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::profile_adds_a_te
 
 ### `places:focus-command-moves-only-for-the-user` — Only the user moves the focus
 
-When the user runs `agents-army focus`, the program MUST bring the tab of the session to the front. When a session runs it, the program prints the place and moves nothing.
+When the user runs `agents-army focus`, the program MUST bring the tab of the session to the front. When a session runs it, the program prints the place and moves nothing. The place is the window, the tab, and the desktop where one is known.
 
 #### Scenario: An aide looks for a worker
 
 - GIVEN the user types in a browser
 - WHEN an aide runs `agents-army focus worker-login`
-- THEN the aide reads the window and the tab, and the browser keeps the focus
+- THEN the aide reads the window, the tab, and the desktop, and the browser keeps the focus
 
 Verify: `cargo nextest run --test acceptance -E 'test(=places::focus_command_moves_only_for_the_user)'`
 

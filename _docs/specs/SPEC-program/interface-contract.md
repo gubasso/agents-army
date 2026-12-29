@@ -19,7 +19,7 @@ With a mistake in `config.toml`, the commands of `script` work on. They use the 
 
 | Command                          | Flag or argument | Value                                                            | Default                  | Rule                             |
 | -------------------------------- | ---------------- | ---------------------------------------------------------------- | ------------------------ | -------------------------------- |
-| each command                     | `--help`         | none                                                             | off                      | `program:help-is-at-every-level` |
+| each command                     | `--help`, `-h`   | none                                                             | off                      | `program:help-is-at-every-level` |
 | `agents-army`                    | `--version`      | none                                                             | off                      | `program:help-is-at-every-level` |
 | `agents-army help`               | `<command>`      | a command                                                        | the list of the commands | `program:help-is-at-every-level` |
 | `agents-army docs`               | `<topic>`        | a topic: the name of a domain, such as `refresh`, or `first-day` | the list of the topics   | `program:manual-is-inside`       |
@@ -44,13 +44,13 @@ The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `co
 
 ## Environment variables
 
-| Variable                                             | Read when                                                                                                                                  | Default when unset                                  | Rule                                   |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | -------------------------------------- |
-| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                                                                                                                                     | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
-| `XDG_RUNTIME_DIR`                                    | each command except `help`, `--help`, `--version`, `docs`, `completion`, and `doctor`, and only where `AGENTS_ARMY_SOCKET` names no socket | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
-| `TERM`                                               | a command prints to a terminal, or the dashboard starts                                                                                    | color is off                                        | `program:output-fits-its-reader`       |
-| `LC_ALL`, `LC_CTYPE`, `LANG`                         | a command prints to a terminal, or the dashboard starts                                                                                    | marks in ASCII                                      | `program:output-fits-its-reader`       |
-| `NO_COLOR`                                           | a command prints to a terminal                                                                                                             | color is on                                         | `program:output-fits-its-reader`       |
+| Variable                                             | Read when                                                                                                                                        | Default when unset                                  | Rule                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | -------------------------------------- |
+| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                                                                                                                                           | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
+| `XDG_RUNTIME_DIR`                                    | each command except `help`, `--help`, `-h`, `--version`, `docs`, `completion`, and `doctor`, and only where `AGENTS_ARMY_SOCKET` names no socket | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
+| `TERM`                                               | a command prints to a terminal, or the dashboard starts                                                                                          | color is off                                        | `program:output-fits-its-reader`       |
+| `LC_ALL`, `LC_CTYPE`, `LANG`                         | a command prints to a terminal, or the dashboard starts                                                                                          | marks in ASCII                                      | `program:output-fits-its-reader`       |
+| `NO_COLOR`                                           | a command prints to a terminal                                                                                                                   | color is on                                         | `program:output-fits-its-reader`       |
 
 ### The shape of each other `--json` output
 

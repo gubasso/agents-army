@@ -25,6 +25,10 @@ While the live output of a script has the focus, each key below follows the pref
 | `?`                  | `help`             | open the help                                                    | `inbox:help-finds-and-runs`                |
 | `q`                  | `leave`            | leave                                                            | `board:leaving-asks-about-running-scripts` |
 
+After the last script, `next` selects the first one, and before the first script, `previous` selects the last one. For 0.6 seconds after each of these moves, both keys work again with no new prefix key. Each other key ends this time and goes to its normal target. No other key repeats.
+
+The wheel of the mouse scrolls the output too, with no prefix key. A program that takes the mouse gets the wheel itself.
+
 Each name of both tables is also an `<action>` of `inbox.keys.<action>`. A name that stands in several tables is one action with one key. The configured key counts in each of these tables, and after the prefix key where the table says so.
 
 At the question of `board:leaving-asks-about-running-scripts`, `g` and Enter let the scripts go on, `s` stops them and takes the queue back to the inbox, and `esc` stays in the dashboard.

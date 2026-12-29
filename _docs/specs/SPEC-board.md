@@ -37,7 +37,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::start_is_one_key)'
 
 While the box `Queue` is open, the program MUST show each script below the script that it needs, with its state, its place in the order, and what it waits for.
 
-A running script shows its live output. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`, also after its session cleaned it up. When a new version takes its place, the history of the item shows the output of the earlier one.
+A running script shows its live output and how long it runs. One that ended as `ok` shows how long it ran, and a failed one its exit code. The output of an ended script opens at its end. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`, also after its session cleaned it up. When a new version takes its place, the history of the item shows the output of the earlier one.
 
 #### Scenario: Two scripts run and two wait
 
@@ -57,7 +57,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_or
 
 While the selected script needs input or its output has the focus, the program MUST keep it selected.
 
-The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When a script starts to need input, the terminal rings once, and its title names the first script of the list that needs input. When another script than the selected one starts to need input, or when the selected one no longer needs input, the program selects the first script of the list that needs input, at once or as soon as it no longer must keep the selection. After that, the user can select any other script, also while one still needs input.
+The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When a script starts to need input, the terminal rings once, and its title names the first script of the list that needs input. When no script needs input, the title names none. When another script than the selected one starts to need input, or when the selected one no longer needs input, the program selects the first script of the list that needs input, at once or as soon as it no longer must keep the selection. After that, the user can select any other script, also while one still needs input.
 
 #### Scenario: A second script asks at the wrong moment
 
@@ -75,7 +75,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::screen_never_moves
 
 ### `board:keys-reach-only-one-target` — Keys go either to the script or to the dashboard
 
-While the live output of a script has the focus, the program MUST send each key to that script, except the prefix key and the key after it.
+While the live output of a script has the focus, the program MUST send each key to that script, except the prefix key, the key after it, and a repeated move of the interface contract.
 
 Only the user gives the focus to the output, in two ways: a key after the prefix key that selects a running script, or `enter` on a running script. Nothing else does it: not a start, not a script that starts to run, and not a script that needs input. A move with the keys of the list never moves the focus.
 
@@ -103,14 +103,16 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::leaving_asks_about
 
 ### `board:summary-names-each-result` — A summary names each result
 
-When the execution queue is empty again, the program MUST show one summary with each script that ended since its first start, its result, and each held script with its reason.
+When the execution queue is empty again, the program MUST show one summary with each script that ended since its first start, its result, each held script with its reason, each blocked script with the script that blocks it, and each script that its session withdrew.
+
+The summary of `agents-army run` also says how many scripts arrived during the run.
 
 When no dashboard is open at that moment, the summary shows at the next opening. While an output has the focus, the summary shows as soon as the list gets it.
 
-#### Scenario: One of five failed
+#### Scenario: One of six failed
 
-- GIVEN five started scripts, one of which failed
+- GIVEN six started scripts, one of which failed, and one of which needs that one
 - WHEN the last one ends
-- THEN the summary shows four `ok`, one `failed`, and the last output line of that one
+- THEN the summary shows four `ok`, one `failed` with its last output line, and one `blocked` with the name of the failed one
 
 Verify: `cargo nextest run --test acceptance -E 'test(=board::summary_names_each_result)'`

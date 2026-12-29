@@ -55,7 +55,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::only_the_user_
 
 When a session asks a question, the program MUST require the question, its context, and at least two options or the mark `open`, and refuse a question without them.
 
-One option can be the recommended one. The context stands alone: the user reads it without the conversation of the session.
+Only a session with a rank can ask. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`. One option can be the recommended one. The context stands alone: the user reads it without the conversation of the session.
 
 #### Scenario: A question that nobody can answer later
 
@@ -123,7 +123,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::asker_closes_i
 
 ### `questions:helper-takes-a-question` — An aide can take over a question
 
-When the user or its superior gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
+When the user or a session gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
+
+A second aide gets it beside the first one.
 
 #### Scenario: A long discussion about one decision
 
@@ -150,6 +152,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::menus_only_whe
 ### `questions:reminder-is-short` — A session shows only a short reminder
 
 When the user writes to a session that they work with and items wait, the program MUST give that session one line with the count and the command that opens the dashboard, and no question text.
+
+The general gets the count of all items. Each other session gets the count of its own items, of those of the sessions below it, and of the questions that it got as an aide. With a count of 0, no line comes.
 
 #### Scenario: Four items wait
 
