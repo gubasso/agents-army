@@ -144,7 +144,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::missing_tool_is_
 
 ### `program:files-follow-the-xdg-folders` — The files follow the XDG folders
 
-The program MUST keep its configuration, state, data, and sockets in the folders that the XDG variables name, and end with an error when `XDG_RUNTIME_DIR` is not set, except for the commands that the contract names.
+The program MUST keep its configuration, state, data, and sockets in the folders that the XDG variables name, and end with an error when `XDG_RUNTIME_DIR` is not set, except for the commands that the contract names and for a command of a session, which finds its socket in `AGENTS_ARMY_SOCKET`.
 
 #### Scenario: Another folder for the configuration
 

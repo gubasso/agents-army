@@ -44,11 +44,11 @@ The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `co
 
 ## Environment variables
 
-| Variable                                             | Read when                                                                             | Default when unset                                  | Rule                                   |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------- |
-| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                                                                                | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
-| `XDG_RUNTIME_DIR`                                    | each command except `help`, `--help`, `--version`, `docs`, `completion`, and `doctor` | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
-| `NO_COLOR`                                           | a command prints to a terminal                                                        | color is on                                         | `program:output-fits-its-reader`       |
+| Variable                                             | Read when                                                                                                                                  | Default when unset                                  | Rule                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | -------------------------------------- |
+| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | always                                                                                                                                     | the default of the XDG base directory specification | `program:files-follow-the-xdg-folders` |
+| `XDG_RUNTIME_DIR`                                    | each command except `help`, `--help`, `--version`, `docs`, `completion`, and `doctor`, and only where `AGENTS_ARMY_SOCKET` names no socket | the program ends with an error that names it        | `program:files-follow-the-xdg-folders` |
+| `NO_COLOR`                                           | a command prints to a terminal                                                                                                             | color is on                                         | `program:output-fits-its-reader`       |
 
 ### The shape of each other `--json` output
 

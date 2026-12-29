@@ -155,7 +155,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::unknown_session_st
 
 When a call arrives, the program MUST treat it as a call of a session if it comes on the socket of that session or from a process inside a known agent, and otherwise as a call of the user.
 
-An agent that the user started by hand counts as a session with no rank. A process that hides its agent, outside a sandbox, still counts as the user. The rule prevents mistakes there, and no attack. An agent that outlives its session counts as a session with no rank. If the program cannot tell the session of an agent, such as an agent of another service, it refuses each call where the caller matters, and `agents-army list` does not hold that agent.
+An agent that the user started by hand counts as a session with no rank. A process that hides its agent, outside a sandbox, still counts as the user, except for a message and an answer, by `messages:unsure-sender-is-named`. The rule prevents mistakes there, and no attack. An agent that outlives its session counts as a session with no rank. If the program cannot tell the session of an agent, such as an agent of another service, it refuses each call where the caller matters, and `agents-army list` does not hold that agent.
 
 #### Scenario: An agent that the user started by hand
 

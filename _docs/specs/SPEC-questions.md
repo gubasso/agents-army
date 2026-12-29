@@ -41,7 +41,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::answer_goes_to
 
 If a session tries to answer a question, then the program MUST refuse and leave the question open.
 
-The first answer counts. A second one is refused, with the first one and its time.
+The first answer counts. A second one is refused, with the first one and its time. An answer with no sign of the user, by `messages:unsure-sender-is-named`, is refused too. The question stays open, and the error names the dashboard.
 
 #### Scenario: A session answers itself
 
