@@ -120,7 +120,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::help_is_at_every
 
 When a caller runs `agents-army docs`, the program MUST print the list of the topics, and with a topic its text as Markdown, with no network.
 
-The topics cover each domain of the overview and one guide for the first day.
+The topics cover each domain of the overview and one guide for the first day. A topic holds the steps of each procedure of its domain, such as an opening, an adoption, a promotion, a move, a retirement, or a question to the user.
 
 #### Scenario: A host without a browser
 

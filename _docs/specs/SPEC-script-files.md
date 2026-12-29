@@ -49,7 +49,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::steps_start
 
 If a step or a call of a script starts a shell as its program, directly or behind a program of the list in the contract, then the program MUST refuse it with `shell/started` and the line.
 
-A program of the project that is a shell script, started by its own path, is accepted.
+The same holds for a text that a program of that list runs as a command, such as with `su -c`. A program of the project that is a shell script, started by its own path, is accepted.
 
 #### Scenario: A pipe hides in a text
 
@@ -63,7 +63,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::no_script_s
 
 If the program that a step or a call starts is no fixed text, then the program MUST refuse the script with `command/not-fixed`.
 
-In Python, a comment with a reason can accept this finding.
+In Python, a comment with a reason can accept this finding. A script that sets a variable such as `PATH`, which can change the program that runs, is refused with `variable/protected`.
 
 #### Scenario: A value chooses the program
 

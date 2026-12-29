@@ -58,7 +58,7 @@ For a session outside the chain, `agents-army promote` does the same as `agents-
 | `## Report`    | no                       | what the report holds                                 |
 | `## Context`   | no                       | what the session needs to know, and the files to read |
 
-A brief of the user needs none of these headings. Its text outside them belongs to the context.
+A brief of the user needs none of these headings, and the session follows its whole text. A brief with only spaces and line ends counts as none.
 
 ## Configuration keys
 

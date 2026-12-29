@@ -28,7 +28,7 @@ Where a session shows on the screen: the window, the tab, and the desktop. A ter
 
 When a session opens in a tab, the program MUST use the window of its project on the desktop of that session, or open one.
 
-All worktrees of a repository belong to one project. Of two windows of the project there, the one with the superior of the session wins, else the older one.
+All worktrees of a repository belong to one project. Of two windows of the project there, the one with the superior of the session wins, else the older one. The older one also wins when the superior is the user, or stands in the window of another project.
 
 #### Scenario: Two workers in two worktrees
 
@@ -72,7 +72,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::tabs_follow_the_r
 
 ### `places:helper-stays-with-its-superior` — A helper opens beside its superior
 
-When an aide or a colonel opens, resumes, joins the chain, or gets its rank by a promotion in a tab, the program MUST put it in the window of its superior.
+When an aide or a colonel opens, resumes, joins the chain, or is promoted in a tab, the program MUST put it in the window of its superior.
 
 If the superior is the user, or no window shows the superior, the session opens as each other session does.
 
