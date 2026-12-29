@@ -58,7 +58,7 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 
 An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`.
 
-An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
+An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading, because it changes nothing. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
 
 #### Scenario: A dependency was cut
 
@@ -146,7 +146,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::list_shows_by_stat
 
 When the owner starts a ready task, the program MUST write the brief from the task, open the session or tell the worker of the track, set the status to `doing`, and record the session as one step.
 
-If the session does not open, the program undoes the whole step, and the task is `todo` as before.
+If the session does not open, the program undoes the whole step. The task is `todo` as before only when the process of that session is gone.
 
 #### Scenario: Two starts at the same moment
 

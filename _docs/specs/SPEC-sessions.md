@@ -47,7 +47,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, one in the given folder comes first, then an idle one, and then the one that started first. When the program cannot show the session, for example because a desktop profile holds a mistake, it says so on stderr with the reason, and the exit code stays the same. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, the program takes one of them. When the program cannot show the session, for example because a desktop profile holds a mistake, it says so on stderr with the reason, and ends with 1. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
 
 #### Scenario: A second worker for the same folder
 
@@ -96,7 +96,7 @@ When a session opens, the program MUST start it in the folder that its rank give
 | lieutenant                                           | the main checkout of the project, or the worktree it is given |
 | worker                                               | the checkout or worktree it is given                          |
 
-A folder outside every git repository is refused for a captain, a lieutenant, and a worker.
+A folder outside every git repository, and a folder or a worktree of a bare repository, are refused for a captain, a lieutenant, and a worker.
 
 #### Scenario: A captain opens from a worktree
 
@@ -124,7 +124,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_the_fi
 
 When a brief holds a line that looks like an option or a command, the program MUST pass it to the agent as text.
 
-A session gives a brief from its own scratch folder or from stdin, and the program refuses each other file of a session, also through a link. The user can give each file that the user can read.
+A brief comes from the scratch folder of a session or from stdin, and the program refuses each other file, also through a link.
 
 #### Scenario: A brief that starts with two dashes
 
@@ -138,7 +138,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_only_t
 
 When the program opens a session, it MUST report success only after the agent runs, and otherwise report the last output of the agent within 60 seconds.
 
-A failed opening leaves no session in the list and sets its task back to `todo`. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one. A session that waits for a terminal of the user is no such opening, and stays `starting`.
+After a failed opening, the program ends the process of the session. When that process is gone, the session leaves the list, and its task goes back to `todo`. Until then, the session stays in the list as `starting`, and no other worker can take the task. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one. A session that waits for a terminal of the user is no such opening, and stays `starting`.
 
 #### Scenario: The agent is not logged in
 
@@ -265,6 +265,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::conversation_st
 ### `sessions:promotion-takes-everything-along` — A session with a new rank or name keeps all of its work
 
 When a session gets another rank or name, the program MUST keep its conversation, tasks, questions, scripts, messages, handoffs, and subordinates with it.
+
+Each script keeps its state. A start that the user gave still counts only for the content that the user started.
 
 If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate.
 

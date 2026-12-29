@@ -83,7 +83,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::session_correc
 
 When a question names a task, the program MUST add it to `waits_for` of that task, and tell the owner of the task file once when the task is ready.
 
-A worker names only its own task. A task in `doing` stays there, and shows that it waits for the question.
+A worker names only its own task. A task in `doing` stays there, and shows in `agents-army task list` that it waits for the question.
 
 #### Scenario: A login method is open
 
@@ -95,7 +95,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::waiting_task_i
 
 ### `questions:authorization-names-one-action` — An authorization is for one action
 
-When a session asks for an authorization, the program MUST offer only `1` for yes and `2` for no, with the action, the session, and the superior in the question.
+When a session asks for an authorization, the program MUST offer only `1` for yes and `2` for no, with the action and the session in the question, and with the new superior for a move, an adoption, or a promotion.
 
 One authorization serves one successful action.
 
@@ -111,7 +111,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::authorization_
 
 When the session that asked has done the work of the answer, the program MUST let it close the question with a result, and move the item to the done box.
 
-A session can also take back a question that has no answer yet, with the reason as the result.
+Only the session that asked can take back a question that has no answer yet. The reason is then the result, and the done box shows it.
 
 #### Scenario: The answer needs an hour of work
 
@@ -123,9 +123,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::asker_closes_i
 
 ### `questions:helper-takes-a-question` — An aide can take over a question
 
-When the user or the superior of the aide gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
-
-Only an aide can take over a question in this way.
+When the user or its superior gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
 
 #### Scenario: A long discussion about one decision
 
