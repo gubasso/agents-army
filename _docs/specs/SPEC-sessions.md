@@ -47,7 +47,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::bare_command_op
 
 If a live session can take the order, then the program MUST open nothing, and name that session. For a call of the user, it shows that session.
 
-An aide or a colonel fits when it holds the same scope under the same superior. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user with no `--superior`, a worker or a lieutenant fits with each superior and in each folder of the project. When several fit, the program takes one of them. When the program cannot show the session, for example because a desktop profile holds a mistake, it says so on stderr with the reason, and ends with 1. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+An aide or a colonel fits when it holds the same scope under the same superior. Two scopes that differ only in upper and lower case are the same. For a call of the user, an aide or a colonel also fits when it has the name that the scope gives, whatever its superior is. So `Release plan` and `release-plan!` find the same aide. Another session fits when it has the same rank, folder, and superior, and is idle or the user asks for it. For a call of the user, a worker or a lieutenant fits with each superior and in each folder of the project. When the user names a session with `--superior`, a captain fits when it leads the project in the chain of that session. When several fit, the program takes one of them. When the program cannot show the session, for example because a desktop profile holds a mistake, it says so on stderr with the reason, and ends with 1. The option `--new` opens a new one. A start of a task follows `tasks:worker-stays-in-its-track` in place of this rule, so a task with no track gets a new worker.
+
+#### Scenario: A captain below a colonel
+
+- GIVEN a captain of `shop` under a colonel of the general
+- WHEN the user runs `agents-army open captain ~/Projects/shop --superior general`
+- THEN that captain shows, and no session opens
 
 #### Scenario: A second worker for the same folder
 
@@ -59,7 +65,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::fitting_session
 
 ### `sessions:unknown-session-is-offered-first` — A session without a rank is offered first
 
-If the user opens a session in a project where agents outside the chain run, then the program MUST open nothing, and print the command that adopts each of them.
+If no session fits, and the user opens a captain, a lieutenant, or a worker in a project where agents outside the chain run, then the program MUST open nothing, and print the command that adopts each of them.
 
 The option `--new` opens a new one. Where the program does not take the agent by itself, by `sessions:adoption-keeps-the-conversation`, it prints one line with `--agent` for each entry whose profile counts. Where no entry has such a profile, it names the agent, its profile, and `agents.list` in place of the line.
 
@@ -110,7 +116,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_works_a
 
 When a session opens, the program MUST give it one first message with its name, rank, superior, scope, order, condition of completion, and scratch folder.
 
-The caller writes the order and the condition of completion. The program writes the rest. Without a given scope, the message shows the project and its folder. An opening without an order is refused, except by the user, whose session waits for its order.
+The caller writes the order and the condition of completion. The program writes the rest. Without a given scope, the message shows the project and its folder. An opening without an order is refused, except by the user, whose session waits for its order. A brief of the user can be free text.
 
 #### Scenario: A brief with no condition of completion
 
@@ -152,7 +158,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::start_is_confir
 
 When a session opens, the program MUST start it with the environment of a new login shell of the user, with the variables of `run.variables` from the desktop session, and no variable of the development environment of its caller.
 
-The terminal adds the variables that describe the terminal itself, such as `TERM`.
+A session in the terminal of the user takes the variables of `run.variables` from that terminal. The terminal adds the variables that describe the terminal itself, such as `TERM`.
 
 #### Scenario: A captain works in a development shell
 
@@ -184,7 +190,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::scratch_belongs
 
 ### `sessions:list-shows-the-real-state` — The list shows what each session does now
 
-When a caller lists the sessions, the program MUST show for each one its name, rank, superior, agent, state, task, folder, and scope, as they are at that moment.
+When a caller lists the sessions, the program MUST show for each one its name, rank, superior, agent, state, task, folder, scope, and size of the context, as they are at that moment.
 
 A session whose agent ended is `ended` until it comes back or its record goes. A value that an agent cannot give is `unknown`.
 
@@ -200,7 +206,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so.
+The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so.
 
 If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
@@ -216,7 +222,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_b
 
 When a session that the program did not start joins the chain, the program MUST continue its conversation, and give it a name, a rank, the rules of that rank, and a brief.
 
-It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn.
+It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn. A session that is in the chain is refused, with its name and rank. The order in the brief is to tell the superior in one line what the session works on, and then to go on with that work.
 
 The program takes the agent by itself only when one profile counts for the process, by the contract of `SPEC-agents.md`, and one entry of `agents.list` has this profile. In each other case it adopts nothing, and names each entry whose profile counts, with its command. The call then gives one of these ids with `--agent`. If no entry has such a profile, the error names the profile and `agents.list`. The output of an adoption names the id and the command, with each secret hidden.
 
@@ -242,6 +248,8 @@ For a refresh, the old process ends after the accepted refresh. If the program c
 
 If it cannot reach the terminal for one of the other three actions, it refuses, and names the steps for the user: end the agent there, and run `agents-army resume`, or `agents-army adopt` with the id of the conversation.
 
+If the old process still runs 15 seconds after the program ended it, the program starts no new one, and the error names the process. A refresh then waits as `refresh:stopped-refresh-waits` says.
+
 #### Scenario: An agent in an unknown terminal
 
 - GIVEN an agent that the user started in a terminal with no profile
@@ -264,11 +272,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::conversation_st
 
 ### `sessions:promotion-takes-everything-along` — A session with a new rank or name keeps all of its work
 
-When a session gets another rank or name, the program MUST keep its conversation, tasks, questions, scripts, messages, handoffs, and subordinates with it.
+When a session gets another rank or name, the program MUST keep its conversation, tasks, questions, scripts, messages, handoffs, scratch folder, and subordinates with it.
 
 Each script keeps its state. A start that the user gave still counts only for the content that the user started.
 
-If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate.
+The session gets a new brief with the order of an adopted session, by `sessions:adoption-keeps-the-conversation`. With a new rank, it takes the desktop and the place of that rank. With only a new name, it keeps both, except that a desktop in `places.sessions` for the new name counts.
+
+If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate. While an accepted refresh waits, the program refuses the change, and names `agents-army restart`, which finishes the refresh.
 
 #### Scenario: A worker becomes a captain
 
@@ -280,19 +290,29 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::promotion_takes
 
 ### `sessions:failed-change-restores-the-session` — A failed change leaves the session as it was
 
-If an adoption, a promotion, or a restart fails after the old process ended, then the program MUST restore the earlier state, and print the command that brings the session back.
+If an adoption, a promotion, or a restart fails after the old process ended, then the program MUST restore the earlier state, print the command that brings the session back, and list the session as stuck with that command.
+
+If the folder of the session is gone, or `SPEC-chain.md` does not allow its place, the program refuses before it ends the old process, and names the cause. The same holds for a refresh, which then waits as `refresh:stopped-refresh-waits` says.
 
 #### Scenario: The new process does not start
 
 - GIVEN an idle worker, and an agent that fails at its next start
 - WHEN the user promotes the worker
-- THEN the list shows the worker with its old rank and the state `ended`, and the output names `agents-army resume`
+- THEN the list shows the worker with its old rank and the state `ended`, and the output and a stuck item name `agents-army resume`
+
+#### Scenario: The worktree is gone
+
+- GIVEN an idle worker whose worktree was deleted
+- WHEN its captain restarts it
+- THEN the command fails and names the folder, and the same process runs on
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::failed_change_restores_the_session)'`
 
 ### `sessions:old-name-starts-empty` — A reused name starts empty
 
 When a new session takes the name of a retired one, the program MUST keep the old records apart, and give the new session none of them.
+
+The opening, the adoption, or the promotion that gives the name to the new session names the earlier session and the place of its records on stderr. Of several retired sessions with one name, `agents-army resume` takes the one that retired last.
 
 #### Scenario: The second worker of a name
 

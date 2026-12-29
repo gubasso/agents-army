@@ -54,7 +54,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::caller_gives_the_
 
 ### `places:tabs-follow-the-ranks` — The tabs stand in the order of the ranks
 
-Where the terminal can order its tabs, the program MUST place a new session by its rank: general, colonel, captain, lieutenant, worker, with each aide directly after its superior.
+Where the terminal can order its tabs, the program MUST place a new session by its rank: general, colonel, aide, captain, lieutenant, worker.
 
 A restart or a refresh keeps the place.
 
@@ -84,7 +84,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::helper_stays_with
 
 When the program opens a window for a project, it MUST open the first tab with the programs in `places.first_tab`, in the main checkout, before the tab of the session.
 
-By default, these are the editor of the user and a shell.
+By default, these are the editor of the user and a shell. The editor is `$EDITOR` of the login shell. Without it, a shell takes its place, and the opening prints a warning. When the editor ends, a shell takes its place too.
 
 #### Scenario: A new project
 

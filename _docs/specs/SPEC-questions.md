@@ -111,7 +111,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::authorization_
 
 When the session that asked has done the work of the answer, the program MUST let it close the question with a result, and move the item to the done box.
 
-Only the session that asked can take back a question that has no answer yet. The reason is then the result, and the done box shows it.
+The user and each superior above that session can close a question that has its answer, too, for example when the session no longer reacts. Only the session that asked can take back a question that has no answer yet. The reason is then the result, and the done box shows it.
 
 #### Scenario: The answer needs an hour of work
 

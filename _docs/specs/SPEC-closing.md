@@ -27,7 +27,7 @@ How a session ends or restarts without a loss: the final report, the work that s
 
 When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
 
-One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, and ends a turn that goes on after the time of `--wait`.
+One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md`, and ends a turn that goes on after the time of `--wait`.
 
 #### Scenario: A worker finished its work
 
@@ -55,7 +55,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::report_carries_t
 
 If a session still holds open work, then the program MUST refuse to retire it, and name each piece.
 
-Open work is a live subordinate, an open question, a script that did not end, a task in `review`, a task in `doing` except with `--now`, a task file with open tasks, and an open handoff for a reboot.
+Open work is a live subordinate, a question that is not closed, also when it has its answer, a script that did not end, a task in `review`, a task in `doing` except with `--now`, a task file with open tasks, and an open handoff for a reboot. A task file with a problem, by `tasks:validate-names-each-problem`, counts as one with open tasks, because nobody can tell what it holds.
 
 #### Scenario: A captain with one live worker
 
@@ -69,7 +69,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::open_work_stops_
 
 If a session asks to retire, restart, adopt, or promote a session that the user works with, then the program MUST refuse unless the call names an authorization of the user for that action.
 
-The user works with the general, each colonel, captain, and aide, each session directly under the user, and each session that the program did not start. A refresh and a call of the user need no authorization.
+The user works with the general, each colonel, captain, and aide, each session directly under the user, and each session that the program did not start. A refresh and a call of the user need no authorization. If a call names an id that does not permit its action, such as one with the answer 2, the program refuses the call for each session, also where the action needs no authorization.
 
 #### Scenario: The general closes a captain
 
@@ -135,14 +135,15 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::each_close_is_re
 
 When the user or the general runs `agents-army prune`, the program MUST archive each session whose agent no longer runs, and print one line for each.
 
-| What the session held                  | After the prune                                                                   |
-| -------------------------------------- | --------------------------------------------------------------------------------- |
-| an open question, a script not started | withdrawn                                                                         |
-| a script that runs                     | runs on, and its result stays in the archive                                      |
-| a task in `doing`                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change` |
-| a task in `review`                     | stays for its owner                                                               |
-| a task file                            | stays in the archive, where its superior reads it with `--owner`                  |
-| a handoff for a restart of the host    | the session is not archived                                                       |
+| What the session held                           | After the prune                                                                                                                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a question with its answer, not closed          | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
+| a question with no answer, a script not started | withdrawn                                                                                                                                                               |
+| a script that runs                              | runs on, and its result stays in the archive                                                                                                                            |
+| a task in `doing`                               | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
+| a task in `review`                              | stays for its owner                                                                                                                                                     |
+| a task file                                     | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
+| a handoff for a restart of the host             | the session is not archived                                                                                                                                             |
 
 Each other session is refused. An archived session can come back with `agents-army resume`, with its task file.
 
@@ -156,16 +157,33 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_e
 
 ### `closing:empty-window-is-kept` — An empty window closes only on a choice of the user
 
-When the last session of a project window closes, the program MUST keep the window, and ask the user with one decision of the program itself whether to close it.
+When the last session of a project window closes and the window is empty, the program MUST keep the window, and ask the user with one decision of the program itself whether to close it.
 
-The decision has the options 1, close, and 2, keep.
+A window is empty when nothing runs there except an idle shell or the empty editor of the program. Where something else runs, no question comes, and the output of the close names it. The question comes only after the close, never before it. The decision has the options 1, close, and 2, keep. At the answer 1, the program looks at the window again. If something runs there now, it closes nothing and names it.
 
-If anything except an idle shell or the empty editor of the program runs there at the answer, the window stays.
+The user can also close such a window with a command, by the same check, and no question about it stays open or comes later:
+
+- `agents-army retire <session> --window` retires the session and then closes its window.
+- `agents-army window close <session>` closes only the window, also after the session ended or retired.
+
+If the window is not empty, it stays, and the output names what runs there. A session can use neither of the two.
 
 #### Scenario: An editor with a file
 
-- GIVEN a window without a session, where the user opened a file in the editor
+- GIVEN the question about an empty window, and a file that the user opened in its editor since then
 - WHEN the user answers that the window can close
 - THEN it stays, and the item names the editor
+
+#### Scenario: A server runs in the window
+
+- GIVEN a window with one session, and a web server that the user started in the first tab
+- WHEN the session retires
+- THEN no question comes, and the output names the web server
+
+#### Scenario: The user closes both at once
+
+- GIVEN a window with one idle session and an idle shell
+- WHEN the user runs `agents-army retire captain-shop --window`
+- THEN the session retires after its report, the window closes, and no question comes
 
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::empty_window_is_kept)'`

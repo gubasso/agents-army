@@ -4,13 +4,18 @@ The public interface of `SPEC-closing.md`. Each entry serves the rule that its `
 
 ## Commands and flags
 
-| Command                                                         | Flag or argument | Value                     | Default                            | Rule                                      |
-| --------------------------------------------------------------- | ---------------- | ------------------------- | ---------------------------------- | ----------------------------------------- |
-| `agents-army retire <session>`                                  | `--now`          | none                      | off                                | `closing:retirement-waits-for-the-report` |
-| `agents-army retire <session>`                                  | `--order`        | an id of an authorization | required for a session of the user | `closing:go-before-a-close`               |
-| `agents-army retire <session>`, `agents-army restart <session>` | `--wait`         | a duration                | `10m`                              | `closing:close-waits-for-the-turn`        |
-| `agents-army restart <session>`                                 | `--order`        | an id of an authorization | required for a session of the user | `closing:go-before-a-close`               |
-| `agents-army list`                                              | `--closed`       | none                      | off                                | `closing:each-close-is-recorded`          |
+| Command                              | Flag or argument | Value                                               | Default                            | Rule                                      |
+| ------------------------------------ | ---------------- | --------------------------------------------------- | ---------------------------------- | ----------------------------------------- |
+| `agents-army retire <session>`       | `--now`          | none                                                | off                                | `closing:retirement-waits-for-the-report` |
+| `agents-army retire <session>`       | `--order`        | an id of an authorization                           | required for a session of the user | `closing:go-before-a-close`               |
+| `agents-army retire <session>`       | `--wait`         | a duration                                          | `10m`                              | `closing:close-waits-for-the-turn`        |
+| `agents-army retire <session>`       | `--window`       | none, for the user only                             | off                                | `closing:empty-window-is-kept`            |
+| `agents-army restart <session>`      | `--wait`         | a duration                                          | `2m`                               | `closing:close-waits-for-the-turn`        |
+| `agents-army window close <session>` | none             | a session whose window it closes, for the user only | none                               | `closing:empty-window-is-kept`            |
+| `agents-army restart <session>`      | `--order`        | an id of an authorization                           | required for a session of the user | `closing:go-before-a-close`               |
+| `agents-army list`                   | `--closed`       | none                                                | off                                | `closing:each-close-is-recorded`          |
+
+`agents-army window close` ends with 1 when the window stays or when the session has no window any more, and the error says which. `agents-army retire --window` ends with 0 when the session retired and only the window stays.
 
 ## The final report
 

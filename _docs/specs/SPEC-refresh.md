@@ -28,7 +28,7 @@ How a session continues its work with an empty context, for better work and fewe
 
 When a session asks for its own refresh, or the user asks for it, the program MUST accept it with no authorization, and refuse a request of any other session.
 
-A superior can propose a refresh in a message.
+A superior can propose a refresh in a message. If the session does not run, the program refuses the request of the user, and names `agents-army resume`.
 
 #### Scenario: A captain wants a fresh worker
 

@@ -4,17 +4,17 @@ The public interface of `SPEC-chain.md`. Each entry serves the rule that its `Ru
 
 ## Commands and flags
 
-| Command                         | Flag or argument | Value                     | Default                                                                              | Rule                                      |
-| ------------------------------- | ---------------- | ------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------- |
-| `agents-army move <session>`    | `<superior>`     | a session name, or `user` | required                                                                             | `chain:user-decides-a-move`               |
-| `agents-army move <session>`    | `--order`        | an id of an authorization | required for a session                                                               | `chain:user-decides-a-move`               |
-| `agents-army adopt <session>`   | `<rank>`         | a rank                    | required                                                                             | `chain:rank-has-allowed-superiors`        |
-| `agents-army adopt <session>`   | `--superior`     | a session name, or `user` | the caller                                                                           | `chain:rank-has-allowed-superiors`        |
-| `agents-army adopt <session>`   | `--order`        | an id of an authorization | required for a session                                                               | `chain:user-decides-a-move`               |
-| `agents-army promote <session>` | `<rank>`         | a rank                    | required                                                                             | `chain:rank-has-allowed-superiors`        |
-| `agents-army promote <session>` | `--order`        | an id of an authorization | required for a session, where the superior changes or the user works with the target | `chain:user-decides-a-move`               |
-| `agents-army prune`             | `--dry-run`      | none                      | off                                                                                  | `closing:prune-archives-ended-sessions`   |
-| `agents-army list`              | `--json`         | none                      | off                                                                                  | `chain:unknown-session-stands-under-user` |
+| Command                         | Flag or argument | Value                     | Default                                                                                             | Rule                                      |
+| ------------------------------- | ---------------- | ------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `agents-army move <session>`    | `<superior>`     | a session name, or `user` | required                                                                                            | `chain:user-decides-a-move`               |
+| `agents-army move <session>`    | `--order`        | an id of an authorization | required for a session                                                                              | `chain:user-decides-a-move`               |
+| `agents-army adopt <session>`   | `<rank>`         | a rank                    | required                                                                                            | `chain:rank-has-allowed-superiors`        |
+| `agents-army adopt <session>`   | `--superior`     | a session name, or `user` | the caller. For an aide, the captain that makes the call, else the general. For a general, the user | `chain:rank-has-allowed-superiors`        |
+| `agents-army adopt <session>`   | `--order`        | an id of an authorization | required for a session                                                                              | `chain:user-decides-a-move`               |
+| `agents-army promote <session>` | `<rank>`         | a rank                    | required                                                                                            | `chain:rank-has-allowed-superiors`        |
+| `agents-army promote <session>` | `--order`        | an id of an authorization | required for a session, where the superior changes or the user works with the target                | `chain:user-decides-a-move`               |
+| `agents-army prune`             | `--dry-run`      | none                      | off                                                                                                 | `closing:prune-archives-ended-sessions`   |
+| `agents-army list`              | `--json`         | none                      | off                                                                                                 | `chain:unknown-session-stands-under-user` |
 
 ## Configuration keys
 

@@ -4,27 +4,28 @@ The public interface of `SPEC-sessions.md`. Each entry serves the rule that its 
 
 ## Commands and flags
 
-| Command                         | Flag or argument                  | Value                                                      | Default                                                                     | Rule                                        |
-| ------------------------------- | --------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------- |
-| `agents-army`                   | none                              | none                                                       | none                                                                        | `sessions:bare-command-opens-the-general`   |
-| `agents-army open <rank>`       | `<rank>`                          | a rank                                                     | `captain`, for the user                                                     | `sessions:fitting-session-is-reused`        |
-| `agents-army open <rank>`       | `<dir>`                           | a folder of the project                                    | the current folder                                                          | `sessions:session-works-at-its-home`        |
-| `agents-army open <rank>`       | `--name`                          | a session name                                             | from the rank and the project                                               | `sessions:session-has-its-own-name`         |
-| `agents-army open <rank>`       | `--brief`                         | a file, or `-` for stdin                                   | none, only for the user                                                     | `sessions:brief-is-the-first-message`       |
-| `agents-army open <rank>`       | `--scope`                         | one line                                                   | required for an aide and a colonel                                          | `sessions:brief-is-the-first-message`       |
-| `agents-army open <rank>`       | `--superior`                      | a session name, or `user`, for the user only               | the caller. For a colonel, and for an aide that the user opens, the general | `chain:rank-has-allowed-superiors`          |
-| `agents-army open <rank>`       | `--agent`                         | the id of an agent in `agents.list`                        | the agent of the rank                                                       | `agents:agents-mix-in-one-chain`            |
-| `agents-army open <rank>`       | `--new`                           | none                                                       | off                                                                         | `sessions:fitting-session-is-reused`        |
-| `agents-army open <rank>`       | `--here`, `--tab`                 | none                                                       | `--here` in a terminal of the user, else `--tab`                            | `places:caller-gives-the-place`             |
-| `agents-army resume <session>`  | `--here`, `--tab`                 | none                                                       | as for `open`                                                               | `places:caller-gives-the-place`             |
-| `agents-army adopt <session>`   | `--name`, `--scope`               | as for `open`                                              | as for `open`                                                               | `sessions:adoption-keeps-the-conversation`  |
-| `agents-army adopt`             | `--conversation`                  | the id of an ended conversation, in place of `<session>`   | none                                                                        | `sessions:one-process-for-one-conversation` |
-| `agents-army adopt`             | `--agent`                         | the id of an agent in `agents.list`                        | required with `--conversation`                                              | `sessions:one-process-for-one-conversation` |
-| `agents-army adopt`             | `--dir`                           | the folder where the conversation ran                      | the current folder                                                          | `sessions:one-process-for-one-conversation` |
-| `agents-army promote <session>` | `--name`, `--scope`, `--superior` | as for `open`                                              | unchanged                                                                   | `sessions:promotion-takes-everything-along` |
-| `agents-army whoami`            | `--json`                          | none                                                       | off                                                                         | `sessions:list-shows-the-real-state`        |
-| `agents-army list`              | `--live`                          | none                                                       | off                                                                         | `sessions:list-shows-the-real-state`        |
-| `agents-army list`              | `--dir`                           | a folder, which stands for its project with every worktree | every project                                                               | `sessions:list-shows-the-real-state`        |
+| Command                         | Flag or argument    | Value                                                      | Default                                                                                            | Rule                                        |
+| ------------------------------- | ------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `agents-army`                   | none                | none                                                       | none                                                                                               | `sessions:bare-command-opens-the-general`   |
+| `agents-army open <rank>`       | `<rank>`            | a rank                                                     | `captain`, for the user                                                                            | `sessions:fitting-session-is-reused`        |
+| `agents-army open <rank>`       | `<dir>`             | a folder of the project                                    | the current folder                                                                                 | `sessions:session-works-at-its-home`        |
+| `agents-army open <rank>`       | `--name`            | a session name                                             | from the rank and the project                                                                      | `sessions:session-has-its-own-name`         |
+| `agents-army open <rank>`       | `--brief`           | a file, or `-` for stdin                                   | none, only for the user                                                                            | `sessions:brief-is-the-first-message`       |
+| `agents-army open <rank>`       | `--scope`           | one line                                                   | required for an aide and a colonel                                                                 | `sessions:brief-is-the-first-message`       |
+| `agents-army open <rank>`       | `--superior`        | a session name, or `user`, for the user only               | the caller. For a colonel, and for an aide that the user opens, the general                        | `chain:rank-has-allowed-superiors`          |
+| `agents-army open <rank>`       | `--agent`           | the id of an agent in `agents.list`                        | the agent of the rank                                                                              | `agents:agents-mix-in-one-chain`            |
+| `agents-army open <rank>`       | `--new`             | none                                                       | off                                                                                                | `sessions:fitting-session-is-reused`        |
+| `agents-army open <rank>`       | `--here`, `--tab`   | none                                                       | `--here` in a terminal of the user, else `--tab`                                                   | `places:caller-gives-the-place`             |
+| `agents-army resume <session>`  | `--here`, `--tab`   | none                                                       | as for `open`                                                                                      | `places:caller-gives-the-place`             |
+| `agents-army adopt <session>`   | `--name`, `--scope` | as for `open`                                              | as for `open`                                                                                      | `sessions:adoption-keeps-the-conversation`  |
+| `agents-army adopt`             | `--conversation`    | the id of an ended conversation, in place of `<session>`   | none                                                                                               | `sessions:one-process-for-one-conversation` |
+| `agents-army adopt`             | `--agent`           | the id of an agent in `agents.list`                        | required with `--conversation`                                                                     | `sessions:one-process-for-one-conversation` |
+| `agents-army adopt`             | `--dir`             | the folder where the conversation ran                      | the current folder                                                                                 | `sessions:one-process-for-one-conversation` |
+| `agents-army promote <session>` | `--name`, `--scope` | as for `open`                                              | unchanged                                                                                          | `sessions:promotion-takes-everything-along` |
+| `agents-army promote <session>` | `--superior`        | as for `open`                                              | unchanged. For an aide, the captain that makes the call, else the general. For a general, the user | `sessions:promotion-takes-everything-along` |
+| `agents-army whoami`            | `--json`            | none                                                       | off                                                                                                | `sessions:list-shows-the-real-state`        |
+| `agents-army list`              | `--live`            | none                                                       | off                                                                                                | `sessions:list-shows-the-real-state`        |
+| `agents-army list`              | `--dir`             | a folder, which stands for its project with every worktree | every project                                                                                      | `sessions:list-shows-the-real-state`        |
 
 Where `open` starts nothing, its exit code tells whether an order got lost. A call of a session with no brief is refused with 1 in each case. For a fitting session, the exit code is 0 when the program shows it and the user gives no brief, and 1 when the call has one, because nobody got that brief. For agents outside the chain, it is 1. With the exit code 1, the name of the session and each `agents-army adopt` line stand on stderr.
 
@@ -32,10 +33,12 @@ Where `open` starts nothing, its exit code tells whether an order got lost. A ca
 | -------------------------- | ------------------------------------------------------------------------------------ |
 | a task                     | `worker-<task id>`, or `lieutenant-<task id>`                                        |
 | a scope                    | `aide-<scope>`, `aide-<captain>-<scope>`, or `colonel-<scope>`                       |
-| a project                  | `<rank>-<folder of the main checkout>`                                               |
+| a project                  | `<rank>-<folder of the checkout or worktree where it works>`                         |
 | an agent outside the chain | `agent-<folder of the main checkout>`, or `agent-<its folder>` outside every project |
 
-A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user`, `agents-army`, `list`, `show`, and `wait` are no session names. `agents-army` is the sender of the messages of the program itself, and `agents-army message` takes the other four words itself. Only the general has the name `general`. A command that would give one of these six names to another session ends with 2. The name of an aide of a captain starts with `aide-<captain>-`.
+In a name from a folder or a scope, each letter becomes its small and plain Latin form, so `Ç` gives `c` and `ß` gives `ss`. Each run of other characters becomes one dash. This part has at most 40 characters, and no dash at its start or its end, also after the cut. So a worker in the worktree `shop@login` is `worker-shop-login`, and one in the folder `Configuração_` is `worker-configuracao`. A scope that leaves no letter and no digit ends with 2. For such a folder and no `--name`, the command ends with 1 and names `--name`. A number, such as `-2`, follows a name in use. When the whole name would have more than 64 characters, the command ends with 1 and names `--name`. A session name has 1 to 64 characters of `a-z` and `0-9`, with one dash between two words and none at its start or its end. Another name ends with 2, and the error shows the right form, unless the name holds no letter and no digit. `user`, `agents-army`, `list`, `show`, and `wait` are no session names. `agents-army` is the sender of the messages of the program itself, and `agents-army message` takes the other four words itself. The words `colonel`, `captain`, `lieutenant`, `aide`, and `worker` alone are no session names either. Only the general has the name `general`. A command that would give one of these eleven names to another session ends with 2. The name of an aide of a captain starts with `aide-<captain>-`.
+
+For a session outside the chain, `agents-army promote` does the same as `agents-army adopt`, with the same conditions and the same defaults. A session that makes this call names an authorization of a promotion, not of an adoption. The line of the close names the action `promote`. Where an adoption needs `--agent`, `promote` changes nothing, and the error names each fitting entry with an `agents-army adopt` line that holds its `--agent`. A session then needs an authorization of that adoption.
 
 ## File formats
 
@@ -44,12 +47,14 @@ A number, such as `-2`, follows a name in use. A session name has 1 to 64 charac
 - Encoding and syntax: UTF-8 Markdown, with the headings below
 - Rule: `sessions:brief-is-the-first-message`
 
-| Heading        | Required | Holds                                                 |
-| -------------- | -------- | ----------------------------------------------------- |
-| `## Order`     | yes      | what the session does                                 |
-| `## Done when` | yes      | the condition of completion                           |
-| `## Report`    | no       | what the report holds                                 |
-| `## Context`   | no       | what the session needs to know, and the files to read |
+| Heading        | Required                 | Holds                                                 |
+| -------------- | ------------------------ | ----------------------------------------------------- |
+| `## Order`     | yes, except for the user | what the session does                                 |
+| `## Done when` | yes, except for the user | the condition of completion                           |
+| `## Report`    | no                       | what the report holds                                 |
+| `## Context`   | no                       | what the session needs to know, and the files to read |
+
+A brief of the user needs none of these headings. Its text outside them belongs to the context.
 
 ## Configuration keys
 

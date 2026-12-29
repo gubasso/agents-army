@@ -89,7 +89,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::orphan_moves_to_al
 
 ### `chain:direct-superior-commands` — Only the user and the direct superior command a session
 
-If a session asks to retire, restart, resume, or promote a session that does not stand directly under it, or to open one under another superior than itself, then the program MUST refuse and name the superior that can do it.
+If a session asks to retire, restart, resume, or promote a session of the chain that does not stand directly under it, or to open one under another superior than itself, then the program MUST refuse and name the superior that can do it.
 
 #### Scenario: The general reaches for a worker of a captain
 
@@ -115,7 +115,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::user_decides_a_mov
 
 ### `chain:one-captain-per-project` — One captain leads a project in each chain
 
-If a command would put a second live captain of one git repository, all its worktrees included, into one chain, then the program MUST refuse and name the first captain.
+If a command would put a second live captain of one git repository, all its worktrees included, into one chain, then the program MUST refuse and name the first captain and its chain.
+
+This holds for each caller, for each superior in that chain, and with the option `--new`. An open of the user with no `--new` shows a captain that fits, by `sessions:fitting-session-is-reused`, in place of the refusal.
 
 #### Scenario: A captain opens in a linked worktree
 
@@ -127,9 +129,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::one_captain_per_pr
 
 ### `chain:captain-of-another-chain-warns` — A captain in another chain is only a warning
 
-When a captain opens while a captain of its project runs in another chain, the program MUST open it and print a warning that names the other captain and its chain.
+When a command opens, resumes, restarts, adopts, promotes, or moves a captain while another captain of its project runs in another chain, the program MUST do it and print a warning that names the other captain and its chain.
 
-Each session directly under the user is the top of a chain of its own, so two captains under the user stand in two chains.
+Each session directly under the user is the top of a chain of its own, so two captains under the user stand in two chains. The captain of another chain never takes the place of the new one, for each caller. A move takes the captains below the moved session along, and warns for each of them too.
 
 #### Scenario: A captain stands directly under the user
 
@@ -142,6 +144,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::captain_of_another
 ### `chain:unknown-session-stands-under-user` — A session that the program did not start stands under the user
 
 The program MUST list each live session of a known agent that it did not start, under the user and with no rank.
+
+The commands `retire`, `restart`, `move`, and `refresh` refuse such a session, also for the user, and name `agents-army adopt`.
 
 #### Scenario: The user starts an agent by hand
 
