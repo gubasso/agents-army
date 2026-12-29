@@ -7,10 +7,11 @@ use super::messages::caller_of;
 use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Service};
+use crate::adapters::processes;
 use crate::adapters::project::checkout_of;
 use crate::domain::name::USER;
 use crate::domain::party::PartyId;
-use crate::domain::session::{Session, Superior, top_of_the_chain};
+use crate::domain::session::{Session, State, Superior, top_of_the_chain};
 use crate::domain::text::visible;
 use crate::protocol::{Answer, Exit, Failure, Listed, Me, Reply};
 
@@ -23,17 +24,37 @@ pub fn list(service: &Service, caller: &Caller, live: bool, dir: Option<&str>) -
     let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
     let known = root_of_the_caller(&sessions, caller);
     let project = dir.map(|dir| root_for_the_filter(dir, known)).transpose()?;
+    let agent_runs = |session: &Session| match session.state {
+        State::Ended => false,
+        // The process of a tab runs this program until it becomes the agent.
+        State::Starting => session
+            .first
+            .is_some_and(|first| processes::runs(first) && !processes::runs_this_program(first)),
+        _ => true,
+    };
     let shown = sessions.iter().filter(|session| {
-        (!live || session.is_live()) && (project.is_none() || session.project == project)
+        (!live || agent_runs(session)) && (project.is_none() || session.project == project)
     });
     let shown = shown.map(|session| listed(&sessions, session));
     let by_hand = service.by_hand.look(service, &sessions);
     let by_hand = by_hand
         .iter()
         .filter(|agent| project.is_none() || agent.project == project);
-    Ok(Reply::Sessions(
-        shown.chain(by_hand.map(by_the_user)).collect(),
-    ))
+    let shown = shown.chain(by_hand.map(by_the_user)).collect();
+    Ok(Reply::Sessions(chain_by_chain(shown)))
+}
+
+/// Put the sessions of one chain together. The chains and the sessions in each of
+/// them keep their order.
+fn chain_by_chain(mut sessions: Vec<Listed>) -> Vec<Listed> {
+    let mut chains: Vec<String> = Vec::new();
+    for session in &sessions {
+        if !chains.contains(&session.chain) {
+            chains.push(session.chain.clone());
+        }
+    }
+    sessions.sort_by_key(|session| chains.iter().position(|chain| *chain == session.chain));
+    sessions
 }
 
 /// The root that a calling session opened with.
@@ -93,6 +114,7 @@ fn listed(all: &[Session], session: &Session) -> Listed {
         superior: superior_name(all, &session.superior),
         task: None,
         agent: session.agent.clone(),
+        conversation: session.conversation.clone(),
         state: session.state,
         dir: session.dir.display().to_string(),
         scope: session.scope.clone(),
@@ -111,6 +133,7 @@ fn by_the_user(agent: &ByHand) -> Listed {
         superior: USER.to_owned(),
         task: None,
         agent: agent.agent.clone(),
+        conversation: agent.conversation.clone(),
         state: agent.state,
         dir: agent.dir.display().to_string(),
         scope: None,

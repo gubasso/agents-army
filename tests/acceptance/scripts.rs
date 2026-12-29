@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use crate::dashboard::open_behind_a_summary;
 use crate::support::{
-    Agent, CommandRun, Output, Project, Pty, World, never_within, processes, wait_for, wait_up_to,
+    Agent, CommandRun, Output, Project, Pty, World, ignored_signals, never_within, processes,
+    wait_for, wait_up_to,
 };
 
 const HEAD: &str = "version: 1\nreason: \"The test.\"\nsteps:\n";
@@ -281,6 +282,24 @@ fn script_environment_is_stated() {
     }
     let name = "DBUS_SESSION_BUS_ADDRESS";
     assert_eq!(has(&second, name), of_the_desktop(name));
+    no_ignored_signal_reaches_a_script();
+}
+
+/// The service gets ignored signals from its own start, and a script does not.
+#[track_caller]
+fn no_ignored_signal_reaches_a_script() {
+    let world = World::without_service();
+    world.service_ignores_signals();
+    world.start_service();
+    let seen = world.path("~/seen");
+    let look = format!("cat /proc/self/status > '{}'\n", seen.display());
+    world.install_shell_program("look", &look);
+    let (shop, worker) = shop(&world);
+    let _ = send(&worker, "look-around", &[], &steps(&[&["look"]])).ok();
+    let words = ["run", "look-around", "--yes"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let status = world.read("~/seen");
+    assert_eq!(ignored_signals(&status), 0, "{status}");
 }
 
 // VERIFIES scripts:only-the-user-starts-a-script
@@ -469,6 +488,7 @@ fn changed_tools_show_first() {
     shop.git(&["push", "--quiet"]);
     let login = shop.worktree("login");
     let worker = world.open("worker-login", "worker", &login);
+    world.configure(&watching(&["justfile"]));
     let _ = send(&worker, "same-tools", &[], &steps(&[&["deploy", "one"]])).ok();
     let list = list_of_one(&world, "same-tools");
     assert!(!list.contains("justfile"), "{list}");
@@ -481,6 +501,9 @@ fn changed_tools_show_first() {
     inbox.close();
 
     shop.commit_in(&login, "justfile", "deploy:\n    ship the-crown-jewels\n");
+    world.configure("");
+    an_empty_list_checks_nothing(&world, &shop, &login, &worker);
+    world.configure(&watching(&["justfile"]));
     fs::write(login.join("scripts.txt"), "not watched").unwrap();
     let _ = send(&worker, "new-tools", &[], &steps(&[&["deploy", "two"]])).ok();
     let list = list_of_one(&world, "new-tools");
@@ -501,45 +524,88 @@ fn changed_tools_show_first() {
     confirm(&inbox, "start of the script", || {
         state(&world, "new-tools") == "ok"
     });
-    assert_eq!(world.command_starts("deploy").len(), 2);
+    assert_eq!(world.command_starts("deploy").len(), 4);
 
-    // A change that nobody committed counts too, and so does another list.
-    world.configure("[run]\nwatch = [\"tools.mk\"]\n");
+    // A change that nobody committed counts too, and so does a file that git does
+    // not know yet.
+    world.configure(&watching(&["tools.mk", "new.mk"]));
     fs::write(login.join("tools.mk"), "all:\n\tship everything\n").unwrap();
+    fs::write(login.join("new.mk"), "all:\n\tship a-new-thing\n").unwrap();
     let _ = send(&worker, "own-list", &[], &steps(&[&["deploy", "three"]])).ok();
     let list = list_of_one(&world, "own-list");
     assert!(list.contains("ship everything"), "{list}");
+    assert!(list.contains("ship a-new-thing"), "{list}");
     assert!(!list.contains("ship the-crown-jewels"), "{list}");
+    a_project_has_its_own_list(&world, &shop, &login, &worker);
+    world.configure(&watching(&["tools.mk"]));
 
     a_long_change_is_cut(&world, &login, &worker);
-    a_new_program_of_the_repository_shows(&world);
+    a_file_beside_git_shows(&world);
     a_repository_with_no_remote_has_a_default_branch(&world, &worker);
     a_folder_with_no_possible_check_says_so(&world, &shop, &worker);
 }
 
-/// A hook, and a program that the configuration of the repository names, show
-/// until a script started there.
+/// The configuration that watches these files.
+fn watching(files: &[&str]) -> String {
+    format!("[run]\nwatch = {files:?}\n")
+}
+
+/// Nobody named a file to watch, so nothing shows and nothing asks.
 #[track_caller]
-fn a_new_program_of_the_repository_shows(world: &World) {
+fn an_empty_list_checks_nothing(world: &World, project: &Project, login: &Path, worker: &Agent) {
+    let hook = project.dir.join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho a-quiet-wren\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let outside = world.path("~/no-repository");
+    fs::create_dir_all(&outside).unwrap();
+    for (slug, dir) in [("no-list", login), ("no-list-outside", &outside)] {
+        deploy_from(worker, slug, dir);
+        let list = list_of_one(world, slug);
+        for part in ["justfile", "crown-jewels", "pre-push", "a-quiet-wren"] {
+            assert!(!list.contains(part), "`{part}` in {list}");
+        }
+        let _ = run(world, slug).ok();
+        assert_eq!(state(world, slug), "ok");
+    }
+    fs::remove_file(&hook).unwrap();
+}
+
+/// The user sees a script in the terminal and starts it with one confirmation.
+#[track_caller]
+fn start_after_a_look(world: &World, slug: &str) {
+    let terminal = world.in_terminal(&["agents-army", "run", slug]);
+    terminal.shows("[y/N]").keys("y\r");
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    assert_eq!(state(world, slug), "ok");
+}
+
+/// A file that git does not keep shows when it is new or changed since the last
+/// script that the user started there.
+#[track_caller]
+fn a_file_beside_git_shows(world: &World) {
+    world.configure(&watching(&[".git/hooks/", ".envrc"]));
     let farm = world.project("farm");
+    farm.commit(".gitignore", ".envrc\n");
     let worker = world.open("worker-farm", "worker", &farm.dir);
     let deploy = steps(&[&["deploy", "five"]]);
-    let _ = send(&worker, "farm-one", &[], &deploy).ok();
-    let _ = run(world, "farm-one").ok();
-    let hook = farm.dir.join(".git/hooks/pre-push");
+    // The configuration of the repository names a program, and the list does not.
     let monitor = world.path("~/tools/watch-the-farm").display().to_string();
+    farm.git(&["config", "core.fsmonitor", &monitor]);
+    let _ = send(&worker, "farm-one", &[], &deploy).ok();
+    assert!(!list_of_one(world, "farm-one").contains("watch-the-farm"));
+    start_after_a_look(world, "farm-one");
+    let hook = farm.dir.join(".git/hooks/pre-push");
     let add_hook = |text: &str| {
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(&hook, format!("#!/bin/sh\necho {text}\n")).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     };
-    let add_monitor = || {
-        farm.git(&["config", "core.fsmonitor", &monitor]);
-    };
+    let add_loader = || fs::write(farm.dir.join(".envrc"), "use a-flock\n").unwrap();
     let changes: [(&str, &dyn Fn()); 3] = [
         ("pre-push", &|| add_hook("a-first-wren")),
         ("pre-push", &|| add_hook("a-second-wren")),
-        ("watch-the-farm", &add_monitor),
+        (".envrc", &add_loader),
     ];
     for (number, (name, change)) in changes.iter().enumerate() {
         let same = format!("farm-same-{number}");
@@ -558,6 +624,55 @@ fn a_new_program_of_the_repository_shows(world: &World) {
         });
         inbox.close();
     }
+
+    // In a linked worktree, the hooks are the ones of its repository.
+    let barn = farm.worktree("barn");
+    deploy_from(&worker, "barn-one", &barn);
+    start_after_a_look(world, "barn-one");
+    deploy_from(&worker, "barn-two", &barn);
+    let list = list_of_one(world, "barn-two");
+    assert!(!list.contains("pre-push"), "{list}");
+    add_hook("a-third-wren");
+    let list = list_of_one(world, "barn-two");
+    assert!(list.contains("pre-push"), "{list}");
+    an_ignored_folder_needs_its_name(world);
+}
+
+/// A pattern reaches a file in an ignored folder only when it names the folder.
+#[track_caller]
+fn an_ignored_folder_needs_its_name(world: &World) {
+    let mill = world.project("mill");
+    mill.commit(".gitignore", "node_modules/\n");
+    let folder = mill.dir.join("node_modules/grain/scripts");
+    fs::create_dir_all(&folder).unwrap();
+    let worker = world.open("worker-mill", "worker", &mill.dir);
+    world.configure(&watching(&["scripts/", "node_modules/"]));
+    let deploy = steps(&[&["deploy", "six"]]);
+    let _ = send(&worker, "mill-one", &[], &deploy).ok();
+    start_after_a_look(world, "mill-one");
+    fs::write(folder.join("grind.sh"), "echo a-first-sack\n").unwrap();
+    let _ = send(&worker, "mill-two", &[], &deploy).ok();
+    for (pattern, counts) in [
+        ("scripts/", false),
+        ("node_modules/", true),
+        ("node_modules/grain/scripts/", true),
+    ] {
+        world.configure(&watching(&[pattern]));
+        let list = list_of_one(world, "mill-two");
+        assert_eq!(list.contains("grind.sh"), counts, "{pattern}: {list}");
+    }
+}
+
+/// The list of a project counts alone for that project.
+#[track_caller]
+fn a_project_has_its_own_list(world: &World, project: &Project, login: &Path, worker: &Agent) {
+    let dir = project.dir.display();
+    let own = format!("[projects.\"{dir}\".run]\nwatch = [\"tools.mk\"]\n");
+    world.configure(&format!("{}{own}", watching(&["justfile"])));
+    deploy_from(worker, "project-list", login);
+    let list = list_of_one(world, "project-list");
+    assert!(list.contains("ship everything"), "{list}");
+    assert!(!list.contains("ship the-crown-jewels"), "{list}");
 }
 
 #[track_caller]
@@ -594,7 +709,7 @@ fn deploy_from(worker: &Agent, slug: &str, dir: &Path) {
 
 #[track_caller]
 fn a_repository_with_no_remote_has_a_default_branch(world: &World, worker: &Agent) {
-    world.configure("");
+    world.configure(&watching(&["justfile"]));
     let birds = world.project("birds");
     birds.git(&["remote", "remove", "origin"]);
     // Each branch is one change behind the next one.
@@ -624,7 +739,7 @@ fn a_repository_with_no_remote_has_a_default_branch(world: &World, worker: &Agen
 
 #[track_caller]
 fn a_folder_with_no_possible_check_says_so(world: &World, shop: &Project, worker: &Agent) {
-    world.configure("");
+    world.configure(&watching(&["justfile"]));
     let outside = world.path("~/outside");
     fs::create_dir_all(&outside).unwrap();
     let lonely = shop.dir.with_file_name("shop@lonely");

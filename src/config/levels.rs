@@ -1,5 +1,6 @@
 //! The levels of the configuration, and the value that each one gives.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::slice::from_ref;
@@ -398,17 +399,19 @@ fn find_project(context: &Context) -> Result<Option<String>, NoProject> {
     }
 }
 
-/// The section that fits the project. Of two that fit, the longer path counts.
+/// The section that counts for the project: the one that names it exactly, else the one
+/// with the longest path, and of two with the same length the first one.
 fn section<'a>(names: &'a [String], folders: &Folders, project: &str) -> Option<&'a String> {
     let fitting = names.iter().filter_map(|name| {
         let forms = forms_of(folders, &ProjectPath::parse(name).ok()?);
+        let is_exact = !forms[0].contains('*');
         let length = forms[0].chars().count();
         forms
             .iter()
             .any(|form| fits_the_project(form, project))
-            .then_some((length, name))
+            .then_some((is_exact, length, Reverse(name)))
     });
-    fitting.max().map(|(_, name)| name)
+    fitting.max().map(|(_, _, Reverse(name))| name)
 }
 
 /// The path of a pattern as it is written, and without links.
@@ -425,8 +428,9 @@ pub(super) fn project_at(folders: &Folders, path: &ProjectPath) -> Option<String
         return None;
     }
     let real = Path::new(&path).canonicalize().ok()?;
+    // A folder in the project names nothing, and neither does another worktree.
     let root = root_of_checkout(&real).ok()??;
-    Some(root.display().to_string())
+    (root == real).then(|| root.display().to_string())
 }
 
 /// The values of one section, with the names that the general part gives them.
@@ -449,20 +453,13 @@ fn key_of_the_general_part(key: &str) -> String {
     }
 }
 
-/// The path without links, and the main checkout in place of a worktree. The
-/// part of a pattern after its first `*` stays as it is.
+/// The path without links. The part of a pattern after its first `*` stays as it is.
 fn real_path(path: &str) -> String {
     let fixed = path.find('*').map_or(path, |star| {
         path[..star].rfind('/').map_or("", |end| &path[..end])
     });
     let Ok(real) = Path::new(fixed).canonicalize() else {
         return path.to_owned();
-    };
-    let real = if fixed == path {
-        let root = root_of_checkout(&real).ok().flatten();
-        root.unwrap_or(real)
-    } else {
-        real
     };
     let real = real.display().to_string();
     format!("{}{}", real.trim_end_matches('/'), &path[fixed.len()..])

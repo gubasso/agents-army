@@ -1,8 +1,9 @@
 //! The acceptance tests of `SPEC-agents.md`.
 
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -13,7 +14,9 @@ use crate::support::{
 const PROFILE: &str = "~/.config/agents-army/agents/robin.toml";
 
 const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\n\
-    The cause is the cache.\n\n## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
+    The cause is the cache.\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
 
 /// The words of a session that opens a worker with more options.
 fn open_words<'a>(dir: &'a str, name: &'a str, more: &[&'a str]) -> Vec<&'a str> {
@@ -705,6 +708,25 @@ fn event_of_another_agent_never_counts() {
     assert_eq!(again.conversation(), conversation);
 }
 
+/// The stuck item of a session, if there is one.
+#[track_caller]
+fn stuck(world: &World, session: &str) -> Option<Value> {
+    let mut items = world.pending().into_iter();
+    items.find(|item| item["kind"] == "stuck" && item["session"] == session)
+}
+
+#[track_caller]
+fn names_the_settings(world: &World, agent: &str, session: &str) {
+    let item = world.wait_for_item("stuck", Some(session));
+    let title = item["title"].as_str().unwrap();
+    let after = title.strip_prefix(&format!("events: agents-army agent settings {agent}"));
+    let after = after.unwrap_or_else(|| panic!("no command for the settings in {title}"));
+    assert!(
+        after.contains(&format!("agents-army restart {session}")),
+        "{title}"
+    );
+}
+
 // VERIFIES agents:missing-events-are-found
 #[test]
 fn missing_events_are_found() {
@@ -717,13 +739,30 @@ fn missing_events_are_found() {
     let _ = world.open_under(&captain, "worker-cart", "worker", &shop.dir);
     worker.start_turn("Go on.");
     worker.end_turn();
-    let item = world.wait_for_item("stuck", Some("worker-login"));
-    assert_eq!(item["title"], "events: agents-army agent settings robin");
+    names_the_settings(&world, "robin", "worker-login");
     let others = world.pending();
     assert!(
         others.iter().all(|item| item["session"] == "worker-login"),
         "{others:?}"
     );
+
+    // The events of the first process arrived, and those of the next one not.
+    world.install_agent(&AgentProfile::new("owl"));
+    let more = ["--agent", "owl"];
+    let worker = open_with(&world, &captain, "worker-door", &shop.dir, &more);
+    worker.start_turn("Go on.");
+    worker.end_turn();
+    world.wait_for_session("worker-door", "state", "idle");
+    worker.kill();
+    world.wait_for_session("worker-door", "state", "ended");
+    fs::remove_file(world.path("~/.owl/hooks.json")).unwrap();
+    let _ = captain.run(&["resume", "worker-door"]).ok();
+    let worker = world.agent("worker-door");
+    let _ = worker.wait_until_idle();
+    assert_eq!(stuck(&world, "worker-door"), None);
+    worker.start_turn("Go on.");
+    worker.end_turn();
+    names_the_settings(&world, "owl", "worker-door");
 }
 
 // VERIFIES agents:settings-are-only-printed
@@ -974,6 +1013,174 @@ fn stuck_session_is_noticed() {
         world.pending().is_empty().then_some(())
     });
     a_menu_of_a_tool_has_its_kind(&world, &shop.dir);
+}
+
+/// What `robin` prints as the states of its running sessions.
+fn report(world: &World, entries: &[(&str, &str, Value)]) {
+    let entries = entries.iter();
+    let entries: Vec<Value> = entries
+        .map(|(id, alive, state)| json!({ "id": id, "alive": alive, "state": state }))
+        .collect();
+    let text = json!({ "sessions": entries }).to_string();
+    // The program never reads the half of it.
+    world.write("~/.robin/states.new", &text);
+    let [new, own] = ["~/.robin/states.new", "~/.robin/states.json"].map(|one| world.path(one));
+    fs::rename(new, own).unwrap();
+}
+
+/// How often the program asked `robin` for the states, each time with no terminal.
+#[track_caller]
+fn times_asked(world: &World) -> usize {
+    let calls = fs::read_to_string(world.path("~/.robin/states.calls")).unwrap_or_default();
+    assert!(calls.lines().all(|line| line == "no terminal"), "{calls}");
+    calls.lines().count()
+}
+
+/// The program asks twice more, so it took the first answer, and each of these
+/// sessions keeps its item. With several sessions, nobody sees which one a question
+/// is for, so the whole time passes in which an item has to end.
+#[track_caller]
+fn stays_stuck(world: &World, sessions: &[&str]) {
+    let before = times_asked(world);
+    let begin = Instant::now();
+    let time = Duration::from_secs(if sessions.len() > 1 { 20 } else { 0 });
+    let look = || {
+        let items = world.pending();
+        for session in sessions {
+            let mut kinds = items.iter().filter(|item| item["session"] == *session);
+            assert!(
+                kinds.any(|item| item["kind"] == "stuck"),
+                "{session}: {items:?}"
+            );
+        }
+    };
+    wait_up_to(Duration::from_secs(60), "two more questions", || {
+        look();
+        (times_asked(world) >= before + 2 && begin.elapsed() >= time).then_some(())
+    });
+    never_within(Duration::from_secs(1), "end of an item", || {
+        look();
+        None::<()>
+    });
+}
+
+/// The user opens a session with `robin`, whose agent then waits at a prompt.
+#[track_caller]
+fn waits_at_a_prompt(world: &World, dir: &Path, name: &str) -> Agent {
+    let words = [
+        "open", "worker", "--new", "--name", name, "--agent", "robin",
+    ];
+    let _ = world.user_in(dir, &words).ok();
+    let agent = world.agent(name);
+    let _ = agent.wait_until_idle();
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Permission);
+    let _ = world.wait_for_item("stuck", Some(name));
+    agent
+}
+
+/// The program sees within 20 seconds that no agent waits.
+#[track_caller]
+fn each_item_ends(world: &World) {
+    // The commands that look need a moment too.
+    wait_up_to(Duration::from_secs(22), "end of each item", || {
+        world.pending().is_empty().then_some(())
+    });
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_prompt_that_the_user_leaves_ends_its_item() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").lists_its_sessions());
+    let shop = world.project("shop");
+    let words = [
+        "open",
+        "worker",
+        "--new",
+        "--name",
+        "worker-login",
+        "--agent",
+        "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let worker = world.agent("worker-login");
+    let _ = worker.wait_until_idle();
+    let id = worker.conversation();
+    let says = |state: &str| report(&world, &[(&id, "yes", json!(state))]);
+
+    // The agent reports the wait late, so the first seconds tell nothing.
+    says("works");
+    worker.start_turn("Go on.");
+    let begin = Instant::now();
+    worker.wait_for_the_user(Wait::Permission);
+    let item = world.wait_for_item("stuck", Some("worker-login"));
+    let rest = Duration::from_secs(4).saturating_sub(begin.elapsed());
+    never_within(rest, "end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    says("asks");
+    stays_stuck(&world, &["worker-login"]);
+    assert_eq!(world.wait_for_item("stuck", Some("worker-login")), item);
+
+    // The user leaves the prompt. The agent sends no event.
+    world.terminal.tab_of("worker-login").main().keys("\x1b");
+    let _ = worker.wait_until(Doing::Idle);
+    says("rests");
+    each_item_ends(&world);
+
+    // Nothing waits, so the program asks no more.
+    let asked = times_asked(&world);
+    never_within(Duration::from_secs(10), "question", || {
+        (times_asked(&world) > asked + 1).then_some(())
+    });
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn an_unclear_state_keeps_the_item() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").lists_its_sessions());
+    let shop = world.project("shop");
+    let names = ["worker-gone", "worker-dead", "worker-two", "worker-null"];
+    let workers = names.map(|name| waits_at_a_prompt(&world, &shop.dir, name));
+    let ids = workers.each_ref().map(Agent::conversation);
+    let [_, dead, two, null] = ids.each_ref().map(String::as_str);
+    report(
+        &world,
+        &[
+            ("another", "yes", json!("rests")),
+            // The process of this entry ended.
+            (dead, "no", json!("rests")),
+            (two, "yes", json!("rests")),
+            (two, "yes", json!("asks")),
+            (null, "yes", Value::Null),
+        ],
+    );
+    stays_stuck(&world, &names);
+    let entries = ids
+        .each_ref()
+        .map(|id| (id.as_str(), "yes", json!("rests")));
+    report(&world, &entries);
+    each_item_ends(&world);
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn an_agent_with_no_answer_keeps_the_item() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").lists_its_sessions());
+    let shop = world.project("shop");
+    let name = "worker-login";
+    let worker = waits_at_a_prompt(&world, &shop.dir, name);
+    // The command of the agent fails, prints no JSON, and then hangs.
+    stays_stuck(&world, &[name]);
+    for text in ["no list today\n", ""] {
+        world.write("~/.robin/states.json", text);
+        stays_stuck(&world, &[name]);
+    }
+    report(&world, &[(&worker.conversation(), "yes", json!("rests"))]);
+    each_item_ends(&world);
 }
 
 // VERIFIES agents:agents-stay-quiet

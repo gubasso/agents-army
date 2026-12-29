@@ -229,7 +229,7 @@ struct Scripts {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Project {
-    /// The agent of the sessions of this project.
+    /// The agent of the sessions of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
         "x-accepted" = "the id of an agent in `agents.list`",

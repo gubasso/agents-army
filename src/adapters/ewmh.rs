@@ -70,6 +70,10 @@ impl Display {
         }
     }
 
+    pub fn must_tell_the_desktops_of_windows(&self) -> Answer<()> {
+        self.must_know("_NET_WM_DESKTOP")
+    }
+
     /// The names of the desktops. One without a name has its number, from 1.
     pub fn desktops(&self) -> Answer<Vec<String>> {
         let names = self.property(self.root, "_NET_DESKTOP_NAMES")?.value;

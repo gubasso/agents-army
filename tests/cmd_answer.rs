@@ -47,13 +47,13 @@ fn the_answer_goes_whole_and_once_to_the_asker_alone() {
     let world = World::new();
     world.configure("[messages]\ninline = 100\n");
     let shop = world.project("shop");
-    let captain = world.open("captain", "captain", &shop.dir);
-    let worker = world.open_under(&captain, "worker", "worker", &shop.dir);
+    let captain = world.open("chief", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "hand", "worker", &shop.dir);
     let words = ["ask", "Which bird?", "--context", "Any.", "--open"];
     let output = worker.run(&words).ok();
     let id = output.stdout.trim().strip_prefix("id=").unwrap().to_owned();
     let text = format!("--a heron\n{}\nat the pond", "x".repeat(500));
-    let _ = world.user(&["answer", &id, &text]).ok().says("`worker`");
+    let _ = world.user(&["answer", &id, &text]).ok().says("`hand`");
     let expected = format!("[answer to {id} from the user]\nquestion: Which bird?\nanswer: {text}");
     assert_eq!(worker.wait_for_message("at the pond"), expected);
     never_within(A_MOMENT, "the answer again", || {

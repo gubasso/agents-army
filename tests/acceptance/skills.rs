@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use crate::support::{AgentProfile, World};
 
 const SKILLS: [&str; 6] = ["setup", "tasks", "scripts", "handoff", "recovery", "rules"];
+/// The document in the folder of the skill `setup`.
+const CANDIDATES: &str = "watched-files.md";
 /// The commands that always have a second word, and the second words of
 /// `message` that are commands and no session.
 const GROUPS: [&str; 12] = [
@@ -107,7 +109,12 @@ fn landed(world: &World, folder: &str) -> BTreeMap<&'static str, PathBuf> {
     SKILLS
         .into_iter()
         .map(|name| {
-            let text = skill(world, name);
+            let mut text = skill(world, name);
+            // The skill stands above the document that ships with it.
+            let is_a_list = |path: &PathBuf| path.ends_with(CANDIDATES);
+            for (_, (_, list)) in files.iter().filter(|(path, _)| is_a_list(path)) {
+                text = text.replace(String::from_utf8_lossy(list).trim(), "");
+            }
             let mut fitting = files.iter().filter(|(path, (_, content))| {
                 let below = path.strip_prefix(world.path(folder)).unwrap();
                 let content = String::from_utf8_lossy(content);
@@ -194,6 +201,9 @@ fn skill_lands_where_the_agent_looks() {
         }
     }
     assert!(before.iter().all(|(path, file)| after[path] == *file));
+    let candidates = files["setup"].with_file_name(CANDIDATES);
+    let candidates = world.read(candidates.to_str().unwrap());
+    assert!(candidates.contains(".git/hooks/"), "{candidates}");
 
     // The user changed one guide, and the others are not there.
     let own = world.read(files["tasks"].to_str().unwrap()) + "\nLook for the heron.\n";
@@ -229,6 +239,16 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
             &["agents-army agent test"],
             &["sandbox"],
             &["agents-army doctor"],
+            &["run.watch"],
+            // The files that a user can let the program watch.
+            &["makefile"],
+            &["justfile"],
+            &[".envrc"],
+            &["mise.toml"],
+            &["flake.nix"],
+            &["package.json"],
+            &[".git/hooks/"],
+            &[".pre-commit-config.yaml"],
         ],
     ),
     (

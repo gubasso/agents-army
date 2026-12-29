@@ -1,15 +1,15 @@
 //! The shipped terminal profile `kitty`, through the remote control of kitty.
 
+mod program;
 mod remote;
 mod start;
-
-use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
 use super::ewmh::{self, Display};
 use super::processes::Processes;
-use super::terminal::{Open, Opened, Place, Running, Tab, Window, Windows};
+use super::terminal::{Closing, Open, Opened, Place, Running, Tab, Window, Windows};
+use program::Program;
 use remote::{Instance, OsWindow, Pane};
 use start::Start;
 pub use start::become_the_program;
@@ -41,13 +41,20 @@ pub struct Screen {
     text: String,
 }
 
+/// The windows of each instance. An instance that does not run yet is no failure, only a
+/// host where none can run.
 pub fn list() -> Answer<Windows> {
+    program::kitty()?;
+    let found = remote::all()?;
     let processes = Processes::look();
-    let mut windows = Vec::new();
-    for (instance, own) in remote::all(&processes)? {
-        windows.extend(own.iter().map(|one| window(&instance, one, &processes)));
-    }
-    Ok(Windows { windows })
+    let windows = found
+        .all
+        .iter()
+        .flat_map(|(instance, own)| own.iter().map(|one| window(instance, one, &processes)));
+    Ok(Windows {
+        windows: windows.collect(),
+        complete: found.is_complete,
+    })
 }
 
 fn window(instance: &Instance, own: &OsWindow, processes: &Processes) -> Window {
@@ -61,7 +68,7 @@ fn window(instance: &Instance, own: &OsWindow, processes: &Processes) -> Window 
             command: one.command.clone(),
         });
         Tab {
-            tab: tab.id.to_string(),
+            tab: instance.id_of(tab.id),
             title: tab.title.clone(),
             session: tab
                 .windows
@@ -90,23 +97,32 @@ pub fn open(input: &Open) -> Answer<Opened> {
     let (window, tab) = found.ok_or("the new tab closed at once")?;
     Ok(Opened {
         window: pane.0.id_of(window.id),
-        tab: tab.id.to_string(),
+        tab: pane.0.id_of(tab.id),
         desktop_window: window.platform_window_id.map(|id| id.to_string()),
     })
 }
 
-/// Open a window, and give the focus back where the desktop moved it.
+/// Start an instance with one window, and give the focus back where the desktop moved
+/// it.
 fn new_window(input: &Open) -> Answer<(Instance, u64)> {
-    let instance = remote::for_a_new_window()?;
     let display = Display::connect().ok();
     let before = display.as_ref().and_then(|display| display.active().ok()?);
-    let pane = first_pane(&instance, input, json!({ "type": "os-window" }))?;
-    more_panes(&instance, input, pane)?;
+    let command = input.commands.first().ok_or("`commands` is empty")?;
+    let start = Start::write(command, input)?;
+    let mut program = Program::start(input, &start.command())?;
+    let pane = program.first_pane()?;
+    let instance = &program.instance;
+    let the_pane = |field: &str| format!("{field}:{pane}");
+    if let Some(name) = &input.session {
+        let var = [format!("{SESSION}={name}")];
+        let var = json!({ "match": the_pane("id"), "var": var });
+        instance.call("set-user-vars", var)?;
+    }
+    let title = json!({ "match": the_pane("window_id"), "title": input.title });
+    instance.call("set-tab-title", title)?;
+    more_panes(instance, input, pane)?;
     if let (Some(display), Some(before)) = (display, before) {
-        let new = instance.windows()?.into_iter().find(|window| {
-            let mut panes = window.tabs.iter().flat_map(|tab| &tab.windows);
-            panes.any(|one| one.id == pane)
-        });
+        let new = instance.windows()?.into_iter().next();
         let new = new.and_then(|window| u32::try_from(window.platform_window_id?).ok());
         // Some desktops leave the focus, and the user can go to a third window in
         // the meantime. Only the new window gives the focus back.
@@ -115,13 +131,14 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
             let _ = display.activate(before);
         }
     }
-    Ok((instance, pane))
+    start.leave();
+    Ok((program.leave(), pane))
 }
 
 /// Open a tab at a place. kitty puts a tab only next to the active one, so the
 /// tab at the place is active for a moment.
 fn new_tab(input: &Open, window: &str) -> Answer<(Instance, u64)> {
-    let instance = remote::of_a_window(window)?;
+    let (instance, _) = remote::of_the_id(window)?;
     let window = instance.window(window)?;
     let any = window.tabs.first().and_then(|tab| tab.windows.first());
     let any = any.ok_or("the window has no tab")?.id;
@@ -209,10 +226,23 @@ pub fn focus(input: &Place) -> Answer<()> {
     instance.call("focus-window", the_pane).map(drop)
 }
 
-pub fn close(input: &Place) -> Answer<()> {
-    let (instance, tab) = tab(&input.window, &input.tab)?;
-    let the_tab = json!({ "match": format!("id:{}", tab.id) });
-    instance.call("close-tab", the_tab).map(drop)
+/// Close the part of a tab where a process runs, or the whole tab.
+pub fn close(input: &Closing) -> Answer<()> {
+    let (instance, command, id) = if let Some(pid) = input.pid {
+        let (instance, pane) = pane(&Look {
+            window: input.window.clone(),
+            tab: input.tab.clone(),
+            pid,
+        })?;
+        (instance, "close-window", pane.id)
+    } else {
+        let (instance, tab) = tab(&input.window, &input.tab)?;
+        (instance, "close-tab", tab.id)
+    };
+    let the_one = json!({ "match": format!("id:{id}") });
+    let closed = instance.call(command, the_one).map(drop);
+    // The program ends with its last window, possibly before its answer.
+    closed.or_else(|why| if instance.is_gone() { Ok(()) } else { Err(why) })
 }
 
 pub fn screen(input: &Look) -> Answer<Screen> {
@@ -238,10 +268,10 @@ pub fn enter(input: &Typing) -> Answer<()> {
 }
 
 fn tab(window: &str, id: &str) -> Answer<(Instance, remote::Tab)> {
-    let instance = remote::of_a_window(window)?;
+    let (instance, _) = remote::of_the_id(window)?;
     // The user can move a tab to another window of the same instance.
     let tabs = instance.windows()?.into_iter().flat_map(|one| one.tabs);
-    let tab = tabs.into_iter().find(|tab| tab.id.to_string() == id);
+    let tab = tabs.into_iter().find(|tab| instance.id_of(tab.id) == id);
     let tab = tab.ok_or_else(|| format!("kitty has no tab `{id}`"))?;
     Ok((instance, tab))
 }
@@ -259,15 +289,3 @@ fn pane(at: &Look) -> Answer<(Instance, Pane)> {
     let pane = pane.ok_or_else(|| format!("the process {} does not run in the tab", at.pid))?;
     Ok((instance, pane))
 }
-
-/// The name of a display without the number of its screen.
-fn display(text: &str) -> &str {
-    text.strip_suffix(".0").unwrap_or(text)
-}
-
-/// The variables that name a desktop, with their values here.
-static HERE: LazyLock<Vec<(&str, String)>> = LazyLock::new(|| {
-    let names = ["DISPLAY", "WAYLAND_DISPLAY"].into_iter();
-    let set = names.filter_map(|name| Some((name, std::env::var(name).ok()?)));
-    set.filter(|(_, value)| !value.is_empty()).collect()
-});

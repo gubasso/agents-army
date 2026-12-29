@@ -11,7 +11,7 @@ use crate::support::{Agent, AgentProfile, BRIEF, Output, World, never_within, wa
 use crate::times;
 
 /// Each part of the story of a handoff for a restart of the host.
-const PARTS: [(&str, &str); 8] = [
+const PARTS: [(&str, &str); 10] = [
     ("## Goal", "The screen shows the shop."),
     ("## Done", "The new driver is on the disk."),
     (
@@ -19,6 +19,8 @@ const PARTS: [(&str, &str); 8] = [
         "Only a start of the host loads the driver.",
     ),
     ("## Findings", "The old driver breaks at the word heron."),
+    ("## Orders that bind", "Paint the door red, by my brief."),
+    ("## Running work", "None"),
     ("## Next steps", "1. Open the shop."),
     ("## Check", "The shop shows its door."),
     ("## If the check fails", "Take the old driver back."),
@@ -523,6 +525,19 @@ fn long(start: &str, end: &str) -> String {
     format!("{start}{}{end}", "-".repeat(5000 - start.len() - end.len()))
 }
 
+/// The first message names the session, its rank, its generation, and its
+/// superior, in this order and before the story.
+#[track_caller]
+fn starts_with_the_seat(message: &str) {
+    let begin = message.split("## Goal").next().unwrap();
+    let mut rest = begin;
+    for word in ["captain-shop", "captain", "2", "user"] {
+        let place = rest.find(word);
+        let place = place.unwrap_or_else(|| panic!("no `{word}` in its place in {begin}"));
+        rest = &rest[place + word.len()..];
+    }
+}
+
 // VERIFIES handoff:first-read-is-short
 #[test]
 fn first_read_is_short() {
@@ -539,12 +554,15 @@ fn first_read_is_short() {
     captain.says_to_the_user("The form is ready.");
     // The summary of a shorter context is an entry of the user in the file.
     captain.compact();
-    // A text of another session is no text of the user.
+    // A text of another session begins the last exchange too.
     let words = ["message", "captain-shop", "info: the blog is done"];
     let _ = other.run(&words).ok();
     let _ = captain.wait_for_message("the blog is done");
     captain.says_in_parts(&["The button ", "is next."]);
+    captain.says_to_the_user("The door comes after it.");
     let id = new(&captain, "refresh");
+    // The handoff started, so this text comes too late for the last exchange.
+    captain.says_to_the_user("I write the handoff.");
     let _ = write_story(&captain, &id, &story("refresh", &[])).ok();
     let log = world.path("~/tmp/build.log").display().to_string();
     let words = ["handoff", "add", &log, "--shows", "Why the build stops."];
@@ -571,20 +589,21 @@ fn first_read_is_short() {
     fs::write(shop.dir.join("coins.txt"), "five\n").unwrap();
     let next = refresh(&world, "captain-shop", &captain);
     let message = next.first_message();
-    assert!(message.contains("agents-army handoff show"), "{message}");
+    starts_with_the_seat(&message);
     for (heading, text) in PARTS {
         if !ONLY_FOR_A_REBOOT.contains(&heading) {
             assert!(message.contains(heading), "no `{heading}` in {message}");
             assert!(message.contains(text), "no `{text}` in {message}");
         }
     }
-    let shown = next.run(&["handoff", "show"]).ok().says("coins.txt").stdout;
-    for (commit, file) in commits.iter().zip(["cart.rs", "form.rs"]) {
-        let named = shown.contains(commit) || shown.contains(&format!("Change {file}"));
-        assert!(named, "no commit of `{file}` in {shown}");
-    }
-    // This commit was there before the handoff.
+    let shown = next.run(&["handoff", "show"]).ok().stdout;
     for text in [&message, &shown] {
+        assert!(text.contains("coins.txt"), "{text}");
+        for (commit, file) in commits.iter().zip(["cart.rs", "form.rs"]) {
+            let named = text.contains(commit) || text.contains(&format!("Change {file}"));
+            assert!(named, "no commit of `{file}` in {text}");
+        }
+        // This commit was there before the handoff.
         assert!(!text.contains("Change README.md"), "{text}");
     }
     // The other files are in a list, and their texts are not.
@@ -593,31 +612,31 @@ fn first_read_is_short() {
     assert!(!message.contains("Line one of many."), "{message}");
     let _ = read(&next, &id, "build.log").ok().says("Line one of many.");
 
-    // The last text of the user, and each text of the agent after it.
+    // The last text to the session, and each text of the agent after it.
     for text in [
-        "Go on in a fresh context.",
-        "The form is ready.",
+        "info: the blog is done",
         "The button ",
         "is next.",
+        "The door comes after it.",
     ] {
         assert!(message.contains(text), "no `{text}` in {message}");
     }
-    assert!(!message.contains("An older"), "{message}");
+    for text in ["An older", "The form is ready.", "I write the handoff."] {
+        assert!(!message.contains(text), "`{text}` in {message}");
+    }
     assert!(
         !message.contains("The earlier context is gone."),
         "{message}"
     );
 
-    // The last 4 KiB of each side, below a line about the rest.
+    // The first 4 KiB of each side, above a line about the rest.
     world.install_agent(&AgentProfile::new("robin"));
     let asked = long("the first wish", "the last wish");
     let said = long("the first reply", "the last reply");
     let message = first_message_after(&world, "captain-long", &shop.dir, &asked, &said);
     for text in [&asked, &said] {
-        let end = &text[text.len() - 4096..];
-        let cut = format!("\n[cut: 904 bytes before this]\n{end}");
+        let cut = format!("{}\n[cut: 904 bytes after this]\n", &text[..4096]);
         assert!(message.contains(&cut), "{message}");
-        assert!(!message.contains(&text[text.len() - 4097..]), "{message}");
     }
     another_text_stands_in_its_place(&world, &shop.dir, &other);
 
@@ -634,11 +653,11 @@ fn first_read_is_short() {
     );
 }
 
-/// The user wrote nothing to these two sessions. One of them has a message of
-/// another session.
+/// The user wrote nothing to two of these sessions, and one of the two has a
+/// message of another session. The user wrote to the third one after the start of
+/// its handoff.
 #[track_caller]
 fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
-    let nobody = "Nobody wrote to this session yet.";
     let folder = dir.display().to_string();
     for (name, is_told) in [("captain-told", true), ("captain-new", false)] {
         let words = [
@@ -663,12 +682,16 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
                 (session.messages().len() > known).then_some(())
             });
         }
+        session.says_to_the_user("The pond is my work.");
         let id = new(&session, "refresh");
         let _ = write_story(&session, &id, &story("refresh", &[])).ok();
         let _ = check(&session, &id).ok();
         let message = refresh(world, name, &session).first_message();
-        let says_nobody = message.lines().any(|line| line == nobody);
-        assert_eq!(says_nobody, !is_told, "{message}");
+        assert_eq!(
+            message.contains("The pond is my work."),
+            is_told,
+            "{message}"
+        );
         if is_told {
             let mut lines = message.lines().skip_while(|line| {
                 !(line.starts_with("[message m") && line.contains(" from captain-blog, captain"))
@@ -677,6 +700,20 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
             assert!(!message.contains("an old word"), "{message}");
         }
     }
+
+    let late = world.open("captain-late", "captain", dir);
+    late.start_turn("Clean the pond.");
+    let id = new(&late, "refresh");
+    late.end_turn();
+    late.start_turn("Feed the swans first.");
+    late.says_to_the_user("The swans are fed.");
+    let _ = write_story(&late, &id, &story("refresh", &[])).ok();
+    let _ = check(&late, &id).ok();
+    let message = refresh(world, "captain-late", &late).first_message();
+    for text in ["Feed the swans first.", "The swans are fed."] {
+        assert!(message.contains(text), "no `{text}` in {message}");
+    }
+    assert!(!message.contains("Clean the pond."), "{message}");
 }
 
 // VERIFIES handoff:log-only-grows

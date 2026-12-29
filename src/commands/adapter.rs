@@ -7,8 +7,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::adapters::action::Input;
-use crate::adapters::{dwm, files, kitty};
+use crate::adapters::{dwm, files, json, kitty};
 use crate::cli::adapter::{AdapterCommand, Dwm, Kitty};
+use crate::domain::text::visible;
 use crate::protocol::Exit;
 use crate::ui;
 
@@ -36,7 +37,7 @@ pub fn run(command: AdapterCommand) -> Exit {
         Ok(()) => Exit::Done,
         // The program that called the action shows the text as the cause.
         Err(why) => {
-            ui::message(&format!("{why}\n"));
+            ui::message(&format!("{}\n", visible(&why)));
             Exit::Failed
         }
     }
@@ -46,7 +47,10 @@ fn input<T: DeserializeOwned>() -> Result<T, String> {
     let text = files::read_up_to(io::stdin().lock(), LARGEST);
     let text = text.map_err(|error| format!("stdin cannot be read: {error}"))?;
     let input = serde_json::from_slice::<Input<T>>(&text);
-    let input = input.map_err(|error| format!("stdin holds no input of the action: {error}"))?;
+    let input = input.map_err(|error| {
+        let why = json::mistake(&text, &error);
+        format!("stdin holds no input of the action: {why}")
+    })?;
     Ok(input.content)
 }
 

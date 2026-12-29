@@ -2,12 +2,24 @@
 
 use std::fmt::Write as _;
 
+use super::rank::Rank;
+
 /// The headings of a brief that a session cannot start without.
 const REQUIRED: [&str; 2] = ["## Order", "## Done when"];
 
 const HEADINGS: [&str; 4] = [REQUIRED[0], REQUIRED[1], "## Report", "## Context"];
 
-/// A brief with an order and a condition of completion.
+// The words that ask a session for its next step.
+const FOLLOW: &str = "This is your brief:";
+const FOLLOW_THE_USER: &str = "This is your brief. Follow all of it:";
+const WORK_WITH_THE_USER: &str = "Introduce yourself to the user in one line, with your scope. Then work on that scope with \
+     the user.";
+const WAIT: &str = "Then wait for the order of your superior, and start no work before.";
+const UNTIL_THE_USER_ENDS_IT: &str =
+    "The user gave no condition of completion, so you are done when the user closes the session.";
+
+/// The text of a caller for a new session. The one of a session has an order and a
+/// condition of completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Brief(String);
 
@@ -24,29 +36,7 @@ impl Brief {
         if text.contains('\0') {
             return Err(NoBrief::Nul);
         }
-        let mut found = Vec::new();
-        let mut heading = None;
-        let mut fence: Option<&str> = None;
-        for line in text.lines() {
-            let mark = ["```", "~~~"]
-                .into_iter()
-                .find(|mark| line.trim_start().starts_with(mark));
-            // A heading in an example of the brief is no part of it.
-            if fence.is_none()
-                && let Some(own) = HEADINGS.into_iter().find(|own| line.trim_end() == *own)
-            {
-                heading = Some(own);
-            } else if let Some(heading) = heading
-                && !line.trim().is_empty()
-            {
-                found.push(heading);
-            }
-            match (fence, mark) {
-                (None, Some(_)) => fence = mark,
-                (Some(open), Some(mark)) if open == mark => fence = None,
-                _ => {}
-            }
-        }
+        let found = parts_with_a_text(text);
         let missing: Vec<&str> = REQUIRED
             .into_iter()
             .filter(|part| !found.contains(part))
@@ -58,16 +48,52 @@ impl Brief {
         }
     }
 
+    /// The brief of the user, which needs no heading. One with no text is none.
+    pub fn of_the_user(text: &str) -> Result<Option<Self>, NoBrief> {
+        if text.contains('\0') {
+            return Err(NoBrief::Nul);
+        }
+        Ok((!text.trim().is_empty()).then(|| Self(text.to_owned())))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Each heading of a brief that has a text below it.
+fn parts_with_a_text(text: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let mut heading = None;
+    let mut fence: Option<&str> = None;
+    for line in text.lines() {
+        let mark = ["```", "~~~"]
+            .into_iter()
+            .find(|mark| line.trim_start().starts_with(mark));
+        // A heading in an example of the brief is no part of it.
+        if fence.is_none()
+            && let Some(own) = HEADINGS.into_iter().find(|own| line.trim_end() == *own)
+        {
+            heading = Some(own);
+        } else if let Some(heading) = heading
+            && !line.trim().is_empty()
+        {
+            found.push(heading);
+        }
+        match (fence, mark) {
+            (None, Some(_)) => fence = mark,
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// What the program writes into the first message.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
     pub name: &'a str,
-    pub rank: &'a str,
+    pub rank: Rank,
     /// The name of the superior, or `None` for the user.
     pub superior: Option<&'a str>,
     pub scope: Option<&'a str>,
@@ -75,9 +101,11 @@ pub struct Facts<'a> {
     pub project: Option<(&'a str, &'a str)>,
     pub dir: &'a str,
     pub scratch: &'a str,
+    /// Whether the user opens the session.
+    pub is_of_the_user: bool,
 }
 
-/// The first message of a session. Without a brief, the user gives the order.
+/// The first message of a session. Without a brief, the session asks for its order.
 pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
     let project = facts
         .project
@@ -89,7 +117,7 @@ pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
         .map_or_else(|| "the user".to_owned(), |name| format!("`{name}`"));
     let mut message = format!("You are `{}`, a session of `agents-army`.\n\n", facts.name);
     for (word, value) in [
-        ("Rank", facts.rank),
+        ("Rank", facts.rank.name()),
         ("Superior", &superior),
         ("Scope", &scope),
         ("Folder", &format!("`{}`", facts.dir)),
@@ -101,15 +129,29 @@ pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
         let _ = writeln!(message, "- {word}: {value}");
     }
     message.push('\n');
-    match brief {
-        Some(Brief(text)) => {
-            message.push_str("This is your brief:\n\n");
-            message.push_str(text);
+    let brief = brief.map(Brief::as_str);
+    if facts.is_of_the_user {
+        if facts.rank.needs_a_scope() {
+            let _ = writeln!(message, "{WORK_WITH_THE_USER}\n");
+        } else if brief.is_none() {
+            let _ = writeln!(
+                message,
+                "Introduce yourself to your superior, {superior}, in one line. {WAIT}\n"
+            );
         }
-        None => message.push_str(
-            "The user gives you the order and its condition of completion. Wait for them, and \
-             start no work before.\n",
-        ),
+        let has_a_condition =
+            brief.is_some_and(|text| parts_with_a_text(text).contains(&REQUIRED[1]));
+        if !has_a_condition {
+            let _ = writeln!(message, "{UNTIL_THE_USER_ENDS_IT}\n");
+        }
+    }
+    if let Some(text) = brief {
+        let follow = if facts.is_of_the_user {
+            FOLLOW_THE_USER
+        } else {
+            FOLLOW
+        };
+        let _ = write!(message, "{follow}\n\n{text}");
     }
     message
 }
@@ -122,12 +164,13 @@ mod tests {
 
     const FACTS: Facts<'_> = Facts {
         name: "worker-login",
-        rank: "worker",
+        rank: Rank::Worker,
         superior: Some("captain-shop"),
         scope: None,
         project: Some(("shop", "/work/shop")),
         dir: "/work/shop@login",
         scratch: "/state/scratch/worker-login",
+        is_of_the_user: false,
     };
 
     fn missing(text: &str) -> Vec<&'static str> {
@@ -187,7 +230,78 @@ mod tests {
         let message = first_message(&given, None);
         assert!(message.contains("Scope: The login."), "{message}");
         assert!(message.contains("Superior: the user"), "{message}");
-        assert!(message.contains("The user gives you the order"));
+    }
+
+    /// What the first message asks for, below the facts.
+    fn asks(rank: Rank, superior: Option<&str>, brief: &str) -> String {
+        let facts = Facts {
+            rank,
+            superior,
+            is_of_the_user: true,
+            ..FACTS
+        };
+        let brief = Brief::of_the_user(brief).unwrap();
+        let message = first_message(&facts, brief.as_ref());
+        message.splitn(3, "\n\n").nth(2).unwrap().to_owned()
+    }
+
+    // VERIFIES sessions:brief-is-the-first-message
+    #[test]
+    fn a_session_with_no_brief_introduces_itself() {
+        let ranks = [Rank::Captain, Rank::Lieutenant, Rank::Worker];
+        for (rank, superior, name) in ranks
+            .map(|rank| (rank, Some("captain-shop"), "`captain-shop`"))
+            .into_iter()
+            .chain([(Rank::General, None, "the user")])
+        {
+            for brief in ["", " \r\n\t\n"] {
+                let asked = asks(rank, superior, brief);
+                assert!(asked.contains(&format!("your superior, {name}, in one line")));
+                assert!(asked.contains(WAIT), "{asked}");
+                assert!(asked.contains(UNTIL_THE_USER_ENDS_IT), "{asked}");
+                assert!(!asked.contains("brief"), "{asked}");
+            }
+        }
+    }
+
+    // VERIFIES sessions:brief-is-the-first-message
+    #[test]
+    fn each_text_of_the_user_is_work_to_do() {
+        for (text, has_a_condition) in [
+            ("Paint the door.", false),
+            ("## Order\nPaint.\n", false),
+            ("## Context\nA door.\n", false),
+            ("Paint.\n## Done when\nIt is blue.\n", true),
+        ] {
+            for rank in Rank::ALL {
+                let asked = asks(rank, Some("general"), text);
+                assert!(asked.ends_with(&format!("{FOLLOW_THE_USER}\n\n{text}")));
+                assert!(!asked.contains(WAIT), "{asked}");
+                let is_helper = matches!(rank, Rank::Aide | Rank::Colonel);
+                assert_eq!(asked.contains(WORK_WITH_THE_USER), is_helper, "{asked}");
+                let is_open = asked.contains(UNTIL_THE_USER_ENDS_IT);
+                assert_eq!(is_open, !has_a_condition, "{asked}");
+            }
+        }
+        assert_eq!(Brief::of_the_user("a\0"), Err(NoBrief::Nul));
+    }
+
+    // VERIFIES sessions:brief-is-the-first-message
+    #[test]
+    fn a_helper_works_on_its_scope_with_the_user() {
+        for rank in [Rank::Aide, Rank::Colonel] {
+            let asked = asks(rank, Some("general"), "");
+            assert!(asked.contains(WORK_WITH_THE_USER), "{asked}");
+            assert!(!asked.contains(WAIT), "{asked}");
+        }
+        // One of a session follows its brief alone.
+        let facts = Facts {
+            rank: Rank::Aide,
+            ..FACTS
+        };
+        let brief = Brief::parse("## Order\nLook.\n## Done when\nYou know.\n").unwrap();
+        let message = first_message(&facts, Some(&brief));
+        assert!(!message.contains(WORK_WITH_THE_USER), "{message}");
     }
 
     proptest! {

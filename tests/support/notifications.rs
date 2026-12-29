@@ -23,6 +23,11 @@ pub struct Notification {
     pub text: String,
     /// The key and the label of each button.
     pub buttons: Vec<(String, String)>,
+    /// 0 is low, 1 is normal, and 2 is critical. A program that names none gets 1.
+    pub urgency: u8,
+    /// The milliseconds until it goes away. 0 is never, and -1 leaves it to the
+    /// desktop.
+    pub expire_timeout: i32,
 }
 
 #[derive(Default)]
@@ -70,6 +75,11 @@ impl Server {
                 .iter()
                 .map(|[key, label]| (key.clone(), label.clone()))
                 .collect(),
+            urgency: hints
+                .get("urgency")
+                .and_then(|urgency| u8::try_from(urgency).ok())
+                .unwrap_or(1),
+            expire_timeout,
         });
         state.unanswered.push(id);
         drop(state);
@@ -149,6 +159,8 @@ impl Notifications {
         );
         std::fs::write(&configuration, text).unwrap_or_else(|error| panic!("bus.conf: {error}"));
         let daemon = Command::new("dbus-daemon")
+            .env_clear()
+            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
             .arg("--nofork")
             .arg(format!("--config-file={}", configuration.display()))
             .stdin(Stdio::null())
@@ -182,14 +194,35 @@ impl Notifications {
             .clone()
     }
 
-    /// The user presses a button of a notification. The program gets its id
-    /// first.
+    /// Wait until the program got the id of a notification.
     #[track_caller]
-    pub fn press(&self, id: u32, key: &str) {
+    fn wait_until_known(&self, id: u32) {
         wait_for("answer with the id of the notification", || {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             (!state.unanswered.contains(&id)).then_some(())
         });
+    }
+
+    /// The user closes a notification.
+    #[track_caller]
+    pub fn close(&self, id: u32) {
+        self.wait_until_known(id);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.shown.retain(|shown| shown.id != id);
+        drop(state);
+        // 2: the user closed it.
+        let words = (id, 2_u32);
+        let signal =
+            self.connection
+                .emit_signal(None::<&str>, PATH, NAME, "NotificationClosed", &words);
+        block_on(signal).unwrap_or_else(|error| panic!("NotificationClosed: {error}"));
+    }
+
+    /// The user presses a button of a notification. The program gets its id
+    /// first.
+    #[track_caller]
+    pub fn press(&self, id: u32, key: &str) {
+        self.wait_until_known(id);
         let words = (id, key);
         let signal = self
             .connection

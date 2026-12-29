@@ -275,12 +275,23 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
     if draft.caller.is_none()
         && let Err(failure) = focus::show(service, session).await
     {
-        let why = failure.why;
-        warnings.push(format!("`{name}` did not come to the front: {why}"));
+        let why = format!("`{name}` did not come to the front: {}", failure.why);
+        if draft.brief.is_none() {
+            return Err(Failure {
+                exit: Exit::Failed,
+                why,
+                ..failure
+            });
+        }
+        warnings.push(why);
     }
     // A brief that reaches nobody is a lost order.
     if draft.caller.is_some() || draft.brief.is_some() {
-        let why = format!("`{name}` runs already and can take the order");
+        let why = if draft.caller.is_none() {
+            format!("`{name}` runs already, and nobody got the brief")
+        } else {
+            format!("`{name}` runs already and can take the order")
+        };
         let mut failure = refused("sessions/one-fits", why);
         failure.warnings = warnings.into();
         return Err(failure.next(if draft.order.is_new {
@@ -402,7 +413,7 @@ fn message_of(new: &New, draft: &Draft<'_>, session: &Session, scratch: &Path) -
     let project = project.map(|(name, folder)| (name.as_str(), folder.display().to_string()));
     let facts = Facts {
         name: session.name.as_str(),
-        rank: session.rank.name(),
+        rank: session.rank,
         superior: new.superior_name.as_deref().filter(|name| *name != USER),
         scope: session.scope.as_deref(),
         project: project
@@ -410,6 +421,7 @@ fn message_of(new: &New, draft: &Draft<'_>, session: &Session, scratch: &Path) -
             .map(|(name, folder)| (*name, folder.as_str())),
         dir: &dir,
         scratch: &scratch,
+        is_of_the_user: draft.caller.is_none(),
     };
     first_message(&facts, draft.brief.as_ref())
 }
@@ -468,7 +480,12 @@ fn arguments_of(
 /// Whether the process of a new tab can become the agent of this session. A tab can
 /// start after its opening failed, and another session can have the name then. The record
 /// keeps this process, so that a later failure of the opening ends it.
-pub fn still_counts(service: &Service, pid: Option<u32>, id: &SessionId) -> Answer {
+pub fn still_counts(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    id: &SessionId,
+) -> Answer {
     let first = process_of(pid, NOT_STARTED)?;
     // The id is a text of the caller, so it opens no file.
     let sessions = service.sessions.all();
@@ -477,7 +494,17 @@ pub fn still_counts(service: &Service, pid: Option<u32>, id: &SessionId) -> Answ
         // Another tab of the opening came first, or the session runs already. A tab asks
         // again when the service stopped before its answer.
         let is_own = session.first.is_none_or(|own| own == first);
-        !session.is_given_up && session.state != State::Ended && is_own
+        // Another session can know the id. The tab itself comes on the socket of the user
+        // only where its own one is gone. After a start of the service, that one opens
+        // first.
+        let is_the_tab = match caller {
+            Caller::Session(own) => own == id,
+            Caller::User => {
+                let own = files::open_the_name(&service.sessions.socket_of(session));
+                own.is_ok_and(|own| own.is_none())
+            }
+        };
+        is_the_tab && !session.is_given_up && session.state != State::Ended && is_own
     };
     if sessions
         .iter()

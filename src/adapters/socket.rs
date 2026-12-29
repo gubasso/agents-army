@@ -58,7 +58,7 @@ impl Short {
 
 /// Connect with no wait. The queue of a listener that takes no caller can be full, and
 /// the error is then of the kind `WouldBlock`.
-fn connect_now(socket: &Path) -> io::Result<UnixStream> {
+pub fn connect_now(socket: &Path) -> io::Result<UnixStream> {
     let short = Short::of(socket)?;
     let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
     let own = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
@@ -68,7 +68,8 @@ fn connect_now(socket: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-fn connect_until(socket: &Path, end: Instant) -> io::Result<UnixStream> {
+/// Connect, and wait for a place in the queue of the listener until this time.
+pub fn connect_until(socket: &Path, end: Instant) -> io::Result<UnixStream> {
     loop {
         match connect_now(socket) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {

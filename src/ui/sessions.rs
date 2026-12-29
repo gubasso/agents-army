@@ -38,8 +38,12 @@ pub fn place(place: &ShownPlace) -> Result<(), Failure> {
     } else {
         ""
     };
+    let desktop = place.desktop.as_ref();
+    let desktop = desktop.map_or_else(String::new, |name| {
+        format!(" on the desktop `{}`", visible(name))
+    });
     super::text(&format!(
-        "`{}` runs in the tab `{}` of the window `{}` in `{}`.{end}\n",
+        "`{}` runs in the tab `{}` of the window `{}` in `{}`{desktop}.{end}\n",
         place.name,
         visible(&place.tab),
         visible(&place.window),
@@ -64,6 +68,7 @@ pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
             Cell::plain(&session.name),
             or_none(session.rank.map(Rank::name)),
             Cell::plain(&session.superior),
+            Cell::plain(&session.chain),
             Cell::plain(&session.agent),
             Cell::colored(session.state.name(), color_of(session.state)),
             or_none(session.task.as_deref()),

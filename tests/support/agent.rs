@@ -37,6 +37,16 @@ const START: &str = "start = [\"--name={name}\", \"--rules={rules}\", \"--\", \"
 const RESUME: &str =
     "resume = [\"--resume={conversation}\", \"--name={name}\", \"--rules={rules}\"]\n";
 
+const STATUS: &str = r#"
+[status]
+args = ["list", "--json"]
+list = "sessions"
+conversation = "id"
+state = "state"
+waiting = ["asks"]
+live = { alive = "yes" }
+"#;
+
 /// The profile of a fake agent, which the test writes as a normal file.
 #[derive(Clone, Debug)]
 pub struct AgentProfile {
@@ -46,6 +56,8 @@ pub struct AgentProfile {
     settings_installed: bool,
     tokens_in_two_fields: bool,
     path_in_two_fields: bool,
+    /// The table `status`, or an empty text.
+    status: &'static str,
     process: Vec<String>,
 }
 
@@ -69,6 +81,7 @@ impl AgentProfile {
             settings_installed: true,
             tokens_in_two_fields: false,
             path_in_two_fields: false,
+            status: "",
             process: vec![name.to_owned()],
         }
     }
@@ -108,6 +121,19 @@ impl AgentProfile {
     #[must_use]
     pub const fn path_in_two_fields(mut self) -> Self {
         self.path_in_two_fields = true;
+        self
+    }
+
+    /// The profile names the command that prints the states of the running
+    /// sessions. The test writes its output to `~/.<name>/states.json`: a list
+    /// `sessions`, whose entries hold `id`, `alive`, and `state`, which is `asks`
+    /// during a wait for the user. With no such file, the command fails, and with
+    /// an empty one, it gives no answer. `~/.<name>/states.calls` gets a line for
+    /// each call, `terminal` or `no terminal`, for its stdin. The profile names no
+    /// state in which no turn runs.
+    #[must_use]
+    pub const fn lists_its_sessions(mut self) -> Self {
+        self.status = STATUS;
         self
     }
 
@@ -251,6 +277,7 @@ impl AgentProfile {
                 let _ = writeln!(text, "{kind} = [\"{}\"]", wait.own_word());
             }
         }
+        text += self.status;
         if let Some(settings) = self.settings() {
             let _ = writeln!(
                 text,

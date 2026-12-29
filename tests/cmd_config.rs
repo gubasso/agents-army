@@ -651,18 +651,33 @@ fn list_holds_each_key() {
 
 // VERIFIES config:highest-level-wins
 #[test]
-fn the_longer_of_two_sections_wins() {
+fn one_section_wins_and_counts_alone() {
     let world = World::new();
     for id in ["codex", "pi"] {
         world.enable_agent(id, &[id], id);
     }
     let shop = world.project("shop");
-    let short = "[projects.\"~/Projects/*\"]\nagent = \"codex\"\n";
-    let long = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
-    for text in [[short, long].concat(), [long, short].concat()] {
-        world.configure(&text);
-        let found = value_in(&world, &shop.dir, "agents.default");
-        assert_eq!(found, ("pi".into(), "project".into()), "{text}");
+    for (loser, winner) in [
+        ("~/Projects/*", "~/Projects/shop"),
+        // The exact path wins over each pattern, and `~` counts as the home folder.
+        ("~/Projects/shop*", "~/Projects/shop"),
+        ("~/Projects/***********", "~/Projects/shop"),
+        ("*jects/shop", "~/P*"),
+        // Two paths of one length.
+        ("~/Projects/sho*", "~/Projects/*hop"),
+    ] {
+        let lost = format!(
+            "[projects.\"{loser}\"]\nagent = \"codex\"\nranks.worker.args = [\"--lost\"]\n"
+        );
+        let won = format!("[projects.\"{winner}\"]\nagent = \"pi\"\n");
+        for text in [[&*lost, &won].concat(), [&*won, &lost].concat()] {
+            world.configure(&text);
+            let found = value_in(&world, &shop.dir, "agents.default");
+            assert_eq!(found, ("pi".into(), "project".into()), "{text}");
+            // The section that lost gives no key that the other one lacks.
+            let level = value_in(&world, &shop.dir, "ranks.worker.args").1;
+            assert_eq!(level, "default", "{text}");
+        }
     }
 }
 
@@ -674,11 +689,20 @@ fn a_section_finds_its_project_through_a_link_and_a_worktree() {
     let shop = world.project("shop");
     let login = shop.worktree("login");
     std::os::unix::fs::symlink(world.path("~/Projects"), world.path("~/code")).unwrap();
-    for path in ["~/code/shop", "~/code/sh*", "~/Projects/shop@login"] {
+    for path in ["~/code/shop", "~/code/sh*"] {
         world.configure(&format!("[projects.\"{path}\"]\nagent = \"codex\"\n"));
         for folder in [&shop.dir, &login] {
             let found = value_in(&world, folder, "agents.default");
             assert_eq!(found, ("codex".into(), "project".into()), "{path}");
+        }
+    }
+    // Only the root names the project.
+    shop.commit("src/main", "");
+    for path in ["~/Projects/shop@login", "~/Projects/shop/src"] {
+        world.configure(&format!("[projects.\"{path}\"]\nagent = \"codex\"\n"));
+        for folder in [&shop.dir, &login] {
+            let level = value_in(&world, folder, "agents.default").1;
+            assert_ne!(level, "project", "{path}");
         }
     }
 }

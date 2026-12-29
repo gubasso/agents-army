@@ -54,18 +54,25 @@ pub fn next_number(service: &Service) -> u64 {
     }
 }
 
-/// End each wait whose agent is gone. Such an agent sends no last event.
+/// Mark each session whose agent is gone. Such an agent can end with no last event.
 pub async fn watch_the_ends(service: Rc<Service>) {
     loop {
         sleep(LOOK_AT_THE_ENDS).await;
         let is_gone = |session: &Session| {
-            let process = session.wait.as_ref().and_then(|wait| wait.process);
-            process.is_some_and(|process| !processes::runs(process))
+            let of_the_wait = session.wait.as_ref().and_then(|wait| wait.process);
+            let process = of_the_wait.or(session.process);
+            let is_open = session.state != State::Ended && !session.is_given_up;
+            is_open && process.is_some_and(|process| !processes::runs(process))
         };
         for session in all(&service).iter().filter(|one| is_gone(one)) {
-            change(&service, &session.id, |session| {
-                session.wait = None;
-                session.state = State::Ended;
+            change(&service, &session.id, |now| {
+                // A new agent of the session can report during the look.
+                if now.process != session.process {
+                    return;
+                }
+                now.wait = None;
+                now.draft = None;
+                now.state = State::Ended;
             });
         }
     }

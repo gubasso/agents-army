@@ -1,12 +1,19 @@
 //! What the configuration says in one context.
 
+use std::path::PathBuf;
+
 use super::{agents, places};
 use crate::adapters::folders::Folders;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
 use crate::config::{
     Configuration, Context, Key, Problem, Reading, conflicts_in_named_projects, unknown_key,
 };
+use crate::domain::path_pattern::PathPattern;
+use crate::domain::text::visible;
 use crate::protocol::{Answer, Configured, Exit, Failure, Reply};
+
+/// The key of the home of the general.
+const HOME: [&str; 2] = ["general", "home"];
 
 const NOT_SHOWN: &str = "The configuration was not shown.";
 
@@ -44,6 +51,7 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
     problems.extend(of_the_profiles::<Terminal>(folders));
     problems.extend(of_the_profiles::<Desktop>(folders));
     problems.extend(missing(folders, &configuration));
+    problems.extend(wrong_home(folders, &configuration));
     for problem in problems {
         if !configuration.problems.contains(&problem) {
             configuration.problems.push(problem);
@@ -60,6 +68,34 @@ pub fn missing(folders: &Folders, configuration: &Configuration) -> Vec<Problem>
     let mut all = agents::missing(folders, configuration);
     all.extend(places::missing_profiles(folders, configuration));
     all
+}
+
+/// The folder in `general.home`.
+pub fn home_in(folders: &Folders, configuration: &Configuration) -> PathBuf {
+    let user = folders.home.display().to_string();
+    let named = configuration.text(&HOME);
+    let named = named.and_then(|path| PathPattern::parse(&path).ok());
+    named.map_or_else(
+        || folders.general_home(),
+        |path| PathBuf::from(path.expand(&user)),
+    )
+}
+
+/// The mistake of a home that the configuration names, where no such folder exists. The
+/// default folder needs none, because the program makes it.
+pub fn wrong_home(folders: &Folders, configuration: &Configuration) -> Option<Problem> {
+    let key = Key::of(&HOME);
+    let reading = configuration.value(&key);
+    let origin = reading.origin.as_deref()?;
+    let home = home_in(folders, configuration);
+    if home.is_dir() {
+        return None;
+    }
+    let home = visible(&home.display().to_string());
+    let message = format!("`{key}` names `{home}`, and no such folder exists");
+    let fix = "name another folder, or make this one";
+    let problem = Problem::of_everything(origin, reading.line, message, fix);
+    Some(problem.of_the_users_of(&key.to_string()))
 }
 
 fn of_the_profiles<T: Profile>(folders: &Folders) -> Vec<Problem> {

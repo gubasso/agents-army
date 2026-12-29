@@ -184,6 +184,72 @@ fn one_place_for_everything() {
     let screen = inbox.screen();
     assert!(!screen.contains("The house has a red wall."), "{screen}");
     assert!(!screen.contains("The house has no light."), "{screen}");
+    a_number_is_used_once();
+}
+
+fn number_of(id: &str, letter: char) -> u32 {
+    let number = id.strip_prefix(letter).and_then(|text| text.parse().ok());
+    number.unwrap_or_else(|| panic!("`{id}` is no `{letter}<number>`"))
+}
+
+/// The item with the highest number is gone, and the service starts again. The
+/// next item of the letter still gets a higher number.
+#[track_caller]
+fn a_number_is_used_once() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let gone = |id: &str| {
+        wait_for(&format!("end of the item `{id}`"), || {
+            item(&world, id).is_none().then_some(())
+        });
+    };
+    let message = || {
+        let _ = captain.run(&["message", "user", "info: it works"]).ok();
+        let item = world.wait_for_item("message", Some("captain-shop"));
+        id_of(&item).to_owned()
+    };
+    let stuck = || {
+        captain.wait_for_the_user(Wait::Permission);
+        let item = world.wait_for_item("stuck", Some("captain-shop"));
+        id_of(&item).to_owned()
+    };
+    let mut last = [0; 4];
+    for round in 0..3 {
+        let m = message();
+        let inbox = open(&world, &["--tab", "messages"]);
+        let _ = inbox.shows("it works");
+        inbox.keys("x");
+        gone(&m);
+        inbox.close();
+        let w = stuck();
+        world.terminal.tab_of("captain-shop").main().keys("y");
+        gone(&w);
+        let d = captain.ask("Which door?");
+        let _ = captain.run(&["close", &d]).ok();
+        gone(&d);
+        let s = captain.send_script("push-it", &["true"]);
+        for verb in ["withdraw", "done"] {
+            let _ = captain.run(&["script", verb, "push-it"]).ok();
+        }
+        gone(&s);
+        let new = [
+            number_of(&m, 'm'),
+            number_of(&w, 'w'),
+            number_of(&d, 'd'),
+            number_of(&s, 's'),
+        ];
+        for (new, last) in new.iter().zip(&last) {
+            assert!(new > last, "{new} after {last} in round {round}");
+        }
+        last = new;
+        if round == 0 {
+            world.service.stop();
+            world.start_service();
+        } else {
+            world.service.crash();
+        }
+    }
 }
 
 // VERIFIES inbox:tabs-split-the-kinds

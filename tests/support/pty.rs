@@ -14,11 +14,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::Winsize;
 
-use super::process::{runs_its_program, state_of_the_family};
+use super::process::{is_running, runs_its_program, state_of_the_family};
+use super::protocol::Order;
+use super::server::Fake;
 use super::wait::{SOON, look_until, wait_for};
 
 /// The size of a terminal: rows, then columns.
@@ -29,6 +32,11 @@ pub const WIDE: Size = (40, 140);
 
 /// How long the end of a program waits for its last output.
 const LAST_OUTPUT: Duration = Duration::from_millis(500);
+/// How long one look for the errors of a command waits.
+const LOOK_FOR_ERRORS: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 20_000_000,
+};
 
 #[derive(Default)]
 struct Signs {
@@ -86,6 +94,59 @@ pub(super) fn new_terminal() -> std::io::Result<(OwnedFd, PathBuf)> {
     Ok((master, place))
 }
 
+/// A terminal that takes only the errors of a command, so that a person can read
+/// them and a test can tell them from the output.
+pub(super) struct Errors {
+    text: thread::JoinHandle<String>,
+    command_ended: Arc<AtomicBool>,
+}
+
+impl Errors {
+    /// The terminal, and the end of it that the command gets as its stderr.
+    pub(super) fn new() -> std::io::Result<(Self, OwnedFd)> {
+        let (master, place) = new_terminal()?;
+        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let stderr = rustix::fs::open(&place, flags, Mode::empty())?;
+        let mut master = File::from(master);
+        let command_ended = Arc::new(AtomicBool::new(false));
+        let is_over = Arc::clone(&command_ended);
+        let text = thread::spawn(move || {
+            let mut text = Vec::new();
+            let mut bytes = [0; 8192];
+            loop {
+                // A program in the background can hold the terminal open.
+                let last = is_over.load(Ordering::Acquire);
+                let mut look = [PollFd::new(&master, PollFlags::IN)];
+                let ready = poll(&mut look, Some(&LOOK_FOR_ERRORS));
+                if matches!(ready, Ok(0)) && last {
+                    break;
+                }
+                if matches!(ready, Ok(1..)) {
+                    match master.read(&mut bytes) {
+                        Ok(count @ 1..) => text.extend_from_slice(&bytes[..count]),
+                        _ => break,
+                    }
+                }
+            }
+            String::from_utf8_lossy(&text).replace("\r\n", "\n")
+        });
+        let errors = Self {
+            text,
+            command_ended,
+        };
+        Ok((errors, stderr))
+    }
+
+    /// The whole text, after the end of the command.
+    pub(super) fn text(self) -> String {
+        self.command_ended.store(true, Ordering::Release);
+        self.text.join().unwrap_or_default()
+    }
+}
+
+/// It waits for the end of a program, and gives the exit code.
+type End = Box<dyn FnOnce() -> i32 + Send>;
+
 /// A program on a terminal of its own.
 #[derive(Clone)]
 pub struct Pty {
@@ -109,6 +170,64 @@ impl Pty {
         env: &BTreeMap<String, String>,
         size: Size,
     ) -> std::io::Result<Self> {
+        Self::start_with(start, argv, size, |words, place| {
+            // The program gets it open. A program that is late would open the path
+            // after a close, when it can be the terminal of another test.
+            let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+            let terminal = rustix::fs::open(place, flags, Mode::empty())?;
+            let mut child = Command::new(&words[0])
+                .args(&words[1..])
+                .current_dir(dir)
+                .env_clear()
+                .envs(env)
+                .stdin(terminal)
+                .spawn()?;
+            let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
+            let end = move || {
+                child.wait().map_or(-1, |status| {
+                    let signal = || 128 + status.signal().unwrap_or(0);
+                    status.code().unwrap_or_else(signal)
+                })
+            };
+            Ok((pid, Box::new(end) as End))
+        })
+    }
+
+    /// As [`Pty::start`], but as a child of the program of a window. Nobody tells
+    /// its exit code.
+    pub(super) fn start_in(
+        window: &Fake,
+        argv: &[String],
+        dir: &Path,
+        env: &BTreeMap<String, String>,
+        size: Size,
+    ) -> std::io::Result<Self> {
+        Self::start_with(&[], argv, size, |words, place| {
+            let started = window.send(Order::Start {
+                argv: words.to_vec(),
+                dir: dir.to_owned(),
+                env: env.clone(),
+                terminal: place.to_owned(),
+            });
+            let started = started.recv_timeout(SOON).map_err(std::io::Error::other)?;
+            let pid = started.as_i64().and_then(|pid| i32::try_from(pid).ok());
+            let pid = pid.ok_or_else(|| std::io::Error::other("lark: no process"))?;
+            let end = move || {
+                while is_running(pid) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                -1
+            };
+            Ok((pid, Box::new(end) as End))
+        })
+    }
+
+    fn start_with(
+        start: &[String],
+        argv: &[String],
+        size: Size,
+        spawn: impl FnOnce(&[String], &Path) -> std::io::Result<(i32, End)>,
+    ) -> std::io::Result<Self> {
         let none = || std::io::Error::other("a terminal has rows and columns");
         let rows = NonZeroU16::new(size.0).ok_or_else(none)?;
         let columns = NonZeroU16::new(size.1).ok_or_else(none)?;
@@ -125,18 +244,8 @@ impl Pty {
         let mut words = start.to_vec();
         let on_terminal = super::world::fake_program().to_string_lossy().into_owned();
         words.extend([on_terminal.clone(), "on-terminal".to_owned()]);
-        // The program gets it open. A program that is late would open the path
-        // after a close, when it can be the terminal of another test.
-        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
-        let terminal = rustix::fs::open(&place, flags, Mode::empty())?;
         words.extend_from_slice(argv);
-        let mut child = Command::new(&words[0])
-            .args(&words[1..])
-            .current_dir(dir)
-            .env_clear()
-            .envs(env)
-            .stdin(terminal)
-            .spawn()?;
+        let (pid, wait_for_its_end) = spawn(&words, &place)?;
         let shown = Arc::new(Mutex::new(Shown {
             parser: vt100::Parser::new_with_callbacks(rows, columns, 1000, Signs::default()),
             raw: Vec::new(),
@@ -144,7 +253,6 @@ impl Pty {
         }));
         let keyboard = File::from(master);
         let mut screen = keyboard.try_clone()?;
-        let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
         // Until then, a list of the processes shows the words before the program.
         let runs = look_until(SOON, || runs_its_program(pid, &on_terminal).then_some(()));
         if runs.is_none() {
@@ -164,11 +272,7 @@ impl Pty {
         let program_ended = Arc::clone(&over);
         let (all_read, last_output) = mpsc::channel::<()>();
         thread::spawn(move || {
-            let code = child.wait().map_or(-1, |status| {
-                status
-                    .code()
-                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-            });
+            let code = wait_for_its_end();
             over.store(true, Ordering::Release);
             // The screen comes first, so that a test that saw the end sees the last
             // output too. A program in the background can hold the terminal open.

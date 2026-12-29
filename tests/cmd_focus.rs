@@ -48,8 +48,15 @@ fn the_desktop_shows_the_window_of_the_tab() {
         actions.retain(|(action, _)| action == "focus");
         actions
     };
-    let _ = captain.run(&["focus", "captain-shop"]).ok();
+    let place = captain.run(&["focus", "captain-shop"]).ok();
+    let window = world.terminal.tab_of("captain-shop").desktop_window;
+    let desktop = world.desktop.desktop_of(&window).unwrap();
+    let _ = place.says(&format!("on the desktop `{desktop}`"));
     assert_eq!(shown().len(), 0);
+    // A window on every desktop is on no single one.
+    world.desktop.move_window(&window, None);
+    let place = captain.run(&["focus", "captain-shop"]).ok();
+    let _ = place.never_says("desktop");
     let _ = world.user(&["focus", "captain-shop"]).ok();
     let actions = shown();
     assert_eq!(actions.len(), 1);
@@ -98,6 +105,21 @@ fn only_an_agent_shows_the_tab_of_its_session() {
     let words = ["agents-army", "open", "worker", "--name=here"];
     let here = world.in_lark(&shop.dir, &words);
     world.agent_on(here.main()).wait_until_idle();
+    let _ = world.user(&["focus", "here"]).ok();
+    assert_eq!(world.terminal.front().unwrap().id, here.id);
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn a_session_whose_agent_lost_its_variable_has_its_tab() {
+    let world = World::new();
+    world.install_shell_program("bare", "env -u AGENTS_ARMY_SOCKET claude \"$@\"\n");
+    world.enable_agent("claude", &["bare"], "claude");
+    let shop = world.project("shop");
+    let words = ["agents-army", "open", "worker", "--name=here"];
+    let here = world.in_lark(&shop.dir, &words);
+    let agent = world.agent_on(here.main());
+    assert_eq!(agent.env("AGENTS_ARMY_SOCKET"), None);
     let _ = world.user(&["focus", "here"]).ok();
     assert_eq!(world.terminal.front().unwrap().id, here.id);
 }

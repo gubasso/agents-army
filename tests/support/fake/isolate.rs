@@ -39,7 +39,7 @@ fn enter(flags: UnshareFlags) -> io::Result<()> {
     Ok(())
 }
 
-fn end_code(status: ExitStatus) -> i32 {
+pub fn end_code(status: ExitStatus) -> i32 {
     status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))

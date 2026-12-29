@@ -7,7 +7,7 @@
 //! same file at that moment.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -91,6 +91,8 @@ struct Conversations {
     projects: PathBuf,
     /// The name of the one folder that belongs to the temporary project.
     own: String,
+    /// What stood there before the run, which stays.
+    before: BTreeSet<PathBuf>,
 }
 
 impl Conversations {
@@ -104,10 +106,20 @@ impl Conversations {
         let project = project.to_str().unwrap();
         let own = project.replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
         assert!(own.len() <= 200, "the path of the build is too long: {own}");
-        Self {
+        let mut new = Self {
             projects: in_the_home(projects),
             own,
-        }
+            before: BTreeSet::new(),
+        };
+        new.before = new.entries().into_iter().chain(new.folders()).collect();
+        new
+    }
+
+    /// What stands in each folder.
+    fn entries(&self) -> Vec<PathBuf> {
+        let folders = self.folders().into_iter();
+        let all = folders.filter_map(|folder| fs::read_dir(folder).ok());
+        all.flatten().flatten().map(|one| one.path()).collect()
     }
 
     fn folders(&self) -> Vec<PathBuf> {
@@ -127,8 +139,13 @@ impl Conversations {
 
 impl Drop for Conversations {
     fn drop(&mut self) {
-        for folder in self.folders() {
-            let _ = fs::remove_dir_all(folder);
+        let is_new = |place: &PathBuf| !self.before.contains(place);
+        for entry in self.entries().into_iter().filter(is_new) {
+            let _ = fs::remove_file(&entry).or_else(|_| fs::remove_dir_all(&entry));
+        }
+        // One that is not empty now holds something of another run.
+        for folder in self.folders().into_iter().filter(is_new) {
+            let _ = fs::remove_dir(folder);
         }
     }
 }
@@ -209,7 +226,7 @@ impl Watched<'_> {
     /// Look at the screen, and fail with the last text where the tab is gone. A
     /// screen that nobody can read at this moment gives nothing.
     #[track_caller]
-    pub fn screen(&self) -> Option<(Value, String)> {
+    pub fn screen(&self) -> Option<([Value; 2], String)> {
         let windows = self.stage.windows();
         let mut tabs = windows.iter().flat_map(|window| {
             let tabs = window["tabs"].as_array().unwrap().iter();
@@ -233,7 +250,7 @@ impl Watched<'_> {
         if !text.trim().is_empty() {
             self.last.replace(text.clone());
         }
-        Some((pid, text))
+        Some(([window.clone(), pid], text))
     }
 
     /// What a failure tells.
@@ -298,7 +315,7 @@ impl Watched<'_> {
                  If the agent has profiles, the one in use can leave these settings out. {}",
                 self.seen()
             );
-            if let Some((pid, text)) = screen
+            if let Some(([window, pid], text)) = screen
                 && key.elapsed() > BETWEEN_KEYS
             {
                 key = Instant::now();
@@ -307,9 +324,9 @@ impl Watched<'_> {
                     .clone()
                     .any(|line| line.contains("Yes, I trust this folder"))
                 {
-                    self.stage.press(&pid, "\\r");
+                    self.stage.press(&window, &pid, "\\r");
                 } else if chosen.any(|line| line.contains("No, exit")) {
-                    self.stage.press(&pid, "\\e[B");
+                    self.stage.press(&window, &pid, "\\e[B");
                 }
             }
             thread::sleep(PAUSE);
@@ -361,12 +378,10 @@ pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened 
     fs::write(folder.join("config.toml"), text).unwrap();
     let brief = stage.path("brief.md");
     fs::write(&brief, BRIEF).unwrap();
-    // The service takes the kitty of the test from its start, so it starts again.
     stage.start_the_service();
     the_program_must_start(stage, agent);
-    stage.stop_the_service();
+    // While this window is in the list, a tab that is missing there closed.
     stage.open_the_first_window();
-    stage.start_the_service();
 
     let name = format!("--name={SESSION}");
     let words = ["open", "worker", "--tab", &name, "--agent", agent];

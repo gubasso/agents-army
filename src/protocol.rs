@@ -306,6 +306,8 @@ pub struct ShownPlace {
     pub terminal: String,
     pub window: String,
     pub tab: String,
+    /// The desktop of the window, where one is known.
+    pub desktop: Option<String>,
     pub in_front: bool,
     /// The mistakes of the configuration that did not stop the command.
     pub warnings: Vec<String>,
@@ -328,6 +330,8 @@ pub struct Listed {
     pub superior: String,
     pub task: Option<String>,
     pub agent: String,
+    /// The id of the conversation, once the agent told it.
+    pub conversation: Option<String>,
     pub state: State,
     pub dir: String,
     pub scope: Option<String>,

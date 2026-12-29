@@ -3,11 +3,19 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, BRIEF, Output, Pty, UserCommand, WIDE, World, wait_for};
-use crate::times;
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, World,
+    never_within, wait_for,
+};
+use crate::{dashboard, times};
+
+/// The time in which something that must not come has to stay away.
+const A_MOMENT: Duration = Duration::from_millis(500);
+const ONE_SECOND: Duration = Duration::from_secs(1);
 
 /// Every command of the contracts.
 const COMMANDS: [&str; 78] = [
@@ -121,6 +129,7 @@ const DOMAINS: [&str; 25] = [
 ];
 
 const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\nNone\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
     ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
 
 #[track_caller]
@@ -634,6 +643,74 @@ fn output_fits_its_reader() {
     };
     assert!(shown(&[]), "a terminal gets color");
     assert!(!shown(&[("NO_COLOR", "1")]), "`NO_COLOR` turns it off");
+    facts_of_a_change_are_lines();
+}
+
+/// The lines `key=value` of a command, in their order.
+fn facts(output: &Output) -> Vec<(&str, &str)> {
+    let is_a_word = |key: &str| {
+        let mut signs = key.chars();
+        !key.is_empty() && signs.all(|sign| sign.is_ascii_lowercase() || sign == '_')
+    };
+    let lines = output.stdout.lines();
+    lines
+        .filter_map(|line| line.split_once('='))
+        .filter(|(key, _)| is_a_word(key))
+        .collect()
+}
+
+/// An opening and a start of a task have no `--json`, so they tell their facts
+/// to a program as lines.
+#[track_caller]
+fn facts_of_a_change_are_lines() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let main = shop.dir.display().to_string();
+    let tells = |output: Output, home: Option<&str>, name: &str| {
+        let output = output.ok();
+        let conversation = world.agent(name).conversation();
+        let facts = facts(&output);
+        let mut keys = vec!["name", "conversation", "desktop"];
+        if home.is_some() {
+            keys.insert(0, "home");
+        }
+        let own: Vec<&str> = facts.iter().map(|(key, _)| *key).collect();
+        assert_eq!(own, keys, "{output}");
+        let value = |key: &str| facts.iter().find(|fact| fact.0 == key).map(|fact| fact.1);
+        assert_eq!(value("home"), home, "{output}");
+        assert_eq!(value("name"), Some(name), "{output}");
+        // The agent can tell its conversation later.
+        let told = value("conversation").unwrap();
+        assert!(told.is_empty() || told == conversation, "{output}");
+        // No desktop is set.
+        assert_eq!(value("desktop"), Some(""), "{output}");
+    };
+    // The captain works in the main checkout, and not in the given folder.
+    let output = world.user_in(&fix, &["open", "captain", "--name", "captain-shop"]);
+    tells(output, Some(&main), "captain-shop");
+    let output = world.user_in(&fix, &["open", "captain"]).ok();
+    assert_eq!(facts(&output), [], "nothing opened: {output}");
+
+    let captain = world.agent("captain-shop");
+    let open = ["open", "worker", &main, "--new", "--brief", "-"];
+    for name in ["worker-shop", "worker-shop-2"] {
+        tells(captain.run_with_stdin(&open, BRIEF), None, name);
+    }
+    let words = [
+        "task",
+        "add",
+        "add-login",
+        "--summary",
+        "The login.",
+        "--order",
+        "Build it.",
+        "--done-when",
+        "It works.",
+    ];
+    let _ = captain.run(&words).ok();
+    let output = captain.run(&["task", "start", "add-login"]);
+    tells(output, None, "worker-add-login");
 }
 
 /// The help of a command holds its use, one example, and its exit codes.
@@ -1085,6 +1162,285 @@ fn failure_without_a_screen_is_seen() {
     wait_for("end of the item", || {
         world.pending().is_empty().then_some(())
     });
+}
+
+/// The lines of the log that hold a text.
+#[track_caller]
+fn log_lines(world: &World, text: &str) -> Vec<String> {
+    let log = world.snapshot("~/.local/state/agents-army/log");
+    let texts = log.values().map(|(_, text)| String::from_utf8_lossy(text));
+    let lines = texts.flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>());
+    lines.filter(|line| line.contains(text)).collect()
+}
+
+/// The user chooses an entry of the desktop menu that runs this command.
+#[track_caller]
+fn from_the_menu(world: &World, words: &[&str]) -> Output {
+    world.command(words).with_no_terminal().run()
+}
+
+/// The one item of a failure that waits now.
+#[track_caller]
+fn one_failure(world: &World) -> Value {
+    let item = world.wait_for_item("stuck", None);
+    assert_eq!(world.pending(), std::slice::from_ref(&item));
+    assert_eq!(item["box"], "inbox");
+    let title = item["title"].as_str().unwrap();
+    assert!(title.starts_with("failure: "), "{item}");
+    let number = item["id"].as_str().unwrap().strip_prefix('w');
+    assert!(number.unwrap().parse::<u64>().is_ok(), "{item}");
+    item
+}
+
+/// The one notification on the desktop, which names these words.
+#[track_caller]
+fn one_notification(desktop: &Notifications, words: &[&str]) -> Notification {
+    wait_for(&format!("notification with {words:?}"), || {
+        let mut shown = desktop.shown();
+        assert!(shown.len() < 2, "{shown:#?}");
+        let shown = shown.pop()?;
+        let text = format!("{}\n{}", shown.title, shown.text);
+        words
+            .iter()
+            .all(|word| text.contains(word))
+            .then_some(shown)
+    })
+}
+
+/// The user ends an item with its key, and closes the dashboard.
+#[track_caller]
+fn end_the_item(world: &World, item: &Value, shows: &[&str]) {
+    let id = item["id"].as_str().unwrap();
+    let inbox = dashboard::open(world, &[id, "--tab", "stuck"]);
+    for text in shows {
+        inbox.shows(text);
+    }
+    inbox.keys("x");
+    wait_for("end of the item", || {
+        world
+            .pending()
+            .iter()
+            .all(|item| item["id"] != id)
+            .then_some(())
+    });
+    dashboard::end(&inbox);
+}
+
+const MISTAKE: &str = "[run]\njobs = \"many\"\n";
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_from_the_menu_is_seen() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let fails = || {
+        world.configure(MISTAKE);
+        let output = from_the_menu(&world, &[]).ends_with(78);
+        world.configure("");
+        output.error_says("run.jobs")
+    };
+    let error = fails();
+    let first = one_failure(&world);
+    assert!(
+        first["title"].as_str().unwrap().contains("run.jobs"),
+        "{first}"
+    );
+    assert_eq!(first["session"], Value::Null);
+    let shown = one_notification(&desktop, &["agents-army", "run.jobs"]);
+    let last = error.stderr.trim_end().lines().last().unwrap();
+    assert_eq!(log_lines(&world, last).len(), 1, "{error}");
+
+    // The same failure again shows the notification again, and no second item.
+    desktop.close(shown.id);
+    never_within(A_MOMENT, "notification", || desktop.shown().pop());
+    let _ = fails();
+    let _ = one_notification(&desktop, &["run.jobs"]);
+    assert_eq!(one_failure(&world), first);
+    assert_eq!(log_lines(&world, last).len(), 2);
+
+    // Another failure is another item, and both names are in one notification.
+    let words = ["focus", "worker-nobody"];
+    let _ = from_the_menu(&world, &words).refused();
+    let second = wait_for("second item", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["id"] != first["id"])
+    });
+    assert_eq!(world.pending().len(), 2);
+    let _ = one_notification(&desktop, &["run.jobs", "focus", "worker-nobody"]);
+    end_the_item(&world, &second, &["focus", "worker-nobody"]);
+    assert_eq!(one_failure(&world), first);
+
+    // After its end, the same failure is a new item.
+    end_the_item(&world, &first, &["run.jobs"]);
+    wait_for("desktop with no notification", || {
+        desktop.shown().is_empty().then_some(())
+    });
+    let _ = fails();
+    let third = one_failure(&world);
+    assert!(third["id"] != first["id"] && third["id"] != second["id"]);
+    let _ = one_notification(&desktop, &["run.jobs"]);
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_with_a_reader_is_only_in_the_log() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let _ = worker
+        .run(&["message", "worker-logn", "Rebase first."])
+        .refused();
+    let line = wait_for("line in the log", || log_lines(&world, "worker-logn").pop());
+    assert!(line.contains("worker-login"), "{line}");
+    // The user reads the error of this one on the terminal.
+    let _ = world.user(&["focus", "worker-nobody"]).refused();
+    never_within(ONE_SECOND, "item or notification", || {
+        let (items, shown) = (world.pending(), desktop.shown());
+        (!items.is_empty() || !shown.is_empty()).then_some((items, shown))
+    });
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_with_no_service_is_seen() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    world.service.stop();
+
+    // An event ends with 0, and shows nothing yet.
+    for _ in 0..2 {
+        let event = worker.run(&["event", "turn_ended"]).ok();
+        assert!(!event.stderr.is_empty(), "{event}");
+        assert!(event.stdout.is_empty(), "{event}");
+    }
+    assert_eq!(log_lines(&world, "event turn_ended").len(), 2);
+    never_within(A_MOMENT, "notification", || desktop.shown().pop());
+
+    // A command of the user shows its own notification, which goes away.
+    let error = from_the_menu(&world, &["focus", "worker-login"]).refused();
+    let shown = one_notification(&desktop, &["agents-army focus worker-login"]);
+    assert_eq!((shown.urgency, shown.expire_timeout), (1, -1), "{shown:?}");
+    let mut causes = error.stderr.lines().filter(|line| !line.trim().is_empty());
+    assert!(
+        causes.any(|cause| shown.text.contains(cause)),
+        "{shown:?} for {error}"
+    );
+    let last = error.stderr.trim_end().lines().last().unwrap();
+    let lines = log_lines(&world, "focus worker-login");
+    assert!(lines.len() == 1 && lines[0].contains(last), "{lines:?}");
+    desktop.close(shown.id);
+
+    world.start_service();
+    let of_the_event = || {
+        let items = world.pending().into_iter();
+        items
+            .filter(|item| item["session"] == "worker-login")
+            .collect::<Vec<_>>()
+    };
+    let item = wait_for("item of the event", || of_the_event().pop());
+    assert!(
+        item["title"].as_str().unwrap().starts_with("failure: "),
+        "{item}"
+    );
+    let shown = one_notification(&desktop, &["worker-login"]);
+    assert_eq!((shown.urgency, shown.expire_timeout), (2, 0), "{shown:?}");
+    never_within(A_MOMENT, "second item", || {
+        (of_the_event().len() != 1).then(of_the_event)
+    });
+
+    // The next start does not read the old lines again.
+    end_the_item(&world, &item, &["worker-login"]);
+    world.service.stop();
+    world.start_service();
+    never_within(ONE_SECOND, "old failure", || of_the_event().pop());
+}
+
+/// Stop the service, let the hook of a session fail, and give the file in its
+/// scratch folder.
+#[track_caller]
+fn fail_behind_a_sandbox(world: &World, worker: &Agent) -> PathBuf {
+    world.service.stop();
+    let _ = worker.run(&["event", "turn_ended"]).ok();
+    let scratch = Path::new(worker.env("AGENTS_ARMY_SCRATCH").unwrap());
+    let file = scratch.join("failures.log");
+    assert!(file.is_file(), "no {}", file.display());
+    assert!(log_lines(world, "event turn_ended").is_empty());
+    file
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_behind_a_sandbox_is_seen() {
+    let world = World::new();
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    world.configure("[agents]\ndefault = \"caged\"\n");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    assert_eq!(world.cage_starts().len(), 1);
+    let failures = || {
+        let items = world.pending();
+        for item in &items {
+            assert_eq!(item["session"], "worker-login", "{item}");
+            let title = item["title"].as_str().unwrap();
+            assert!(title.starts_with("failure: "), "{item}");
+            assert!(!title.contains(char::is_control), "{item}");
+        }
+        items
+    };
+    let file = fail_behind_a_sandbox(&world, &worker);
+    let line = fs::read_to_string(&file).unwrap();
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert!(line.contains("event turn_ended"), "{line}");
+
+    // Another line of the session counts too, and stays a safe text.
+    let forged = line.replace("turn_ended", "turn_ended \u{1b}[2Jnew");
+    fs::write(&file, format!("{line}{forged}")).unwrap();
+    world.start_service();
+    let items = wait_for("two items", || {
+        Some(failures()).filter(|items| items.len() == 2)
+    });
+    assert!(!file.exists());
+    for item in &items {
+        end_the_item(&world, item, &["worker-login"]);
+    }
+
+    // More than 64 KiB: the lines that it read, and one item for the rest.
+    let _ = fail_behind_a_sandbox(&world, &worker);
+    fs::write(&file, line.repeat(70 * 1024 / line.len() + 1)).unwrap();
+    world.start_service();
+    let items = wait_for("two items", || {
+        Some(failures()).filter(|items| items.len() == 2)
+    });
+    never_within(A_MOMENT, "third item", || {
+        Some(failures()).filter(|items| items.len() != 2)
+    });
+    for item in &items {
+        end_the_item(&world, item, &["worker-login"]);
+    }
+
+    // A link and a pipe are no plain file.
+    let other = world.path("~/notes");
+    fs::write(&other, &line).unwrap();
+    for link in [true, false] {
+        world.service.stop();
+        if link {
+            std::os::unix::fs::symlink(&other, &file).unwrap();
+        } else {
+            let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+            let kind = rustix::fs::FileType::Fifo;
+            rustix::fs::mknodat(rustix::fs::CWD, &file, kind, mode, 0).unwrap();
+        }
+        world.start_service();
+        never_within(ONE_SECOND, "item", || failures().pop());
+        assert_eq!(fs::read_to_string(&other).unwrap(), line);
+        let _ = fs::remove_file(&file);
+    }
 }
 
 // VERIFIES program:wait-says-what-it-waits-for

@@ -1,5 +1,10 @@
 //! The rules of `_docs/specs/SPEC-doctor.md`.
 
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::support::{Notifications, Output, World};
@@ -11,6 +16,8 @@ const CATEGORIES: [&str; 6] = [
 const MISTAKE: &str = "[run]\nheron = 7\n";
 /// Without these lines, no missing terminal and no missing desktop is a problem.
 const PLACES: &str = "[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n";
+/// With these lines, a problem of the agent `claude` is a failure.
+const CLAUDE: &str = "[agents]\ndefault = \"claude\"\n";
 
 /// The ways to say that a program is not there.
 const MISSING: [&str; 3] = ["missing", "not installed", "not found"];
@@ -21,7 +28,7 @@ fn healthy_host() -> (World, Notifications) {
     let world = World::without_service();
     let notifications = world.notifications();
     let _ = world.install_python_scripts();
-    world.configure(PLACES);
+    world.configure(&format!("{PLACES}{CLAUDE}"));
     world.start_service();
     (world, notifications)
 }
@@ -150,6 +157,121 @@ fn version_of_an_agent_fits(world: &World) {
     world.enable_agent("claude", &["claude"], "claude");
 }
 
+/// An agent is in use when a session has it or a key names it. A problem of any
+/// other agent is a note with the same next step.
+#[track_caller]
+fn an_agent_in_use_needs_its_settings() {
+    let (world, _notifications) = healthy_host();
+    let shop = world.project("shop");
+    let result = |result: &str, word: &str| {
+        let checks = checks(&world);
+        let mut found = with_result(&checks, "agents", result).into_iter();
+        let found = found.any(|check| {
+            let next = check["next"].as_str().unwrap_or_default();
+            check["text"].as_str().unwrap().contains("claude") && next.contains(word)
+        });
+        assert!(found, "no `{result}` with `{word}` in {checks:#?}");
+        if result == "note" {
+            let failed = with_result(&checks, "agents", "failed");
+            assert!(failed.is_empty(), "{failed:#?}");
+        }
+    };
+    let of_the_project = |lines: &str| {
+        let dir = shop.dir.display();
+        format!("{PLACES}[projects.\"{dir}\"]\n{lines}\n")
+    };
+    let file = "~/.claude/hooks.json";
+    let whole = world.read(file);
+    let mut events: Value = serde_json::from_str(&whole).unwrap();
+    let one = events.as_object().unwrap().keys().next().unwrap().clone();
+    let _ = events.as_object_mut().unwrap().remove(&one);
+    let next = "agents-army agent settings";
+
+    // One call is missing, no call is there, and then the whole file is missing.
+    for text in [events.to_string(), "{}".to_owned()] {
+        world.write(file, &text);
+        result("failed", next);
+    }
+    fs::remove_file(world.path(file)).unwrap();
+    result("failed", next);
+    world.configure(PLACES);
+    result("note", next);
+    let _ = world.user(&["doctor", "agents"]).ok();
+    for named in [
+        format!("{PLACES}[ranks.aide]\nagent = \"claude\"\n"),
+        of_the_project("agent = \"claude\""),
+        of_the_project("ranks.worker.agent = \"claude\""),
+    ] {
+        world.configure(&named);
+        result("failed", next);
+    }
+
+    // No key names the agent, and a session has it.
+    world.configure(PLACES);
+    world.write(file, &whole);
+    let one = world.open("one", "captain", &shop.dir);
+    world.uninstall("claude");
+    result("failed", "");
+    one.end();
+    result("failed", "");
+    let _ = world.user(&["prune"]).ok();
+    result("note", "");
+}
+
+/// A new login shell finds the program of the service. A look that takes too
+/// long tells nothing.
+#[track_caller]
+fn a_login_shell_finds_the_program() {
+    let (world, _notifications) = healthy_host();
+    let files = ["~/.bash_profile", "~/.profile", "~/.zprofile"];
+    let whole = world.read(files[0]);
+    let login = |line: &str| {
+        for file in files {
+            world.write(file, &format!("{whole}{line}\n"));
+        }
+    };
+    let failures = || {
+        let checks = checks(&world);
+        let failed = with_result(&checks, "service", "failed").into_iter();
+        failed.cloned().collect::<Vec<Value>>()
+    };
+    let own = world.path("~").with_file_name("bin").join("agents-army");
+    let real = fs::canonicalize(&own).unwrap();
+    let other = world.path("~/other/agents-army");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+
+    // It finds nothing, then a link to the program, and then another file.
+    login("export PATH=/nowhere");
+    let missing = failures();
+    assert_eq!(missing.len(), 1, "{missing:#?}");
+    let text = missing[0]["text"].as_str().unwrap();
+    assert!(text.contains("agents-army"), "{text}");
+    login("export PATH=\"$HOME/other:$PATH\"");
+    symlink(&real, &other).unwrap();
+    assert_eq!(failures(), [] as [Value; 0]);
+    fs::remove_file(&other).unwrap();
+    fs::write(&other, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
+    let another = failures();
+    assert_eq!(another.len(), 1, "{another:#?}");
+    let next = another[0]["next"].as_str().unwrap();
+    let names = |path: &Path| next.contains(path.to_str().unwrap());
+    assert!(names(&other) && (names(&own) || names(&real)), "{next}");
+
+    // The login shell and the version of the agent give no answer.
+    login("exec tail -f /dev/null");
+    let silent = ["sh", "-c", "exec tail -f /dev/null"];
+    world.enable_agent("claude", &silent, "claude");
+    let checks = checks(&world);
+    for (category, word) in [("service", "agents-army"), ("agents", "claude")] {
+        let failed = with_result(&checks, category, "failed");
+        assert!(failed.is_empty(), "{failed:#?}");
+        let notes = with_result(&checks, category, "note");
+        let mut texts = notes.iter().filter_map(|check| check["text"].as_str());
+        assert!(texts.any(|text| text.contains(word)), "{checks:#?}");
+    }
+}
+
 /// Whether a note says that `uv` is not there.
 fn misses_uv(checks: &[Value]) -> bool {
     let notes = with_result(checks, "scripts", "note");
@@ -159,9 +281,71 @@ fn misses_uv(checks: &[Value]) -> bool {
     })
 }
 
+/// The terminal, the desktop, and the names of the desktops.
+#[track_caller]
+fn a_place_has_its_result() {
+    let (world, _notifications) = healthy_host();
+    let places = || {
+        let result = world.user(&["doctor", "places", "--json"]).json();
+        result["checks"].as_array().unwrap().clone()
+    };
+    let key = "[places.ranks]\nworker = \"11\"\n";
+    world.configure(&format!("{PLACES}{key}"));
+    let unknown = places();
+    let _ = failure(&unknown, "places", &["11", "places.ranks.worker"]);
+    let _ = world.user(&["doctor", "places"]).ends_with(1);
+
+    // The desktop gives no names, so nobody can compare the keys with them.
+    let profile = "~/.config/agents-army/desktops/roost.toml";
+    let whole = world.read(profile);
+    let mut table: toml::Table = whole.parse().unwrap();
+    let actions = table["actions"].as_table_mut().unwrap();
+    let _ = actions.remove("desktops").unwrap();
+    world.write(profile, &table.to_string());
+    let nameless = places();
+    assert!(with_result(&nameless, "places", "failed").is_empty());
+    assert!(!with_result(&nameless, "places", "note").is_empty());
+    let _ = world.user(&["doctor", "places"]).ok();
+    world.write(profile, &whole);
+
+    world.configure(PLACES);
+    world.install_shell_program("roost-now", "echo No desktop answers. >&2\nexit 1\n");
+    world.write(profile, &whole.replace("\"roost\"", "\"roost-now\""));
+    let _ = failure(&places(), "places", &["roost"]);
+    world.write(profile, &whole);
+    let working = places();
+    assert!(with_result(&working, "places", "failed").is_empty());
+
+    // Nobody named a terminal, and no profile fits.
+    let terminal = world.path("~/.config/agents-army/terminals/lark.toml");
+    std::fs::remove_file(terminal).unwrap();
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let without = places();
+    assert!(with_result(&without, "places", "failed").is_empty());
+    assert!(!with_result(&without, "places", "note").is_empty());
+    let _ = world.user(&["doctor", "places"]).ok();
+}
+
+#[track_caller]
+fn a_closed_folder_is_a_failure() {
+    let (world, _notifications) = healthy_host();
+    let folder = world.state_dir().join("scratch");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mode = |mode: u32| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&folder, permissions).unwrap();
+    };
+    mode(0o500);
+    let checks = checks(&world);
+    mode(0o700);
+    let _ = failure(&checks, "service", &["scratch"]);
+}
+
 // VERIFIES doctor:each-problem-has-a-next-step
 #[test]
 fn each_problem_has_a_next_step() {
+    an_agent_in_use_needs_its_settings();
+    a_login_shell_finds_the_program();
     let (world, _notifications) = healthy_host();
     for category in CATEGORIES {
         assert_eq!(with_result(&checks(&world), category, "failed").len(), 0);
@@ -181,6 +365,9 @@ fn each_problem_has_a_next_step() {
 
     world.uninstall("lark");
     problem("places", &["lark"]);
+
+    a_place_has_its_result();
+    a_closed_folder_is_a_failure();
 
     world.install_cage(&[]);
     world.configure(&format!("{PLACES}[agents]\ndefault = \"caged\"\n"));
@@ -372,7 +559,7 @@ fn doctor_runs_on_a_broken_host() {
     }
     // The agents in use stand in the configuration.
     skipped("agents", "config");
-    world.configure(PLACES);
+    world.configure(&format!("{PLACES}{CLAUDE}"));
 
     // Outside tools are missing or fail.
     world.uninstall("lark");
@@ -392,6 +579,24 @@ fn doctor_runs_on_a_broken_host() {
         })
     };
     assert!(desktop(&healthy) && desktop(&broken), "{broken:#?}");
+    a_left_socket_of_kitty_is_no_failure();
+}
+
+/// A crash of the terminal left its socket, and no program listens there.
+#[track_caller]
+fn a_left_socket_of_kitty_is_no_failure() {
+    let world = World::new();
+    for name in ["kitty", "kitten"] {
+        world.install_command_that_ends(name, 1);
+    }
+    let folder = world.runtime_dir().with_file_name("kitty");
+    fs::create_dir_all(&folder).unwrap();
+    drop(UnixListener::bind(folder.join("left")).unwrap());
+    world.configure("[places]\nterminal = \"kitty\"\n");
+    let checks = checks(&world);
+    assert!(!results(&checks, "places").is_empty(), "{checks:#?}");
+    let failed = with_result(&checks, "places", "failed");
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 // VERIFIES doctor:failure-shows-in-the-exit-code

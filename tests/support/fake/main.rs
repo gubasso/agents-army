@@ -21,6 +21,7 @@ mod link;
 #[allow(dead_code, reason = "the test uses the other half")]
 mod protocol;
 mod roles;
+mod unit;
 
 fn main() {
     let code = play().unwrap_or_else(|error| {
@@ -88,7 +89,10 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
     let usage = || io::Error::other("fake-program: give an action and a program");
     let action = argv.get(1).ok_or_else(usage)?;
     let rest = &argv[2..];
-    let words = if action == "after-boot" { 3 } else { 1 };
+    let words = match action.to_str() {
+        Some("after-boot" | "unit") => 3,
+        _ => 1,
+    };
     if rest.len() < words {
         return Err(usage());
     }
@@ -96,6 +100,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
         Some("isolate") => isolate::isolate(rest),
         Some("first-process") => isolate::first_process(rest),
         Some("after-boot") => isolate::after_boot(rest),
+        Some("unit") => unit::unit(rest),
         Some("on-terminal") => isolate::on_terminal(rest),
         Some("beside-terminal") => isolate::beside_terminal(rest),
         _ => Err(usage()),

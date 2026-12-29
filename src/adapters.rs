@@ -9,6 +9,7 @@ pub mod ewmh;
 pub mod files;
 pub mod folders;
 pub mod history;
+pub mod json;
 pub mod kitty;
 pub mod log;
 pub mod notifications;

@@ -76,6 +76,45 @@ fn the_supervisor_starts_a_killed_service_again() {
 }
 
 #[test]
+fn the_end_of_the_service_ends_what_it_started() {
+    let world = World::without_service();
+    for name in ["serve", "left", "scoped", "child", "apart"] {
+        world.install_command(name);
+    }
+    // Each one loses its parent, as a terminal in the background does.
+    world.install_shell_program(
+        "start-all",
+        "(left &)\n(systemd-run --user --scope -- scoped &)\n\
+         systemd-run --user --scope -- sh -c 'child &'\n\
+         systemd-run --user --unit=apart apart\nexec serve\n",
+    );
+    let unit = format!("[Service]\nExecStart={}/start-all\n", world.env()["PATH"]);
+    world.write(UNIT, &unit);
+    let newest = |name: &str, count: usize| {
+        wait_for(name, || {
+            let starts = world.command_starts(name);
+            starts.into_iter().nth(count).filter(CommandRun::runs)
+        })
+    };
+    assert_eq!(systemctl(&world, "start agents-army").0, 0);
+    let _ = (newest("serve", 0), newest("child", 0));
+    let (left, scoped, apart) = (newest("left", 0), newest("scoped", 0), newest("apart", 0));
+    world.service.crash();
+    assert!(!left.runs(), "it outlived a crash");
+    assert!(scoped.runs() && apart.runs());
+    // A scope also keeps what its first program left.
+    assert!(world.command_starts("child")[0].runs());
+
+    let _ = newest("serve", 1);
+    let (left, second) = (newest("left", 1), newest("scoped", 1));
+    // The name of a unit that still runs is taken.
+    assert_eq!(world.command_starts("apart").len(), 1);
+    assert_eq!(systemctl(&world, "stop agents-army").0, 0);
+    assert!(!left.runs(), "it outlived a stop");
+    assert!(scoped.runs() && second.runs() && apart.runs());
+}
+
+#[test]
 fn a_crash_ends_with_the_last_copy_of_the_socket() {
     let world = World::without_service();
     world.install_command("serve");

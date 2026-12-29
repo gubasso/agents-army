@@ -10,15 +10,14 @@ use serde_json::Value;
 use super::event::{SOCKET, conversation};
 use super::seen::Seen;
 use super::{Service, stuck};
-use crate::adapters::folders::{Folders, session_socket};
-use crate::adapters::processes::{self, Process, Processes, folder, read_variable, variable};
+use crate::adapters::folders::Folders;
+use crate::adapters::processes::{self, Process, Processes, folder, variable};
 use crate::adapters::project::checkout_of;
 use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
 use crate::domain::enabled::Enabled;
 use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
-use crate::domain::origin::{Lead, Origin, origin_of};
 use crate::domain::path_pattern::Below;
 use crate::domain::process::{
     Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
@@ -245,24 +244,11 @@ const fn only(counting: &[String]) -> Option<&String> {
     }
 }
 
-/// The session of an agent, where it has one. `above` holds the processes above it.
-fn origin<'a>(
-    process: &Process,
-    above: &[&Process],
-    sessions: &'a [Session],
-    runtime: &Path,
-) -> Origin<&'a Session> {
-    let line = std::iter::once(process).chain(above.iter().copied());
-    let leads = line.map(|one| match read_variable(one.pid, SOCKET) {
-        Ok(Some(socket)) if !socket.is_empty() => Lead::Socket(socket.into()),
-        Ok(_) => Lead::Missing,
-        Err(_) => Lead::Unreadable,
-    });
-    let session_with = |socket: &Path| {
-        let mut all = sessions.iter();
-        all.find(|one| session_socket(runtime, one.name.as_str()) == socket)
-    };
-    origin_of(leads, session_with)
+/// Whether a session of the records started an agent: its process is the agent, or one of
+/// those above it.
+fn is_of_a_session(process: &Process, above: &[&Process], sessions: &[Session]) -> bool {
+    let mut line = std::iter::once(process).chain(above.iter().copied());
+    line.any(|one| sessions.iter().any(|own| own.has_the_process(one.id())))
 }
 
 impl AllByHand {
@@ -281,7 +267,7 @@ impl AllByHand {
     ) -> Vec<ByHand> {
         let agents = profiles.agents_among(processes);
         service.seen.take(&service.sessions, processes, agents);
-        self.among(processes, profiles, sessions, service.sessions.runtime())
+        self.among(processes, profiles, sessions)
     }
 
     fn among(
@@ -289,7 +275,6 @@ impl AllByHand {
         processes: &Processes,
         profiles: &Profiles,
         sessions: &[Session],
-        runtime: &Path,
     ) -> Vec<ByHand> {
         let mut kept = self.0.borrow_mut();
         kept.retain(|id, _| {
@@ -302,8 +287,7 @@ impl AllByHand {
             .filter(|process| is_an_agent(process))
             .filter(|process| {
                 let above = processes.above(process.pid);
-                let origin = origin(process, &above, sessions, runtime);
-                origin == Origin::NoSession && !above.into_iter().any(&is_an_agent)
+                !is_of_a_session(process, &above, sessions) && !above.into_iter().any(&is_an_agent)
             })
             .collect();
         let mut found = Vec::new();
@@ -455,7 +439,6 @@ mod tests {
         let mut child = Command::new("sleep")
             .arg("600")
             .current_dir(&dir)
-            .env_remove("AGENTS_ARMY_SOCKET")
             .spawn()
             .unwrap();
         let profiles = Profiles {
@@ -476,7 +459,7 @@ mod tests {
                 started,
                 command: vec!["heron".to_owned()],
             };
-            let found = all.among(&Processes::of([process]), &profiles, &[], root.path());
+            let found = all.among(&Processes::of([process]), &profiles, &[]);
             (found[0].name.to_string(), found[0].state)
         };
         let first = look(1);

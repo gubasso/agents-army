@@ -2,14 +2,14 @@
 //! on its stdin and prints one.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::process;
+use super::{json, process};
 
 /// The version of the object that an action gets.
 const SCHEMA_VERSION: u32 = 1;
@@ -47,15 +47,7 @@ pub async fn act(
     input: &(impl Serialize + Sync),
     limit: Duration,
 ) -> Result<Vec<u8>, ActionError> {
-    let failed = |why: String| ActionError::Failed(action, why);
-    let Some((program, arguments)) = command.split_first() else {
-        return Err(failed("it names no program".to_owned()));
-    };
-    let input = Input {
-        schema_version: SCHEMA_VERSION,
-        content: input,
-    };
-    let input = serde_json::to_vec(&input).map_err(|error| failed(error.to_string()))?;
+    let (program, _) = command.split_first().ok_or_else(|| no_program(action))?;
     let mut start = if program == OWN_NAME {
         // The running program is the one that the profile comes from. It needs
         // no `PATH`, and an update does not change it.
@@ -65,10 +57,61 @@ pub async fn act(
     } else {
         Command::new(program)
     };
-    start.args(arguments);
+    start.args(&command[1..]);
+    run(action, program, start, input, limit).await
+}
+
+/// The same in a scope of its own in the systemd of the user, so that each program that
+/// the action starts goes on after the end of the service. Where no `systemd-run` is,
+/// the unit of the service keeps them.
+pub async fn act_apart(
+    action: &'static str,
+    command: &[String],
+    input: &(impl Serialize + Sync),
+    limit: Duration,
+) -> Result<Vec<u8>, ActionError> {
+    let (program, _) = command.split_first().ok_or_else(|| no_program(action))?;
+    let path = std::env::var("PATH").unwrap_or_default();
+    let Some(systemd_run) = process::find_program("systemd-run", &path) else {
+        return act(action, command, input, limit).await;
+    };
+    // `systemd-run` becomes the program, so it cannot name itself.
+    let own = format!("/proc/{}/exe", std::process::id());
+    let file = if program == OWN_NAME {
+        Path::new(&own)
+    } else {
+        let file = Path::new(program);
+        if process::find_program(program, &path).is_none() && !file.exists() {
+            return Err(ActionError::Missing(program.clone()));
+        }
+        file
+    };
+    let mut start = Command::new(systemd_run);
+    start.args(["--user", "--scope", "--quiet", "--collect", "--"]);
+    start.arg(file).args(&command[1..]);
+    run(action, program, start, input, limit).await
+}
+
+fn no_program(action: &'static str) -> ActionError {
+    ActionError::Failed(action, "it names no program".to_owned())
+}
+
+async fn run(
+    action: &'static str,
+    program: &str,
+    start: Command,
+    input: &(impl Serialize + Sync),
+    limit: Duration,
+) -> Result<Vec<u8>, ActionError> {
+    let failed = |why: String| ActionError::Failed(action, why);
+    let input = Input {
+        schema_version: SCHEMA_VERSION,
+        content: input,
+    };
+    let input = serde_json::to_vec(&input).map_err(|error| failed(error.to_string()))?;
     let done = process::run(start, &input, limit).await;
     let done = done.map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => ActionError::Missing(program.clone()),
+        io::ErrorKind::NotFound => ActionError::Missing(program.to_owned()),
         _ => failed(error.to_string()),
     })?;
     if done.is_ok {
@@ -85,7 +128,8 @@ pub async fn act(
 
 pub fn parse<T: DeserializeOwned>(action: &'static str, printed: &[u8]) -> Result<T, ActionError> {
     serde_json::from_slice(printed).map_err(|error| {
-        let why = format!("its answer cannot be read: {error}");
+        let why = json::mistake(printed, &error);
+        let why = format!("its answer cannot be read: {why}");
         ActionError::Failed(action, why)
     })
 }

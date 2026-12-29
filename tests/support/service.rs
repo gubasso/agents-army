@@ -3,20 +3,21 @@
 //! It starts the service again after each end that nobody asked for, as the
 //! unit does under systemd.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use rustix::process::Signal;
 
-use super::process::signal;
-use super::protocol::Answer;
+use super::process::{family, is_running, processes, signal};
+use super::protocol::{Answer, Unit};
+use super::terminal::failure;
 use super::wait::{SOON, look_until, wait_for};
 
 const UNIT: &str = "agents-army.service";
@@ -27,6 +28,10 @@ struct State {
     wanted: bool,
     enabled: bool,
     pid: Option<i32>,
+    /// The process that holds the control group of the service.
+    group: Option<i32>,
+    /// The names of the units that `systemd-run` started, and that still run.
+    units: BTreeSet<String>,
     /// The supervisor thread of the last start. An older one ends itself.
     turn: u32,
     ends: Vec<i32>,
@@ -40,6 +45,8 @@ pub struct Service {
     pub(super) unit: PathBuf,
     socket: PathBuf,
     log: PathBuf,
+    /// It holds a file for each scope that `systemd-run` started.
+    scopes: PathBuf,
     home: PathBuf,
     env: BTreeMap<String, String>,
 }
@@ -49,6 +56,7 @@ impl Service {
         unit: PathBuf,
         socket: PathBuf,
         log: PathBuf,
+        scopes: PathBuf,
         home: PathBuf,
         env: BTreeMap<String, String>,
     ) -> Self {
@@ -57,6 +65,7 @@ impl Service {
             unit,
             socket,
             log,
+            scopes,
             home,
             env,
         }
@@ -81,6 +90,101 @@ impl Service {
         (!words.is_empty()).then_some(words)
     }
 
+    /// The `KillMode` of the unit of the service, where it has one.
+    fn kill_mode(&self) -> Option<String> {
+        let unit = fs::read_to_string(&self.unit).ok()?;
+        let mut lines = unit.lines();
+        let mode = lines.find_map(|line| line.strip_prefix("KillMode="))?;
+        Some(mode.trim().to_owned())
+    }
+
+    /// The words that run a program as the main one of a unit.
+    fn in_a_control_group(&self, words: &[String], kill_mode: Option<&str>) -> Vec<String> {
+        let before = [
+            super::world::fake_program().to_string_lossy().into_owned(),
+            "unit".to_owned(),
+            self.scopes.to_string_lossy().into_owned(),
+            kill_mode.unwrap_or("control-group").to_owned(),
+        ];
+        [&before, words].concat()
+    }
+
+    /// The processes below the one that holds a control group, without each scope.
+    fn members(&self, group: i32) -> Vec<i32> {
+        let all = family(group);
+        let mut spared: Vec<i32> = vec![];
+        let mut members = vec![];
+        for process in all.iter().filter(|process| process.pid != group) {
+            if spared.contains(&process.parent)
+                || self.scopes.join(process.pid.to_string()).exists()
+            {
+                spared.push(process.pid);
+            } else {
+                members.push(process.pid);
+            }
+        }
+        members
+    }
+
+    /// `systemd-run --user <program>`: a service of its own, as a child of
+    /// systemd and not of the caller.
+    pub(super) fn run_a_unit(&self, unit: &Unit) -> Answer {
+        let mut state = self.state();
+        if let Some(name) = &unit.name
+            && !state.units.insert(name.clone())
+        {
+            return failure(&format!("Unit {name} was already loaded."));
+        }
+        let mut words = state.start.clone();
+        drop(state);
+        words.extend_from_slice(&unit.argv);
+        let words = self.in_a_control_group(&words, unit.kill_mode.as_deref());
+        let mut command = Command::new(&words[0]);
+        command
+            .args(&words[1..])
+            .current_dir(unit.dir.as_ref().unwrap_or(&self.home))
+            .env_clear()
+            .envs(&self.env)
+            .envs(&unit.env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(caller) = unit.streams_of {
+            let open = |number: u8, write: bool| {
+                let path = format!("/proc/{caller}/fd/{number}");
+                let file = fs::OpenOptions::new().read(!write).write(write).open(path);
+                file.map_or_else(|_| Stdio::null(), Stdio::from)
+            };
+            command
+                .stdin(open(0, false))
+                .stdout(open(1, true))
+                .stderr(open(2, true));
+        }
+        let child = command.spawn();
+        // It holds copies of the streams, and the caller waits for their end.
+        drop(command);
+        let service = self.clone();
+        let name = unit.name.clone();
+        let wait = move |mut child: Child| {
+            let status = child.wait();
+            if let Some(name) = name {
+                service.state().units.remove(&name);
+            }
+            status.ok().and_then(|status| status.code()).unwrap_or(1)
+        };
+        match child {
+            Err(error) => failure(&error.to_string()),
+            Ok(child) if unit.wait => Answer {
+                code: wait(child),
+                ..Answer::default()
+            },
+            Ok(child) => {
+                thread::spawn(move || wait(child));
+                Answer::default()
+            }
+        }
+    }
+
     /// Start the unit, and go on when its process runs.
     pub(super) fn start(&self) -> Result<(), String> {
         let Some(command) = self.command() else {
@@ -97,6 +201,7 @@ impl Service {
         let mut words = state.start.clone();
         drop(state);
         words.extend(command);
+        let words = self.in_a_control_group(&words, self.kill_mode().as_deref());
         let service = self.clone();
         thread::spawn(move || service.supervise(turn, &words));
         Ok(())
@@ -127,10 +232,11 @@ impl Service {
                     .stdout(out)
                     .stderr(err)
                     .spawn();
-                state.pid = child
+                state.group = child
                     .as_ref()
                     .ok()
                     .and_then(|child| i32::try_from(child.id()).ok());
+                state.pid = state.group.and_then(main_process);
                 child
             };
             let code = child
@@ -147,6 +253,7 @@ impl Service {
             let _ = look_until(SOON, || (!self.takes_connections()).then_some(()));
             let mut state = self.state();
             state.pid = None;
+            state.group = None;
             state.ends.push(code);
             drop(state);
             thread::sleep(RESTART_AFTER);
@@ -195,7 +302,13 @@ impl Service {
     /// Stop the unit.
     pub fn stop(&self) {
         self.state().wanted = false;
+        let group = self.state().group;
         if let Some(pid) = self.pid() {
+            if self.kill_mode().is_none_or(|mode| mode == "control-group") {
+                for pid in group.into_iter().flat_map(|group| self.members(group)) {
+                    signal(pid, Signal::TERM);
+                }
+            }
             signal(pid, Signal::TERM);
             if look_until(SOON, || self.pid().is_none().then_some(())).is_none() {
                 signal(pid, Signal::KILL);
@@ -233,7 +346,19 @@ impl Service {
     pub(super) fn systemctl(&self, argv: &[String]) -> Answer {
         let words: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
         let now = words.contains(&"--now");
-        let verb = words.iter().find(|word| !word.starts_with('-'));
+        let mut plain = words.iter().filter(|word| !word.starts_with('-'));
+        let verb = plain.next();
+        // Only the unit of the service is known, so no verb hits it by mistake.
+        let acts = matches!(verb, Some(&("start" | "stop" | "restart" | "is-active")));
+        if let Some(other) = plain.next().filter(|_| acts)
+            && other.trim_end_matches(".service") != UNIT.trim_end_matches(".service")
+        {
+            return Answer {
+                code: 5,
+                stderr: format!("Unit {other} not loaded.\n"),
+                ..Answer::default()
+            };
+        }
         let result = match verb.copied() {
             Some("start") => self.start(),
             Some("stop") => {
@@ -355,6 +480,20 @@ impl Service {
             ..Answer::default()
         }
     }
+}
+
+/// The first child of the process that holds a control group. It is the main
+/// process of the unit.
+fn main_process(group: i32) -> Option<i32> {
+    look_until(SOON, || {
+        if !is_running(group) {
+            return Some(None);
+        }
+        let mut all = processes().into_iter();
+        let main = all.find(|process| process.parent == group)?;
+        Some(Some(main.pid))
+    })
+    .flatten()
 }
 
 fn say(yes: bool, one: &str, other: &str, code: i32) -> Answer {

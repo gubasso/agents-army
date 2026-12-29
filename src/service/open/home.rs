@@ -17,6 +17,8 @@ pub struct HomeFolder {
     pub project: Option<PathBuf>,
     /// The name of the project and its root.
     pub project_folder: Option<(String, PathBuf)>,
+    /// The name of the checkout or the worktree where the session works.
+    pub name_of_the_folder: Option<String>,
     /// The folder that the caller gave, where it is not the home.
     pub instead_of: Option<String>,
 }
@@ -36,15 +38,17 @@ pub fn find(
     home: Home,
     folders: Folders<'_>,
     (superior, caller): (Option<&Session>, Option<&Session>),
-    of_the_general: PathBuf,
+    of_the_general: impl FnOnce() -> Result<PathBuf, Failure>,
     is_beside: bool,
 ) -> Result<HomeFolder, Failure> {
     if home == Home::OfTheGeneral {
+        let of_the_general = of_the_general()?;
         return Ok(HomeFolder {
             instead_of: other_than(folders.given, &of_the_general),
             dir: of_the_general,
             project: None,
             project_folder: None,
+            name_of_the_folder: None,
         });
     }
     // An aide of a captain works in the project of the captain.
@@ -52,21 +56,13 @@ pub fn find(
         .filter(|_| is_beside)
         .map(|session| session.project.as_deref().unwrap_or(&session.dir));
     let beside = beside.map(|folder| folder.display().to_string());
-    let asked = folders.given.or(beside.as_deref()).unwrap_or(folders.from);
+    let asked = beside.as_deref().or(folders.given).unwrap_or(folders.from);
     let checkout = checkout_that_holds(asked)?;
     let known = [caller, superior].into_iter().flatten();
     let known: Vec<&Path> = known.filter_map(|one| one.project.as_deref()).collect();
     let root = checkout
         .root(&known)
         .ok_or_else(|| no_project(asked, &checkout))?;
-    if is_beside && superior.is_some_and(|one| one.project.as_ref() != Some(&root)) {
-        let why = format!(
-            "`{}` is in another project than the superior",
-            visible(asked)
-        );
-        return Err(refused("sessions/other-project", why)
-            .next("Give a folder of the project of the superior, or none."));
-    }
     let dir = match home {
         _ if home != Home::Given && !checkout.is_linked_worktree => Some(root.clone()),
         Home::Given | Home::WorktreeOrMain => (!checkout.has_no_files).then_some(checkout.top),
@@ -77,9 +73,13 @@ pub fn find(
         let why = format!("`{}` leads to no checkout of the project", visible(asked));
         refused("sessions/no-checkout", why).next("Give the folder of a checkout or a worktree.")
     })?;
-    let name = root.file_name().unwrap_or(root.as_os_str());
-    let name = name.to_string_lossy().into_owned();
+    let name_of = |folder: &Path| {
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        name.to_string_lossy().into_owned()
+    };
+    let name = name_of(&root);
     Ok(HomeFolder {
+        name_of_the_folder: Some(name_of(&dir)),
         instead_of: other_than(Some(folders.given.unwrap_or(folders.from)), &dir),
         dir,
         project_folder: Some((name, root.clone())),

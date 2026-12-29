@@ -23,7 +23,10 @@ pub enum Role {
     Interpreter,
     Sudo,
     Systemctl,
+    SystemdRun,
     Terminal,
+    /// The program behind one window, where each window has a program of its own.
+    Window,
 }
 
 /// How a program was started.
@@ -63,6 +66,20 @@ pub enum ToFake {
     Welcome(Plan),
     Answer(Answer),
     Do { id: u64, order: Order },
+}
+
+/// A program that `systemd-run` gives to systemd.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Unit {
+    pub name: Option<String>,
+    pub argv: Vec<String>,
+    pub dir: Option<PathBuf>,
+    pub env: BTreeMap<String, String>,
+    /// The process that lends its three streams.
+    pub streams_of: Option<i32>,
+    /// Whether the caller waits for the end.
+    pub wait: bool,
+    pub kill_mode: Option<String>,
 }
 
 /// What a program prints, and how it ends.
@@ -147,6 +164,13 @@ pub enum Order {
     },
     End {
         code: i32,
+    },
+    /// Start a program on this terminal, and go on. The result is its process.
+    Start {
+        argv: Vec<String>,
+        dir: PathBuf,
+        env: BTreeMap<String, String>,
+        terminal: PathBuf,
     },
 
     // The orders of an agent.

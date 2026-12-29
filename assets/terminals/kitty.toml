@@ -1,7 +1,11 @@
-# kitty, through its remote control. It needs these two lines in kitty.conf:
+# kitty, through its remote control. Each window that the program opens is a kitty of
+# its own, with a socket in the folder `$XDG_RUNTIME_DIR/kitty/`.
+#
+# The program also finds the windows of your own kitty when it listens there. Make the
+# folder before kitty starts, and write these two lines into kitty.conf:
 #
 #   allow_remote_control socket-only
-#   listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}
+#   listen_on unix:${XDG_RUNTIME_DIR}/kitty/{kitty_pid}
 #
 # The permissions of a file protect this socket. Nothing protects an abstract one,
 # such as `unix:@kitty`, from another process in the same network.

@@ -10,6 +10,7 @@ use super::desktop::Desktop;
 use super::process::family;
 use super::protocol::Answer;
 use super::pty::{Pty, WIDE};
+use super::server::Fake;
 use super::wait::wait_for;
 
 /// One tab, with one terminal for each program that `open` got for it.
@@ -58,6 +59,8 @@ struct Window {
     on_the_desktop: String,
     front: String,
     tabs: Vec<Tab>,
+    /// Its own program. Without one, the terminal is a part of the test.
+    program: Option<Fake>,
 }
 
 #[derive(Default)]
@@ -66,6 +69,8 @@ struct State {
     next: u32,
     start: Vec<String>,
     interruption: Option<Interruption>,
+    /// The program of this window runs, and answers no action.
+    silent: Option<String>,
 }
 
 /// It gets the environment of the new tab.
@@ -110,6 +115,13 @@ impl Terminal {
             tab,
             act: Box::new(act),
         });
+    }
+
+    /// The program of the window with this session answers nothing, or it answers
+    /// again.
+    pub(super) fn set_silent(&self, session: Option<&str>) {
+        let window = session.map(|name| self.tab_of(name).window);
+        self.state().silent = window;
     }
 
     /// The state, without each tab whose programs ended. A tab closes with its
@@ -165,6 +177,16 @@ impl Terminal {
         })
     }
 
+    /// The tab where a program runs.
+    #[track_caller]
+    #[must_use]
+    pub fn tab_with(&self, program: &Pty) -> Tab {
+        self.tabs()
+            .into_iter()
+            .find(|tab| tab.panes.iter().any(|pane| pane.pid == program.pid))
+            .unwrap_or_else(|| panic!("no tab runs `{}`", program.argv.join(" ")))
+    }
+
     /// The titles of the tabs in the window of a session, in their order.
     #[track_caller]
     #[must_use]
@@ -201,7 +223,48 @@ impl Terminal {
         env: &BTreeMap<String, String>,
     ) -> std::io::Result<Tab> {
         let commands = [argv.to_vec()];
-        self.open(None, None, "by hand", None, dir, &commands, env)
+        self.open(None, None, None, "by hand", None, dir, &commands, env)
+    }
+
+    /// The user opens a tab directly after another one.
+    pub(super) fn open_after(
+        &self,
+        tab: &Tab,
+        argv: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> std::io::Result<Tab> {
+        let mut tabs = self.tabs();
+        tabs.retain(|other| other.window == tab.window);
+        let place = tabs.iter().position(|other| other.id == tab.id);
+        let place = place.map(|place| place + 1);
+        let commands = [argv.to_vec()];
+        let window = Some(tab.window.as_str());
+        self.open(
+            None, window, place, "by hand", None, &tab.dir, &commands, env,
+        )
+    }
+
+    /// The user starts a program beside the one of a tab, in the same tab.
+    pub(super) fn open_beside(
+        &self,
+        tab: &Tab,
+        argv: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> std::io::Result<Pty> {
+        let mut state = self.state();
+        let start = state.start.clone();
+        let window = state.windows.iter_mut().find(|one| one.id == tab.window);
+        let window =
+            window.ok_or_else(|| std::io::Error::other(format!("lark: no tab {}", tab.id)))?;
+        let pane = match &window.program {
+            Some(program) => Pty::start_in(program, argv, &tab.dir, env, WIDE)?,
+            None => Pty::start(&start, argv, &tab.dir, env, WIDE)?,
+        };
+        for tab in window.tabs.iter_mut().filter(|other| other.id == tab.id) {
+            tab.panes.push(pane.clone());
+        }
+        drop(state);
+        Ok(pane)
     }
 
     pub(super) fn after_boot(&self, start: Vec<String>) {
@@ -218,6 +281,7 @@ impl Terminal {
     )]
     fn open(
         &self,
+        program: Option<Fake>,
         window: Option<&str>,
         position: Option<usize>,
         title: &str,
@@ -235,13 +299,20 @@ impl Terminal {
                 .ok_or_else(|| std::io::Error::other(format!("lark: no window {id}")))?,
             None => state.windows.len(),
         };
+        let program = state
+            .windows
+            .get(place)
+            .map_or(program, |window| window.program.clone());
         let panes = commands
             .iter()
             .map(|argv| {
                 if argv.is_empty() {
                     return Err(std::io::Error::other("lark: an empty command"));
                 }
-                Pty::start(&state.start, argv, dir, env, WIDE)
+                program.as_ref().map_or_else(
+                    || Pty::start(&state.start, argv, dir, env, WIDE),
+                    |program| Pty::start_in(program, argv, dir, env, WIDE),
+                )
             })
             .collect::<std::io::Result<Vec<_>>>()?;
         if panes.is_empty() {
@@ -256,6 +327,7 @@ impl Terminal {
                 on_the_desktop: self.desktop.add_window(),
                 front: tab_id.clone(),
                 tabs: Vec::new(),
+                program,
             });
         }
         let window = &mut state.windows[place];
@@ -277,10 +349,19 @@ impl Terminal {
     fn find(&self, input: &Value) -> Result<Tab, Answer> {
         let window = input["window"].as_str().unwrap_or_default();
         let id = input["tab"].as_str().unwrap_or_default();
+        self.must_answer(Some(window))?;
         self.tabs()
             .into_iter()
             .find(|tab| tab.id == id && tab.window == window)
             .ok_or_else(|| failure(&format!("lark: no tab {id} in the window {window}")))
+    }
+
+    fn must_answer(&self, window: Option<&str>) -> Result<(), Answer> {
+        let silent = self.state().silent.clone();
+        if silent.is_some() && silent.as_deref() == window {
+            return Err(failure("lark: the window gives no answer"));
+        }
+        Ok(())
     }
 
     fn find_pane(&self, input: &Value) -> Result<Pty, Answer> {
@@ -292,18 +373,45 @@ impl Terminal {
             .ok_or_else(|| failure(&format!("lark: no process {pid} in the tab {}", tab.id)))
     }
 
-    /// One action of the terminal profile.
-    pub(super) fn act(&self, action: &str, input: &Value) -> Answer {
-        self.try_act(action, input).unwrap_or_else(|answer| answer)
+    /// End the part of a tab where a process runs, or the whole tab. What stays of
+    /// a tab is the tab of no session.
+    fn close(&self, input: &Value) -> Result<Answer, Answer> {
+        let tab = self.find(input)?;
+        if input["pid"].is_null() {
+            tab.close();
+            return Ok(Answer::default());
+        }
+        let closed = self.find_pane(input)?;
+        closed.close();
+        closed.wait_for_the_end();
+        for window in &mut self.state().windows {
+            for left in window.tabs.iter_mut().filter(|left| left.id == tab.id) {
+                left.panes.retain(|pane| pane.pid != closed.pid);
+                left.session = None;
+            }
+        }
+        Ok(Answer::default())
     }
 
-    fn try_act(&self, action: &str, input: &Value) -> Result<Answer, Answer> {
+    /// One action of the terminal profile.
+    /// `program` is the one that a new window has.
+    pub(super) fn act(&self, action: &str, input: &Value, program: Option<Fake>) -> Answer {
+        let answer = self.try_act(action, input, program);
+        answer.unwrap_or_else(|answer| answer)
+    }
+
+    fn try_act(
+        &self,
+        action: &str,
+        input: &Value,
+        program: Option<Fake>,
+    ) -> Result<Answer, Answer> {
         if input["schema_version"] != 1 {
             return Err(failure("lark: no schema_version 1 on stdin"));
         }
         match action {
             "list" => Ok(success(&self.list())),
-            "open" => self.open_from(input),
+            "open" => self.open_from(input, program),
             "focus" => {
                 let tab = self.find(input)?;
                 for window in &mut self.state().windows {
@@ -314,10 +422,7 @@ impl Terminal {
                 self.desktop.set_focus(&tab.desktop_window);
                 Ok(Answer::default())
             }
-            "close" => {
-                self.find(input)?.close();
-                Ok(Answer::default())
-            }
+            "close" => self.close(input),
             "screen" => Ok(success(&json!({ "text": self.find_pane(input)?.screen() }))),
             "type" => {
                 let text = input["text"].as_str().unwrap_or_default();
@@ -333,10 +438,11 @@ impl Terminal {
     }
 
     fn list(&self) -> Value {
-        let windows: Vec<Value> = self
-            .state()
+        let state = self.state();
+        let windows: Vec<Value> = state
             .windows
             .iter()
+            .filter(|window| state.silent.as_ref() != Some(&window.id))
             .map(|window| {
                 let tabs: Vec<Value> = window
                     .tabs
@@ -363,10 +469,13 @@ impl Terminal {
                 })
             })
             .collect();
+        if state.silent.is_some() {
+            return json!({ "windows": windows, "complete": false });
+        }
         json!({ "windows": windows })
     }
 
-    fn open_from(&self, input: &Value) -> Result<Answer, Answer> {
+    fn open_from(&self, input: &Value, program: Option<Fake>) -> Result<Answer, Answer> {
         let wrong = |field: &str| failure(&format!("lark: the field `{field}` is wrong: {input}"));
         let commands: Vec<Vec<String>> =
             serde_json::from_value(input["commands"].clone()).map_err(|_| wrong("commands"))?;
@@ -376,6 +485,7 @@ impl Terminal {
         let title = input["title"].as_str().ok_or_else(|| wrong("title"))?;
         let position: Option<usize> =
             serde_json::from_value(input["position"].clone()).map_err(|_| wrong("position"))?;
+        self.must_answer(input["window"].as_str())?;
         let interruption = self.state().interruption.take();
         let mut act_after = None;
         if let Some(Interruption { tab, act }) = interruption {
@@ -390,6 +500,7 @@ impl Terminal {
         }
         let tab = self
             .open(
+                program,
                 input["window"].as_str(),
                 position,
                 title,

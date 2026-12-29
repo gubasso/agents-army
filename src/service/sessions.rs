@@ -177,11 +177,6 @@ impl Sessions {
         session_socket(&self.runtime, session.name.as_str())
     }
 
-    /// The folder of the sockets.
-    pub fn runtime(&self) -> &Path {
-        &self.runtime
-    }
-
     /// Open the socket of a session. Who connects there is that session.
     pub fn listen(&self, session: &Session) -> std::io::Result<()> {
         let listener = socket::listen_for_a_session(&self.socket_of(session))?;
@@ -241,7 +236,7 @@ pub fn failed(what: &str, error: &StateError) -> Failure {
 
 /// The failure of a name that no session has.
 pub fn unknown(name: &str, names: &[String], what: &str) -> Failure {
-    if let Err(error @ NoName::Form) = SessionName::parse(name) {
+    if let Err(error @ NoName::Form(_)) = SessionName::parse(name) {
         let why = format!("`{}` is no name of a session: {error}", visible(name));
         return Failure::new(Exit::WrongUse, "sessions/name", what, why)
             .next("Run `agents-army list`, which shows each session.");

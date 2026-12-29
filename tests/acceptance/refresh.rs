@@ -12,7 +12,8 @@ use crate::support::{Agent, AgentProfile, BRIEF, Output, Way, World, never_withi
 fn story(mark: &str) -> String {
     format!(
         "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\n{mark}\n\n\
-         ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n"
+         ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n"
     )
 }
 
@@ -268,7 +269,12 @@ fn refresh_needs_a_passed_handoff() {
     };
 
     let complete = story("The cause is the cache.");
-    let no_steps = complete.replace("## Next steps\n\n1. The button.\n\n", "");
+    let no_steps = complete.replace(
+        "\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n",
+        "",
+    );
     let two_gaps = no_steps.replace("## Goal\n\nThe shop works.\n\n", "");
     let write = |story: &str| {
         let _ = worker

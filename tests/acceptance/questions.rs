@@ -120,6 +120,27 @@ fn only_the_user_answers() {
     });
 }
 
+/// Neither the user nor an agent with no rank can ask.
+#[track_caller]
+fn only_a_ranked_session_asks(world: &World, dir: &Path) {
+    let words = ["ask", "Which one?", "--context", "Two doors.", "--open"];
+    let no_question = || {
+        let items = world.pending();
+        assert!(
+            items.iter().all(|item| item["kind"] != "decision"),
+            "{items:?}"
+        );
+    };
+    let _ = world.user_in(dir, &words).refused();
+    no_question();
+    let agent = world.agent_on(world.in_lark(dir, &["claude"]).main());
+    let _ = agent.wait_until_idle();
+    let _ = world.unknown_session(dir);
+    let _ = agent.run(&words).refused().error_says("agents-army adopt");
+    no_question();
+    agent.kill();
+}
+
 // VERIFIES questions:question-carries-its-context
 #[test]
 fn question_carries_its_context() {
@@ -151,6 +172,7 @@ fn question_carries_its_context() {
     );
     let two_lines = ["--option", "the left one\nor the right one"];
     refused(&[&["Which one?"], &context, &left, &two_lines], "line");
+    only_a_ranked_session_asks(&world, &shop.dir);
 
     let words = [
         &["ask", "Which one?"][..],
@@ -306,10 +328,19 @@ fn waiting_task_is_blocked() {
     assert_eq!(world.pending().len(), 2);
     assert_eq!(task(&captain, "add-login")["waits_for"], waits);
     assert_eq!(task(&captain, "add-cart")["status"], "doing");
-    let _ = captain
-        .run(&["task", "show", "add-cart"])
-        .ok()
-        .says(&of_the_worker);
+    let _ = captain.run(&["task", "list"]).ok().says(&of_the_worker);
+    let waits_for = || {
+        let list = captain.run(&["task", "list", "--json"]).ok().json();
+        let mut tasks = list["tasks"].as_array().unwrap().iter();
+        let cart = tasks.find(|task| task["id"] == "add-cart").unwrap();
+        assert_eq!(cart["ready"], false, "{cart}");
+        cart["blocked_by"].clone()
+    };
+    let entry = format!("decision:{of_the_worker}");
+    assert_eq!(waits_for(), serde_json::json!([entry]));
+    let _ = world.user(&["answer", &of_the_worker, "a cup"]).ok();
+    assert_eq!(waits_for(), serde_json::json!([]));
+    assert_eq!(task(&captain, "add-cart")["status"], "doing");
 
     // One message can name the task more than once.
     let news = |agent: &Agent| {
@@ -514,11 +545,7 @@ fn helper_takes_a_question() {
 
     let first = worker.ask("Which way to the shop?");
     let words = ["assign", &first, "aide-captain-shop-login"];
-    // Only the user and the superior of the aide give it, and only to an aide.
-    for caller in [&worker, &general, &of_the_general] {
-        let _ = caller.run(&words).refused();
-    }
-    let _ = captain.run(&["assign", &first, "aide-news"]).refused();
+    // The user and each session give it, and only to an aide.
     for other in ["worker-shop", "lieutenant-shop", "captain-shop", "general"] {
         let _ = world.user(&["assign", &first, other]).refused();
     }
@@ -535,12 +562,33 @@ fn helper_takes_a_question() {
     whole_item(&aide, "Which way to the shop?");
     let second = worker.ask("Which way to the sea?");
     let words = ["assign", &second, "aide-captain-shop-login"];
-    let _ = captain.run(&words).ok();
+    let _ = worker.run(&words).ok();
     whole_item(&aide, "Which way to the sea?");
-    // The superior of the aide is not the superior of the session that asked.
+    // The aide can stand under another superior, and an aide can give it too.
     let third = worker.ask("Which way to the hill?");
-    let _ = general.run(&["assign", &third, "aide-news"]).ok();
+    let _ = captain.run(&["assign", &third, "aide-news"]).ok();
     whole_item(&of_the_general, "Which way to the hill?");
+    let words = ["assign", &third, "aide-captain-shop-login"];
+    let _ = of_the_general.run(&words).ok();
+    whole_item(&aide, "Which way to the hill?");
+
+    // A second aide gets it beside the first one, also when it does not run.
+    let other = world.open_under(&captain, "aide-captain-shop-cart", "aide", &shop.dir);
+    let words = ["assign", &first, "aide-captain-shop-cart"];
+    let _ = captain.run(&words).ok();
+    whole_item(&other, "Which way to the shop?");
+    other.kill();
+    world.wait_for_session("aide-captain-shop-cart", "state", "ended");
+    let words = ["assign", &second, "aide-captain-shop-cart"];
+    let output = captain.run(&words).says("aide-captain-shop-cart");
+    let text = output.text().to_lowercase();
+    assert!(
+        text.contains("not run") || text.contains("ended"),
+        "{output}"
+    );
+    let _ = world.user(&["resume", "aide-captain-shop-cart"]).ok();
+    let other = world.agent("aide-captain-shop-cart");
+    whole_item(&other, "Which way to the sea?");
 
     let of_the_aides = [&aide, &of_the_general].map(|aide| aide.messages().len());
     let _ = world.user(&["answer", &first, "1"]).ok();
@@ -591,6 +639,15 @@ fn menus_only_where_the_user_works() {
     }
 }
 
+/// What the program adds to a turn that the user starts.
+#[track_caller]
+fn new_lines(agent: &Agent) -> Vec<String> {
+    let before = agent.messages().len();
+    agent.start_turn("How does it go?");
+    agent.end_turn();
+    agent.messages().split_off(before)
+}
+
 // VERIFIES questions:reminder-is-short
 #[test]
 fn reminder_is_short() {
@@ -605,29 +662,45 @@ fn reminder_is_short() {
     ];
     let _ = captain.run_with_stdin(&words, BRIEF).ok();
     let second = world.agent("second");
-    let new_lines = |agent: &Agent| {
-        let before = agent.messages().len();
-        agent.start_turn("How does it go?");
-        agent.end_turn();
-        agent.messages().split_off(before)
-    };
+    let aide = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
+    let free = world.open("free", "worker", &shop.dir);
     assert_eq!(new_lines(&general), Vec::<String>::new());
 
-    let questions = ["Which heron?", "Which robin?", "Which swan?", "Which wren?"];
-    for (agent, question) in [&captain, &worker, &worker, &second].iter().zip(questions) {
-        let _ = agent.ask(question);
-    }
-    let new = new_lines(&general);
-    assert_eq!(new.len(), 1, "{new:#?}");
-    let line = new[0].trim();
-    assert_eq!(line.lines().count(), 1, "{line}");
-    assert!(
-        line.contains('4') && line.contains("agents-army inbox"),
-        "{line}"
-    );
-    for question in questions {
-        assert!(!line.contains(question), "{line}");
-    }
+    let mut questions = ["Which heron?", "Which robin?", "Which swan?", "Which wren?"].into_iter();
+    let asked = [&captain, &worker, &worker, &second].map(|agent| {
+        let question = questions.next().unwrap();
+        agent.ask(question)
+    });
+    let reminds = |agent: &Agent, count: &str| {
+        let new = new_lines(agent);
+        assert_eq!(new.len(), 1, "{new:#?}");
+        let line = new[0].trim();
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert!(line.contains("agents-army inbox"), "{line}");
+        let mut words = line.split(|letter: char| !letter.is_alphanumeric());
+        assert!(words.any(|word| word == count), "no {count} in {line}");
+        for bird in ["heron", "robin", "swan", "wren", "owl"] {
+            assert!(!line.contains(bird), "{line}");
+        }
+    };
+    reminds(&general, "4");
     // The user does not work with this one.
     assert_eq!(new_lines(&worker), Vec::<String>::new());
+
+    // Items wait, and none of them for these two.
+    for agent in [&aide, &free] {
+        assert_eq!(new_lines(agent), Vec::<String>::new());
+    }
+    let _ = free.ask("Which owl?");
+    reminds(&general, "5");
+    reminds(&captain, "4");
+    reminds(&free, "1");
+    for id in &asked[2..] {
+        let _ = world.user(&["assign", id, "aide-captain-shop-one"]).ok();
+    }
+    for question in ["Which swan?", "Which wren?"] {
+        let _ = aide.wait_for_message(question);
+    }
+    let _ = aide.wait_until_idle();
+    reminds(&aide, "2");
 }

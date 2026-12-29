@@ -1,8 +1,6 @@
 //! `focus`: the place of a session, and its way to the front.
 
-use std::path::Path;
-
-use super::by_hand::{ByHand, Profiles};
+use super::by_hand::ByHand;
 use super::messages::caller_of;
 use super::people::People;
 use super::places::{self, Named, failed};
@@ -75,18 +73,33 @@ async fn place_of(
     let configuration = configuration_of(service, target)?;
     places::must_exist(&service.folders, &configuration, NOT_SHOWN)?;
     let found = find(service, target, &configuration).await?;
-    if is_the_user {
-        let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN)?;
+    let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN);
+    // A session reads only the place, and this part of it can be unknown.
+    let desktop = if is_the_user {
+        let desktop = desktop?;
         bring_to_the_front(desktop.as_ref(), &found).await?;
-    }
+        desktop
+    } else {
+        desktop.ok().flatten()
+    };
+    let desktop = desktop_of(desktop.as_ref(), &found).await;
     Ok(ShownPlace {
         name: name.to_owned(),
         terminal: found.terminal.name,
         window: found.place.window,
         tab: found.place.tab,
+        desktop,
         in_front: is_the_user,
         warnings: Vec::new(),
     })
+}
+
+/// The desktop of a tab, where the desktop knows one.
+async fn desktop_of(desktop: Option<&Named<Desktop>>, found: &Found) -> Option<String> {
+    let window = found.desktop_window.as_ref()?;
+    let all = places::desktops(desktop).await.ok()??;
+    let mut placed = all.windows.into_iter();
+    placed.find(|one| one.window == *window)?.desktop
 }
 
 /// Bring the tab of a session to the front for the user, also where a key names a
@@ -145,7 +158,14 @@ pub async fn find(
     let windows = places::windows(&terminal).await;
     let windows = windows.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
     let (place, desktop_window) = if let Some(windows) = &windows {
-        in_the_windows(service, target, windows).ok_or_else(none)?
+        let silent = || {
+            let terminal = &terminal.name;
+            let why = format!("a part of `{terminal}` gave no answer, so `{name}` can be there");
+            Failure::new(Exit::Failed, "places/no-answer", NOT_SHOWN, why)
+                .next("Look for a window that hangs, and try it again.")
+        };
+        let found = in_the_windows(target, windows);
+        found.ok_or_else(|| if windows.complete { none() } else { silent() })?
     } else {
         // This terminal cannot list its tabs.
         let tab = kept.ok_or_else(none)?;
@@ -162,17 +182,9 @@ pub async fn find(
     })
 }
 
-fn in_the_windows(
-    service: &Service,
-    target: Target<'_>,
-    windows: &Windows,
-) -> Option<(Place, Option<String>)> {
-    let profiles = Profiles::load(service);
+fn in_the_windows(target: Target<'_>, windows: &Windows) -> Option<(Place, Option<String>)> {
     let holds = |tab: &Tab| match target {
-        Target::Session(session) => {
-            let socket = service.sessions.socket_of(session);
-            holds_the_session(tab, session, &socket, &profiles)
-        }
+        Target::Session(session) => holds_the_session(tab, session),
         Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.id.pid),
     };
     windows.windows.iter().find_map(|window| {
@@ -187,7 +199,7 @@ fn in_the_windows(
 
 /// Whether a session runs in a tab: one that opened for it, or one where the user
 /// started it.
-pub fn holds_the_session(tab: &Tab, session: &Session, socket: &Path, profiles: &Profiles) -> bool {
+pub fn holds_the_session(tab: &Tab, session: &Session) -> bool {
     if let Some(name) = &tab.session {
         return name == session.name.as_str();
     }
@@ -195,7 +207,7 @@ pub fn holds_the_session(tab: &Tab, session: &Session, socket: &Path, profiles: 
     session.is_live()
         && tab.processes.iter().any(|process| {
             let process = processes::read(process.pid);
-            process.is_some_and(|process| profiles.is_one_of(&process, socket))
+            process.is_some_and(|process| session.has_the_process(process.id()))
         })
 }
 

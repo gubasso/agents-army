@@ -44,12 +44,18 @@ fn entry(id: &str, command: &[&str], profile: &str) -> (String, String) {
     (id.to_owned(), text)
 }
 
+/// The files that a new login shell of the user reads, one for each shell.
+const LOGIN_FILES: [&str; 3] = ["~/.bash_profile", "~/.profile", "~/.zprofile"];
+
 /// The programs of the host that each test finds on its `PATH`.
 const HOST_TOOLS: [&str; 31] = [
     "basename", "bash", "cat", "chmod", "cp", "cut", "date", "dirname", "env", "false", "git",
     "grep", "head", "id", "ls", "mkdir", "mktemp", "mv", "printf", "readlink", "rm", "sed", "sh",
     "sleep", "sort", "tail", "test", "touch", "tr", "true", "uname",
 ];
+
+/// The file that tells `lark` to start a program for each window.
+const WINDOWS_ARE_PROGRAMS: &str = "windows-are-programs";
 
 /// Each path below a folder, with its mode and its content.
 pub type Snapshot = BTreeMap<PathBuf, (u32, Vec<u8>)>;
@@ -206,6 +212,7 @@ impl World {
                 home.join(".config/systemd/user/agents-army.service"),
                 path.join("run/agents-army/user.sock"),
                 path.join("service.log"),
+                path.join("scopes"),
                 home,
                 env.clone(),
             ),
@@ -234,7 +241,7 @@ impl World {
                 let _ = writeln!(login, "export {name}='{value}'");
             }
         }
-        for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
+        for file in LOGIN_FILES {
             self.write(file, &login);
         }
         self.write(
@@ -246,12 +253,32 @@ impl World {
         let service = self.service.clone();
         self.registry
             .answer_with("systemctl", move |hello, _| service.systemctl(&hello.argv));
+        self.install("systemd-run", Role::SystemdRun);
+        let service = self.service.clone();
+        self.registry.answer_with("systemd-run", move |_, unit| {
+            serde_json::from_str(unit).map_or_else(
+                |error| super::terminal::failure(&format!("systemd-run: {error}")),
+                |unit| service.run_a_unit(&unit),
+            )
+        });
 
         self.install("lark", Role::Terminal);
         let terminal = self.terminal.clone();
+        let registry = Arc::downgrade(&self.registry);
+        let programs = self.root.path().join(WINDOWS_ARE_PROGRAMS);
         self.registry.answer_with("lark", move |hello, stdin| {
             let action = hello.argv.get(1).map_or("", String::as_str);
-            terminal.act(action, &serde_json::from_str(stdin).unwrap_or_default())
+            let input: Value = serde_json::from_str(stdin).unwrap_or_default();
+            let new = action == "open" && input["window"].is_null() && programs.exists();
+            // The action started it, and gave it the number of its own process.
+            let own = hello.pid.to_string();
+            let program = new.then(|| {
+                look_until(SOON, || {
+                    let mut all = registry.upgrade()?.all(Role::Window).into_iter();
+                    all.find(|fake| fake.hello.argv.get(2) == Some(&own))
+                })
+            });
+            terminal.act(action, &input, program.flatten())
         });
         self.write_terminal_profile(&["list", "open", "focus", "close", "screen", "type"]);
 
@@ -648,6 +675,30 @@ impl World {
         all
     }
 
+    /// From now on, each new window of `lark` is a program of its own. The action
+    /// `open` starts it in the background, as a terminal that did not run.
+    #[track_caller]
+    pub fn each_window_is_a_program(&self) {
+        let file = self.root.path().join(WINDOWS_ARE_PROGRAMS);
+        fs::write(file, "").unwrap_or_else(|error| panic!("lark: {error}"));
+    }
+
+    /// The service starts with ignored signals, as below a program that ignores
+    /// them. Call this before the service starts.
+    #[track_caller]
+    pub fn service_ignores_signals(&self) {
+        let unit = "~/.config/systemd/user/agents-army.service";
+        let text = self.read(unit);
+        let start = text
+            .lines()
+            .find_map(|line| line.strip_prefix("ExecStart="))
+            .unwrap_or_else(|| panic!("no `ExecStart` in {text}"));
+        let ignore = format!("trap '' HUP INT QUIT USR1 PIPE\nexec {start}\n");
+        self.install_shell_program("ignoring-service", &ignore);
+        let program = self.bin("ignoring-service").display().to_string();
+        self.write(unit, &text.replace(start, &program));
+    }
+
     /// Write the profile of `lark` with these actions only.
     #[track_caller]
     pub fn write_terminal_profile(&self, names: &[&str]) {
@@ -678,9 +729,9 @@ impl World {
         self.command(args).dir(dir).run()
     }
 
-    /// A command of the user with more than words, such as a stdin. No stream of
-    /// it is a terminal. A message and an answer run beside one, as in a pipe of a
-    /// shell, because they count as the user's own only with it.
+    /// A command of the user with more than words, such as a stdin. The user reads
+    /// its errors on a terminal, and its output goes into a pipe. A message and an
+    /// answer count as the user's own only beside a terminal, so they have one.
     #[must_use]
     pub fn command(&self, args: &[&str]) -> UserCommand {
         let mut argv = self.boot_words();
@@ -694,6 +745,7 @@ impl World {
             env: self.env.clone(),
             stdin: String::new(),
             beside_a_terminal: matches!(args.first(), Some(&"message" | &"answer")),
+            shows_its_errors: true,
         }
     }
 
@@ -747,6 +799,22 @@ impl World {
         });
     }
 
+    /// The next opening gets its tab, and then the window of a session gives no
+    /// answer, until [`World::each_window_answers`].
+    pub fn a_window_falls_silent_in_the_next_opening(&self, session: &str) {
+        let terminal = self.terminal.clone();
+        let session = session.to_owned();
+        self.terminal
+            .interrupt_the_next_open(TabOfAnOpening::OpensBefore, move |_| {
+                terminal.set_silent(Some(&session));
+            });
+    }
+
+    /// The silent window answers again.
+    pub fn each_window_answers(&self) {
+        self.terminal.set_silent(None);
+    }
+
     /// The next opening stops before its tab, until the test lets it go on. Then
     /// the tab opens, or `lark` fails with `no tab opened`.
     #[must_use]
@@ -776,11 +844,70 @@ impl World {
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
     }
 
+    /// The user starts a program in a new tab directly after the one of a session.
+    #[track_caller]
+    #[must_use]
+    pub fn in_a_tab_after(&self, session: &str, argv: &[&str]) -> Tab {
+        self.in_a_tab_behind(&self.terminal.tab_of(session), argv)
+    }
+
+    /// The user starts a program in a new tab directly after this one.
+    #[track_caller]
+    #[must_use]
+    pub fn in_a_tab_behind(&self, tab: &Tab, argv: &[&str]) -> Tab {
+        let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+        self.terminal
+            .open_after(tab, &argv, &self.terminal_env())
+            .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
+    }
+
+    /// The user opens the editor `quill` in the tab of a session, beside its agent,
+    /// and types a text that no file holds.
+    #[track_caller]
+    #[must_use]
+    pub fn unsaved_text_beside(&self, session: &str, text: &str) -> Pty {
+        self.unsaved_text_in(&self.terminal.tab_of(session), text)
+    }
+
+    /// The same in this tab.
+    #[track_caller]
+    #[must_use]
+    pub fn unsaved_text_in(&self, tab: &Tab, text: &str) -> Pty {
+        let argv = ["quill", "notes.md"].map(str::to_owned);
+        let pane = self
+            .terminal
+            .open_beside(tab, &argv, &self.terminal_env())
+            .unwrap_or_else(|error| panic!("`quill`: {error}"));
+        self.editor_on(&pane).draw(text);
+        let _ = pane.shows(text);
+        pane
+    }
+
+    /// Wait until the editor of a terminal runs.
+    #[track_caller]
+    fn editor_on(&self, terminal: &Pty) -> Editor {
+        let fake = wait_for("editor on this terminal", || {
+            let editors = self.registry.all(Role::Editor);
+            editors
+                .into_iter()
+                .find(|fake| fake.hello.pid == terminal.pid)
+        });
+        Editor { fake }
+    }
+
     fn terminal_env(&self) -> BTreeMap<String, String> {
         let mut env = self.env.clone();
         env.insert("TERM".to_owned(), "xterm-256color".to_owned());
         env.insert("EDITOR".to_owned(), "quill".to_owned());
         env
+    }
+
+    /// The login shell of the user sets no `EDITOR` from now on.
+    pub fn login_shell_names_no_editor(&self) {
+        for file in LOGIN_FILES {
+            let text = self.read(file).replace("export EDITOR=quill\n", "");
+            self.write(file, &text);
+        }
     }
 
     /// The user opens a session in a tab with no brief. The command starts in
@@ -1178,13 +1305,16 @@ pub struct UserCommand {
     env: BTreeMap<String, String>,
     stdin: String,
     beside_a_terminal: bool,
+    shows_its_errors: bool,
 }
 
 impl UserCommand {
-    /// The command runs far from each terminal, as from a timer.
+    /// The command runs far from each terminal, as from a timer or a menu of the
+    /// desktop. So nobody reads its errors.
     #[must_use]
     pub const fn with_no_terminal(mut self) -> Self {
         self.beside_a_terminal = false;
+        self.shows_its_errors = false;
         self
     }
 
@@ -1231,6 +1361,12 @@ impl UserCommand {
             words.splice(self.own..self.own, before);
             terminal
         });
+        let (errors, stderr) = if self.shows_its_errors {
+            let (errors, stderr) = super::pty::Errors::new().unwrap();
+            (Some(errors), Stdio::from(stderr))
+        } else {
+            (None, Stdio::piped())
+        };
         let mut child = Command::new(&words[0])
             .args(&words[1..])
             .current_dir(&self.dir)
@@ -1238,7 +1374,7 @@ impl UserCommand {
             .envs(&self.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(stderr)
             .spawn()
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")));
         if let Some(mut pipe) = child.stdin.take() {
@@ -1249,6 +1385,7 @@ impl UserCommand {
             argv,
             child,
             terminal,
+            errors,
         }
     }
 }
@@ -1258,6 +1395,7 @@ pub struct UserRun {
     argv: Vec<String>,
     child: Child,
     terminal: Option<OwnedFd>,
+    errors: Option<super::pty::Errors>,
 }
 
 impl UserRun {
@@ -1290,12 +1428,14 @@ impl UserRun {
         });
         drop(self.terminal);
         let output = output.unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")));
+        let errors = self.errors.map(super::pty::Errors::text);
+        let piped = || String::from_utf8_lossy(&output.stderr).into_owned();
         Output::new(
             &argv,
             Answer {
                 code: output.status.code().unwrap_or(-1),
                 stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: errors.unwrap_or_else(piped),
             },
         )
     }

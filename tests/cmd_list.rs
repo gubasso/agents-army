@@ -28,8 +28,9 @@ fn each_reader_gets_its_form() {
         .map(|line| line.split('\t').collect())
         .collect();
     assert_eq!(lines.len(), 2, "{list}");
-    assert_eq!(lines[0][..3], ["captain-shop", "captain", "user"]);
-    assert_eq!(lines[1][..3], ["worker-login", "worker", "captain-shop"]);
+    let top = "captain-shop";
+    assert_eq!(lines[0][..4], [top, "captain", "user", top]);
+    assert_eq!(lines[1][..4], ["worker-login", "worker", top, top]);
     assert!(!list.stdout.contains('\u{1b}'), "{list}");
     assert_eq!(list.stderr, "");
 
@@ -81,6 +82,86 @@ fn the_options_leave_sessions_out() {
     let _ = world.user(&words).refused().error_says("Downloads");
 }
 
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn the_sessions_of_one_chain_stand_together() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let two = world.open("two", "captain", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let _ = world.open_under(&two, "of-two", "worker", &shop.dir);
+    let _ = world.open_under(&one, "of-one", "worker", &shop.dir);
+    let names = ["one", "of-one", "two", "of-two", &name];
+    assert_eq!(world.session_names(), names);
+
+    assert_eq!(world.session("one")["conversation"], one.conversation());
+    by_hand.start_turn("Look here.");
+    world.wait_for_session(&name, "conversation", &by_hand.conversation());
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_session_whose_agent_does_not_run_yet_is_not_live() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--name=late"];
+    let call = world.command(&words).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    let session = world.session("late");
+    assert_eq!(session["state"], "starting");
+    assert!(session["conversation"].is_null());
+    assert_eq!(world.user(&["list", "--live"]).ok().stdout, "");
+    opening.go_on();
+    let _ = call.wait().ok();
+    world.wait_for_session("late", "state", "idle");
+    let _ = world.user(&["list", "--live"]).ok().says("late");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_tab_that_is_no_agent_yet_is_not_live() {
+    // The process of a tab runs the program until it becomes the agent. This one runs
+    // the program for longer, because it waits for its stdin.
+    let still_the_program = &["agents-army", "adapter", "kitty", "focus"][..];
+    for (becomes, is_live) in [(still_the_program, false), (&["sleep", "600"], true)] {
+        let world = World::new();
+        let shop = world.project("shop");
+        let _opening = world.hold_the_next_opening(true);
+        let words = ["open", "worker", "--name=late"];
+        let _call = world.command(&words).dir(&shop.dir).start();
+        let folder = world.state_dir().join("sessions");
+        let id = wait_for("the session", || {
+            let own = fs::read_dir(&folder).ok()?.next()?.unwrap();
+            own.file_name().into_string().ok()
+        });
+        let socket = world.runtime_dir().join("sessions/late/sock");
+        wait_for("its socket", || socket.exists().then_some(()));
+        let words = [&["agents-army", "start", &id, "--"], becomes].concat();
+        let own = [("AGENTS_ARMY_SOCKET", socket.to_str().unwrap())];
+        let tab = world.in_terminal_with(&words, &shop.dir, WIDE, &own);
+        // The service knows the process of the tab now.
+        let record = folder.join(&id).join("session.json");
+        wait_for("the process of the tab", || {
+            let text = fs::read(&record).ok()?;
+            let record: serde_json::Value = serde_json::from_slice(&text).ok()?;
+            record["first"]["pid"].is_number().then_some(())
+        });
+        if is_live {
+            wait_for("the program in the tab", || {
+                let shown = world.user(&["list", "--live"]).ok().stdout;
+                shown.contains("late").then_some(())
+            });
+        } else {
+            assert_eq!(world.user(&["list", "--live"]).ok().stdout, "");
+        }
+        assert_eq!(world.session("late")["state"], "starting");
+        assert_eq!(tab.end(), None, "{}", tab.screen());
+    }
+}
+
 // VERIFIES chain:unknown-session-stands-under-user
 #[test]
 fn an_agent_of_the_user_shows_as_long_as_it_runs() {
@@ -103,7 +184,8 @@ fn an_agent_of_the_user_shows_as_long_as_it_runs() {
     world.wait_for_session(&name, "state", "unknown");
     let row = world.user(&["list", "--live"]).ok();
     assert!(
-        row.stdout.starts_with(&format!("{name}\t-\tuser\t")),
+        row.stdout
+            .starts_with(&format!("{name}\t-\tuser\t{name}\t")),
         "{row}"
     );
 
@@ -432,4 +514,72 @@ fn a_session_whose_agent_lost_its_variable_stays_the_session() {
     let all = world.pending();
     let item = all.iter().find(|item| item["kind"] == "decision").unwrap();
     assert_eq!(item["session"], "one");
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn an_agent_belongs_to_a_session_as_long_as_its_parent_runs() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // It ends with the test, also after a failure.
+    let work = "touch ~/runs; until [ -e ~/end ] || [ ! -d ~ ]; do sleep 0.05; done\n";
+    world.install_shell_program("codex", work);
+    let agent = world.open("one", "worker", &shop.dir);
+    let start = "(trap '' HUP; codex >/dev/null 2>&1 </dev/null & \
+                 until [ -e apart ]; do sleep 0.05; done)";
+    let call = agent.start_program(&["sh", "-c", start]);
+    wait_for("the second agent", || {
+        world.path("~/runs").exists().then_some(())
+    });
+    assert_eq!(world.session_names(), ["one"]);
+    // It keeps the variable of the session, and has no way up to its agent.
+    world.write(&shop.dir.join("apart").display().to_string(), "");
+    let _ = call.wait().ok();
+    let name = world.unknown_session(&shop.dir);
+    assert_eq!(world.session(&name)["superior"], "user");
+    world.write("~/end", "");
+    wait_for("its end", || {
+        (world.session_names() == ["one"]).then_some(())
+    });
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn an_agent_with_no_event_belongs_to_the_session_that_started_it() {
+    let world = World::new();
+    // The agent stands below another program, has no variable, and reports nothing.
+    world.install_shell_program("bare", "env -u AGENTS_ARMY_SOCKET claude\n");
+    let work = "touch ~/runs; until [ -e ~/end ] || [ ! -d ~ ]; do sleep 0.05; done\n";
+    world.install_shell_program("claude", work);
+    world.enable_agent("claude", &["bare"], "claude");
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--new", "--name", "one"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    wait_for("the agent", || world.path("~/runs").exists().then_some(()));
+    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.session("one")["state"], "starting");
+    let _ = world.user(&["list", "--live"]).ok().says("one");
+    // Nobody tells the end of such an agent.
+    world.write("~/end", "");
+    let shown = || world.user(&["list", "--live"]).ok().stdout;
+    wait_for("its end", || shown().is_empty().then_some(()));
+    assert_eq!(world.session_names(), ["one"]);
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn an_agent_that_is_killed_ends_its_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let idle = world.open("one", "worker", &shop.dir);
+    let busy = world.open("two", "worker", &shop.dir);
+    let _other = world.open("three", "worker", &shop.dir);
+    busy.start_turn("Go on.");
+    world.wait_for_session("two", "state", "working");
+    idle.kill();
+    busy.kill();
+    for name in ["one", "two"] {
+        world.wait_for_session(name, "state", "ended");
+    }
+    assert_eq!(world.session("three")["state"], "idle");
 }

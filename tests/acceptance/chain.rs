@@ -662,11 +662,23 @@ fn one_captain_per_project() {
     let open = ["open", "captain", &folder, "--brief", "-", "--new"];
     let before = world.sessions();
 
-    for caller in [&general, &colonel] {
-        let output = caller.run_with_stdin(&open, BRIEF).refused();
-        assert!(output.stderr.contains("captain-shop"), "{output}");
+    let names_both = |output: Output| {
+        let output = output.refused();
+        // The first captain stands in the chain of the general.
+        let _ = output.error_says("captain-shop").error_says("general");
         assert_eq!(world.sessions(), before);
+    };
+    for caller in [&general, &colonel] {
+        names_both(caller.run_with_stdin(&open, BRIEF));
     }
+    for superior in ["general", "colonel-move"] {
+        let words = ["open", "captain", "--superior", superior, "--new"];
+        names_both(world.user_in(&fix, &words));
+    }
+    // With no `--new`, the user sees the captain that fits.
+    let words = ["open", "captain", "--superior", "general"];
+    let _ = world.user_in(&fix, &words).ok().says("captain-shop");
+    assert_eq!(world.sessions(), before);
     // A promotion and a move come to the same rule.
     let words = ["promote", "worker-shop", "captain", "--name", "second"];
     let _ = world.user(&words).refused().says("captain-shop");
@@ -717,6 +729,21 @@ fn captain_of_another_chain_warns() {
     let warning = warning.unwrap_or_else(|| panic!("no warning in {output}"));
     assert!(warning.contains("general"), "{output}");
     assert_eq!(superior(&world, "captain-third"), "user");
+
+    // The captain of another chain takes no place for the user either.
+    let blog = world.project("blog");
+    let _ = world.open("captain-blog", "captain", &blog.dir);
+    let words = [
+        "open",
+        "captain",
+        "--superior",
+        "general",
+        "--name",
+        "captain-fourth",
+    ];
+    let output = world.user_in(&blog.dir, &words).ok();
+    let _ = output.error_says("captain-blog");
+    assert_eq!(superior(&world, "captain-fourth"), "general");
 }
 
 // VERIFIES chain:unknown-session-stands-under-user
@@ -738,10 +765,13 @@ fn unknown_session_stands_under_user() {
             let list = general.run(&["list", "--json"]).ok().json();
             let sessions = list["sessions"].as_array().unwrap();
             let mut unknown = sessions.iter().filter(|session| session["rank"].is_null());
-            unknown.find(|session| session["dir"] == dir).cloned()
+            // While several profiles count, the agent is `unknown`.
+            let program = agent.program();
+            unknown
+                .find(|session| session["dir"] == dir && session["agent"] == program)
+                .cloned()
         });
         assert_eq!(session["superior"], "user", "{session}");
-        assert_eq!(session["agent"], agent.program(), "{session}");
         assert!(session["task"].is_null(), "{session}");
         let name = session["name"].as_str().unwrap();
         let _ = general.run(&["list"]).ok().says(name);

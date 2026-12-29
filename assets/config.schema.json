@@ -469,7 +469,7 @@
         "type": "object",
         "properties": {
           "agent": {
-            "description": "The agent of the sessions of this project.",
+            "description": "The agent of the sessions of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.",
             "type": [
               "string",
               "null"

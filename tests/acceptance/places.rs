@@ -84,7 +84,7 @@ fn one_window_per_project() {
     let window = window_of(&world, "captain-shop");
     assert_eq!(window_of(&world, "worker-login"), window);
     assert_eq!(window_of(&world, "worker-cart"), window);
-    let _ = open_with(&world, "captain", "captain-blog", &blog.dir, &[]);
+    let blogger = open_with(&world, "captain", "captain-blog", &blog.dir, &[]);
     assert_ne!(window_of(&world, "captain-blog"), window);
     assert_eq!(world.terminal.windows().len(), 2);
 
@@ -108,7 +108,43 @@ fn one_window_per_project() {
     assert_eq!(window_of(&world, "worker-of-shop"), window);
     let _ = open_with(&world, "worker", "worker-of-the-user", &cart, &words);
     assert_eq!(window_of(&world, "worker-of-the-user"), window);
+    // The superior stands in the window of another project.
+    let _ = worker_of(&world, &blogger, "worker-of-blog", &cart, &words);
+    assert_eq!(window_of(&world, "worker-of-blog"), window);
     assert_eq!(world.terminal.windows().len(), 3);
+    drop(world);
+    a_desktop_that_cannot_tell_gets_a_new_window();
+}
+
+/// The program finds no window on a desktop then, and says why.
+#[track_caller]
+fn a_desktop_that_cannot_tell_gets_a_new_window() {
+    let world = World::new();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let words = ["--desktop", "3"];
+    let _ = open_with(&world, "captain", "captain-shop", &shop.dir, &words);
+    let window = window_of(&world, "captain-shop");
+    let text = "[ \"$1\" != desktops ] || { echo 'no window manager answers' >&2; exit 1; }\n\
+                exec roost \"$1\"\n";
+    world.install_shell_program("roost-now", text);
+    let lines = ["desktops", "place", "focus"]
+        .map(|action| format!("{action} = [\"roost-now\", \"{action}\"]\n"));
+    let path = "~/.config/agents-army/desktops/roost.toml";
+    world.write(path, &format!("[actions]\n{}", lines.concat()));
+
+    let open = ["open", "worker", "--new", "--name", "worker-three"];
+    let output = world.user_in(&shop.dir, &[&open[..], &words].concat()).ok();
+    let _ = output.error_says("no window manager answers");
+    let new = window_of(&world, "worker-three");
+    assert_ne!(new, window);
+    assert_eq!(world.terminal.windows().len(), 2);
+    assert_eq!(desktop_of(&world, "worker-three").as_deref(), Some("3"));
+
+    // A session with no desktop uses a window of its project as always.
+    let _ = open_with(&world, "worker", "worker-plain", &shop.dir, &[]);
+    assert!([window, new].contains(&window_of(&world, "worker-plain")));
+    assert_eq!(world.terminal.windows().len(), 2);
 }
 
 // VERIFIES places:caller-gives-the-place
@@ -230,34 +266,52 @@ fn tabs_follow_the_ranks() {
     let _ = world.open_under(&general, "aide-news", "aide", &shop.dir);
     assert_eq!(
         sessions("general"),
-        ["general", "aide-news", "colonel-move"]
+        ["general", "colonel-move", "aide-news"]
     );
 
     let _ = world.open("worker-one", "worker", &shop.dir);
     let _ = world.open("lieutenant-shop", "lieutenant", &shop.dir);
     let captain = world.open("captain-shop", "captain", &shop.dir);
+    // A tab with no session keeps its place, and does not count.
+    let of_the_user = world.in_a_tab_after("lieutenant-shop", &["sh"]).id;
     let _ = world.open("worker-two", "worker", &shop.dir);
+    let _ = world.open("lieutenant-two", "lieutenant", &shop.dir);
     let _ = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
     let _ = world.open_under(&captain, "aide-captain-shop-two", "aide", &shop.dir);
-    let order = sessions("captain-shop");
-    let mut sorted = order.clone();
-    // The rule gives no order for two sessions of one rank and superior.
-    sorted[1..3].sort();
-    sorted[4..].sort();
-    assert_eq!(
-        sorted,
-        [
-            "captain-shop",
-            "aide-captain-shop-one",
-            "aide-captain-shop-two",
-            "lieutenant-shop",
-            "worker-one",
-            "worker-two"
-        ]
-    );
+    let mut order = [
+        "aide-captain-shop-one",
+        "aide-captain-shop-two",
+        "captain-shop",
+        "lieutenant-shop",
+        "lieutenant-two",
+        "worker-one",
+        "worker-two",
+    ];
+    assert_eq!(sessions("captain-shop"), order);
+    let window = window_of(&world, "captain-shop");
+    let mut tabs = world.terminal.tabs();
+    tabs.retain(|tab| tab.window == window);
+    assert_eq!(tabs[0].session, None);
+    assert_eq!(tabs[5].id, of_the_user);
+
+    // A resumed session goes after the tabs of its rank.
+    for (session, resumed) in [
+        ("worker-one", [5, 6]),
+        ("lieutenant-shop", [3, 4]),
+        ("captain-shop", [2, 2]),
+    ] {
+        world.terminal.tab_of(session).close();
+        world.wait_for_session(session, "state", "ended");
+        let _ = world.user(&["resume", session]).ok();
+        world.wait_for_session(session, "state", "idle");
+        order[resumed[0]..=resumed[1]].rotate_left(1);
+        let beside = "worker-two";
+        assert_eq!(sessions(beside), order, "after the resume of {session}");
+    }
+    let captain = world.agent("captain-shop");
 
     // A restart and a refresh keep the place.
-    for session in [&order[4], &order[3]] {
+    for session in [order[5], order[3]] {
         let _ = world.user(&["restart", session]).ok();
         world.wait_for_session(session, "state", "idle");
         assert_eq!(sessions("captain-shop"), order, "after {session}");
@@ -266,6 +320,72 @@ fn tabs_follow_the_ranks() {
     let _ = ready(&captain, "refresh");
     let _ = refresh(&world, "captain-shop", &captain);
     assert_eq!(sessions("captain-shop"), order);
+    drop(world);
+    a_tab_of_the_user_gives_the_place();
+}
+
+/// The project has another window, and the agent is in one of the user.
+#[track_caller]
+fn a_tab_of_the_user_gives_the_place() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // Its home is the home of each helper too.
+    let general = world.open("general", "general", &shop.dir);
+    let _ = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let login = shop.worktree("login");
+    let first = world.in_lark(&login, &["sh"]);
+    let last = world.in_a_tab_behind(&first, &["sh"]);
+    let ids = || -> Vec<String> {
+        let mut tabs = world.terminal.tabs();
+        tabs.retain(|tab| tab.window == first.window);
+        tabs.into_iter().map(|tab| tab.id).collect()
+    };
+    // The user starts the agent from a shell, which goes on after it.
+    let by_hand = |dir: &Path| {
+        let line = format!("cd '{}' && claude; exec sh", dir.display());
+        let tab = world.in_a_tab_behind(&first, &["sh", "-c", &line]);
+        let agent = world.agent_on(tab.main());
+        agent.wait_until_idle();
+        agent.start_turn("The word is heron.");
+        agent.end_turn();
+        (world.unknown_session(dir), tab)
+    };
+    let adopt = |unknown: &str, words: &[&str]| {
+        let under = ["--superior", "captain-shop"];
+        let _ = world
+            .user(&[&["adopt", unknown], words, &under].concat())
+            .ok();
+    };
+
+    let (unknown, old) = by_hand(&login);
+    adopt(&unknown, &["worker", "--name", "worker-one"]);
+    old.main().wait_for_the_end();
+    let new = world.terminal.tab_of("worker-one").id;
+    assert_ne!(new, old.id);
+    assert_eq!(ids(), [&first.id, &new, &last.id].map(String::clone));
+    // The turn about its new place can still run.
+    let words = ["promote", "worker-one", "worker", "--name", "worker-two"];
+    wait_for("promotion", || (world.user(&words).code == 0).then_some(()));
+    let new = world.terminal.tab_of("worker-two").id;
+    assert_eq!(ids(), [&first.id, &new, &last.id].map(String::clone));
+
+    // The user opened an editor beside the agent, so this part stays.
+    let (unknown, old) = by_hand(&login);
+    let editor = world.unsaved_text_in(&old, "buy red ink");
+    adopt(&unknown, &["worker", "--name", "worker-three"]);
+    old.main().wait_for_the_end();
+    assert_eq!(editor.end(), None);
+    let third = world.terminal.tab_of("worker-three").id;
+    let tabs = [&first.id, &third, &old.id, &new, &last.id].map(String::clone);
+    assert_eq!(ids(), tabs);
+
+    // A helper goes to its superior.
+    let (unknown, old) = by_hand(&world.path("~/.local/share/agents-army/home"));
+    adopt(&unknown, &["aide", "--scope", "News"]);
+    old.main().wait_for_the_end();
+    let aide = "aide-captain-shop-news";
+    assert_eq!(window_of(&world, aide), window_of(&world, "captain-shop"));
+    assert_eq!(ids(), tabs);
 }
 
 // VERIFIES places:helper-stays-with-its-superior
@@ -366,11 +486,26 @@ fn first_tab_is_the_users() {
     let panes = first_tab(&world, &shop, "worker-login");
     assert_eq!(panes.len(), 2);
     assert!(panes[0].argv.join(" ").contains("quill"));
-    let _ = world.empty_editor();
+    let editor = world.empty_editor();
     is_a_shell_in(&panes[1], &shop.dir);
     // Only a new window gets such a tab.
     let _ = world.open("captain-shop", "captain", &shop.dir);
     assert_eq!(world.terminal.tabs().len(), 3);
+    // The user ends the editor, and a shell takes its place.
+    editor.close();
+    is_a_shell_in(&panes[0], &shop.dir);
+
+    // The terminal of the user names an editor, and the login shell does not.
+    let world = World::new();
+    world.login_shell_names_no_editor();
+    let shop = world.project("shop");
+    let output = world.user_in(&shop.dir, &["open", "captain"]).ok();
+    assert!(!output.stderr.trim().is_empty(), "no warning in {output}");
+    let panes = first_tab(&world, &shop, "captain-shop");
+    assert_eq!(panes.len(), 2);
+    for pane in &panes {
+        is_a_shell_in(pane, &shop.dir);
+    }
 
     let world = World::new();
     world.install_command("monitor");
@@ -392,6 +527,26 @@ fn first_tab_is_the_users() {
         world.terminal.titles_beside("captain-wiki"),
         ["captain-wiki"]
     );
+}
+
+/// Of several paths, the winner of the configuration gives the desktop.
+#[track_caller]
+fn one_project_path_gives_the_desktop() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let paths = [
+        ("~/Projects/shop", "~/Projects/*s*h*o*p*"),
+        ("~/Projects/sh*p", "~/Projects/sho*"),
+    ];
+    for (number, (winner, other)) in paths.into_iter().enumerate() {
+        world.configure(&format!(
+            "{ROOST}\n[places.projects]\n\"{other}\" = \"6\"\n\"{winner}\" = \"5\"\n"
+        ));
+        let name = format!("worker-{number}");
+        let _ = world.open(&name, "worker", &shop.dir);
+        let place = desktop_of(&world, &name);
+        assert_eq!(place.as_deref(), Some("5"), "with `{winner}`");
+    }
 }
 
 // VERIFIES places:desktop-by-the-first-match
@@ -431,6 +586,22 @@ fn desktop_by_the_first_match() {
     let place = desktop_of(&world, "captain-blog");
     assert_eq!(place.as_deref(), Some("8"));
 
+    // For an aide and a colonel, the table of the sessions does not count.
+    let names = "aide-tea = \"4\"\ncolonel-tea = \"4\"\n";
+    let world = World::new();
+    world.configure(&format!(
+        "{ROOST}default = \"9\"\n\n[places.sessions]\n{names}"
+    ));
+    let home = world.path("~/");
+    let _ = open_with(&world, "general", "general", &home, &[]);
+    let words = ["--superior", "user"];
+    let _ = open_with(&world, "aide", "aide-tea", &home, &words);
+    let _ = open_with(&world, "colonel", "colonel-tea", &home, &[]);
+    for name in ["aide-tea", "colonel-tea"] {
+        let place = desktop_of(&world, name);
+        assert_eq!(place.as_deref(), Some("9"), "for {name}");
+    }
+
     // Without a match, the desktop decides.
     let world = World::new();
     world.configure(ROOST);
@@ -465,6 +636,8 @@ fn desktop_by_the_first_match() {
         assert_eq!(world.agents().len(), 1, "after {output}");
     }
     assert!(world.actions_of("roost").is_empty());
+    drop(world);
+    one_project_path_gives_the_desktop();
 }
 
 /// From now on, the list of the desktops lacks one of them.
@@ -525,6 +698,72 @@ fn unknown_desktop_opens_nothing() {
     assert_eq!(world.session("captain-far")["state"], "ended");
     assert_eq!(world.terminal.tabs().len(), tabs);
     assert_eq!(world.agents().len(), 1);
+    desktop_with_no_names_stops_nothing();
+    a_change_to_an_unknown_desktop_ends_nothing();
+}
+
+/// The program looks at the desktop before it ends the old process.
+#[track_caller]
+fn a_change_to_an_unknown_desktop_ends_nothing() {
+    let world = World::new();
+    let ranks = "[places.ranks]\ncaptain = \"11\"\naide = \"7\"\n";
+    world.configure(&format!("{ROOST}\n{ranks}"));
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("The word is heron.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    let by_hand = world.in_lark(&blog.dir, &["claude"]);
+    let by_hand = world.agent_on(by_hand.main());
+    by_hand.wait_until_idle();
+    by_hand.start_turn("The word is robin.");
+    by_hand.end_turn();
+    let unknown = world.unknown_session(&blog.dir);
+    let before = (world.session("worker-shop"), world.terminal.tabs().len());
+    for words in [
+        ["promote", "worker-shop", "captain"],
+        ["adopt", &unknown, "captain"],
+    ] {
+        let output = world.user(&words).ends_with(78);
+        assert!(names_the_desktops(&output), "{output}");
+        let _ = output.error_says("places.ranks.captain");
+        assert!(worker.runs() && by_hand.runs());
+        assert_eq!(world.agents().len(), 2);
+        let after = (world.session("worker-shop"), world.terminal.tabs().len());
+        assert_eq!(after, before);
+    }
+
+    // The desktop of a session goes away while it runs.
+    let words = ["--superior", "user"];
+    let home = world.path("~/");
+    let aide = open_with(&world, "aide", "aide-tea", &home, &words);
+    assert_eq!(desktop_of(&world, "aide-tea").as_deref(), Some("7"));
+    aide.start_turn("Go on in a fresh context.");
+    let _ = ready(&aide, "refresh");
+    let _ = aide.run(&["refresh"]).ok();
+    without_the_desktop(&world, "7");
+    aide.end_turn();
+    let _ = world.wait_for_item("stuck", Some("aide-tea"));
+    assert!(aide.runs());
+    assert_eq!(world.session("aide-tea")["generation"], 1);
+    let _ = world.user(&["restart", "aide-tea"]).ends_with(78);
+    assert!(aide.runs());
+    assert_eq!(world.agent("aide-tea").pid(), aide.pid());
+}
+
+/// The profile has no action that gives the names, so nobody can compare them.
+#[track_caller]
+fn desktop_with_no_names_stops_nothing() {
+    let world = World::new();
+    world.configure(&format!("{ROOST}\n[places.ranks]\nworker = \"7\"\n"));
+    let lines = ["place", "focus"].map(|action| format!("{action} = [\"roost\", \"{action}\"]\n"));
+    let path = "~/.config/agents-army/desktops/roost.toml";
+    world.write(path, &format!("[actions]\n{}", lines.concat()));
+    let shop = world.project("shop");
+    let output = world.user_in(&shop.dir, &["open", "worker"]).ok();
+    assert!(!output.stderr.trim().is_empty(), "no warning in {output}");
+    assert_eq!(desktop_of(&world, "worker-shop").as_deref(), Some("7"));
 }
 
 /// The user makes the call with no terminal, where no profile fits.
@@ -541,9 +780,26 @@ fn no_terminal_opens_nothing(world: &World, dir: &Path) {
     }
 }
 
+/// No terminal runs, and the call has none, as an entry of the desktop menu.
+#[track_caller]
+fn the_first_opening_starts_the_terminal() {
+    let world = World::new();
+    world.each_window_is_a_program();
+    let shop = world.project("shop");
+    let words = ["open", "captain"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    assert_eq!(world.terminal.windows().len(), 1);
+    let tabs = world.terminal.tabs();
+    let sessions: Vec<_> = tabs.iter().map(|tab| tab.session.as_deref()).collect();
+    assert_eq!(sessions, [None, Some("captain-shop")]);
+    world.wait_for_session("captain-shop", "state", "idle");
+}
+
 // VERIFIES places:any-terminal-works
 #[test]
 fn any_terminal_works() {
+    the_first_opening_starts_the_terminal();
+
     let world = World::new();
     // No profile of a terminal fits a host with no window system.
     fs::remove_file(world.path("~/.config/agents-army/terminals/lark.toml")).unwrap();
@@ -666,14 +922,18 @@ fn focus_command_moves_only_for_the_user() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let aide = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
-    let words = ["--desktop", "3"];
+    let words = ["--desktop", "7"];
     let _ = worker_of(&world, &captain, "worker-login", &shop.dir, &words);
     let tab = world.terminal.tab_of("worker-login");
     world.desktop.focus_the_browser();
 
     let output = aide.run(&["focus", "worker-login"]).ok();
-    for part in [&tab.window, &tab.id] {
-        assert!(output.stdout.contains(part.as_str()), "{output}");
+    let words = output
+        .stdout
+        .split(|letter: char| !letter.is_alphanumeric());
+    for part in [&tab.window, &tab.id, "7"] {
+        let mut words = words.clone();
+        assert!(words.any(|word| word == part), "no `{part}` in {output}");
     }
     never_within(A_MOMENT, "another focus", || {
         let focus = world.desktop.focus();

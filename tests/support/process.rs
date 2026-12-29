@@ -93,6 +93,18 @@ pub(super) fn runs_its_program(pid: i32, before: &str) -> bool {
     })
 }
 
+/// The signals that a process ignores, one bit for each, from the text of its
+/// file `status` below `/proc`.
+#[track_caller]
+#[must_use]
+pub fn ignored_signals(status: &str) -> u64 {
+    let mut lines = status.lines();
+    let field = lines.find_map(|line| line.strip_prefix("SigIgn:"));
+    field
+        .and_then(|bits| u64::from_str_radix(bits.trim(), 16).ok())
+        .unwrap_or_else(|| panic!("no `SigIgn` in {status}"))
+}
+
 #[must_use]
 pub fn is_running(pid: i32) -> bool {
     process(pid).is_some()

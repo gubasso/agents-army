@@ -1,19 +1,19 @@
 //! The remote control of kitty: one JSON object to its socket, and one back.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::os::linux::net::SocketAddrExt as _;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::net::{SocketAddr, UnixStream};
-use std::thread;
-use std::time::Duration;
+use std::os::unix::fs::FileTypeExt as _;
+use std::path::{Path, PathBuf};
+use std::thread::{self, ScopedJoinHandle};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Answer, HERE, display};
-use crate::adapters::processes::{self, Process, Processes};
+use super::Answer;
+use crate::adapters::json::mistake;
+use crate::adapters::socket::{connect_now, connect_until, has_a_listener};
 
 /// The lowest version of kitty that knows each command of this file.
 const VERSION: [u32; 3] = [0, 42, 0];
@@ -29,14 +29,12 @@ const LIMIT: Duration = Duration::from_secs(8);
 /// The most bytes of an answer.
 const LARGEST: u64 = 16 * 1024 * 1024;
 
-/// The socket of `--single-instance`, which knows no remote control.
-const OF_ONE_INSTANCE: &[u8] = b"\0kitty-ipc-";
-
-/// One kitty process with its socket.
-#[derive(Debug)]
+/// One kitty process, by its socket.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Instance {
-    pid: u32,
-    address: SocketAddr,
+    /// The name of the socket in its folder, which no other instance has.
+    name: String,
+    socket: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,89 +72,123 @@ struct Reply {
     error: String,
 }
 
-/// Each instance on this desktop that answers, from the oldest to the newest.
-pub fn all(processes: &Processes) -> Answer<Vec<(Instance, Vec<OsWindow>)>> {
-    if HERE.is_empty() {
-        return Err(
-            "no desktop is here, because `DISPLAY` and `WAYLAND_DISPLAY` are not set".to_owned(),
-        );
-    }
-    let own: Vec<&Process> = processes.all().filter(|one| is_kitty(one)).collect();
-    if own.is_empty() {
-        return Err("no kitty runs on this desktop".to_owned());
-    }
-    let mut found: Vec<_> = thread::scope(|scope| {
+/// What the sockets in the folder tell.
+pub struct Found {
+    /// Each instance that answers, from the oldest to the newest.
+    pub all: Vec<(Instance, Vec<OsWindow>)>,
+    /// Whether each program that listens gave an answer.
+    pub is_complete: bool,
+}
+
+/// The folder with the socket of each instance.
+pub fn folder() -> Answer<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty());
+    let runtime = runtime.ok_or("`XDG_RUNTIME_DIR` is not set")?;
+    Ok(Path::new(&runtime).join("kitty"))
+}
+
+/// Ask each socket in the folder.
+pub fn all() -> Answer<Found> {
+    let mut sockets = sockets_in(&folder()?)?;
+    sockets.sort();
+    let answers: Vec<_> = thread::scope(|scope| {
         #[expect(clippy::needless_collect, reason = "all looks start at once")]
-        let looks: Vec<_> = own
-            .iter()
-            .map(|one| scope.spawn(|| Some((one.started, answering(one.pid)?))))
+        let looks: Vec<_> = sockets
+            .into_iter()
+            .map(|(_, instance)| scope.spawn(|| ask_for_the_windows(instance)))
             .collect();
-        let looks = looks.into_iter().filter_map(|look| look.join().ok()?);
-        looks.collect()
+        looks.into_iter().map(ScopedJoinHandle::join).collect()
     });
-    found.sort_by_key(|(started, (instance, _))| (*started, instance.pid));
-    if found.is_empty() {
-        return Err(
-            "no kitty takes a command. Write `allow_remote_control socket-only` and \
-                    `listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}` into `kitty.conf`, \
-                    and start kitty again. Only your own user reaches a socket in that folder"
-                .to_owned(),
-        );
-    }
-    Ok(found.into_iter().map(|(_, instance)| instance).collect())
-}
-
-fn is_kitty(process: &Process) -> bool {
-    let is_here = |(name, value): &(&str, String)| {
-        let own = processes::variable(process.pid, name);
-        own.is_some_and(|own| display(&own) == display(value))
+    let mut found = Found {
+        all: Vec::new(),
+        is_complete: true,
     };
-    processes::is_named(process, "kitty") && HERE.iter().any(is_here)
+    for answer in answers {
+        match answer {
+            Ok(Look::Windows(instance, windows)) => found.all.push((instance, windows)),
+            Ok(Look::Nobody) => {}
+            Ok(Look::Silent) | Err(_) => found.is_complete = false,
+        }
+    }
+    Ok(found)
 }
 
-/// The instance of a process with its windows, where one socket answers.
-fn answering(pid: u32) -> Option<(Instance, Vec<OsWindow>)> {
-    let addresses = processes::sockets(pid).into_iter();
-    let mut addresses = addresses.filter(|address| !address.starts_with(OF_ONE_INSTANCE));
-    addresses.find_map(|address| {
-        let address = address.strip_prefix(b"\0").map_or_else(
-            || SocketAddr::from_pathname(OsStr::from_bytes(&address)),
-            SocketAddr::from_abstract_name,
-        );
-        let address = address.ok()?;
-        let instance = Instance { pid, address };
-        let windows = instance.look(LIMIT_OF_A_LOOK).ok()?;
-        Some((instance, windows))
-    })
+/// Each socket in the folder, with the time when its program made it.
+fn sockets_in(folder: &Path) -> Answer<Vec<(SystemTime, Instance)>> {
+    let failed = |error: io::Error| format!("`{}` cannot be read: {error}", folder.display());
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.map_err(failed)?,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(failed)?;
+        // A socket can go away during the look.
+        let Ok(data) = entry.metadata() else {
+            continue;
+        };
+        let (Ok(made), Ok(name)) = (data.modified(), entry.file_name().into_string()) else {
+            continue;
+        };
+        if data.file_type().is_socket() {
+            let socket = entry.path();
+            found.push((made, Instance { name, socket }));
+        }
+    }
+    Ok(found)
 }
 
-/// The instance that has a window.
-pub fn of_a_window(window: &str) -> Answer<Instance> {
-    let gone = || format!("kitty has no window `{window}`");
-    let (pid, _) = window.split_once(':').ok_or_else(gone)?;
-    let process = pid
-        .parse()
-        .ok()
-        .and_then(|pid| Processes::look().get(pid).cloned());
-    let process = process.filter(is_kitty).ok_or_else(gone)?;
-    let answers = answering(process.pid);
-    answers.map(|(instance, _)| instance).ok_or_else(gone)
+/// What one socket tells.
+enum Look {
+    Windows(Instance, Vec<OsWindow>),
+    /// No program listens there any more.
+    Nobody,
+    Silent,
 }
 
-/// The instance around this process, or else the oldest one.
-pub fn for_a_new_window() -> Answer<Instance> {
-    let around = std::env::var("KITTY_PID")
-        .ok()
-        .and_then(|pid| pid.parse().ok());
-    let mut all = all(&Processes::look())?;
-    let place = all.iter().position(|(one, _)| Some(one.pid) == around);
-    Ok(all.swap_remove(place.unwrap_or(0)).0)
+fn ask_for_the_windows(instance: Instance) -> Look {
+    let has_ended = |error: &io::Error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    };
+    if connect_now(&instance.socket).is_err_and(|error| has_ended(&error)) {
+        return Look::Nobody;
+    }
+    let windows = instance.look(LIMIT_OF_A_LOOK);
+    windows.map_or(Look::Silent, |windows| Look::Windows(instance, windows))
+}
+
+/// The instance that has a window or a tab, by the id that [`Instance::id_of`] gave.
+pub fn of_the_id(id: &str) -> Answer<(Instance, &str)> {
+    let parts = id.rsplit_once(':');
+    // The name is one file in the folder.
+    let parts = parts.filter(|(name, _)| !name.is_empty() && !name.contains('/'));
+    let (name, number) = parts.ok_or_else(|| gone(id))?;
+    let instance = Instance {
+        name: name.to_owned(),
+        socket: folder()?.join(name),
+    };
+    Ok((instance, number))
+}
+
+fn gone(window: &str) -> String {
+    format!("kitty has no window `{window}`")
 }
 
 impl Instance {
-    /// The id of a window that no other instance has.
-    pub fn id_of(&self, window: u64) -> String {
-        format!("{}:{window}", self.pid)
+    pub const fn at(name: String, socket: PathBuf) -> Self {
+        Self { name, socket }
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// The id of a window or a tab, which no other instance gives.
+    pub fn id_of(&self, number: u64) -> String {
+        format!("{}:{number}", self.name)
     }
 
     pub fn windows(&self) -> Answer<Vec<OsWindow>> {
@@ -166,17 +198,24 @@ impl Instance {
     pub fn window(&self, id: &str) -> Answer<OsWindow> {
         let mut all = self.windows()?.into_iter();
         let own = all.find(|window| self.id_of(window.id) == id);
-        own.ok_or_else(|| format!("kitty has no window `{id}`"))
+        own.ok_or_else(|| gone(id))
     }
 
     fn look(&self, limit: Duration) -> Answer<Vec<OsWindow>> {
         let answer = self.ask("ls", json!({}), limit)?;
         let text = answer.as_str().ok_or("kitty gave no list")?;
         let windows = serde_json::from_str::<Vec<OsWindow>>(text);
-        let mut windows =
-            windows.map_err(|error| format!("the list of kitty cannot be read: {error}"))?;
+        let mut windows = windows.map_err(|error| {
+            let why = mistake(text.as_bytes(), &error);
+            format!("the list of kitty cannot be read: {why}")
+        })?;
         windows.sort_by_key(|window| window.id);
         Ok(windows)
+    }
+
+    /// Whether no program listens any more.
+    pub fn is_gone(&self) -> bool {
+        !has_a_listener(&self.socket)
     }
 
     pub fn call(&self, command: &str, input: Value) -> Answer<Value> {
@@ -187,7 +226,7 @@ impl Instance {
     pub fn launch(&self, input: Value) -> Answer<u64> {
         let answer = self.call("launch", input)?;
         let id = answer.as_u64().or_else(|| answer.as_str()?.parse().ok());
-        id.ok_or_else(|| format!("kitty gave no id for the new tab: {answer}"))
+        id.ok_or_else(|| "kitty gave no id for the new tab".to_owned())
     }
 
     /// Run an action of kitty on the tab with this pane.
@@ -202,8 +241,10 @@ impl Instance {
         let answer = self.send(&what.to_string(), limit);
         let answer = answer.map_err(|error| format!("kitty does not answer: {error}"))?;
         let reply = serde_json::from_slice::<Reply>(&answer);
-        let reply =
-            reply.map_err(|error| format!("the answer of kitty cannot be read: {error}"))?;
+        let reply = reply.map_err(|error| {
+            let why = mistake(&answer, &error);
+            format!("the answer of kitty cannot be read: {why}")
+        })?;
         if reply.ok {
             Ok(reply.data)
         } else {
@@ -212,7 +253,7 @@ impl Instance {
     }
 
     fn send(&self, text: &str, limit: Duration) -> io::Result<Vec<u8>> {
-        let mut stream = UnixStream::connect_addr(&self.address)?;
+        let mut stream = connect_until(&self.socket, Instant::now() + limit)?;
         stream.set_read_timeout(Some(limit))?;
         stream.set_write_timeout(Some(limit))?;
         stream.write_all(&[START, text.as_bytes(), END].concat())?;

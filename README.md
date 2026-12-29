@@ -51,7 +51,7 @@ target/debug/agents-army doctor agents         # each agent in use: its program,
 target/debug/agents-army pending               # each question and each session that waits for you, with the oldest one first
 ```
 
-With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default your editor and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
+With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default the editor that `EDITOR` names in your login shell, and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
 
 `list` also shows each agent that you started by hand. It has no rank, and it stands under you.
 

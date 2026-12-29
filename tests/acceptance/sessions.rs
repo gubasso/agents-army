@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, HeldOpening, Output, Project, UserRun, WIDE, Wait, World,
-    is_running, never_within, wait_for, wait_up_to,
+    ignored_signals, is_running, never_within, wait_for, wait_up_to,
 };
 
 /// How long the program gets for something that it must not do.
@@ -16,12 +16,14 @@ const A_MOMENT: Duration = Duration::from_millis(500);
 /// The names of the sessions with a rank.
 #[track_caller]
 fn chain(world: &World) -> Vec<String> {
-    world
+    let mut names: Vec<_> = world
         .sessions()
         .iter()
         .filter(|session| !session["rank"].is_null())
         .filter_map(|session| session["name"].as_str().map(str::to_owned))
-        .collect()
+        .collect();
+    names.sort();
+    names
 }
 
 /// The name of the session that a command opened beside the known ones.
@@ -330,19 +332,12 @@ fn hidden_session_is_reused() {
     world.configure(BOTH_PROFILES);
     let shop = world.project("shop");
     let worker = world.open("worker-swan", "worker", &shop.dir);
-    let with_a_brief = || {
-        let command = world.command(&["open", "worker", "--brief", "-"]);
-        command.dir(&shop.dir).stdin(BRIEF).run()
-    };
     for (profile, mistake) in BROKEN_PROFILES {
         let right = world.read(profile);
         world.write(profile, mistake);
         let name = Path::new(profile).file_stem().unwrap().to_str().unwrap();
-        let output = world.user_in(&shop.dir, &["open", "worker"]).ends_with(0);
+        let output = world.user_in(&shop.dir, &["open", "worker"]).ends_with(1);
         let _ = output.says("worker-swan").error_says(name);
-        // Nobody gets the brief of this call.
-        let output = with_a_brief().ends_with(1);
-        let _ = output.error_says("worker-swan").error_says(name);
         assert_eq!(chain(&world), ["worker-swan"]);
         assert_eq!(world.agents().len(), 1);
         assert_eq!(worker.turns(), 1);
@@ -373,11 +368,190 @@ fn general_that_ended_comes_back(world: &World, general: &Agent) {
     assert!(knows(&back, "The word is heron."));
     assert_eq!(world.agents().len(), 1);
 
+    // With `--new`, a fresh one gets the name and the sessions of the ended one.
+    let shop = world.project("shop");
+    let _ = world.open_under(&back, "captain-shop", "captain", &shop.dir);
+    let before = chain(world);
     end();
-    let new = opened(world, || world.user(&["open", "general", "--new"]));
-    assert_eq!(world.session(&new)["rank"], "general");
-    assert_ne!(world.agent(&new).conversation(), general.conversation());
-    assert_eq!(world.session("general")["state"], "ended");
+    let output = world.user(&["open", "general", "--new"]).ok();
+    assert!(has_line(&output, "moved=captain-shop"), "{output}");
+    assert_eq!(chain(world), before);
+    let fresh = world.agent("general");
+    assert_ne!(fresh.conversation(), general.conversation());
+    assert!(!knows(&fresh, "The word is heron."));
+    assert_eq!(world.session("captain-shop")["superior"], "general");
+}
+
+fn has_line(output: &Output, line: &str) -> bool {
+    output.stdout.lines().any(|own| own == line)
+}
+
+/// The agent of a session ends, and the session does not retire.
+#[track_caller]
+fn end_without_a_retirement(world: &World, name: &str) {
+    world.agent(name).end();
+    world.wait_for_session(name, "state", "ended");
+}
+
+/// An ended session that fits comes back with its old conversation.
+#[track_caller]
+fn ended_captain_comes_back() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let of_the_user = |words: &[&str], brief: &str| {
+        let open = [&["open", "captain"], words].concat();
+        let call = world.command(&open).dir(&shop.dir);
+        call.stdin(brief).run()
+    };
+    let before = chain(&world);
+    let is_back = |case: &str| {
+        assert_eq!(chain(&world), before, "{case}");
+        let back = world.agent("captain-shop");
+        assert_eq!(back.conversation(), captain.conversation(), "{case}");
+        assert_eq!(world.session("captain-shop")["superior"], "general");
+    };
+
+    end_without_a_retirement(&world, "captain-shop");
+    let output = of_the_user(&[], "").ok();
+    let together = |line: &str| line.contains("captain-shop") && line.contains("general");
+    assert!(output.stdout.lines().any(together), "{output}");
+    for line in ["name=captain-shop", "superior=general"] {
+        assert!(has_line(&output, line), "no `{line}` in {output}");
+    }
+    is_back("with no brief");
+
+    // The session comes back, and nobody gets the brief.
+    end_without_a_retirement(&world, "captain-shop");
+    let brief = BRIEF.replace("Do the work.", "Mow the lawn.");
+    let output = of_the_user(&["--brief", "-"], &brief);
+    let _ = output.refused().error_says("captain-shop");
+    is_back("with a brief");
+    let first = world.agent("captain-shop").first_message();
+    assert!(!first.contains("Mow the lawn."), "{first}");
+
+    // It does not fit another superior, and keeps its name and its record.
+    end_without_a_retirement(&world, "captain-shop");
+    let words = ["--superior", "user"];
+    let second = opened(&world, || of_the_user(&words, ""));
+    assert_eq!(second, "captain-shop-2");
+    assert_eq!(world.session("captain-shop")["state"], "ended");
+
+    // Two of them fit, so the program chooses none.
+    end_without_a_retirement(&world, "captain-shop-2");
+    let both = chain(&world);
+    for words in [&[][..], &["--new"]] {
+        let output = of_the_user(words, "").refused();
+        for name in ["captain-shop", "captain-shop-2"] {
+            let mut lines = output.stderr.lines().chain(output.stdout.lines());
+            let named = |line: &str| line.split_whitespace().any(|word| is_name(word, name));
+            assert!(lines.any(named), "no `{name}` in {output}");
+        }
+        assert_eq!(chain(&world), both);
+        assert_eq!(world.session("captain-shop")["state"], "ended");
+    }
+
+    // A fresh one takes the place of the ended one.
+    let _ = world.user(&["retire", "captain-shop-2", "--now"]).ok();
+    let output = of_the_user(&["--new"], "").ok();
+    for line in [
+        "name=captain-shop",
+        "superior=general",
+        "moved=worker-login",
+    ] {
+        assert!(has_line(&output, line), "no `{line}` in {output}");
+    }
+    assert_eq!(chain(&world), before);
+    let fresh = world.agent("captain-shop");
+    assert_ne!(fresh.conversation(), captain.conversation());
+    assert_eq!(world.session("captain-shop")["superior"], "general");
+    assert_eq!(world.session("worker-login")["superior"], "captain-shop");
+}
+
+/// Whether a word is this name, with or without the signs around it.
+fn is_name(word: &str, name: &str) -> bool {
+    word.trim_matches(|sign: char| !sign.is_ascii_alphanumeric()) == name
+}
+
+/// Nothing tells two ended workers of one folder apart, so none gets a brief.
+#[track_caller]
+fn ended_worker_comes_back_with_no_brief() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-wren", "worker", &login);
+    end_without_a_retirement(&world, "worker-wren");
+    let before = chain(&world);
+    let _ = world.user_in(&shop.dir, &["open", "worker"]).ok();
+    assert_eq!(chain(&world), before);
+    let back = world.agent("worker-wren");
+    assert_eq!(back.conversation(), worker.conversation());
+
+    end_without_a_retirement(&world, "worker-wren");
+    let folder = login.display().to_string();
+    let words = ["open", "worker", &folder, "--brief", "-"];
+    let new = opened(&world, || {
+        let output = captain.run_with_stdin(&words, BRIEF).ok();
+        let resume = "agents-army resume worker-wren";
+        let mut lines = output.stdout.lines().chain(output.stderr.lines());
+        let named = lines.any(|line| line.contains(resume));
+        assert!(named, "no `{resume}` in {output}");
+        output
+    });
+    assert_eq!(world.session("worker-wren")["state"], "ended");
+
+    // A live one fits first, and `--new` archives nothing.
+    let before = chain(&world);
+    let output = world.user_in(&login, &["open", "worker"]).ok();
+    let _ = output.says(&new);
+    assert_eq!(chain(&world), before);
+    let _ = opened(&world, || {
+        world.user_in(&login, &["open", "worker", "--new"])
+    });
+    assert_eq!(world.session("worker-wren")["state"], "ended");
+
+    for name in chain(&world) {
+        if name.starts_with("worker-") && name != "worker-wren" {
+            end_without_a_retirement(&world, &name);
+        }
+    }
+    let before = chain(&world);
+    let output = world.user_in(&login, &["open", "worker"]).refused();
+    let _ = output.error_says("worker-wren").error_says(&new);
+    assert_eq!(chain(&world), before);
+    assert_eq!(world.agents().len(), 1);
+}
+
+/// An aide fits by its scope, also after it ended.
+#[track_caller]
+fn ended_aide_comes_back() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let of_the_general = |scope: &str| {
+        let words = ["open", "aide", "--scope", scope, "--brief", "-"];
+        general.run_with_stdin(&words, BRIEF)
+    };
+    let name = opened(&world, || of_the_general("Release plan"));
+    let aide = world.agent(&name);
+    end_without_a_retirement(&world, &name);
+    let before = chain(&world);
+    let _ = of_the_general("release PLAN").refused().error_says(&name);
+    assert_eq!(chain(&world), before);
+    assert_eq!(world.agent(&name).conversation(), aide.conversation());
+
+    // For a session, another scope is another aide, also with the same name.
+    end_without_a_retirement(&world, &name);
+    let other = opened(&world, || of_the_general("release-plan!"));
+    assert_eq!(other, format!("{name}-2"));
+    let _ = world.user(&["retire", &other, "--now"]).ok();
+    let words = ["open", "aide", "--scope", "Release plan", "--new"];
+    let _ = world.user(&words).ok();
+    assert_eq!(chain(&world), before);
+    assert_ne!(world.agent(&name).conversation(), aide.conversation());
 }
 
 // VERIFIES sessions:fitting-session-is-reused
@@ -419,16 +593,18 @@ fn fitting_session_is_reused() {
     let _ = opened(&world, || captain.run_with_stdin(&open, BRIEF));
     worker.end_turn();
 
-    // The option opens a new one, and the user sees the one that fits.
+    // The option opens a new one.
     let mut new = open.to_vec();
     new.push("--new");
     let _ = opened(&world, || captain.run_with_stdin(&new, BRIEF));
-    // With a superior, only the sessions of that one fit for the user.
-    let superior = ["open", "worker", "--superior", "user"];
+    // For the user, a worker fits with each superior, and one of them shows.
     let before = chain(&world);
-    let _ = world.user_in(&hill, &superior).ok().says(&of_the_user);
+    let output = world.user_in(&hill, &["open", "worker", "--superior", "user"]);
+    let output = output.ok();
+    let shown = |name: &&String| output.stdout.contains(*name) && *name != "captain-shop";
+    assert!(before.iter().any(|name| shown(&name)), "{output}");
+    assert!(before.contains(&of_the_user));
     assert_eq!(chain(&world), before);
-    let _ = opened(&world, || world.user_in(&shop.dir, &superior));
 
     // An aide fits by its scope.
     let aide = ["open", "aide", "--scope", "login", "--brief", "-"];
@@ -447,11 +623,62 @@ fn fitting_session_is_reused() {
     assert_eq!(of_the_task, "worker-add-door");
 
     any_worker_of_the_project_fits_for_the_user();
+    ended_captain_comes_back();
+    ended_worker_comes_back_with_no_brief();
+    ended_aide_comes_back();
+    captain_below_a_colonel_fits();
+    scope_finds_its_aide();
     hidden_session_is_reused();
 }
 
+/// The user names the general, and the captain stands below its colonel.
+#[track_caller]
+fn captain_below_a_colonel_fits() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let _ = world.open_under(&colonel, "captain-shop", "captain", &shop.dir);
+    let before = chain(&world);
+    let folder = shop.dir.display().to_string();
+    for superior in ["general", "colonel-move"] {
+        let words = ["open", "captain", &folder, "--superior", superior];
+        let _ = world.user(&words).ok().says("captain-shop");
+        assert_eq!(chain(&world), before, "with {superior}");
+    }
+}
+
+/// Two forms of one scope give one name. They are one scope for the user, and
+/// for a session only when the case alone differs.
+#[track_caller]
+fn scope_finds_its_aide() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    for (rank, name) in [
+        ("aide", "aide-release-plan"),
+        ("colonel", "colonel-release-plan"),
+    ] {
+        let of_the_general = |scope: &str| {
+            let words = ["open", rank, "--scope", scope, "--brief", "-"];
+            general.run_with_stdin(&words, BRIEF)
+        };
+        assert_eq!(opened(&world, || of_the_general("Release plan")), name);
+        let before = chain(&world);
+        let _ = of_the_general("release PLAN").refused().error_says(name);
+        for scope in ["Release plan", "release PLAN", "release-plan!"] {
+            let _ = world
+                .user(&["open", rank, "--scope", scope])
+                .ok()
+                .says(name);
+            assert_eq!(chain(&world), before, "with the scope {scope}");
+        }
+        let _ = opened(&world, || of_the_general("release-plan!"));
+    }
+}
+
 /// The user names no superior, so each worker and each lieutenant of the project
-/// fits. The folder comes first, then an idle one, and then the first start.
+/// fits. Of several ones, the program takes one.
 #[track_caller]
 fn any_worker_of_the_project_fits_for_the_user() {
     let world = World::new();
@@ -472,6 +699,11 @@ fn any_worker_of_the_project_fits_for_the_user() {
     for dir in [&login, &shop.dir, &cart] {
         shows("worker", dir, "worker-swan");
     }
+    // It fits with another superior than the one that the user names, too.
+    let words = ["open", "worker", "--superior", "user"];
+    let before = chain(&world);
+    let _ = world.user_in(&cart, &words).ok().says("worker-swan");
+    assert_eq!(chain(&world), before);
     let _ = world.open_under(&captain, "lieutenant-shop", "lieutenant", &login);
     shows("lieutenant", &cart, "lieutenant-shop");
     // It fits in a turn too, because the user asks for it.
@@ -481,31 +713,14 @@ fn any_worker_of_the_project_fits_for_the_user() {
     assert_eq!(first.doing(), Doing::Working);
     first.end_turn();
     world.wait_for_session("worker-swan", "state", "idle");
-    // Nobody gets the brief of this call, so it ends as refused.
+    let _ = world.open("worker-heron", "worker", &cart);
     let before = chain(&world);
-    let _ = world
-        .command(&["open", "worker", "--brief", "-"])
-        .dir(&shop.dir)
-        .stdin(BRIEF)
-        .run()
-        .refused()
-        .error_says("worker-swan");
-    assert_eq!(chain(&world), before);
-
-    // Both are idle in another folder, so the first start counts.
-    let second = world.open("worker-heron", "worker", &cart);
-    shows("worker", &shop.dir, "worker-swan");
-    // An idle one comes before one that started earlier.
-    first.start_turn("Look at the button.");
-    world.wait_for_session("worker-swan", "state", "working");
-    shows("worker", &shop.dir, "worker-heron");
-    // The given folder comes before both.
-    shows("worker", &login, "worker-swan");
-    first.end_turn();
-    world.wait_for_session("worker-swan", "state", "idle");
-    second.start_turn("Look at the cart.");
-    world.wait_for_session("worker-heron", "state", "working");
-    shows("worker", &cart, "worker-heron");
+    for dir in [&shop.dir, &login, &cart] {
+        let output = world.user_in(dir, &["open", "worker"]).ok();
+        let one = ["worker-swan", "worker-heron"].map(|name| output.stdout.contains(name));
+        assert!(one[0] != one[1], "{output}");
+        assert_eq!(chain(&world), before);
+    }
 
     // Another project has no such worker.
     let blog = world.project("blog");
@@ -531,9 +746,20 @@ fn unknown_session_is_offered_first() {
     assert!(chain(&world).is_empty());
     assert_eq!(world.agents().len(), 1);
     assert!(agent.runs());
+    for rank in ["lieutenant", "worker"] {
+        let output = world.user_in(&shop.dir, &["open", rank]).refused();
+        let mut lines = output.stderr.lines();
+        let line = lines.any(|line| line.contains("agents-army adopt") && line.contains(&name));
+        assert!(line, "{output}");
+        assert!(chain(&world).is_empty());
+    }
 
     let new = opened(&world, || world.user_in(&shop.dir, &["open", "--new"]));
     assert_eq!(new, "captain-shop");
+    // A session that fits comes before an agent outside the chain.
+    let output = world.user_in(&shop.dir, &["open"]).ok();
+    let _ = output.says("captain-shop").never_says("agents-army adopt");
+    assert_eq!(chain(&world), ["captain-shop"]);
     process_tells_the_agent(&world);
     shipped_profile_knows_its_process(&world);
 }
@@ -718,7 +944,9 @@ fn session_has_its_own_name() {
 
     let before = chain(&world);
     let long = "a".repeat(65);
-    for name in ["Shop", "1-shop", "my_shop", "my shop", "", &long] {
+    for name in [
+        "Shop", "my_shop", "my shop", "my--shop", "-shop", "shop-", "", &long,
+    ] {
         let words = ["open", "worker", "--new", "--name", name];
         let _ = world.user_in(&shop.dir, &words).ends_with(2);
         assert_eq!(chain(&world), before, "after the name `{name}`");
@@ -728,7 +956,19 @@ fn session_has_its_own_name() {
     let wiki = world.project("wiki");
     let by_hand = by_hand(&world, &wiki.dir);
     let unknown = world.unknown_session(&wiki.dir);
-    for name in ["user", "agents-army", "general"] {
+    for name in [
+        "user",
+        "agents-army",
+        "list",
+        "show",
+        "wait",
+        "colonel",
+        "captain",
+        "lieutenant",
+        "aide",
+        "worker",
+        "general",
+    ] {
         let words = ["open", "worker", "--new", "--name", name];
         let _ = world.user_in(&shop.dir, &words).ends_with(2);
         let words = ["promote", "worker-add-login", "lieutenant", "--name", name];
@@ -738,20 +978,113 @@ fn session_has_its_own_name() {
         assert_eq!(chain(&world), before, "after the name `{name}`");
     }
     assert!(by_hand.runs());
+    let general = opened(&world, || world.user_in(&shop.dir, &["open", "general"]));
+    assert_eq!(general, "general");
     let longest = "a".repeat(64);
     let words = ["open", "worker", "--new", "--name", &longest];
     assert_eq!(opened(&world, || world.user_in(&shop.dir, &words)), longest);
+    let words = ["open", "worker", "--new", "--name", "1-shop"];
+    assert_eq!(
+        opened(&world, || world.user_in(&shop.dir, &words)),
+        "1-shop"
+    );
 
-    // A name in use never stands for two sessions.
-    let words = ["open", "worker", "--new", "--name", "captain-shop"];
-    let _ = world.user_in(&shop.dir, &words);
-    let mut names = chain(&world);
-    let count = names.len();
-    names.sort();
-    names.dedup();
-    assert_eq!(names.len(), count);
+    // A name in use never stands for two sessions, also when the agent ended.
+    let before = chain(&world);
+    for case in ["running", "ended"] {
+        for words in [
+            &["open", "worker", "--new"][..],
+            &["promote", "worker-add-login", "lieutenant"],
+            &["adopt", &unknown, "worker"],
+        ] {
+            let words = [words, &["--name", "1-shop"]].concat();
+            let output = world.user_in(&shop.dir, &words).refused();
+            let _ = output.error_says("1-shop");
+            assert_eq!(chain(&world), before, "after {words:?}, {case}");
+        }
+        if case == "running" {
+            end_without_a_retirement(&world, "1-shop");
+        }
+    }
+    assert!(by_hand.runs());
     name_is_in_use_until_the_retirement(&world);
     agent_outside_the_chain_has_a_name(&world);
+    name_comes_from_the_folder_or_the_scope();
+    name_of_a_task_can_be_too_long();
+}
+
+/// The part from a folder or a scope is small and plain Latin, and has at most
+/// 40 characters.
+#[track_caller]
+fn name_comes_from_the_folder_or_the_scope() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let plain = world.project("Configuração_").dir;
+    let street = world.project("Straße  N--7").dir;
+    let cyrillic = world.project("Проект").dir;
+    // The transcription leaves this letter out.
+    let silent = world.project("aьb").dir;
+    // The cut ends at a dash.
+    let long = world.project(&format!("{}-{}", "a".repeat(39), "b".repeat(9)));
+    let cut = format!("worker-{}", "a".repeat(39));
+    for (dir, name) in [
+        (&login, "worker-shop-login"),
+        (&plain, "worker-configuracao"),
+        (&street, "worker-strasse-n-7"),
+        (&cyrillic, "worker-proekt"),
+        (&silent, "worker-ab"),
+        (&long.dir, &cut),
+    ] {
+        let words = ["open", "worker", "--new"];
+        assert_eq!(opened(&world, || world.user_in(dir, &words)), name);
+    }
+
+    let captain = world.open(&"c".repeat(64), "captain", &shop.dir);
+    let before = chain(&world);
+    let nameless = world.project("___").dir;
+    let output = world.user_in(&nameless, &["open", "worker"]);
+    let _ = output.refused().error_says("--name");
+    let aide = |scope: &str| {
+        let words = ["open", "aide", "--scope", scope, "--brief", "-"];
+        captain.run_with_stdin(&words, BRIEF)
+    };
+    let _ = aide("login").refused().error_says("--name");
+    let _ = aide("?!").ends_with(2);
+    assert_eq!(chain(&world), before);
+    let words = ["open", "worker", "--name", "nameless"];
+    let name = opened(&world, || world.user_in(&nameless, &words));
+    assert_eq!(name, "nameless");
+}
+
+/// A start of a task takes no name, so the id of the task must fit.
+#[track_caller]
+fn name_of_a_task_can_be_too_long() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let ids = [57, 58].map(|length| "t".repeat(length));
+    for id in &ids {
+        add_task(&captain, id);
+    }
+    let shown = || {
+        captain
+            .run(&["task", "show", &ids[1], "--json"])
+            .ok()
+            .json()
+    };
+    let before = shown();
+    for (words, longest) in [
+        (&["task", "start", &ids[1]][..], "57"),
+        (&["task", "start", &ids[1], "--rank", "lieutenant"], "53"),
+    ] {
+        let output = captain.run(words).refused();
+        let _ = output.error_says(&ids[1]).error_says(longest);
+        assert_eq!(shown(), before);
+        assert_eq!(chain(&world), ["captain-shop"]);
+    }
+    let name = opened(&world, || captain.run(&["task", "start", &ids[0]]));
+    assert_eq!(name, format!("worker-{}", ids[0]));
 }
 
 /// The user starts each of these agents by hand.
@@ -783,11 +1116,13 @@ fn name_is_in_use_until_the_retirement(world: &World) {
         })
     };
     assert_eq!(open(), "worker-farm");
-    world.terminal.tab_of("worker-farm").close();
-    world.wait_for_session("worker-farm", "state", "ended");
     assert_eq!(open(), "worker-farm-2");
-    assert_eq!(world.session("worker-farm")["state"], "ended");
     let _ = world.user(&["retire", "worker-farm", "--now"]).ok();
+    assert_eq!(open(), "worker-farm");
+    // An ended session keeps its name until it goes to the archive.
+    end_without_a_retirement(world, "worker-farm");
+    assert_eq!(open(), "worker-farm-3");
+    let _ = world.user(&["prune"]).ok();
     assert_eq!(open(), "worker-farm");
 }
 
@@ -802,6 +1137,28 @@ fn with_a_separate_git_folder(world: &World, of: &Project, name: &str, git: &str
     let folder = checkout.display().to_string();
     of.git(&["clone", "--quiet", &option, ".", &folder]);
     checkout
+}
+
+/// The program makes no folder that the configuration names.
+#[track_caller]
+fn a_missing_home_opens_nothing(world: &World, dir: &Path) {
+    let missing = world.path("~/Later").display().to_string();
+    world.configure(&format!("[general]\nhome = \"{missing}\"\n"));
+    let before = (chain(world), world.terminal.tabs().len());
+    for rank in ["colonel", "aide"] {
+        let words = ["open", rank, "--new", "--scope", "late"];
+        let _ = world.user_in(dir, &words).ends_with(78);
+        assert_eq!((chain(world), world.terminal.tabs().len()), before);
+    }
+    assert!(!Path::new(&missing).exists());
+    let _ = world
+        .user(&["doctor", "config"])
+        .failed()
+        .says("general.home")
+        .says(&missing);
+    // A session with another home still opens.
+    let _ = world.open("worker-far", "worker", dir);
+    world.configure("");
 }
 
 // VERIFIES sessions:session-works-at-its-home
@@ -844,6 +1201,25 @@ fn session_works_at_its_home() {
     assert_eq!(colonel.dir(), own);
     let aide = world.open("aide-news", "aide", &login);
     assert_eq!(aide.dir(), own);
+    // The user gives them no folder, and a folder of a session changes nothing.
+    let folder = login.display().to_string();
+    let before = chain(&world);
+    for rank in ["general", "colonel", "aide"] {
+        let words = ["open", rank, &folder, "--scope", "far", "--new"];
+        let words = if rank == "general" {
+            &words[..3]
+        } else {
+            &words
+        };
+        let _ = world.user(words).ends_with(2);
+        assert_eq!(chain(&world), before, "after a {rank}");
+    }
+    let words = ["open", "aide", &folder, "--scope", "far", "--brief", "-"];
+    let output = general.run_with_stdin(&words, BRIEF).ok();
+    let line = format!("home={}", own.display());
+    assert!(has_line(&output, &line), "no `{line}` in {output}");
+    assert_eq!(world.agent("aide-far").dir(), own);
+    a_missing_home_opens_nothing(&world, &login);
 
     let outside = world.path("~/Downloads");
     fs::create_dir_all(&outside).unwrap();
@@ -920,6 +1296,98 @@ fn brief_is_the_first_message() {
     for part in ["waiting", "worker", &scratch(&waiting).to_string_lossy()] {
         assert!(message.contains(part), "no `{part}` in {message}");
     }
+    brief_of_the_user_is_followed();
+}
+
+const FREE: &str = "Fix the total of the cart.";
+/// What the user opens, with the words after the rank.
+const OPENED: [(&str, &[&str]); 6] = [
+    ("general", &[]),
+    ("colonel", &["--scope", "release"]),
+    ("captain", &["--name", "captain-shop"]),
+    ("aide", &["--scope", "release"]),
+    ("lieutenant", &["--superior", "captain-shop"]),
+    ("worker", &["--superior", "captain-shop"]),
+];
+
+/// The sentences of each first message, when the user opens each rank with this
+/// brief. The brief itself, the folder of the test, and the numbers are out, so
+/// two worlds give the same lines for the same case.
+#[track_caller]
+fn first_messages(brief: Option<&str>) -> Vec<(&'static str, String, Vec<String>)> {
+    let world = World::new();
+    let shop = world.project("shop");
+    let home = world.path("~/").display().to_string();
+    let open = |(rank, more): &(&'static str, &[&str])| {
+        let words = [&["open", rank, "--new"][..], more].concat();
+        let given = brief.map_or(&[][..], |_| &["--brief", "-"]);
+        let before = chain(&world);
+        let command = world.command(&[&words[..], given].concat()).dir(&shop.dir);
+        let _ = command.stdin(brief.unwrap_or_default()).run().ok();
+        let mut new = chain(&world);
+        new.retain(|name| !before.contains(name));
+        let message = world.agent(&new[0]).first_message();
+        let lines = message.replace(brief.unwrap_or_default().trim(), "");
+        let lines = lines.replace(&home, "~/").replace(". ", ".\n");
+        let lines = lines.lines().map(str::trim).filter(|line| {
+            let mut given = brief.unwrap_or_default().lines();
+            !line.is_empty() && !given.any(|own| own.trim() == *line)
+        });
+        let lines = lines.map(|line| line.replace(|letter: char| letter.is_ascii_digit(), ""));
+        let lines = lines.collect();
+        (*rank, message, lines)
+    };
+    OPENED.iter().map(open).collect()
+}
+
+/// The user can give a whole brief, free text, or none.
+#[track_caller]
+fn brief_of_the_user_is_followed() {
+    let without = first_messages(None);
+    let blank = first_messages(Some("  \n\n \n"));
+    let free = first_messages(Some(FREE));
+    let with_an_end = format!("{FREE}\n\n## Done when\n\nThe tests of the cart pass.\n");
+    let with_an_end = first_messages(Some(&with_an_end));
+    let inside = first_messages(Some("Fix the total. Done when the tests pass."));
+
+    let lacks = |lines: &[String], of: &[String]| of.iter().any(|line| !lines.contains(line));
+    for ((((none, blank), free), with_an_end), inside) in without
+        .iter()
+        .zip(&blank)
+        .zip(&free)
+        .zip(&with_an_end)
+        .zip(&inside)
+    {
+        let rank = none.0;
+        assert_eq!(none.2, blank.2, "a blank brief of the {rank}");
+        assert!(free.1.contains(FREE), "{}", free.1);
+        assert!(with_an_end.1.contains(FREE), "{}", with_an_end.1);
+        let end = "The tests of the cart pass.";
+        assert!(with_an_end.1.contains(end), "{}", with_an_end.1);
+        let own = "Fix the total. Done when the tests pass.";
+        assert!(inside.1.contains(own), "{}", inside.1);
+
+        let helps = matches!(rank, "aide" | "colonel");
+        // With a brief, the session does not wait. A helper still introduces
+        // itself with its scope, and the brief adds to this.
+        assert_eq!(
+            lacks(&free.2, &none.2),
+            !helps,
+            "{rank}: {}\n{}",
+            free.1,
+            none.1
+        );
+        assert!(lacks(&none.2, &free.2), "{rank}: {}", free.1);
+        // Only the heading gives an end, so the text says who closes the session.
+        assert!(lacks(&with_an_end.2, &free.2), "{rank}: {}", with_an_end.1);
+        assert_eq!(inside.2, free.2, "{rank}: {}", inside.1);
+        if helps {
+            assert!(none.1.contains("release"), "{}", none.1);
+        }
+        if matches!(rank, "lieutenant" | "worker") {
+            assert!(none.1.contains("captain-shop"), "{}", none.1);
+        }
+    }
 }
 
 // VERIFIES sessions:brief-is-only-text
@@ -979,12 +1447,22 @@ fn brief_is_only_text() {
         let _ = world.user(&words).refused();
         assert_eq!(chain(&world), before, "after {file} of the user");
     }
-    let words = [
-        "open", "worker", &folder, "--new", "--name", "late", "--brief", &file,
-    ];
-    let _ = world.user(&words).ok();
-    let message = world.agent("late").first_message();
-    assert!(message.contains("--resume old"), "{message}");
+    // The file of another session is a brief too, for both.
+    let other = scratch(&world.agent("from-stdin")).join("brief.md");
+    fs::write(&other, &brief).unwrap();
+    let other = other.display().to_string();
+    for name in ["of-a-session", "of-the-user"] {
+        let words = [
+            "open", "worker", &folder, "--new", "--name", name, "--brief", &other,
+        ];
+        let output = match name {
+            "of-a-session" => captain.run(&words),
+            _ => world.user(&words),
+        };
+        let _ = output.ok();
+        let message = world.agent(name).first_message();
+        assert!(message.contains("--resume old"), "{message}");
+    }
 }
 
 // VERIFIES sessions:start-is-confirmed
@@ -1001,7 +1479,8 @@ fn start_is_confirmed() {
         .run(&["task", "start", "add-login"])
         .refused()
         .says("Please log in");
-    assert!(start.elapsed() < Duration::from_secs(60));
+    // The agent ended early, so the command waits for no limit.
+    assert!(start.elapsed() < Duration::from_secs(20));
     assert_eq!(task_status(&captain, "add-login"), "todo");
     assert_eq!(chain(&world), ["captain-shop"]);
     let words = ["open", "worker", "--new", "--name", "late"];
@@ -1022,6 +1501,45 @@ fn start_is_confirmed() {
     );
     assert_eq!(task_status(&captain, "add-login"), "doing");
     next_service_ends_the_opening(&world, &captain);
+    a_silent_window_ends_no_opening();
+}
+
+/// A list that is not complete says nothing about a tab that it does not show.
+#[track_caller]
+fn a_silent_window_ends_no_opening() {
+    let world = World::new();
+    let hold = world.path("~/hold");
+    let text = format!(
+        "while test -e '{}'; do sleep 0.05; done\nexec claude \"$@\"\n",
+        hold.display()
+    );
+    world.install_shell_program("slow-claude", &text);
+    world.enable_agent("slow", &["slow-claude"], "claude");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.write("~/hold", "");
+    world.a_window_falls_silent_in_the_next_opening("captain-shop");
+    let words = ["open", "worker", "--new", "--name", "worker-slow"];
+    let words = [&words[..], &["--agent", "slow"]].concat();
+    let mut open = world.command(&words).dir(&shop.dir).start();
+    let tab = world.terminal.tab_of("worker-slow");
+    assert_eq!(tab.window, world.terminal.tab_of("captain-shop").window);
+    never_within(Duration::from_secs(3), "the end of the opening", || {
+        (!open.runs()).then_some(())
+    });
+    assert_eq!(world.session("worker-slow")["state"], "starting");
+    // The session that ran before lives on too.
+    assert_eq!(world.session("captain-shop")["state"], "idle");
+    assert!(captain.runs());
+    world.each_window_answers();
+    fs::remove_file(&hold).unwrap();
+    let _ = open.wait().ok();
+    world.wait_for_session("worker-slow", "state", "idle");
+    assert!(world.agent("worker-slow").runs());
+    assert_eq!(world.terminal.tab_of("worker-slow").id, tab.id);
+    let mut stuck = world.pending();
+    stuck.retain(|item| item["kind"] == "stuck");
+    assert!(stuck.is_empty(), "{stuck:?}");
 }
 
 /// The service ends during an opening. The next one confirms it when the agent
@@ -1062,9 +1580,25 @@ fn next_service_ends_the_opening(world: &World, captain: &Agent) {
     assert_eq!(of_the_session.count(), 1);
 }
 
+/// The service gets ignored signals from its own start. Each program that it
+/// starts gets the default action of each one.
+#[track_caller]
+fn no_ignored_signal_reaches_an_agent() {
+    let world = World::without_service();
+    world.service_ignores_signals();
+    world.start_service();
+    world.each_window_is_a_program();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let status = fs::read_to_string(format!("/proc/{}/status", worker.pid())).unwrap();
+    // The fake agent itself ignores the signal of a closed pipe.
+    assert_eq!(ignored_signals(&status) & !(1 << 12), 0, "{status}");
+}
+
 // VERIFIES sessions:environment-is-clean
 #[test]
 fn environment_is_clean() {
+    no_ignored_signal_reaches_an_agent();
     let world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");
@@ -1159,6 +1693,68 @@ fn whoami_gives_the_last_brief(world: &World) {
         .says("The work is done.");
 }
 
+/// The one line of a session in the list for a program.
+#[track_caller]
+fn line_of(world: &World, session: &str) -> String {
+    let output = world.user(&["list"]).ok();
+    let mut lines = output.stdout.lines();
+    let line = lines.find(|line| line.split_whitespace().any(|word| word == session));
+    line.unwrap_or_else(|| panic!("no `{session}` in {output}"))
+        .to_owned()
+}
+
+/// Another chain opened between two sessions of this one.
+#[track_caller]
+fn chains_stand_together(world: &World, captain: &Agent, shop: &Project) {
+    let lieutenant = world.open_under(captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let paint = shop.worktree("paint");
+    let folder = paint.display().to_string();
+    let scope = "The colors of the door.";
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "painter", "--scope", scope, "--brief", "-",
+    ];
+    let _ = lieutenant.run_with_stdin(&words, BRIEF).ok();
+    let line = line_of(world, "painter");
+    let parts = [
+        "worker",
+        "lieutenant-shop",
+        "captain-shop",
+        "claude",
+        "shop@paint",
+        scope,
+    ];
+    for part in parts {
+        assert!(line.contains(part), "no `{part}` in {line}");
+    }
+    let mut chains: Vec<String> = world
+        .sessions()
+        .iter()
+        .map(|session| session["chain"].as_str().unwrap().to_owned())
+        .collect();
+    chains.dedup();
+    chains.sort();
+    assert_eq!(chains, ["captain-blog", "captain-shop"]);
+}
+
+/// A session whose agent does not run yet is in the list, and not in the live one.
+#[track_caller]
+fn live_leaves_out_a_start(world: &World, dir: &Path) {
+    let live = || {
+        let list = world.user(&["list", "--live", "--json"]).ok().json();
+        let sessions = list["sessions"].as_array().unwrap();
+        sessions.iter().any(|session| session["name"] == "late")
+    };
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--new", "--name", "late"];
+    let run = world.command(&words).dir(dir).start();
+    opening.wait_until_it_starts();
+    assert_eq!(world.session("late")["state"], "starting");
+    assert!(!live());
+    opening.go_on();
+    let _ = run.wait().ok();
+    assert!(live());
+}
+
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
 fn list_shows_the_real_state() {
@@ -1216,7 +1812,9 @@ fn list_shows_the_real_state() {
     assert_eq!(session["generation"], 1, "{session}");
     let me = worker.run(&["whoami", "--json"]).ok().json();
     assert_eq!(me["session"]["name"], "worker-add-login");
+    assert_eq!(session["conversation"], worker.conversation(), "{session}");
     whoami_gives_the_last_brief(&world);
+    chains_stand_together(&world, &captain, &shop);
 
     worker.kill();
     state("ended");
@@ -1249,6 +1847,10 @@ fn list_shows_the_real_state() {
     assert_eq!(silent["scope"], "The colors of the cart.", "{silent}");
     assert_eq!(silent["state"], "unknown", "{silent}");
     assert!(silent["context_tokens"].is_null(), "{silent}");
+    assert!(silent["conversation"].is_null(), "{silent}");
+    let line = line_of(&world, "silent");
+    assert!(line.matches("unknown").count() >= 2, "{line}");
+    live_leaves_out_a_start(&world, &shop.dir);
 }
 
 // VERIFIES sessions:session-comes-back-as-it-was
@@ -1386,13 +1988,15 @@ fn adoption_keeps_the_conversation() {
     let agent = by_hand(&world, &shop.dir);
     let name = world.unknown_session(&shop.dir);
 
+    // The command waits for the end of the turn.
     agent.start_turn("One more thing.");
-    let _ = world.user(&["adopt", &name, "captain"]).refused();
-    assert!(agent.runs());
-    assert!(chain(&world).is_empty());
+    world.wait_for_session(&name, "state", "working");
+    let mut adoption = world.command(&["adopt", &name, "captain"]).start();
+    never_within(A_MOMENT, "an adoption during a turn", || {
+        (!adoption.runs() || !agent.runs() || !chain(&world).is_empty()).then_some(())
+    });
     agent.end_turn();
-
-    let _ = world.user(&["adopt", &name, "captain"]).ok();
+    let _ = adoption.wait().ok();
     assert_eq!(chain(&world), ["captain-shop"]);
     let captain = world.agent("captain-shop");
     assert_eq!(captain.conversation(), agent.conversation());
@@ -1406,6 +2010,12 @@ fn adoption_keeps_the_conversation() {
     let session = world.session("captain-shop");
     assert_eq!(session["rank"], "captain");
     assert_eq!(session["superior"], "user");
+    world.wait_for_session("captain-shop", "state", "idle");
+    let output = world.user(&["adopt", "captain-shop", "worker"]).refused();
+    let rank = output.text().replace("captain-shop", "");
+    assert!(rank.contains("captain"), "{output}");
+    assert_eq!(world.session("captain-shop")["rank"], "captain");
+    assert!(captain.runs());
 
     // An agent before its first turn, and one that cannot continue.
     world.install_agent(&AgentProfile::new("robin").without("resume"));
@@ -1494,8 +2104,8 @@ fn an_adoption_names_its_agent(world: &World) {
 }
 
 /// Three profiles fit the process of an agent, and two of them find its
-/// conversation. Only these two count, so the default agent is no choice. The
-/// first one of the list shows, and an adoption takes none of them by itself.
+/// conversation. Only these two count, so the agent is unknown, and an adoption
+/// takes none of them by itself. The one with `--agent` leaves one profile.
 #[track_caller]
 fn the_conversation_tells_the_agent(world: &World) {
     let farm = world.project("farm");
@@ -1512,17 +2122,15 @@ fn the_conversation_tells_the_agent(world: &World) {
     agent.wait_until_idle();
     agent.start_turn("The word is maple.");
     agent.end_turn();
-    wait_for("agent `heron` in the list", || {
-        (unknown_agent(world, &farm.dir) == "heron").then_some(())
-    });
 
     let name = world.unknown_session(&farm.dir);
-    let _ = world
-        .user(&["adopt", &name, "captain"])
-        .refused()
-        .error_says("heron")
-        .error_says("ibis")
-        .never_says("finch");
+    // Before the program finds the conversation, all three count.
+    let output = wait_for("refusal that names two agents", || {
+        let output = world.user(&["adopt", &name, "captain"]).refused();
+        (!output.text().contains("finch")).then_some(output)
+    });
+    let _ = output.error_says("heron").error_says("ibis");
+    assert_eq!(unknown_agent(world, &farm.dir), "unknown");
     assert!(agent.runs());
     let words = ["adopt", &name, "captain", "--agent", "heron"];
     let _ = world.user(&words).ok();
@@ -1537,6 +2145,7 @@ fn the_conversation_tells_the_agent(world: &World) {
 /// starts after it.
 #[track_caller]
 fn a_refresh_ends_the_old_process_first(world: &World, old: &Agent) {
+    let beside = world.unsaved_text_beside("captain-blog", "buy red ink");
     old.start_turn("Go on in a fresh context.");
     let _ = old.run(&["handoff", "new"]).ok();
     let _ = old.run_with_stdin(&["handoff", "story", "-"], STORY).ok();
@@ -1551,6 +2160,21 @@ fn a_refresh_ends_the_old_process_first(world: &World, old: &Agent) {
     assert_ne!(next.conversation(), old.conversation());
     world.wait_for_session("captain-blog", "state", "idle");
     assert_eq!(world.session("captain-blog")["generation"], 2);
+    // What the user started beside the agent runs on.
+    assert_eq!(beside.end(), None);
+    assert!(beside.screen().contains("buy red ink"));
+}
+
+/// The part of the tab with the agent closes, and the other part stays.
+#[track_caller]
+fn a_retirement_ends_only_the_agent(world: &World) {
+    let old = world.agent("captain-blog");
+    let beside = world.unsaved_text_beside("captain-blog", "buy blue ink");
+    let _ = world.user(&["retire", "captain-blog", "--now"]).ok();
+    assert!(!chain(world).iter().any(|name| name == "captain-blog"));
+    assert!(!is_running(old.pid()));
+    assert_eq!(beside.end(), None);
+    assert!(beside.screen().contains("buy blue ink"));
 }
 
 /// No profile knows the terminal where the user opens this session.
@@ -1583,6 +2207,41 @@ fn a_terminal_out_of_reach_stops_the_change(world: &World) {
     let back = world.agent("far-away");
     assert_ne!(back.pid(), agent.pid());
     assert_eq!(back.conversation(), conversation);
+}
+
+/// The old process ends after the accepted refresh, so the refresh waits for the
+/// two steps of the user.
+#[track_caller]
+fn a_refresh_waits_for_its_terminal(world: &World) {
+    let words = ["agents-army", "open", "worker", "--name", "far-refresh"];
+    let moss = world.project("moss");
+    let terminal = world.in_terminal_with(&words, &moss.dir, WIDE, &[]);
+    let agent = world.agent_on(&terminal);
+    world.wait_for_session("far-refresh", "state", "idle");
+    agent.start_turn("Go on in a fresh context.");
+    let _ = agent.run(&["handoff", "new"]).ok();
+    let _ = agent.run_with_stdin(&["handoff", "story", "-"], STORY).ok();
+    let _ = agent.run(&["refresh"]).ok();
+    agent.end_turn();
+    let item = world.wait_for_item("stuck", Some("far-refresh"));
+    assert_eq!(item["title"], "terminal: agents-army resume far-refresh");
+    let inbox = world.in_terminal(&["agents-army", "inbox", item["id"].as_str().unwrap()]);
+    let _ = inbox.wait_until("both steps", |screen| {
+        let mut words = screen.split(|sign: char| !sign.is_alphabetic());
+        let ends = words.any(|word| word.eq_ignore_ascii_case("end"));
+        ends && screen.contains("agents-army resume far-refresh")
+    });
+    inbox.close();
+    assert!(agent.runs());
+    assert_eq!(world.session("far-refresh")["generation"], 1);
+
+    agent.end();
+    world.wait_for_session("far-refresh", "state", "ended");
+    let _ = world.user(&["resume", "far-refresh"]).ok();
+    let next = world.agent("far-refresh");
+    assert_ne!(next.conversation(), agent.conversation());
+    world.wait_for_session("far-refresh", "state", "idle");
+    assert_eq!(world.session("far-refresh")["generation"], 2);
 }
 
 // VERIFIES sessions:one-process-for-one-conversation
@@ -1659,7 +2318,9 @@ fn one_process_for_one_conversation() {
     ended_before(&restarted, &promoted);
 
     a_refresh_ends_the_old_process_first(&world, &promoted);
+    a_retirement_ends_only_the_agent(&world);
     a_terminal_out_of_reach_stops_the_change(&world);
+    a_refresh_waits_for_its_terminal(&world);
 }
 
 // VERIFIES sessions:conversation-stays-in-its-folder
@@ -1731,9 +2392,23 @@ fn promotion_takes_everything_along() {
         "--name",
         "captain-shop",
     ];
+    fs::write(scratch(&worker).join("notes.txt"), "The form is red.").unwrap();
+    // The program refuses it at once during a turn.
+    worker.start_turn("One more thing.");
+    world.wait_for_session("worker-shop", "state", "working");
+    let session = world.session("worker-shop");
+    let _ = world.user(&words).refused();
+    assert_eq!(world.session("worker-shop"), session);
+    assert_eq!(chain(&world), ["worker-shop"]);
+    assert!(worker.runs());
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+
     let _ = world.user(&words).ok();
     assert_eq!(chain(&world), ["captain-shop"]);
     let captain = world.agent("captain-shop");
+    let notes = fs::read_to_string(scratch(&captain).join("notes.txt"));
+    assert_eq!(notes.unwrap(), "The form is red.");
     assert_eq!(captain.conversation(), worker.conversation());
     assert!(knows(&captain, "The word is heron."));
     assert_eq!(handoffs(&captain), before);
@@ -1768,6 +2443,43 @@ fn promotion_takes_everything_along() {
     assert_eq!(world.session("head-shop")["rank"], "captain");
     assert!(head.runs());
     assert!(other.runs());
+    drop(world);
+    a_general_can_have_another_name();
+}
+
+/// A promotion changes no name by itself, and `general` stands for the general
+/// with each name.
+#[track_caller]
+fn a_general_can_have_another_name() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("general", "general", &shop.dir);
+    let before = world.session("general");
+    let words = ["promote", "general", "aide", "--superior", "user"];
+    for more in [
+        &["--scope", "News"][..],
+        &["--scope", "News", "--name", "general"],
+        &["--name", "aide-news"],
+    ] {
+        let _ = world.user(&[&words[..], more].concat()).ends_with(2);
+        assert_eq!(world.session("general"), before, "after {more:?}");
+    }
+    let more = ["--scope", "News", "--name", "aide-news"];
+    let _ = world.user(&[&words[..], &more].concat()).ok();
+    assert_eq!(chain(&world), ["aide-news"]);
+
+    let promote = || world.user(&["promote", "aide-news", "general"]);
+    wait_for("end of the turn", || (promote().code == 0).then_some(()));
+    assert_eq!(chain(&world), ["aide-news"]);
+    assert_eq!(world.session("aide-news")["rank"], "general");
+    let words = ["open", "captain", "--superior", "general"];
+    let first = opened(&world, || world.user_in(&shop.dir, &words));
+    assert_eq!(world.session(&first)["superior"], "aide-news");
+    let farm = world.project("farm");
+    let second = opened(&world, || world.user_in(&farm.dir, &["open", "captain"]));
+    assert_eq!(world.session(&second)["superior"], "user");
+    let _ = world.user(&["move", &second, "general"]).ok();
+    assert_eq!(world.session(&second)["superior"], "aide-news");
 }
 
 // VERIFIES sessions:failed-change-restores-the-session
@@ -1815,11 +2527,80 @@ fn failed_change_restores_the_session() {
     let failed = world.user(&["restart", "worker-shop"]).refused();
     let _ = failed.says("agents-army resume").says("worker-shop");
     assert_eq!(world.session("worker-shop")["state"], "ended");
+    let item = world.wait_for_item("stuck", Some("worker-shop"));
+    let inbox = world.in_terminal(&["agents-army", "inbox", item["id"].as_str().unwrap()]);
+    let _ = inbox.shows("agents-army resume worker-shop");
+    inbox.close();
+    world.program_works("claude");
+    a_folder_that_is_gone_ends_nothing(&world, &shop);
+}
+
+#[track_caller]
+fn a_folder_that_is_gone_ends_nothing(world: &World, shop: &Project) {
+    let captain = world.open("captain-tea", "captain", &shop.dir);
+    let login = shop.worktree("login");
+    let worker = world.open_under(&captain, "worker-login", "worker", &login);
+    fs::remove_dir_all(&login).unwrap();
+    let output = captain.run(&["restart", "worker-login"]);
+    assert_ne!(output.code, 0, "{output}");
+    let _ = output.error_says(&login.to_string_lossy());
+    assert!(worker.runs());
+    assert_eq!(world.agent("worker-login").pid(), worker.pid());
 }
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
-    ## Findings\n\nThe word is heron.\n\n## Next steps\n\n1. The button.\n\n\
+    ## Findings\n\nThe word is heron.\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n\
     ## Words of the user\n\nNone\n";
+
+/// The command names the earlier session of a name, and where its records are.
+#[track_caller]
+fn names_the_records(world: &World, output: Output, name: &str) {
+    assert_eq!(output.code, 0, "{output}");
+    let home = world.path("~/").display().to_string();
+    let words = output.stderr.split_whitespace().map(|word| {
+        word.trim_matches(|sign: char| !sign.is_alphanumeric() && sign != '/' && sign != '~')
+    });
+    let mut paths = words.map(|word| {
+        let below = |rest| Path::new(&home).join(rest);
+        word.strip_prefix("~/")
+            .map_or_else(|| PathBuf::from(word), below)
+    });
+    let named = paths.any(|path| path.is_absolute() && path.exists());
+    assert!(named, "no place of the records in {output}");
+    let _ = output.error_says(name);
+}
+
+/// An adoption and a promotion can give the name of a retired session too.
+#[track_caller]
+fn changed_name_starts_empty(world: &World) {
+    let tea = world.project("tea");
+    let retire = || {
+        let _ = world.user(&["retire", "worker-tea", "--now"]).ok();
+    };
+    let first = world.open("worker-tea", "worker", &tea.dir);
+    let _ = first.run(&["handoff", "new"]).ok();
+    retire();
+    let is_empty = || {
+        world.wait_for_session("worker-tea", "state", "idle");
+        let agent = world.agent("worker-tea");
+        let list = agent.run(&["handoff", "list", "--json"]).ok().json();
+        assert_eq!(list["handoffs"], serde_json::json!([]));
+    };
+
+    let _ = by_hand(world, &tea.dir);
+    let unknown = world.unknown_session(&tea.dir);
+    let words = ["adopt", &unknown, "worker", "--name", "worker-tea"];
+    names_the_records(world, world.user(&words), "worker-tea");
+    is_empty();
+    retire();
+
+    let _ = world.open("captain-tea", "captain", &tea.dir);
+    let words = ["promote", "captain-tea", "worker", "--name", "worker-tea"];
+    names_the_records(world, world.user(&words), "worker-tea");
+    is_empty();
+}
 
 // VERIFIES sessions:old-name-starts-empty
 #[test]
@@ -1831,10 +2612,15 @@ fn old_name_starts_empty() {
     let _ = first.run_with_stdin(&["handoff", "story", "-"], STORY).ok();
     let list = first.run(&["handoff", "list", "--json"]).ok().json();
     let handoff = list["handoffs"][0]["id"].as_str().unwrap().to_owned();
+    let question = first.ask("Which way to the shop?");
+    let script = first.send_script("push-it", &["true"]);
     let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
     assert!(chain(&world).is_empty());
 
-    let second = world.open("worker-shop", "worker", &shop.dir);
+    let words = ["open", "worker", "--new", "--name", "worker-shop"];
+    names_the_records(&world, world.user_in(&shop.dir, &words), "worker-shop");
+    let second = world.agent("worker-shop");
+    let _ = second.wait_until_idle();
     assert_ne!(second.conversation(), first.conversation());
     let list = second.run(&["handoff", "list", "--json"]).ok().json();
     assert_eq!(list["handoffs"], serde_json::json!([]));
@@ -1847,4 +2633,33 @@ fn old_name_starts_empty() {
         .user(&["handoff", "show", &handoff])
         .ok()
         .says("The word is heron.");
+
+    // The question and the script of the first one stay with it.
+    let other = second.send_script("push-it", &["true"]);
+    assert_ne!(other, script);
+    for id in [&script, &other] {
+        let items = world.pending();
+        assert!(items.iter().any(|item| item["id"] == **id), "{items:?}");
+    }
+    let _ = world.user(&["answer", &question, "1"]).ok();
+    never_within(A_MOMENT, "an answer for the second session", || {
+        let messages = second.messages();
+        let got = messages.iter().any(|text| text.contains("the first way"));
+        got.then_some(messages)
+    });
+    // Only the script of the first one waits then.
+    let _ = second.run(&["script", "withdraw", "push-it"]).ok();
+    let run = world.user(&["run", "--yes"]).ok();
+    never_within(A_MOMENT, "a result for the second session", || {
+        let messages = second.messages();
+        let got = messages.iter().any(|text| text.contains("push-it"));
+        got.then(|| (messages, run.text()))
+    });
+
+    // Of two retired ones, the last one comes back.
+    let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
+    let _ = world.user(&["resume", "worker-shop"]).ok();
+    let back = world.agent("worker-shop");
+    assert_eq!(back.conversation(), second.conversation());
+    changed_name_starts_empty(&world);
 }

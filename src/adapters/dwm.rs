@@ -6,6 +6,8 @@ use super::ewmh::Display;
 pub fn desktops() -> Result<Desktops, String> {
     let display = Display::connect()?;
     let desktops = display.desktops()?;
+    // Without it, each window looks like one on every desktop.
+    display.must_tell_the_desktops_of_windows()?;
     let windows = display.windows()?.into_iter();
     let windows = windows.map(|(window, desktop)| Placed {
         window: window.to_string(),

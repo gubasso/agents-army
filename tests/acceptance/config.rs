@@ -136,6 +136,50 @@ fn a_path_stands_for_its_repository(world: &World, shop: &Project, login: &Path)
     world.configure("");
 }
 
+/// Only the section of the winning path counts.
+#[track_caller]
+fn one_path_wins() {
+    let world = &World::new();
+    for name in ["codex", "pi"] {
+        world.install_agent(&AgentProfile::new(name));
+    }
+    let (shop, seal) = (world.project("shop"), world.project("seal"));
+    let login = shop.worktree("login");
+    let home = world.path("~").display().to_string();
+    let agent = |path: &str, agent: &str| format!("[projects.\"{path}\"]\nagent = \"{agent}\"\n");
+    let whole_home = format!("{home}/*");
+    let written_out = format!("{home}/Projects/sh*p");
+    for (winner, other) in [
+        // The exact name wins over a longer text.
+        ("~/Projects/shop", "~/Projects/*s*h*o*p*"),
+        // The home folder counts in place of `~`.
+        ("~/Pr*", whole_home.as_str()),
+        // The first one in the order of the bytes wins at the same length.
+        ("~/Projects/sh*p", "~/Projects/sho*"),
+        // That order takes `~` as it stands.
+        (written_out.as_str(), "~/Projects/s*op"),
+    ] {
+        let (winner, other) = (agent(winner, "pi"), agent(other, "codex"));
+        for sections in [format!("{winner}{other}"), format!("{other}{winner}")] {
+            world.configure(&sections);
+            assert_eq!(agent_in(world, &shop.dir), "pi", "{sections}");
+        }
+    }
+
+    // A key that the winner lacks never comes from another section.
+    let winner = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"pi\"\n";
+    let other = agent("*", "codex");
+    for (before, value) in [("", "claude"), ("[agents]\ndefault = \"pi\"\n", "pi")] {
+        for sections in [format!("{winner}{other}"), format!("{other}{winner}")] {
+            world.configure(&format!("{before}{sections}"));
+            assert_eq!(agent_in(world, &shop.dir), value, "{before}{sections}");
+            assert_eq!(agent_in(world, &seal.dir), "codex", "{before}{sections}");
+        }
+    }
+    world.configure(&agent("~/Projects/shop@login", "codex"));
+    assert_eq!(agent_in(world, &login), "claude");
+}
+
 /// The agent that `config get` names for the project of a folder.
 #[track_caller]
 fn agent_in(world: &World, folder: &Path) -> Value {
@@ -159,6 +203,7 @@ fn keys_of(output: &Output) -> Vec<String> {
 // VERIFIES config:highest-level-wins
 #[test]
 fn highest_level_wins() {
+    one_path_wins();
     let world = World::new();
     world.install_agent(&AgentProfile::new("codex"));
     world.install_agent(&AgentProfile::new("pi"));
@@ -851,6 +896,7 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
         let root = root.display().to_string();
         assert_eq!(context(folder), root, "in {}", folder.display());
     }
+    a_pointer_of_one_side_does_not_count(world, login, &of_far);
     let login = proj.join("login");
     for folder in [
         &world.path("~"),
@@ -860,6 +906,24 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
         &of_plain,
     ] {
         assert_eq!(context(folder), Value::Null, "in {}", folder.display());
+    }
+}
+
+/// The folder names the git folder of `login`, which names only `login`.
+#[track_caller]
+fn a_pointer_of_one_side_does_not_count(world: &World, login: &Path, apart: &Path) {
+    let loose = world.path("~/Projects/loose");
+    fs::create_dir_all(&loose).unwrap();
+    fs::copy(login.join(".git"), loose.join(".git")).unwrap();
+    let output = world.user_in(&loose, &["config", "list", "--json"]).ok();
+    let root = output.json()["context"]["project"].clone();
+    assert_eq!(root, loose.display().to_string());
+    // Only the output of such a folder says so.
+    for (folder, says) in [(loose.as_path(), 1), (apart, 0), (login, 0)] {
+        let output = world.user_in(folder, &["config", "list"]).ok();
+        let lines = output.stdout.lines().chain(output.stderr.lines());
+        let count = lines.filter(|line| line.contains("pointer")).count();
+        assert_eq!(count, says, "in {}: {output}", folder.display());
     }
 }
 

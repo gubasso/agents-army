@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::Answer;
 use crate::adapters::environment::Variables;
 use crate::adapters::terminal::Open;
-use crate::adapters::{action, files, folders, process};
+use crate::adapters::{action, files, folders, json, process};
 
 /// The most bytes of the file. The arguments and the environment of a program
 /// have a lower limit.
@@ -93,13 +93,16 @@ pub fn become_the_program(file: &Path) -> String {
     let content = files::read(file, LARGEST);
     let _ = files::remove_if_any(file);
     let content = match content {
-        Ok(Some(content)) => serde_json::from_slice::<Content>(&content),
+        Ok(Some(content)) => {
+            let read = serde_json::from_slice::<Content>(&content);
+            read.map_err(|error| json::mistake(&content, &error))
+        }
         Ok(None) => return "the start of the tab is gone".to_owned(),
         Err(error) => return format!("the start of the tab cannot be read: {error}"),
     };
     let mut content = match content {
         Ok(content) => content,
-        Err(error) => return format!("the start of the tab cannot be read: {error}"),
+        Err(why) => return format!("the start of the tab cannot be read: {why}"),
     };
     // They describe the pane.
     for (name, value) in std::env::vars() {

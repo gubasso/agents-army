@@ -1,7 +1,9 @@
 //! The rules of `_docs/specs/SPEC-service.md`.
 
 use std::fs;
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -13,7 +15,9 @@ use crate::support::{
 };
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
-    ## Findings\n\nThe word is heron.\n\n## Next steps\n\n1. The button.\n\n\
+    ## Findings\n\nThe word is heron.\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n\
     ## Words of the user\n\nNone\n";
 const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
 
@@ -433,6 +437,83 @@ fn session_has_a_fixed_list() {
     assert!(world.command_starts("push").is_empty());
     assert_eq!(world.service.pid(), service);
     assert_eq!(tasks(&captain), ["add-login"]);
+
+    // One caller sends half a request, and holds its connection open.
+    let user = world.runtime_dir().join("user.sock");
+    let halves = [PathBuf::from(socket(&worker)), user].map(|socket| {
+        let mut half = UnixStream::connect(socket).unwrap();
+        half.write_all(b"{").unwrap();
+        half
+    });
+    for session in [&captain, &worker] {
+        let start = Instant::now();
+        let _ = session.run(&["whoami"]).ok();
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    assert_eq!((world.sessions(), world.pending()), before);
+    assert_eq!(world.service.pid(), service);
+    drop(halves);
+    let _ = worker.run(&["whoami"]).ok();
+    assert_eq!(world.service.pid(), service);
+    a_limit_stops_only_its_caller(&world, &captain, &worker);
+}
+
+/// At each limit, only the caller gets the error. Another session and the user
+/// still get their answers, and the service runs on.
+#[track_caller]
+fn a_limit_stops_only_its_caller(world: &World, captain: &Agent, worker: &Agent) {
+    let service = world.service.pid();
+    let others_work = |what: &str| {
+        let start = Instant::now();
+        let _ = captain.run(&["whoami"]).ok();
+        let _ = world.user(&["list"]).ok();
+        assert!(start.elapsed() < Duration::from_secs(10), "after {what}");
+        assert_eq!(world.service.pid(), service, "after {what}");
+    };
+
+    // One byte more than the largest request.
+    let large = PathBuf::from(worker.env("AGENTS_ARMY_SCRATCH").unwrap()).join("large");
+    let file = fs::File::create(&large).unwrap();
+    file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    let _ = worker.run(&["handoff", "new"]).ok();
+    let words = ["handoff", "add", large.to_str().unwrap(), "--shows", "Why."];
+    let refusal = worker.run(&words).refused();
+    let _ = refusal.error_says("16 MiB").error_says("story");
+    others_work("a large request");
+    fs::remove_file(&large).unwrap();
+
+    let list = |count: usize| [&["task", "list"][..], &["--status", "todo"].repeat(count)].concat();
+    let _ = captain.run(&list(120)).ok();
+    let _ = captain.run(&list(130)).ends_with(2);
+    others_work("a request with many arguments");
+
+    // The caller holds every connection of its session, and half a request in each.
+    let held: Vec<UnixStream> = (0..32)
+        .map(|_| {
+            let mut half = UnixStream::connect(socket(worker)).unwrap();
+            half.write_all(b"{").unwrap();
+            half
+        })
+        .collect();
+    let _ = worker.run(&["whoami"]).refused();
+    let _ = worker.run_with_stdin(&["event", "turn_ended"], "{}").ok();
+    others_work("many connections");
+
+    // The service closes each of them, because no request arrived whole.
+    for mut half in held {
+        half.set_read_timeout(Some(Duration::from_secs(45)))
+            .unwrap();
+        let mut rest = Vec::new();
+        let end = half.read_to_end(&mut rest);
+        let closed = |kind| kind == ErrorKind::ConnectionReset;
+        assert!(
+            end.as_ref()
+                .map_or_else(|error| closed(error.kind()), |_| true),
+            "{end:?}"
+        );
+    }
+    let _ = worker.run(&["whoami"]).ok();
+    others_work("a request that did not arrive");
 }
 
 // VERIFIES service:request-runs-to-its-end
@@ -603,6 +684,71 @@ fn failure_loses_nothing() {
     });
     fs::remove_file(&hold).unwrap();
     let _ = whoami.wait().ok().says("captain-shop");
+
+    each_window_outlives_the_service();
+    a_window_opens_without_systemd_run();
+}
+
+/// No terminal runs, so the opening starts one, and the service ends then.
+#[track_caller]
+fn each_window_outlives_the_service() {
+    let world = World::new();
+    world.each_window_is_a_program();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    assert!(world.terminal.windows().is_empty());
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let beside = world.unsaved_text_beside("captain-shop", "buy red ink");
+    // A window with no session: its captain retires, and the user goes on there.
+    let _ = world.open("captain-blog", "captain", &blog.dir);
+    let alone = world.unsaved_text_beside("captain-blog", "buy blue ink");
+    let _ = world.user(&["retire", "captain-blog", "--now"]).ok();
+    assert_eq!(world.terminal.windows().len(), 2);
+    let programs = || -> Vec<(String, Vec<i32>)> {
+        let tabs = world.terminal.tabs().into_iter();
+        tabs.map(|tab| (tab.id, tab.panes.iter().map(|pane| pane.pid).collect()))
+            .collect()
+    };
+    let before = programs();
+    let sessions = world.sessions();
+
+    let restart = || {
+        world.service.stop();
+        world.start_service();
+    };
+    for (end, how) in [
+        ("crash", None),
+        ("restart", Some(&restart)),
+        ("crash", None),
+    ] {
+        how.map_or_else(|| world.service.crash(), |restart| restart());
+        assert_eq!(world.sessions(), sessions, "after a {end}");
+        assert_eq!(programs(), before, "after a {end}");
+        assert!(captain.runs() && worker.runs(), "after a {end}");
+        assert!(beside.screen().contains("buy red ink"), "after a {end}");
+        assert!(alone.screen().contains("buy blue ink"), "after a {end}");
+    }
+    // Nothing goes away while the service does not run either.
+    world.service.stop();
+    assert_eq!(programs(), before, "after a stop");
+    assert!(captain.runs() && worker.runs(), "after a stop");
+    world.start_service();
+    captain.start_turn("The word is heron.");
+    captain.end_turn();
+    world.wait_for_session("captain-shop", "state", "idle");
+}
+
+#[track_caller]
+fn a_window_opens_without_systemd_run() {
+    let world = World::without_service();
+    world.uninstall("systemd-run");
+    world.start_service();
+    world.each_window_is_a_program();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.terminal.tab_of("captain-shop");
+    assert!(captain.runs());
 }
 
 // VERIFIES service:update-waits-for-the-scripts

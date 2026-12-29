@@ -51,6 +51,7 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         }
         // `<name> queue <conversation> <message>` gives a text to a running one.
         Some("queue") => return roles::call(root, Role::Agent, name, argv),
+        Some("list") => return list_the_sessions(name),
         _ => {}
     }
     let options = match read_options(&argv[1..]) {
@@ -126,6 +127,30 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         tcsetattr(io::stdin(), OptionalActions::Now, &before)?;
     }
     result
+}
+
+/// `<name> list --json`: print what the test wrote as the states of the running
+/// sessions, and record the call. With no such file, it fails, and with an empty
+/// one, it gives no answer.
+fn list_the_sessions(name: &str) -> io::Result<i32> {
+    let home = std::env::var_os("HOME").map_or_else(PathBuf::new, PathBuf::from);
+    let folder = home.join(format!(".{name}"));
+    let place = if io::stdin().is_terminal() {
+        "terminal"
+    } else {
+        "no terminal"
+    };
+    let mut calls = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join("states.calls"))?;
+    calls.write_all(format!("{place}\n").as_bytes())?;
+    let states = fs::read_to_string(folder.join("states.json"))?;
+    while states.is_empty() {
+        thread::park();
+    }
+    print!("{states}");
+    Ok(0)
 }
 
 fn read_options(words: &[String]) -> Result<Options, String> {
@@ -293,7 +318,10 @@ impl Agent {
                 io::stdout().flush()?;
             }
             Order::End { code } => self.ended = Some(code),
-            Order::ReadStdin | Order::AskOnTheTerminal { .. } | Order::Draw { .. } => {
+            Order::ReadStdin
+            | Order::AskOnTheTerminal { .. }
+            | Order::Draw { .. }
+            | Order::Start { .. } => {
                 return Err(io::Error::other("an agent cannot do this"));
             }
         }
@@ -434,6 +462,10 @@ impl Agent {
                 // Enter takes the first choice, as a dialog does.
                 if matches!(key, 'y' | 'n' | '\r') {
                     self.answer(key == 'n')?;
+                } else if key == '\x1b' {
+                    // The turn ends too, and no event tells it.
+                    self.wait = None;
+                    self.set(Doing::Idle)?;
                 }
             } else if key == '\r' {
                 let line = std::mem::take(&mut self.typed);

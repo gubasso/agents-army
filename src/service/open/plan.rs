@@ -10,16 +10,15 @@ use crate::config::{Configuration, Context};
 use crate::domain::brief::Brief;
 use crate::domain::enabled::{Enabled, is_id};
 use crate::domain::home::Home;
-use crate::domain::name::{NoName, SessionName, USER, of_a_session};
+use crate::domain::name::{NoName, SessionName, USER, not_in_use, of_the_rank};
 use crate::domain::party::{Party, PartyId};
-use crate::domain::path_pattern::PathPattern;
 use crate::domain::rank::Rank;
 use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_of_the_chain};
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
 use crate::service::Service;
 use crate::service::by_hand::{ByHand, of_the_project};
-use crate::service::config::must_be_right;
+use crate::service::config::{home_in, must_be_right, wrong_home};
 use crate::service::people::People;
 use crate::service::sessions::{failed, unknown};
 use crate::service::{agents, places};
@@ -98,6 +97,13 @@ impl<'a> Draft<'a> {
                 let why = "a scope is one line with a text";
                 return Err(wrong_use("sessions/scope", why));
             }
+            Some(scope) if of_the_rank(rank, None, Some(scope)) == Err(NoName::Empty) => {
+                // Only the scope of a helper gives a name.
+                if rank.needs_a_scope() {
+                    let why = "a scope holds at least one letter or digit, for the name";
+                    return Err(wrong_use("sessions/scope", why));
+                }
+            }
             _ => {}
         }
         let session = people.session(&caller.id).cloned();
@@ -117,6 +123,14 @@ impl<'a> Draft<'a> {
             );
             return Err(wrong_use("places/desktop", why).next("Leave `--desktop` out."));
         }
+        let has_its_home = matches!(rank, Rank::General | Rank::Colonel | Rank::Aide);
+        if caller.is_none() && has_its_home && order.dir.is_some() {
+            let why = format!(
+                "the program gives the rank `{}` its folder, so it takes no `<dir>`",
+                rank.name()
+            );
+            return Err(wrong_use("sessions/dir", why).next("Leave the folder out."));
+        }
         if caller.is_some() && order.superior.is_some() {
             let why = "a session opens each session under itself, so only the user can use \
                        `--superior`";
@@ -129,7 +143,18 @@ impl<'a> Draft<'a> {
                 let failure = refused("sessions/no-brief", why);
                 return Err(failure.next("Give the order with `--brief <file>`, or `--brief -`."));
             }
-            (Some(given), _) => Some(read(service, &people.sessions, given)?),
+            (Some(given), _) => {
+                must_be_reachable(service, &people.sessions, given)?;
+                let brief = if is_user {
+                    Brief::of_the_user(&given.text)
+                } else {
+                    Brief::parse(&given.text).map(Some)
+                };
+                brief.map_err(|error| {
+                    refused("sessions/brief", error.to_string())
+                        .next("Write an order below `## Order`, and its end below `## Done when`.")
+                })?
+            }
         };
         Ok(Self {
             order,
@@ -160,8 +185,12 @@ fn no_value_is_an_option(order: &Order) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Take a brief from stdin, or from the scratch folder of any session.
-fn read(service: &Service, sessions: &[Session], given: &GivenBrief) -> Result<Brief, Failure> {
+/// A brief comes from stdin, or from the scratch folder of any session.
+fn must_be_reachable(
+    service: &Service,
+    sessions: &[Session],
+    given: &GivenBrief,
+) -> Result<(), Failure> {
     if let Some(file) = &given.file {
         let is_inside = |session: &Session| {
             let scratch = service.folders.scratch(session.name.as_str());
@@ -180,10 +209,7 @@ fn read(service: &Service, sessions: &[Session], given: &GivenBrief) -> Result<B
             return Err(refused("sessions/brief-file", why).next(next));
         }
     }
-    Brief::parse(&given.text).map_err(|error| {
-        refused("sessions/brief", error.to_string())
-            .next("Write an order below `## Order`, and its end below `## Done when`.")
-    })
+    Ok(())
 }
 
 /// Decide what to do with the sessions, the files, and the configuration as they
@@ -210,7 +236,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         Home::of(draft.rank, above.as_ref().map(|session| session.rank)),
         folders,
         (above.as_ref(), draft.caller.as_ref()),
-        home_of_the_general(service, &general)?,
+        || home_of_the_general(service, &general),
         draft.rank == Rank::Aide,
     )?;
     let configuration = match &home.project {
@@ -222,12 +248,18 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     let superior = above.as_ref().map_or(Superior::User, |session| {
         Superior::Session(session.id.clone())
     });
+    let of_the_scope = draft.order.scope.as_deref();
+    let of_the_scope = of_the_scope.filter(|_| draft.rank.needs_a_scope());
+    // Without a scope, the folder where the session works gives the name.
+    let after = of_the_scope.or(home.name_of_the_folder.as_deref());
+    let own_name = of_the_rank(draft.rank, captain, after);
     let wanted = Wanted {
         rank: draft.rank,
         superior: &superior,
         dir: &home.dir,
         project: home.project.as_ref(),
         scope: draft.order.scope.as_deref(),
+        name_of_the_scope: own_name.as_ref().ok().filter(|_| of_the_scope.is_some()),
         by_the_user: draft.caller.is_none(),
         names_the_superior: draft.order.superior.is_some(),
     };
@@ -250,10 +282,8 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         must_not_wait_for_its_return(service, draft, &sessions, &configuration)?;
     }
     let by_hand = service.by_hand.look(service, &sessions);
-    if let Some(project) = &home.project
-        && draft.caller.is_none()
-        && !draft.order.is_new
-    {
+    // The look for a session that fits comes first, so none fits here.
+    if let Some(project) = home.project.as_ref().filter(|_| offers_an_agent(draft)) {
         let enabled = configuration.agents().unwrap_or_default();
         must_not_leave_out(&of_the_project(&by_hand, project), &enabled, draft)?;
     }
@@ -276,10 +306,8 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         }
         Some(name) => name.clone(),
         None => {
-            let project = home.project_folder.as_ref().map(|(name, _)| name.as_str());
-            let after = draft.order.scope.as_deref();
-            let after = after.filter(|_| draft.rank.needs_a_scope()).or(project);
-            of_a_session(draft.rank, captain, after, is_in_use)
+            let name = own_name.and_then(|name| not_in_use(&name, is_in_use));
+            name.map_err(|error| no_name(&error, after))?
         }
     };
     let profile = agents::profile_of(folders, &configuration, &agent, NOT_OPENED)?;
@@ -294,6 +322,24 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         warnings,
         sessions,
     })))
+}
+
+/// The refusal of a folder or a scope that gives no name to a session.
+fn no_name(error: &NoName, after: Option<&str>) -> Failure {
+    let why = match (error, after) {
+        (NoName::Empty, Some(folder)) => format!(
+            "the folder `{}` has no letter and no digit for the name of the session",
+            visible(folder)
+        ),
+        _ => error.to_string(),
+    };
+    refused("sessions/no-name", why).next("Give a name with `--name`.")
+}
+
+/// Whether the user hears first about the agents that they started by hand.
+const fn offers_an_agent(draft: &Draft<'_>) -> bool {
+    let works_on_a_project = matches!(draft.rank, Rank::Captain | Rank::Lieutenant | Rank::Worker);
+    works_on_a_project && draft.caller.is_none() && !draft.order.is_new
 }
 
 /// The user can adopt an agent of the project in place of a new session.
@@ -361,23 +407,29 @@ fn other_captains(
     let captains = captains(sessions, project, superior);
     if let Some(first) = captains.in_the_chain {
         let name = &first.name;
-        let why = format!("`{name}` is the captain of this project in the same chain");
+        let chain = words_for_the_chain(sessions, first);
+        let why = format!("`{name}` is a captain of this project already, {chain}");
         return Err(refused("chain/captain", why).next(format!("Use `{name}`.")));
     }
     let others = captains.in_other_chains.into_iter();
     let warning = |captain: &Session| {
-        let top = top_of_the_chain(sessions, captain);
-        let chain = if top.id == captain.id {
-            format!("and leads a chain of its own under the {USER}")
-        } else {
-            format!("in the chain of `{}`", top.name)
-        };
+        let chain = words_for_the_chain(sessions, captain);
         format!(
             "`{}` is a captain of this project too, {chain}",
             captain.name
         )
     };
     Ok(others.map(warning).collect())
+}
+
+/// The chain of a captain, as the end of a sentence.
+fn words_for_the_chain(sessions: &[Session], captain: &Session) -> String {
+    let top = top_of_the_chain(sessions, captain);
+    if top.id == captain.id {
+        format!("and leads a chain of its own under the {USER}")
+    } else {
+        format!("in the chain of `{}`", top.name)
+    }
 }
 
 /// Refuse a superior that the table of the ranks does not allow.
@@ -490,23 +542,33 @@ fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, F
         return Ok(None);
     }
     // A session that never ran leads nothing, and it leaves the list soon.
-    let mut there = sessions.iter().filter(|session| !session.is_given_up);
-    let Some(superior) = there.clone().find(|one| one.name.as_str() == name) else {
-        let live = there.by_ref().filter(|session| session.is_live());
+    let there = sessions.iter().filter(|session| !session.is_given_up);
+    // The general can have another name, and an earlier one can be in the list too.
+    let is_general = |one: &&Session| one.rank == Rank::General;
+    let mut generals = there.clone().rev().filter(is_general);
+    let general = generals.clone().find(|one| one.is_live());
+    let general = general.or_else(|| generals.next());
+    let superior = if name == Rank::General.name() {
+        general
+    } else {
+        there.clone().find(|one| one.name.as_str() == name)
+    };
+    let Some(superior) = superior else {
+        let live = there.filter(|session| session.is_live());
         let names: Vec<String> = live.map(|session| session.name.to_string()).collect();
         return Err(unknown(name, &names, NOT_OPENED));
     };
     Ok(Some(superior.clone()))
 }
 
+/// The program makes only the default folder.
 fn home_of_the_general(service: &Service, general: &Configuration) -> Result<PathBuf, Failure> {
-    let user = service.folders.home.display().to_string();
-    let named = general.text(&["general", "home"]);
-    let named = named.and_then(|path| PathPattern::parse(&path).ok());
-    let home = named.map_or_else(
-        || service.folders.general_home(),
-        |path| PathBuf::from(path.expand(&user)),
-    );
+    if let Some(problem) = wrong_home(&service.folders, general) {
+        let why = problem.text();
+        let failure = Failure::new(Exit::Configuration, "sessions/no-folder", NOT_OPENED, why);
+        return Err(failure.next(problem.next));
+    }
+    let home = home_in(&service.folders, general);
     // The folder of a session is a real path, as in a project.
     match std::fs::canonicalize(&home) {
         Ok(home) if home.is_dir() => Ok(home),
@@ -514,9 +576,10 @@ fn home_of_the_general(service: &Service, general: &Configuration) -> Result<Pat
             Ok(home)
         }
         _ => {
+            let home = home.display().to_string();
             let why = format!(
-                "`general.home` names `{}`, which is no folder",
-                home.display()
+                "`{}`, the default of `general.home`, is no folder",
+                visible(&home)
             );
             Err(refused("sessions/no-folder", why).next("Give the key another folder."))
         }

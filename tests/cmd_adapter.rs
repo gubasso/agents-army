@@ -7,100 +7,198 @@ mod support;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
-use std::os::fd::OwnedFd;
-use std::os::linux::net::SocketAddrExt as _;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
-use std::os::unix::process::CommandExt as _;
-use std::process::{Child, Command, Stdio};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
-use support::{World, wait_for};
+use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+use serde_json::{Value, json};
+use support::{Output, UserCommand, World, wait_for};
 
-/// The desktop of one test. The program finds each `kitty` of its desktop among the
-/// processes that it sees. Where nothing hides the processes of another test, that one
-/// has another desktop.
-fn desktop_of(world: &World) -> String {
-    format!(":{}", world.path("~").display())
+/// The remote control of one kitty, which the test answers.
+struct Remote {
+    /// The name of the socket, which stands in each id.
+    name: String,
+    asked: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
-/// A process with the name `kitty` on a desktop. It holds this socket, where the test
-/// answers.
-struct Kitty(Child);
-
-impl Kitty {
-    fn start(desktop: &str, socket: Option<&UnixListener>) -> Self {
-        let socket = socket.map(|socket| OwnedFd::from(socket.try_clone().unwrap()));
-        // It waits for its input, which ends with the test.
-        let mut command = Command::new("bash");
-        command.arg0("kitty").args(["-c", "read -r"]);
-        // It gets nothing else of the environment of the person who runs the test.
-        command.env_clear();
-        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
-        command.env("DISPLAY", desktop).stdin(Stdio::piped());
-        command.stdout(socket.map_or_else(Stdio::null, Stdio::from));
-        let kitty = Self(command.spawn().unwrap());
-        // The kernel can show the old command line for a moment after the start.
-        let shows = |file: &str, entry: &str| {
-            let path = format!("/proc/{}/{file}", kitty.0.id());
-            let text = fs::read(path).unwrap_or_default();
-            text.split(|byte| *byte == 0)
-                .any(|one| one == entry.as_bytes())
-        };
-        let desktop = format!("DISPLAY={desktop}");
-        wait_for("kitty with its name and its desktop", || {
-            (shows("cmdline", "kitty") && shows("environ", &desktop)).then_some(())
+impl Remote {
+    /// Listen on a socket, and answer `ls` with one window. Its one tab has a part for
+    /// each of these processes, and the first part has the name of a session.
+    fn start(socket: &Path, processes: &[u32], session: &str) -> Self {
+        let parts = processes.iter().zip(1..).map(|(pid, id)| {
+            let vars = if id == 1 {
+                json!({ "agents_army_session": session })
+            } else {
+                json!({})
+            };
+            json!({ "id": id, "pid": pid, "is_active": id == 1, "user_vars": vars })
         });
-        kitty
+        let tab = json!({ "id": 3, "title": "tab", "is_active": true,
+            "windows": parts.collect::<Vec<_>>() });
+        let windows = json!([{ "id": 7, "platform_window_id": 70, "tabs": [tab] }]);
+        Self::with_list(socket, windows)
+    }
+
+    /// Listen on a socket, and answer `ls` with these windows.
+    fn with_list(socket: &Path, windows: Value) -> Self {
+        Self::with_answers(socket, move |command, _| {
+            Answer::Now(if command == "ls" {
+                json!({ "ok": true, "data": windows.to_string() })
+            } else {
+                json!({ "ok": true })
+            })
+        })
+    }
+
+    /// Listen on a socket, and answer each command and its input in this way.
+    fn with_answers(
+        socket: &Path,
+        mut answer: impl FnMut(&str, &Value) -> Answer + Send + 'static,
+    ) -> Self {
+        let mut listener = Some(UnixListener::bind(socket).unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        thread::spawn(move || {
+            while let Some(own) = &listener {
+                let (mut caller, _) = own.accept().unwrap();
+                let Some(question) = question_of(&mut caller) else {
+                    continue;
+                };
+                let command = question["cmd"].as_str().unwrap().to_owned();
+                let answer = answer(&command, &question["payload"]);
+                log.lock()
+                    .unwrap()
+                    .push((command, question["payload"].clone()));
+                let answer = match answer {
+                    Answer::Now(answer) => answer,
+                    Answer::Nothing => continue,
+                    Answer::End => {
+                        listener = None;
+                        continue;
+                    }
+                };
+                let answer = format!("\x1bP@kitty-cmd{answer}\x1b\\");
+                caller.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let name = socket.file_name().unwrap().to_str().unwrap().to_owned();
+        Self { name, asked }
+    }
+
+    fn window(&self) -> String {
+        format!("{}:7", self.name)
+    }
+
+    fn tab(&self) -> String {
+        format!("{}:3", self.name)
+    }
+
+    /// Each command except a look, with its input.
+    fn orders(&self) -> Vec<(String, Value)> {
+        let mut all = self.asked.lock().unwrap().clone();
+        all.retain(|(command, _)| command != "ls");
+        all
     }
 }
 
-impl Drop for Kitty {
+/// What a kitty does with a command.
+enum Answer {
+    Now(Value),
+    /// It hangs up, and still runs.
+    Nothing,
+    /// It ends before its answer.
+    End,
+}
+
+/// The question of a caller, or `None` where it only connects.
+fn question_of(caller: &mut UnixStream) -> Option<Value> {
+    let mut asked = Vec::new();
+    while !asked.ends_with(b"\x1b\\") {
+        let mut byte = [0];
+        caller.read_exact(&mut byte).ok()?;
+        asked.push(byte[0]);
+    }
+    let text = asked.strip_prefix(b"\x1bP@kitty-cmd").unwrap();
+    serde_json::from_slice(&text[..text.len() - 2]).ok()
+}
+
+/// A process that ends with the test.
+struct Sleeper(Child);
+
+impl Sleeper {
+    fn start() -> Self {
+        let mut sleep = Command::new("sleep");
+        sleep.arg("600").env_clear();
+        sleep.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        Self(sleep.spawn().unwrap())
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for Sleeper {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
 
-/// It ends the wait of [`answer_once`] for a caller, also after a panic.
-struct LastCaller<'a>(&'a UnixListener);
-
-impl Drop for LastCaller<'_> {
-    fn drop(&mut self) {
-        if let Ok(address) = self.0.local_addr() {
-            let _ = UnixStream::connect_addr(&address);
-        }
-    }
+/// A world with a program `kitty`, and with a window system that only listens.
+struct Desk {
+    world: World,
+    screen: PathBuf,
+    _waits: UnixListener,
 }
 
-/// Answer one `ls` with a window and no tab, as the remote control of kitty does. A
-/// caller that asks nothing gets no answer.
-fn answer_once(socket: &UnixListener) {
-    let (mut caller, _) = socket.accept().unwrap();
-    let mut asked = Vec::new();
-    while !asked.ends_with(b"\x1b\\") {
-        let mut byte = [0];
-        if caller.read_exact(&mut byte).is_err() {
-            return;
+impl Desk {
+    fn new(kitty: &str) -> Self {
+        let world = World::new();
+        world.install_shell_program("kitty", kitty);
+        let screen = world.path("~/screen");
+        let waits = UnixListener::bind(&screen).unwrap();
+        Self {
+            world,
+            screen,
+            _waits: waits,
         }
-        asked.push(byte[0]);
     }
-    let windows = r#"[{\"id\":7,\"platform_window_id\":70,\"tabs\":[]}]"#;
-    let answer = format!("\x1bP@kitty-cmd{{\"ok\":true,\"data\":\"{windows}\"}}\x1b\\");
-    caller.write_all(answer.as_bytes()).unwrap();
+
+    /// The folder with the sockets.
+    fn sockets(&self) -> PathBuf {
+        self.world.runtime_dir().parent().unwrap().join("kitty")
+    }
+
+    fn command(&self, action: &str) -> UserCommand {
+        let command = self.world.command(&["adapter", "kitty", action]);
+        command.env("WAYLAND_DISPLAY", self.screen.to_str().unwrap())
+    }
+
+    fn run(&self, action: &str, input: &Value) -> Output {
+        let mut input = input.clone();
+        input["schema_version"] = json!(1);
+        self.command(action).stdin(&input.to_string()).run()
+    }
 }
 
 // VERIFIES places:profile-adds-a-terminal
 #[test]
 fn an_action_with_no_terminal_and_no_desktop_tells_its_cause() {
     let world = World::new();
-    for words in [
-        &["adapter", "kitty", "list"][..],
-        &["adapter", "dwm", "desktops"],
-    ] {
-        let output = world.user(words).failed();
+    let fails = |words: &[&str], why: &str| {
+        let output = world.user(words).failed().error_says(why);
         assert_eq!(output.stdout, "", "{output}");
         assert_eq!(output.stderr.lines().count(), 1, "{output}");
-    }
+    };
+    fails(&["adapter", "dwm", "desktops"], "X display");
+    fails(&["adapter", "kitty", "list"], "`kitty` is missing");
+    world.install_shell_program("kitty", "touch ~/started\n");
+    fails(&["adapter", "kitty", "list"], "no window system");
+    assert!(!world.path("~/started").exists());
     for words in [
         &["adapter", "kitty", "focus"][..],
         &["adapter", "dwm", "place"],
@@ -110,39 +208,332 @@ fn an_action_with_no_terminal_and_no_desktop_tells_its_cause() {
     }
 }
 
-// VERIFIES places:profile-adds-a-terminal
+// VERIFIES places:any-terminal-works
 #[test]
-fn a_kitty_answers_on_a_path_and_on_an_abstract_socket() {
-    let world = World::new();
-    let desktop = desktop_of(&world);
-    let list = || world.command(&["adapter", "kitty", "list"]);
-    let path = world.path("~/kitty-1");
-    let name = SocketAddr::from_abstract_name(path.as_os_str().as_bytes()).unwrap();
-    for socket in [
-        UnixListener::bind(&path).unwrap(),
-        UnixListener::bind_addr(&name).unwrap(),
-    ] {
-        let kitty = Kitty::start(&desktop, Some(&socket));
-        let window = format!("{}:7", kitty.0.id());
-        let output = std::thread::scope(|scope| {
-            scope.spawn(|| answer_once(&socket));
-            let _end = LastCaller(&socket);
-            list().env("DISPLAY", &desktop).run()
-        });
-        let output = output.ok();
-        assert_eq!(output.json()["windows"][0]["window"], window, "{output}");
-    }
+fn the_list_of_a_kitty_that_does_not_run_is_empty() {
+    let desk = Desk::new("touch ~/started\n");
+    let shown = desk.run("list", &json!({})).ok().json();
+    assert_eq!(shown, json!({ "windows": [] }));
+    assert!(!desk.world.path("~/started").exists());
 }
 
 // VERIFIES places:profile-adds-a-terminal
 #[test]
-fn the_advice_for_the_socket_of_kitty_names_a_private_path() {
-    let world = World::new();
-    let desktop = desktop_of(&world);
-    let _kitty = Kitty::start(&desktop, None);
-    let list = world.command(&["adapter", "kitty", "list"]);
-    let output = list.env("DISPLAY", &desktop).run().failed();
-    let _ = output
-        .error_says("listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}")
-        .never_says("unix:@");
+fn the_list_holds_the_windows_of_each_kitty() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let processes = [Sleeper::start(), Sleeper::start()];
+    // The names stand in the other order than the ages.
+    let old = Remote::start(&folder.join("two"), &[processes[0].pid()], "one");
+    let new = Remote::start(&folder.join("one"), &[processes[1].pid()], "two");
+    let hour = Timespec {
+        tv_sec: 3600,
+        tv_nsec: 0,
+    };
+    let times = Timestamps {
+        last_access: hour,
+        last_modification: hour,
+    };
+    utimensat(CWD, folder.join("two"), &times, AtFlags::empty()).unwrap();
+    // A program that ended without a word leaves its socket behind.
+    drop(UnixListener::bind(folder.join("left")).unwrap());
+    fs::write(folder.join("no-socket"), "").unwrap();
+
+    let shown = desk.run("list", &json!({})).ok().json();
+    let tab = |remote: &Remote, process: &Sleeper, session: &str| {
+        json!({
+            "window": remote.window(),
+            "desktop_window": "70",
+            "tabs": [{
+                "tab": remote.tab(),
+                "title": "tab",
+                "session": session,
+                "processes": [{ "pid": process.pid(), "command": ["sleep", "600"] }],
+            }],
+        })
+    };
+    let expected = json!([
+        tab(&old, &processes[0], "one"),
+        tab(&new, &processes[1], "two")
+    ]);
+    assert_eq!(shown, json!({ "windows": expected }));
+
+    // This one listens, and says nothing.
+    let _silent = UnixListener::bind(folder.join("silent")).unwrap();
+    let shown = desk.run("list", &json!({})).ok().json();
+    assert_eq!(shown, json!({ "windows": expected, "complete": false }));
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_close_reaches_one_part_of_the_right_kitty() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let processes = [Sleeper::start(), Sleeper::start()];
+    let pids: Vec<u32> = processes.iter().map(Sleeper::pid).collect();
+    let other = Remote::start(&folder.join("one"), &pids, "one");
+    let own = Remote::start(&folder.join("two"), &pids, "two");
+    let close = |pid: Option<u32>| {
+        let input = json!({ "window": own.window(), "tab": own.tab(), "pid": pid });
+        desk.run("close", &input)
+    };
+    let _ = close(Some(pids[1])).ok();
+    let _ = close(None).ok();
+    let expected = [
+        ("close-window".to_owned(), json!({ "match": "id:2" })),
+        ("close-tab".to_owned(), json!({ "match": "id:3" })),
+    ];
+    assert_eq!(own.orders(), expected);
+    // A process that runs somewhere else closes nothing.
+    let _ = close(Some(std::process::id())).failed();
+    assert_eq!(own.orders().len(), 2);
+    assert_eq!(other.orders(), []);
+    // The id of a window leads to no file outside the folder.
+    let outside = json!({ "window": "../one:7", "tab": "../one:3", "pid": null });
+    let _ = desk.run("close", &outside).failed();
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_kitty_that_ends_with_its_last_tab_closed_it() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let close = |name: &str, ends: bool| {
+        let part = json!({ "id": 1, "pid": 1, "is_active": true });
+        let tab = json!({ "id": 3, "title": "tab", "is_active": true, "windows": [part] });
+        let windows = json!([{ "id": 7, "platform_window_id": 70, "tabs": [tab] }]);
+        let remote = Remote::with_answers(&folder.join(name), move |command, _| match command {
+            "ls" => Answer::Now(json!({ "ok": true, "data": windows.to_string() })),
+            _ if ends => Answer::End,
+            _ => Answer::Nothing,
+        });
+        let input = json!({ "window": remote.window(), "tab": remote.tab(), "pid": null });
+        let output = desk.run("close", &input);
+        assert_eq!(remote.orders().len(), 1);
+        output
+    };
+    let _ = close("ends", true).ok();
+    // This one still runs, so nobody knows whether the tab closed.
+    let _ = close("runs", false).failed().error_says("kitty");
+}
+
+/// The tabs of one window, as kitty keeps them. The id of a tab is the one of its part.
+struct Tabs {
+    ids: Vec<u64>,
+    active: usize,
+}
+
+impl Tabs {
+    fn answer(&mut self, command: &str, input: &Value) -> Answer {
+        let mut data = Value::Null;
+        match command {
+            "ls" => {
+                let tabs = self.ids.iter().zip(0..).map(|(id, place)| {
+                    let part = json!({ "id": id, "pid": 1, "is_active": true });
+                    json!({ "id": id, "title": "tab", "is_active": place == self.active,
+                        "windows": [part] })
+                });
+                let tabs: Vec<Value> = tabs.collect();
+                let windows = json!([{ "id": 7, "platform_window_id": 70, "tabs": tabs }]);
+                data = windows.to_string().into();
+            }
+            "action" => {
+                let action = input["action"].as_str().unwrap();
+                let number = action.strip_prefix("goto_tab ").unwrap();
+                self.active = number.parse::<usize>().unwrap() - 1;
+            }
+            "launch" => {
+                let place = match input["location"].as_str().unwrap() {
+                    "before" => self.active,
+                    "last" => self.ids.len(),
+                    other => panic!("{other}"),
+                };
+                // In a window without the focus, kitty shows the new tab.
+                self.ids.insert(place, NEW);
+                self.active = place;
+                data = NEW.into();
+            }
+            _ => {}
+        }
+        Answer::Now(json!({ "ok": true, "data": data }))
+    }
+}
+
+/// The id of the tab that a kitty of the test opens.
+const NEW: u64 = 9;
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_new_tab_leaves_the_active_one_in_front() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let dir = desk.world.path("~").display().to_string();
+    for (name, active, position, expected) in [
+        ("before", 1, Some(0), [NEW, 1, 2]),
+        ("at", 1, Some(1), [1, NEW, 2]),
+        ("after", 0, Some(1), [1, NEW, 2]),
+        ("last", 0, None, [1, 2, NEW]),
+    ] {
+        let tabs = Arc::new(Mutex::new(Tabs {
+            ids: vec![1, 2],
+            active,
+        }));
+        let own = tabs.clone();
+        let remote = Remote::with_answers(&folder.join(name), move |command, input| {
+            own.lock().unwrap().answer(command, input)
+        });
+        let input = json!({
+            "window": remote.window(), "position": position, "title": "worker",
+            "session": "one", "dir": dir, "commands": [["lark"]], "env": {},
+        });
+        let opened = desk.run("open", &input).ok().json();
+        assert_eq!(opened["tab"], format!("{name}:{NEW}"));
+        let (ids, shown) = {
+            let tabs = tabs.lock().unwrap();
+            (tabs.ids.clone(), tabs.ids[tabs.active])
+        };
+        assert_eq!(ids, expected, "{name}");
+        assert_eq!(shown, [1, 2][active], "{name}");
+    }
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_mistake_in_the_answer_of_kitty_shows_no_value() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    // The list has the environment of each program, and here one value stands in a wrong place.
+    let part = json!({ "id": 1, "pid": "hidden-value", "env": { "KEY": "hidden-value" } });
+    let tab = json!({ "id": 3, "title": "tab", "is_active": true, "windows": [part] });
+    let windows = json!([{ "id": 7, "platform_window_id": 70, "tabs": [tab] }]);
+    let remote = Remote::with_list(&folder.join("one"), windows);
+
+    let shown = desk.run("list", &json!({})).ok().json();
+    assert_eq!(shown, json!({ "windows": [], "complete": false }));
+    let input = json!({ "window": remote.window(), "tab": remote.tab(), "pid": null });
+    let refused = desk.run("close", &input).failed();
+    let refused = refused.error_says("the list of kitty cannot be read");
+    let printed = format!("{refused:?}");
+    assert!(!printed.contains("hidden-value"), "{printed}");
+
+    // The input of an opening has the environment of the new program.
+    let input = json!({
+        "window": null, "position": null, "title": "worker", "session": "one", "dir": "/",
+        "commands": [["true"]], "env": "hidden-value",
+    });
+    let refused = desk.run("open", &input).failed();
+    let refused = refused.error_says("stdin holds no input of the action");
+    let printed = format!("{refused:?}");
+    assert!(!printed.contains("hidden-value"), "{printed}");
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_new_window_is_a_kitty_of_its_own() {
+    let desk =
+        Desk::new("printf '%s\\n' \"$@\" > ~/new\nenv > ~/env\nmv ~/new ~/words\nexec sleep 600\n");
+    let world = &desk.world;
+    let dir = world.path("~").display().to_string();
+    let input = json!({
+        "window": null, "position": null, "title": "worker", "session": "one", "dir": dir,
+        "commands": [["lark"]],
+        "env": { "PATH": world.env()["PATH"], "HOME": dir, "AGENTS_ARMY_SOCKET": "/own" },
+    });
+    let program = Sleeper::start();
+    let (opened, remote) = thread::scope(|scope| {
+        let open = scope.spawn(|| desk.run("open", &input));
+        let words = wait_for("the start of kitty", || {
+            fs::read_to_string(world.path("~/words")).ok()
+        });
+        let words: Vec<&str> = words.lines().collect();
+        assert!(
+            words.contains(&"allow_remote_control=socket-only"),
+            "{words:?}"
+        );
+        let at = words.iter().position(|word| *word == "--listen-on");
+        let socket = words[at.unwrap() + 1].strip_prefix("unix:").unwrap();
+        assert_eq!(Path::new(socket).parent(), Some(&*desk.sockets()));
+        let remote = Remote::start(Path::new(socket), &[program.pid()], "one");
+        (open.join().unwrap(), remote)
+    });
+    let opened = opened.ok().json();
+    let expected = json!({
+        "window": remote.window(), "tab": remote.tab(), "desktop_window": "70",
+    });
+    assert_eq!(opened, expected);
+    let expected = [
+        (
+            "set-user-vars".to_owned(),
+            json!({ "match": "id:1", "var": ["agents_army_session=one"] }),
+        ),
+        (
+            "set-tab-title".to_owned(),
+            json!({ "match": "window_id:1", "title": "worker" }),
+        ),
+    ];
+    assert_eq!(remote.orders(), expected);
+    // Another tab that the user opens there belongs to no session.
+    let env = world.read("~/env");
+    assert!(!env.contains("AGENTS_ARMY_"), "{env}");
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_kitty_that_does_not_start_tells_its_cause() {
+    let desk = Desk::new("printf 'no fonts\\nhere\\033[2J' >&2; exit 3\n");
+    let dir = desk.world.path("~").display().to_string();
+    let input = json!({
+        "window": null, "position": null, "title": "shop", "session": null, "dir": dir,
+        "commands": [["lark"]], "env": {},
+    });
+    let refused = desk.run("open", &input).failed();
+    // The text of kitty stands in the one line of the error.
+    let refused = refused.error_says("no fonts\\nhere\\u001b[2J");
+    assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
+    assert_eq!(fs::read_dir(desk.sockets()).unwrap().count(), 0);
+    let starts = desk.world.runtime_dir().join("starts");
+    assert_eq!(fs::read_dir(starts).unwrap().count(), 0);
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_kitty_with_no_complete_window_does_not_stay() {
+    // A kitty that shows no window in ten seconds ends in the same way as this one, which
+    // refuses a name. It ends by itself later, so that a failure of this test ends too.
+    let desk = Desk::new("printf '%s\\n' \"$$\" \"$@\" > ~/new\nmv ~/new ~/words\nexec sleep 30\n");
+    let world = &desk.world;
+    let input = json!({
+        "window": null, "position": null, "title": "worker", "session": "one",
+        "dir": world.path("~").display().to_string(), "commands": [["lark"]],
+        "env": { "PATH": world.env()["PATH"], "HOME": world.path("~").display().to_string() },
+    });
+    let refused = thread::scope(|scope| {
+        let open = scope.spawn(|| desk.run("open", &input));
+        let words = wait_for("the start of kitty", || {
+            fs::read_to_string(world.path("~/words")).ok()
+        });
+        let words: Vec<&str> = words.lines().collect();
+        let at = words.iter().position(|word| *word == "--listen-on");
+        let socket = words[at.unwrap() + 1].strip_prefix("unix:").unwrap();
+        let part = json!({ "id": 1, "pid": 1, "is_active": true });
+        let tab = json!({ "id": 3, "title": "tab", "is_active": true, "windows": [part] });
+        let windows = json!([{ "id": 7, "platform_window_id": 70, "tabs": [tab] }]);
+        let _remote = Remote::with_answers(Path::new(socket), move |command, _| {
+            Answer::Now(if command == "ls" {
+                json!({ "ok": true, "data": windows.to_string() })
+            } else {
+                json!({ "ok": false, "error": "no names here" })
+            })
+        });
+        let process = Path::new("/proc").join(words[0]);
+        wait_for("end of kitty", || (!process.exists()).then_some(()));
+        open.join().unwrap()
+    });
+    let _ = refused.failed().error_says("no names here");
+    assert_eq!(fs::read_dir(desk.sockets()).unwrap().count(), 0);
 }

@@ -6,8 +6,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::dashboard;
+use crate::handoff::ready;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, World, is_running, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Output, Pty, World, is_running, never_within, wait_for, wait_up_to,
 };
 
 #[track_caller]
@@ -413,7 +414,9 @@ fn a_no_or_no_answer_stops_the_close(world: &World, dir: &Path, worker: &Agent) 
 #[track_caller]
 fn a_refresh_asks_too(world: &World, worker: &Agent) {
     let story = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\n\
-        None\n\n## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
+        None\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
+    ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
     let refresh = || {
         worker.start_turn("Go on in a fresh context.");
         let _ = worker.run(&["refresh"]).ok();
@@ -448,7 +451,12 @@ fn a_refresh_asks_too(world: &World, worker: &Agent) {
         .map(state)
         .collect();
     assert_eq!(states, ["waiting"], "{list}");
-    let _ = world.user(&["answer", &refresh(), "1"]).ok();
+    // The same request asks again, and so does the next restart.
+    let _ = world.user(&["answer", &refresh(), "2"]).ok();
+    ends();
+    let restart = world.command(&["restart", "worker-robin"]).start();
+    let _ = world.user(&["answer", &question(world), "1"]).ok();
+    let _ = restart.wait().ok();
     wait_for("second generation", || {
         (world.session("worker-robin")["generation"] == 2).then_some(())
     });
@@ -511,6 +519,13 @@ fn close_waits_for_the_turn() {
     assert!(!again.runs());
 }
 
+/// A program of the user still runs, and shows the text that no file holds.
+#[track_caller]
+fn runs_on_with(program: &Pty, text: &str) {
+    assert_eq!(program.end(), None, "the program beside the agent ended");
+    assert!(program.screen().contains(text), "{}", program.screen());
+}
+
 // VERIFIES closing:restart-keeps-the-place
 #[test]
 fn restart_keeps_the_place() {
@@ -569,6 +584,21 @@ fn restart_keeps_the_place() {
     let me = again.run(&["whoami", "--json"]).ok().json();
     let order = me["order"].as_str().unwrap_or_default();
     assert_eq!(order.trim_end(), BRIEF.trim_end(), "{me}");
+
+    // What the user opened beside the agent, in the same tab, runs on.
+    let beside = world.unsaved_text_beside("captain-shop", "buy red ink");
+    let _ = world.user(&["restart", "captain-shop"]).ok();
+    let last = world.agent("captain-shop");
+    assert_ne!(last.pid(), again.pid());
+    assert_eq!(last.conversation(), captain.conversation());
+    runs_on_with(&beside, "buy red ink");
+    // The new tab stands directly before the part that stays.
+    let new = world.terminal.tab_of("captain-shop");
+    let old = world.terminal.tab_with(&beside);
+    let tabs = world.terminal.tabs();
+    let place = tabs.iter().position(|tab| tab.id == new.id).unwrap();
+    assert_eq!(new.window, old.window);
+    assert_eq!(tabs.get(place + 1).map(|tab| &tab.id), Some(&old.id));
 }
 
 /// The lines of an output that name a session, in the list of the closed ones
@@ -656,7 +686,8 @@ fn prune_archives_ended_sessions() {
     let third = worker_of(&world, &captain, "three");
     let reviewed = worker_of(&world, &captain, "four");
     let lead = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
-    let _ = third.run(&["handoff", "new", "--for", "reboot"]).ok();
+    let painter = world.open_under(&lead, "worker-paint", "worker", &shop.dir);
+    let handoff = ready(&third, "reboot");
     let _ = reviewed
         .run(&["task", "report", "--result", "It works."])
         .ok();
@@ -672,37 +703,55 @@ fn prune_archives_ended_sessions() {
         ends(&world, agent);
     }
     let before = world.sessions();
-    assert_eq!(before.len(), 7);
-    let _ = world.user(&["prune", "--dry-run"]).ok().says("worker-one");
-    let _ = captain.run(&["prune"]).refused();
+    assert_eq!(before.len(), 8);
+    // Each session can look first.
+    let preview = captain.run(&["prune", "--dry-run"]).ok();
+    let refusal = captain.run(&["prune"]).refused();
+    for word in ["user", "general", "--dry-run"] {
+        let _ = refusal.clone().error_says(word);
+    }
     assert_eq!(world.sessions(), before);
 
     let output = world.user(&["prune"]).ok();
-    for session in ["worker-one", "worker-two", "worker-four", "lieutenant-shop"] {
+    assert_eq!(preview.stdout, output.stdout);
+    let archived = [
+        "worker-one",
+        "worker-two",
+        "worker-three",
+        "worker-four",
+        "lieutenant-shop",
+    ];
+    for session in archived {
         one_line(&output, session);
         assert!(!is_listed(&world, session), "{session} after {output}");
     }
-    assert!(is_listed(&world, "worker-three"));
     assert!(is_listed(&world, "captain-shop"));
+    // The worker of the lieutenant runs on, and moves.
+    assert!(painter.runs());
+    one_line(&output, "worker-paint");
+    let mut lines = output.stdout.lines();
+    let line = lines.find(|line| line.contains("worker-paint")).unwrap();
+    assert!(line.contains("captain-shop"), "{output}");
+    assert_eq!(world.session("worker-paint")["superior"], "captain-shop");
     for (task, status) in [
         ("one", "todo"),
         ("two", "todo"),
-        ("three", "doing"),
+        ("three", "todo"),
         ("four", "review"),
     ] {
         assert_eq!(task_status(&captain, task), status, "of {task}");
     }
 
     // What the sessions held.
-    let items = world.pending();
-    assert!(
-        !items.iter().any(|item| item["id"] == *question),
-        "{items:?}"
-    );
-    let _ = world.user(&["answer", &question, "1"]).refused();
-    assert_eq!(script_state(&world, "worker-one/push-it"), "withdrawn");
-    let _ = world.user(&["run", "--yes"]);
-    assert!(world.command_starts("push").is_empty());
+    for id in [&question, &handoff] {
+        let items = world.pending();
+        assert!(items.iter().any(|item| item["id"] == **id), "{items:?}");
+    }
+    assert_eq!(script_state(&world, "worker-one/push-it"), "waiting");
+    let _ = world.user(&["run", "worker-one/push-it", "--yes"]).ok();
+    assert_eq!(world.command_starts("push").len(), 1);
+    assert_eq!(script_state(&world, "worker-one/push-it"), "ok");
+    let _ = world.user(&["answer", &question, "1"]).ok();
     assert_eq!(script_state(&world, "worker-two/copy-it"), "running");
     assert!(copy.runs());
     copy.end(0);
@@ -711,7 +760,12 @@ fn prune_archives_ended_sessions() {
     let file = ["task", "list", "--owner", "lieutenant-shop"];
     let _ = captain.run(&file).ok().says("paint-it");
 
-    // An archived session comes back with its task file.
+    // An archived session finds its answered question, which it closes.
+    let _ = world.user(&["resume", "worker-one"]).ok();
+    let close = ["close", &question, "--result", "The way is clear."];
+    let _ = world.agent("worker-one").run(&close).ok();
+
+    // It comes back with its task file too.
     let _ = captain.run(&["resume", "lieutenant-shop"]).ok();
     let lead = world.agent("lieutenant-shop");
     assert_eq!(task_status(&lead, "paint-it"), "todo");

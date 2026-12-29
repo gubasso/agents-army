@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::support::{Agent, Output, World, never_within, wait_for};
+use crate::support::{Agent, Output, Project, World, never_within, wait_for};
 use crate::times;
 
 /// Ask for a task whose order is `Do <id>.` and whose condition is `<id> works.`.
@@ -214,7 +214,7 @@ fn each_caller_with_no_owner() {
     let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
-    let aide = world.open_under(&captain, "aide-shop", "aide", &shop.dir);
+    let aide = world.open_under(&captain, "aide-captain-shop-news", "aide", &shop.dir);
 
     // The captain has no file yet.
     for view in views {
@@ -375,6 +375,42 @@ fn readiness_is_computed() {
     each_condition_counts(&world, &captain);
     an_entry_waits_for_its_item(&world, &captain);
     a_restart_settles_the_entries_before_it(&mut world);
+    only_a_reading_records_the_moment();
+}
+
+/// The user writes `reboot` into two files. Before the restart, only the
+/// validation sees the first one, and a view refuses the second one.
+#[track_caller]
+fn only_a_reading_records_the_moment() {
+    let mut world = World::new();
+    let reboot = "    waits_for: [reboot]\n";
+    let [(pine, of_pine), (oak, of_oak)] = ["pine", "oak"].map(|name| {
+        let dir = world.project(name).dir;
+        let captain = world.open(&format!("captain-{name}"), "captain", &dir);
+        let id = format!("oil-the-{name}");
+        add(&captain, &id, &[]);
+        let file = file_with(&world, &id);
+        let text = file_of(&[by_hand(&id, "todo", "", reboot)]);
+        fs::write(&file, &text).unwrap();
+        (captain, (file, text))
+    });
+    has_no_problem(&pine);
+    let (file, right) = &of_oak;
+    let wrong = right.clone() + &by_hand("sand-it", "todo", "nowhere", "");
+    fs::write(file, &wrong).unwrap();
+    let _ = oak.run(&["task", "ready"]).refused();
+    assert_eq!(fs::read_to_string(file).unwrap(), wrong);
+
+    // After the restart, both files change once more.
+    world.restart_the_host();
+    let blocked = |name: &str, (file, text): &(PathBuf, String)| {
+        fs::write(file, text).unwrap();
+        let owner = format!("captain-{name}");
+        let words = ["task", "ready", "--json", "--owner", &owner];
+        waits_for(&world.user(&words).ok().json(), &format!("oil-the-{name}"))
+    };
+    assert_eq!(blocked("pine", &of_pine).unwrap(), ["reboot"]);
+    assert_eq!(blocked("oak", &of_oak), None);
 }
 
 /// The entry `reboot` of the task `after-the-start`, and entries that the user
@@ -1319,7 +1355,56 @@ fn start_refuses_an_overlap() {
     let _ = start(&world, &captain, "limit-words", &[]);
 
     report(&worker);
-    let _ = start(&world, &captain, "limit-login", &["--new-worker"]);
+    let login = start(&world, &captain, "limit-login", &["--new-worker"]);
+    two_forms_are_one_path(&world, &captain, &shop, &login);
+}
+
+/// The worker changes `src/http/limit.rs` in the worktree of `limits`.
+#[track_caller]
+fn two_forms_are_one_path(world: &World, owner: &Agent, shop: &Project, worker: &Agent) {
+    let before = world.session_names();
+    let overlaps = |words: &[&str]| {
+        let _ = owner.run(words).refused().says("limit-login");
+        assert_eq!(world.session_names(), before);
+    };
+    for (id, path) in [
+        ("limit-dots", "./src/http/limit.rs"),
+        ("limit-slashes", "src//http/limit.rs"),
+        ("limit-parents", "src/x/../http/limit.rs"),
+    ] {
+        add(owner, id, &["--track", "limits", "--touches", path]);
+        assert_eq!(task(owner, id)["touches"], json!([path]));
+        overlaps(&["task", "start", id, "--new-worker"]);
+    }
+    // The owner works in the main checkout, beside this worktree.
+    overlaps(&["task", "start", "limit-colors", "--dir", "../shop@limits"]);
+
+    // `~` stands for the home of the user in a file that a person edits.
+    let file = file_with(world, "limit-forms");
+    let mut text = fs::read_to_string(&file).unwrap();
+    let limits = worker.dir().display().to_string();
+    let track = text.find("id: forms").unwrap();
+    let place = track + text[track..].find(&limits).unwrap();
+    assert_eq!(shop.dir, world.path("~/Projects/shop"));
+    text.replace_range(place..place + limits.len(), "~/Projects/shop@limits");
+    fs::write(&file, &text).unwrap();
+    has_no_problem(owner);
+    overlaps(&["task", "start", "limit-forms"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+
+    let words = ["track", "add", "near", "--dir", "../shop@search"];
+    let _ = owner
+        .run(&[&words[..], &["--summary", "The search."]].concat())
+        .ok();
+    let text = fs::read_to_string(&file).unwrap();
+    let track = &text[text.find("id: near").unwrap()..];
+    let dir = track
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("dir:"));
+    let dir = dir.unwrap().trim().trim_matches(['"', '\'']);
+    assert!(Path::new(dir).is_absolute(), "{track}");
+    let search = shop.dir.with_file_name("shop@search");
+    assert_eq!(fs::canonicalize(dir).unwrap(), search);
 }
 
 // VERIFIES tasks:report-moves-to-review
@@ -1620,6 +1705,101 @@ fn writes_are_checked_first() {
     assert_eq!(task(&captain, "west"), expected);
 
     an_edit_replaces_a_value(&captain, &file);
+    comments_of_a_person_stay(&world);
+}
+
+/// A person writes comments into the file, and later a line and an anchor that
+/// no command can keep right.
+#[track_caller]
+fn comments_of_a_person_stay(world: &World) {
+    let tea = world.project("tea");
+    let captain = world.open("captain-tea", "captain", &tea.dir);
+    add(&captain, "boil-water", &[]);
+    let file = file_with(world, "boil-water");
+    let read = || fs::read_to_string(&file).unwrap();
+    let water = by_hand("boil-water", "todo", "", "").replace(
+        "    order: \"Do it.\"\n",
+        "    # ask Ana first\n    order: \"Do it.\" # not today\n",
+    );
+    let cups = by_hand("fill-cups", "todo", "", "    note: Slowly. # until May\n").replace(
+        "    touches: []\n",
+        "    touches:\n      - src/a.rs # the old form\n      - src/b.rs # goes soon\n",
+    );
+    let text = format!("# the work of the shop\n{}", file_of(&[water, cups]));
+    fs::write(&file, &text).unwrap();
+
+    let _ = start(world, &captain, "boil-water", &[]);
+    assert_eq!(field(&captain, "boil-water", "status"), "doing");
+    // Only the status and what belongs to it changed.
+    let started = read();
+    let mut lines = started.lines();
+    for old in text.lines() {
+        if old == "    status: todo" && started.contains("status: doing") {
+            continue;
+        }
+        assert!(lines.any(|line| line == old), "no `{old}` in {started}");
+        if old.contains("ask Ana first") {
+            let next = lines.clone().next().unwrap();
+            assert!(next.trim_start().starts_with("order:"), "{started}");
+        }
+    }
+
+    let edit = |more: &[&str]| captain.run(&[&["task", "edit", "fill-cups"], more].concat());
+    // A command prints a comment that goes, with its line.
+    let tells = |comment: &str, more: &[&str]| {
+        let line = line_with(&read(), comment, 0);
+        let output = edit(more).ok().never_says("the old form");
+        let mut lines = output.stderr.lines();
+        let told = lines
+            .any(|shown| shown.contains(comment) && !places(shown, &line.to_string()).is_empty());
+        assert!(told, "no `{comment}` of line {line} in {output}");
+    };
+    tells("until May", &["--note", ""]);
+    assert!(!read().contains("until May"));
+    tells(
+        "goes soon",
+        &["--touches", "src/c.rs", "--touches", "src/a.rs"],
+    );
+    let text = read();
+    assert!(!text.contains("goes soon"), "{text}");
+    let places = ["src/a.rs # the old form", "src/c.rs"].map(|part| text.find(part));
+    assert!(places[0].is_some() && places[0] < places[1], "{text}");
+    for comment in ["the work of the shop", "ask Ana first", "not today"] {
+        assert!(text.contains(comment), "{text}");
+    }
+
+    // The views read a file with such a line, and no command changes it.
+    let refuses = |text: &str, line: u64, more: &[&str]| {
+        fs::write(&file, text).unwrap();
+        assert!(!tasks(&captain, &[]).is_empty());
+        let output = edit(more).refused();
+        names_the_line(&output, &file, line);
+        assert_eq!(read(), text, "after {output}");
+    };
+    let two = [
+        by_hand("boil-water", "todo", "", ""),
+        by_hand("fill-cups", "todo", "", ""),
+    ];
+    let directive = format!("%YAML 1.2\n---\n{}", file_of(&two));
+    refuses(&directive, 1, &["--note", "Slowly."]);
+    let output = captain.run(&["task", "validate"]).ok();
+    names_the_line(&output, &file, 1);
+    let water = two[0].replace("\"A part.\"", "*part");
+    let cups = two[1].replace("\"A part.\"", "&part \"A part.\"");
+    let anchor = file_of(&[cups, water]);
+    refuses(&anchor, 5, &["--summary", "Another part."]);
+}
+
+/// Whether the errors of a command name the file and a line of it.
+#[track_caller]
+fn names_the_line(output: &Output, file: &Path, line: u64) {
+    let path = file.display().to_string();
+    let mut lines = output.stderr.lines();
+    let named = lines.any(|shown| {
+        let rest = shown.replace(&path, "");
+        shown.contains(&path) && !places(&rest, &line.to_string()).is_empty()
+    });
+    assert!(named, "no line {line} of {path} in {output}");
 }
 
 /// An edit names the whole new value of a field. An empty value takes an
@@ -1714,6 +1894,11 @@ fn by_hand(id: &str, status: &str, needs: &str, more: &str) -> String {
         "  - id: {id}\n    summary: \"A part.\"\n    order: \"Do it.\"\n    done_when: \"It works.\"\n    \
          status: {status}\n    depends_on: [{needs}]\n    touches: []\n{more}"
     )
+}
+
+/// A task file with these tasks and no track.
+fn file_of(tasks: &[String]) -> String {
+    format!("version: 1\ntracks: []\ntasks:\n{}", tasks.concat())
 }
 
 /// The number of the line that holds a text, at its place `nth`.
@@ -1839,6 +2024,7 @@ fn validate_names_each_problem() {
     let _ = output.ok();
     assert_eq!(problems.ok().json()["problems"], json!([]));
 
+    each_path_stands_in_its_place(&captain, &file, validate);
     the_summary_of_a_track_is_one_line(&captain, &file, &shop.dir);
     a_dependency_opens_again(&world);
 }
@@ -1921,6 +2107,42 @@ fn the_summary_of_a_track_is_one_line(owner: &Agent, file: &Path, dir: &Path) {
     }
 }
 
+/// A path of a task stands inside its project, and a folder is absolute.
+#[track_caller]
+fn each_path_stands_in_its_place(
+    owner: &Agent,
+    file: &Path,
+    validate: impl Fn(&str) -> (String, Output, Output),
+) {
+    let touches = |path: &str| {
+        by_hand("north", "todo", "", "").replace("touches: []", &format!("touches: [{path:?}]"))
+    };
+    let (_, right, _) = validate(&touches("./src/x/../a.rs"));
+    let _ = right.ok();
+    let names = |problems: &Value, id: &str, path: &str, line: u64| {
+        let mut problems = problems.as_array().unwrap().iter();
+        let found = problems.any(|problem| {
+            let text = problem["text"].as_str().unwrap();
+            text.contains(id) && text.contains(path) && problem["line"] == line
+        });
+        assert!(found, "no problem with `{path}` of `{id}`");
+    };
+    for path in ["/etc/hosts", "~/notes", "../b.rs", "src/../../b.rs"] {
+        let (_, _, problems) = validate(&touches(path));
+        names(&problems.refused().json()["problems"], "north", path, 10);
+    }
+    let more = "    session: worker-nobody\n    dir: src/login\n";
+    let (_, _, problems) = validate(&by_hand("north", "doing", "", more));
+    let problems = &problems.refused().json()["problems"];
+    names(problems, "north", "src/login", 12);
+
+    let track = "tracks:\n  - id: login\n    summary: \"The login.\"\n    dir: src/login\n";
+    let text = file_of(&[by_hand("north", "todo", "", "")]).replace("tracks: []\n", track);
+    fs::write(file, text).unwrap();
+    let output = owner.run(&["task", "validate", "--json"]).refused();
+    names(&output.json()["problems"], "login", "src/login", 5);
+}
+
 /// A task goes on when the owner opens one of its dependencies again, also after
 /// another task took the place of this dependency.
 #[track_caller]
@@ -1953,6 +2175,43 @@ fn a_dependency_opens_again(world: &World) {
         let _ = captain.run(&[&close[..], &more].concat()).ok();
         goes_on(pair[1], "todo");
     }
+
+    // A person closed this dependency by hand, before a command opens it again.
+    let closed = "    outcome: done\n    closed_at: 2026-12-28T09:12:00Z\n";
+    let details = "    session: worker-nobody\n    dir: /tmp\n";
+    let tasks = [
+        by_hand("pack-the-box", "closed", "", closed),
+        by_hand("send-the-box", "doing", "pack-the-box", details),
+    ];
+    fs::write(file_with(world, "add-login"), file_of(&tasks)).unwrap();
+    has_no_problem(&captain);
+    let reopen = ["task", "reopen", "pack-the-box", "--reason", "It is open."];
+    let _ = captain.run(&reopen).ok();
+    assert_eq!(field(&captain, "pack-the-box", "status"), "todo");
+    assert_eq!(field(&captain, "send-the-box", "status"), "doing");
+    has_no_problem(&captain);
+
+    // An id that comes back after a removal is a new task, with no history.
+    add(&captain, "wash-the-pot", &[]);
+    let words = ["--new-worker"];
+    report(&start(world, &captain, "wash-the-pot", &words));
+    let _ = captain.run(&["task", "close", "wash-the-pot"]).ok();
+    let reopen = ["task", "reopen", "wash-the-pot", "--reason", "A stain."];
+    let _ = captain.run(&reopen).ok();
+    let file = file_with(world, "wash-the-pot");
+    let text = fs::read_to_string(&file).unwrap();
+    let dries = [
+        by_hand("wash-the-pot", "todo", "", ""),
+        by_hand("dry-the-pot", "doing", "wash-the-pot", details),
+    ];
+    fs::write(&file, file_of(&dries)).unwrap();
+    has_no_problem(&captain);
+    fs::write(&file, text).unwrap();
+    let _ = captain.run(&["task", "remove", "wash-the-pot"]).ok();
+    add(&captain, "wash-the-pot", &[]);
+    fs::write(&file, file_of(&dries)).unwrap();
+    let output = captain.run(&["task", "validate"]).failed();
+    assert!(output.text().contains("dry-the-pot"), "{output}");
 }
 
 // VERIFIES tasks:history-keeps-each-change

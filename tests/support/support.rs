@@ -284,7 +284,7 @@ pub use desktop::{BROWSER, Desktop};
 pub use notifications::{Notification, Notifications};
 pub use output::Output;
 pub use packages::{PYTHON, Packages, set_last_use};
-pub use process::{Process, family, is_running, processes, signal};
+pub use process::{Process, family, ignored_signals, is_running, processes, signal};
 pub use programs::{CommandRun, Editor, TypedAnswer};
 pub use project::Project;
 pub use protocol::{Doing, Wait};

@@ -69,6 +69,8 @@ fn a_tab_opens_and_its_window_moves_to_another_desktop() {
     let window = &first["window"];
     let second = open(&stage, Some(window), Some(0), "host-test-2");
     assert_eq!(&second["window"], window);
+    // The new tab stands before the first one, which the window still shows.
+    assert_eq!(stage.active_tab(window), first["tab"]);
 
     let windows = stage.windows();
     let own = windows.iter().find(|one| &one["window"] == window).unwrap();

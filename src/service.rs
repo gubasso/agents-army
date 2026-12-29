@@ -351,7 +351,7 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         Request::Open(order) => open::open(service, caller, pid, &order).await,
         Request::Focus { name } => focus::focus(service, caller, pid, &name).await,
         Request::NotStarted { id } => open::not_started(service, caller, pid, &id),
-        Request::Start { id } => open::still_counts(service, pid, &id),
+        Request::Start { id } => open::still_counts(service, caller, pid, &id),
         Request::List { live, dir } => list::list(service, caller, live, dir.as_deref()),
         Request::Agents => agents::list(service),
         Request::Settings { agent } => agents::settings(folders, &agent),

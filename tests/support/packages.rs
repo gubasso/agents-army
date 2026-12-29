@@ -14,6 +14,10 @@ use zip::write::SimpleFileOptions;
 /// The Python version that the tools of the folder fit.
 pub const PYTHON: &str = "3.14";
 
+/// The file `WHEEL` of a wheel with only Python in it.
+const WHEEL: &str =
+    "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n";
+
 /// An index in a folder of its own.
 pub struct Packages {
     pub dir: PathBuf,
@@ -33,14 +37,38 @@ impl Packages {
         let files = [
             (format!("{name}.py"), module.to_owned()),
             (format!("{info}/METADATA"), metadata(name, version, needs)),
-            (
-                format!("{info}/WHEEL"),
-                "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
-                    .to_owned(),
-            ),
+            (format!("{info}/WHEEL"), WHEEL.to_owned()),
             (
                 format!("{info}/RECORD"),
                 format!("{name}.py,,\n{info}/METADATA,,\n{info}/WHEEL,,\n{info}/RECORD,,\n"),
+            ),
+        ];
+        let path = self.dir.join(format!("{name}-{version}-py3-none-any.whl"));
+        write_zip(&path, &files);
+        path
+    }
+
+    /// Add a wheel of a tool that always ends with an error of its own.
+    #[track_caller]
+    pub fn add_a_broken_tool(&self, name: &str, version: &str) -> PathBuf {
+        let info = format!("{name}-{version}.dist-info");
+        let module = "import sys\n\n\ndef main() -> None:\n    \
+                      print(\"The tool is broken.\", file=sys.stderr)\n    sys.exit(3)\n\n\n\
+                      if __name__ == \"__main__\":\n    main()\n";
+        let files = [
+            (format!("{name}.py"), module.to_owned()),
+            (format!("{info}/METADATA"), metadata(name, version, &[])),
+            (format!("{info}/WHEEL"), WHEEL.to_owned()),
+            (
+                format!("{info}/entry_points.txt"),
+                format!("[console_scripts]\n{name} = {name}:main\n"),
+            ),
+            (
+                format!("{info}/RECORD"),
+                format!(
+                    "{name}.py,,\n{info}/METADATA,,\n{info}/WHEEL,,\n\
+                     {info}/entry_points.txt,,\n{info}/RECORD,,\n"
+                ),
             ),
         ];
         let path = self.dir.join(format!("{name}-{version}-py3-none-any.whl"));

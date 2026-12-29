@@ -4,17 +4,37 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::action::{ActionError, LIMIT, NothingMore, act, parse};
+use super::action::{ActionError, LIMIT, NothingMore, act, act_apart, parse};
 use super::environment::Variables;
 
 /// How long the search for a terminal waits for one of them.
 const LIMIT_OF_A_LOOK: Duration = Duration::from_secs(2);
 
 /// What `list` gives.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Windows {
     /// From the oldest to the newest.
     pub windows: Vec<Window>,
+    /// `false` where a part of the terminal runs and did not answer. A window or a tab
+    /// that such a list lacks can still be there.
+    #[serde(default = "yes", skip_serializing_if = "is_so")]
+    pub complete: bool,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_so(value: &bool) -> bool {
+    *value
+}
+
+impl Windows {
+    /// Whether no window is this one any more.
+    pub fn closed(&self, is_it: impl Fn(&Window) -> bool) -> bool {
+        self.complete && !self.windows.iter().any(is_it)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,11 +83,20 @@ pub struct Opened {
     pub desktop_window: Option<String>,
 }
 
-/// What `focus` and `close` get.
+/// What `focus` gets.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Place {
     pub window: String,
     pub tab: String,
+}
+
+/// What `close` gets.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Closing {
+    pub window: String,
+    pub tab: String,
+    /// A process of the part that closes, or `None` for the whole tab.
+    pub pid: Option<u32>,
 }
 
 /// One part of a tab: the one where a process runs.
@@ -109,7 +138,8 @@ pub async fn list(command: &[String]) -> Result<Windows, ActionError> {
 }
 
 pub async fn open(command: &[String], input: &Open) -> Result<Opened, ActionError> {
-    let printed = act("open", command, input, LIMIT).await?;
+    // A terminal that starts here goes on after the end of the service.
+    let printed = act_apart("open", command, input, LIMIT).await?;
     parse("open", &printed)
 }
 
@@ -130,6 +160,11 @@ mod tests {
 
     fn shell(text: &str) -> Vec<String> {
         ["sh", "-c", text].map(str::to_owned).to_vec()
+    }
+
+    /// The action with no `systemd-run`, which would reach the systemd of the host.
+    async fn open(command: &[String], input: &Open) -> Result<Opened, ActionError> {
+        parse("open", &act("open", command, input, LIMIT).await?)
     }
 
     #[tokio::test]
@@ -154,6 +189,14 @@ mod tests {
 
         let error = open(&shell("echo nothing"), &input).await.unwrap_err();
         assert!(error.to_string().contains("cannot be read"), "{error}");
+        let wrong = r#"echo '{"window":"w","tab":4711}'"#;
+        let error = open(&shell(wrong), &input).await.unwrap_err().to_string();
+        let cause = "the action `open` failed: its answer cannot be read: the field `tab` has a \
+                     wrong value at line 1, column";
+        assert!(
+            error.starts_with(cause) && !error.contains("4711"),
+            "{error}"
+        );
         let error = open(&shell("echo no window >&2; exit 1"), &input).await;
         let error = error.unwrap_err().to_string();
         assert_eq!(error, "the action `open` failed: no window");

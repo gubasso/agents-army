@@ -210,6 +210,8 @@ pub struct Wanted<'a> {
     pub dir: &'a PathBuf,
     pub project: Option<&'a PathBuf>,
     pub scope: Option<&'a str>,
+    /// The name that the scope of a helper gives.
+    pub name_of_the_scope: Option<&'a SessionName>,
     /// Whether the user calls, and not a session.
     pub by_the_user: bool,
     /// Whether the caller named the superior.
@@ -219,6 +221,11 @@ pub struct Wanted<'a> {
 impl Session {
     pub fn is_live(&self) -> bool {
         self.state != State::Ended
+    }
+
+    /// Whether the record names this process: the agent, or the process that became it.
+    pub fn has_the_process(&self, id: ProcessId) -> bool {
+        self.process == Some(id) || self.first == Some(id)
     }
 
     /// Whether the user works in this session: with the general, with its aides and
@@ -235,7 +242,7 @@ impl Session {
         }
     }
 
-    fn fits(&self, wanted: &Wanted<'_>) -> bool {
+    fn fits(&self, wanted: &Wanted<'_>, sessions: &[Self]) -> bool {
         if !self.is_live() || self.is_given_up || self.rank != wanted.rank {
             return false;
         }
@@ -243,9 +250,18 @@ impl Session {
         match self.rank {
             // Only one runs at a time, also after a change of its folder.
             Rank::General => true,
-            Rank::Aide | Rank::Colonel => has_the_superior && self.scope.as_deref() == wanted.scope,
-            Rank::Worker | Rank::Lieutenant if wanted.by_the_user && !wanted.names_the_superior => {
+            Rank::Aide | Rank::Colonel => {
+                let scopes = [self.scope.as_deref(), wanted.scope];
+                let [own, asked] = scopes.map(|scope| scope.map(str::to_lowercase));
+                has_the_superior && own == asked
+                    || wanted.by_the_user && wanted.name_of_the_scope == Some(&self.name)
+            }
+            Rank::Worker | Rank::Lieutenant if wanted.by_the_user => {
                 self.project.as_ref() == wanted.project
+            }
+            Rank::Captain if wanted.by_the_user && wanted.names_the_superior => {
+                self.project.as_ref() == wanted.project
+                    && (has_the_superior || self.shares_its_top_with(wanted.superior, sessions))
             }
             _ => {
                 has_the_superior
@@ -254,16 +270,29 @@ impl Session {
             }
         }
     }
+
+    /// Whether this session and another one have the same top. Under the user, each
+    /// one is the top of a chain of its own.
+    fn shares_its_top_with(&self, other: &Superior, sessions: &[Self]) -> bool {
+        let Superior::Session(id) = other else {
+            return false;
+        };
+        let other = sessions.iter().find(|session| session.id == *id);
+        let top = |session| &top_of_the_chain(sessions, session).id;
+        other.is_some_and(|other| top(other) == top(self))
+    }
 }
 
 /// The live session that can take the order in place of a new one. One in the
-/// folder comes first, then an idle one, and then the one that started first.
+/// folder comes first, then an idle one, and then the one that started first. A
+/// superior that the user names comes before all of these.
 pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a Session> {
     sessions
         .iter()
-        .filter(|session| session.fits(wanted))
+        .filter(|session| session.fits(wanted, sessions))
         .min_by_key(|session| {
             (
+                wanted.names_the_superior && session.superior != *wanted.superior,
                 session.dir != *wanted.dir,
                 session.state != State::Idle,
                 &session.id,
@@ -385,6 +414,24 @@ mod tests {
         assert_eq!(ids, ["1", "3", "4", "7"]);
     }
 
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_process_with_the_id_of_an_earlier_one_is_another_one() {
+        let process = |pid, started| ProcessId { pid, started };
+        let mut session = session("1", Rank::Worker, Superior::User, "/shop");
+        assert!(!session.has_the_process(process(7, 100)));
+        session.first = Some(process(7, 100));
+        session.process = Some(process(8, 200));
+        for (one, is_own) in [
+            (process(7, 100), true),
+            (process(8, 200), true),
+            (process(7, 300), false),
+            (process(8, 300), false),
+        ] {
+            assert_eq!(session.has_the_process(one), is_own, "{one:?}");
+        }
+    }
+
     fn under(id: &str) -> Superior {
         Superior::Session(SessionId(id.to_owned()))
     }
@@ -398,6 +445,7 @@ mod tests {
             dir: &dir.into(),
             project: Some(&"/shop".into()),
             scope: Some("login"),
+            name_of_the_scope: None,
             by_the_user: superior.is_none(),
             names_the_superior: false,
         };
@@ -447,28 +495,64 @@ mod tests {
         assert_eq!(worker(&all, "/shop"), None);
     }
 
+    /// The id of the session that fits for a user who names a superior.
+    fn fit_for_the_user(
+        sessions: &[Session],
+        rank: Rank,
+        superior: &Superior,
+        dir: &str,
+    ) -> Option<String> {
+        let wanted = Wanted {
+            rank,
+            superior,
+            dir: &dir.into(),
+            project: Some(&"/shop".into()),
+            scope: None,
+            name_of_the_scope: None,
+            by_the_user: true,
+            names_the_superior: true,
+        };
+        fitting(sessions, &wanted).map(|session| session.id.0.clone())
+    }
+
+    // VERIFIES sessions:fitting-session-is-reused
     #[test]
-    fn with_a_named_superior_only_its_own_worker_fits() {
+    fn a_worker_fits_with_each_superior_and_the_named_one_first() {
         let all = [
             session("1", Rank::Worker, under("0"), "/shop"),
             session("2", Rank::Worker, Superior::User, "/shop"),
-            session("3", Rank::Worker, Superior::User, "/shop@a"),
+            session("3", Rank::Lieutenant, Superior::User, "/shop@a"),
         ];
-        let worker = |superior: &Superior, dir: &str| {
-            let wanted = Wanted {
-                rank: Rank::Worker,
-                superior,
-                dir: &dir.into(),
-                project: Some(&"/shop".into()),
-                scope: None,
-                by_the_user: true,
-                names_the_superior: true,
-            };
-            fitting(&all, &wanted).map(|session| session.id.0.clone())
+        let fits =
+            |rank, superior: &Superior, dir: &str| fit_for_the_user(&all, rank, superior, dir);
+        let worker = Rank::Worker;
+        assert_eq!(fits(worker, &Superior::User, "/shop").as_deref(), Some("2"));
+        assert_eq!(fits(worker, &under("0"), "/shop@a").as_deref(), Some("1"));
+        assert_eq!(fits(worker, &under("9"), "/shop").as_deref(), Some("1"));
+        let lieutenant = fits(Rank::Lieutenant, &under("9"), "/shop");
+        assert_eq!(lieutenant.as_deref(), Some("3"));
+    }
+
+    // VERIFIES sessions:fitting-session-is-reused
+    #[test]
+    fn a_captain_fits_below_the_same_top() {
+        let mut all = [
+            session("1", Rank::General, Superior::User, "/home"),
+            session("2", Rank::Colonel, under("1"), "/home"),
+            session("3", Rank::Colonel, under("1"), "/home"),
+            session("4", Rank::Captain, under("2"), "/shop"),
+            session("5", Rank::Captain, Superior::User, "/shop"),
+        ];
+        let captain = |all: &[Session], superior: &Superior| {
+            fit_for_the_user(all, Rank::Captain, superior, "/shop")
         };
-        assert_eq!(worker(&Superior::User, "/shop").as_deref(), Some("2"));
-        assert_eq!(worker(&under("0"), "/shop").as_deref(), Some("1"));
-        assert_eq!(worker(&under("0"), "/shop@a"), None);
+        for id in ["1", "2", "3"] {
+            assert_eq!(captain(&all, &under(id)).as_deref(), Some("4"), "{id}");
+        }
+        assert_eq!(captain(&all, &Superior::User).as_deref(), Some("5"));
+        // The captain of another chain never takes the place.
+        all[3].project = Some("/blog".into());
+        assert_eq!(captain(&all, &under("1")), None);
     }
 
     // VERIFIES chain:one-captain-per-project
@@ -510,15 +594,34 @@ mod tests {
         assert_eq!(fit(&all, Rank::Captain, None, "/blog"), None);
     }
 
+    // VERIFIES sessions:fitting-session-is-reused
     #[test]
     fn a_helper_fits_by_its_scope() {
         let mut aide = session("1", Rank::Aide, under("0"), "/shop");
-        aide.scope = Some("login".to_owned());
+        aide.scope = Some("LogIn".to_owned());
         aide.state = State::Working;
         assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_some());
         assert!(fit(&[aide.clone()], Rank::Aide, Some("9"), "/x").is_none());
         aide.scope = Some("cart".to_owned());
-        assert!(fit(&[aide], Rank::Aide, Some("0"), "/x").is_none());
+        assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_none());
+
+        // The name that a scope gives counts only for the user.
+        aide.name = SessionName::parse("aide-login").unwrap();
+        let (superior, name) = (under("9"), aide.name.clone());
+        for by_the_user in [true, false] {
+            let wanted = Wanted {
+                rank: Rank::Aide,
+                superior: &superior,
+                dir: &"/x".into(),
+                project: None,
+                scope: Some("login!"),
+                name_of_the_scope: Some(&name),
+                by_the_user,
+                names_the_superior: false,
+            };
+            let found = fitting(std::slice::from_ref(&aide), &wanted);
+            assert_eq!(found.is_some(), by_the_user);
+        }
     }
 
     #[test]

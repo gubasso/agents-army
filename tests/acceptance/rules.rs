@@ -403,6 +403,7 @@ fn named_commands_exist() {
 }
 
 const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Findings\n\nNone\n\n\
+    ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
     ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
 
 // VERIFIES rules:running-session-shows-old-rules

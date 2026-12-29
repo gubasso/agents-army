@@ -107,6 +107,49 @@ fn write(dir: &Path, file: &str, text: &str) -> PathBuf {
     path
 }
 
+/// Each of these commands gives this finding, on its own line.
+#[track_caller]
+fn each_gives(agent: &Agent, id: &str, commands: &[&[&str]]) {
+    let checked = check(agent, &steps(commands)).refused();
+    let lines = lines_with(&checked, id, "error");
+    for (line, command) in (4..).zip(commands) {
+        assert!(lines.contains(&line), "no `{id}` for {command:?}");
+    }
+}
+
+/// None of these commands gives this finding.
+#[track_caller]
+fn none_gives(agent: &Agent, id: &str, commands: &[&[&str]]) {
+    let checked = check(agent, &steps(commands));
+    let lines = lines_with(&checked, id, "error");
+    for (line, command) in (4..).zip(commands) {
+        assert!(!lines.contains(&line), "`{id}` for {command:?}");
+    }
+}
+
+/// A script in Python with these imports and this body of its function.
+fn calling(imports: &str, body: &str) -> String {
+    let body: Vec<String> = body.lines().map(|line| format!("    {line}\n")).collect();
+    python(
+        &[],
+        &format!(
+            "{imports}\n\n\n@script(reason=\"The test.\")\ndef main() -> None:\n{}",
+            body.concat()
+        ),
+    )
+}
+
+/// The check of this script gives this finding on the line with this part.
+#[track_caller]
+fn python_gives(agent: &Agent, dir: &Path, id: &str, text: &str, part: &str) -> Output {
+    write(dir, "gives.py", text);
+    let output = check_file(agent, "gives.py").refused();
+    let line = line_of(text, part) as u64;
+    let lines = lines_with(&output, id, "error");
+    assert!(lines.contains(&line), "no `{id}` on {line} in {output}");
+    output
+}
+
 /// Send a script of steps under this name.
 #[track_caller]
 fn send(agent: &Agent, slug: &str, text: &str) -> Output {
@@ -283,6 +326,72 @@ fn steps_start_no_shell() {
     assert_eq!(starts(&world, "tell")[1], expected);
 }
 
+/// Each program that starts another one, and each text that runs as a command.
+#[track_caller]
+fn a_hidden_shell_is_found(agent: &Agent) {
+    let id = "shell/started";
+    let behind: [&[&str]; 16] = [
+        &["mksh", "-c", "ls"],
+        &["command", "sh", "-c", "ls"],
+        &["run0", "sh", "-c", "ls"],
+        &["ionice", "-c", "3", "sh", "-c", "ls"],
+        &["chrt", "-b", "0", "sh", "-c", "ls"],
+        &["taskset", "-c", "0", "sh", "-c", "ls"],
+        &["stdbuf", "-oL", "sh", "-c", "ls"],
+        &["flock", "a.lock", "sh", "-c", "ls"],
+        &["chroot", "/srv", "sh", "-c", "ls"],
+        &["nsenter", "-t", "1", "-m", "sh", "-c", "ls"],
+        &["unshare", "-r", "sh", "-c", "ls"],
+        &["/usr/bin/sudo", "/usr/bin/bash", "-c", "ls"],
+        &["find", ".", "-exec", "sh", "-c", "ls", ";"],
+        &["find", ".", "-execdir", "sh", "-c", "ls", ";"],
+        &["find", ".", "-ok", "sh", "-c", "ls", ";"],
+        &["find", ".", "-okdir", "sh", "-c", "ls", ";"],
+    ];
+    each_gives(agent, id, &behind);
+    let texts: [&[&str]; 21] = [
+        &["su", "-c", "ls"],
+        &["su", "--command", "ls"],
+        &["su", "--command=ls"],
+        &["su", "--session-command", "ls"],
+        &["su", "root", "--", "ls"],
+        &["script", "-c", "ls", "out"],
+        &["script", "--command", "ls", "out"],
+        &["script", "out", "--", "ls"],
+        &["flock", "a.lock", "-c", "ls"],
+        &["flock", "a.lock", "--command", "ls"],
+        &["env", "-S", "ls -l"],
+        &["env", "--split-string", "ls -l"],
+        &["sudo", "-s", "ls"],
+        &["sudo", "--shell", "ls"],
+        &["sudo", "-i"],
+        &["sudo", "--login"],
+        &["run0", "-i"],
+        &["run0", "--via-shell", "ls"],
+        &["watch", "ls"],
+        &["sudo", "su", "-c", "ls"],
+        &["sudo", "watch", "ls"],
+    ];
+    each_gives(agent, id, &texts);
+    // Nobody can tell what runs behind an unknown option.
+    let unknown: [&[&str]; 4] = [
+        &["sudo", "--heron", "ls"],
+        &["nice", "--heron", "ls"],
+        &["su", "--heron"],
+        &["script", "--heron", "out"],
+    ];
+    each_gives(agent, id, &unknown);
+    let accepted: [&[&str]; 6] = [
+        &["sudo", "-u", "root", "git", "status"],
+        &["nice", "-n", "5", "git", "status"],
+        &["timeout", "-k", "1", "5", "git", "status"],
+        &["find", ".", "-name", "sh"],
+        &["find", ".", "-exec", "git", "add", "{}", ";"],
+        &["echo", "watch"],
+    ];
+    none_gives(agent, id, &accepted);
+}
+
 // VERIFIES script-files:no-script-starts-a-shell
 #[test]
 fn no_script_starts_a_shell() {
@@ -349,6 +458,112 @@ fn no_script_starts_a_shell() {
     let first = line_of(&calls, "read([\"sh\"") as u64;
     let lines = lines_with(&checked, "shell/started", "error");
     assert_eq!(lines, [first, first + 1, first + 2], "{checked}");
+    a_hidden_shell_is_found(&worker);
+}
+
+/// Where a saved value can stand, also behind a program that starts another one.
+#[track_caller]
+fn only_a_fixed_part_chooses_the_program(agent: &Agent, dir: &Path) {
+    let id = "command/not-fixed";
+    let after = |command: &[&str]| {
+        let ask = "  - ask: { save: tool, text: \"Which tool?\" }\n";
+        check(agent, &format!("{HEAD}{ask}  - run: {command:?}\n"))
+    };
+    for refused in [
+        &["sudo", "{tool}"][..],
+        &["nice", "-n", "5", "{tool}"],
+        &["sudo", "env", "{tool}", "--version"],
+        &["timeout", "{tool}", "ls"],
+        &["env", "{tool}=1", "ls"],
+        &["find", ".", "-exec", "{tool}", ";"],
+        &["su", "{tool}"],
+        &["script", "{tool}"],
+    ] {
+        let _ = finds_on(after(refused), id, 5);
+    }
+    for accepted in [
+        &["sudo", "-u", "{tool}", "git", "status"][..],
+        &["env", "MODE={tool}", "git", "status"],
+        &["sudo", "git", "show", "{tool}"],
+    ] {
+        let _ = after(accepted).ok().never_says(id);
+    }
+
+    // The three functions stand only in a direct call.
+    let renamed = calling(
+        "from agents_army import run as start, script",
+        "start([\"tell\", \"it works\"])",
+    );
+    write(dir, "renamed.py", &renamed);
+    let _ = check_file(agent, "renamed.py").ok();
+    let imports = "from agents_army import ask, read, run, script";
+    for (body, part) in [
+        ("start = run\nstart([\"tell\"])", "start = run"),
+        ("list(map(read, [[\"tell\"]]))", "list(map("),
+        (
+            "tool = ask(\"Which tool?\")\nrun([\"sudo\", tool])",
+            "run([\"sudo\"",
+        ),
+    ] {
+        let _ = python_gives(agent, dir, id, &calling(imports, body), part);
+    }
+    let renamed = calling(
+        "from agents_army import ask, run as start, script",
+        "start([ask(\"Which tool?\")])",
+    );
+    let _ = python_gives(agent, dir, id, &renamed, "start([ask");
+}
+
+/// No command and no code sets a variable that can change which program runs.
+#[track_caller]
+fn a_protected_variable_is_not_set(agent: &Agent, dir: &Path) {
+    let id = "variable/protected";
+    let refused: [&[&str]; 13] = [
+        &["env", "PATH=/srv/bin", "git", "status"],
+        &["env", "PATH=", "git", "status"],
+        &["sudo", "PATH=/srv/bin", "git", "status"],
+        &["sudo", "env", "A=1", "SHELL=/srv/tool", "git", "status"],
+        &["run0", "--setenv=PATH=/srv/bin", "git", "status"],
+        &["run0", "--setenv=PATH", "git", "status"],
+        &["run0", "--setenv", "PATH=/srv/bin", "git", "status"],
+        &["env", "BASH_ENV=/srv/start", "git", "status"],
+        &["env", "BASH_HERON=1", "git", "status"],
+        &["env", "ENV=/srv/start", "git", "status"],
+        &["env", "PROMPT_COMMAND=ls", "git", "status"],
+        &["env", "UID=0", "git", "status"],
+        &["env", "histchars=x", "git", "status"],
+    ];
+    each_gives(agent, id, &refused);
+    let accepted: [&[&str]; 10] = [
+        &["env", "LANG=C", "git", "status"],
+        &["env", "LC_ALL=C", "git", "status"],
+        &["env", "TZ=UTC", "git", "status"],
+        &["env", "TMPDIR=/tmp", "git", "status"],
+        &["env", "HOME=/srv", "git", "status"],
+        &["env", "COLUMNS=80", "git", "status"],
+        &["env", "LINES=24", "git", "status"],
+        &["env", "TERM=dumb", "git", "status"],
+        &["env", "IFS=,", "git", "status"],
+        &["run0", "--setenv=MODE=PATH", "git", "status"],
+    ];
+    none_gives(agent, id, &accepted);
+
+    let imports = "import os\n\nfrom agents_army import ask, run, script";
+    for line in [
+        "os.environ[\"PATH\"] = \"/srv/bin\"",
+        "os.environ[ask(\"Which name?\")] = \"1\"",
+        "del os.environ[\"PATH\"]",
+        "os.putenv(\"BASH_ENV\", \"/srv/start\")",
+        "os.unsetenv(\"PATH\")",
+        "run([\"tell\"], env={\"PATH\": \"/srv/bin\"})",
+        "run([\"tell\"], env={**os.environ, \"PATH\": \"/srv/bin\"})",
+    ] {
+        let _ = python_gives(agent, dir, id, &calling(imports, line), line);
+    }
+    let imports = "import os\n\nfrom agents_army import run, script";
+    let body = "os.environ[\"LANG\"] = \"C\"\nrun([\"tell\"])";
+    write(dir, "language.py", &calling(imports, body));
+    let _ = check_file(agent, "language.py").ok();
 }
 
 // VERIFIES script-files:program-of-a-command-is-fixed
@@ -399,6 +614,8 @@ fn program_of_a_command_is_fixed() {
     let line = line_of(&accepted, "run([tool") as u64;
     let lines = lines_with(&checked, "command/not-fixed", "accepted");
     assert_eq!(lines, [line], "{checked}");
+    only_a_fixed_part_chooses_the_program(&worker, &shop.dir);
+    a_protected_variable_is_not_set(&worker, &shop.dir);
 }
 
 /// A script that is no script of steps, whatever part of it is wrong.
@@ -417,9 +634,130 @@ fn a_wrong_shape_is_refused(agent: &Agent) {
     }
 }
 
+/// A step names only a value that an earlier step saves.
+#[track_caller]
+fn each_value_has_its_step(agent: &Agent) {
+    let ask = "  - ask: { save: version, text: \"Which version?\" }\n";
+    let with = |rest: &str| format!("{HEAD}{ask}{rest}");
+    for (rest, name) in [
+        ("  - run: [git, tag, \"v{release}\"]\n", "release"),
+        ("  - run: [git, show, \"@{upstream}\"]\n", "upstream"),
+        ("  - run: [tell]\n    input: token\n", "token"),
+        (
+            "  - run: [tell, \"{late}\"]\n  - ask: { save: late, text: \"What?\" }\n",
+            "late",
+        ),
+    ] {
+        let checked = finds(check(agent, &with(rest)), "shape/invalid");
+        let mut found = findings(&checked).into_iter();
+        let found = found.find(|one| one["id"] == "shape/invalid").unwrap();
+        let words = |field: &str| found[field].as_str().unwrap().to_owned();
+        assert!(words("text").contains(name), "{found}");
+        let form = format!("{{{{{name}}}}}");
+        let in_braces = rest.contains(&format!("{{{name}}}"));
+        assert!(!in_braces || words("fix").contains(&form), "{found}");
+    }
+    let _ = send(
+        agent,
+        "tag-it",
+        &with("  - run: [git, tag, \"v{release}\"]\n"),
+    )
+    .refused()
+    .error_says("release");
+    for rest in [
+        "  - run: [git, tag, \"v{version}\"]\n",
+        "  - run: [git, show, \"@{{upstream}}\", \"stash@{0}\", \"{a b}\"]\n",
+        "  - run: [tell]\n    input: version\n",
+    ] {
+        let _ = check(agent, &with(rest)).ok();
+    }
+}
+
+/// Input of the user comes only through the library, and each code that runs is
+/// code that a check reads.
+#[track_caller]
+fn input_and_code_need_a_check(world: &World, agent: &Agent, dir: &Path) {
+    let input = "input/outside-library";
+    each_gives(
+        agent,
+        input,
+        &[&["cat", "/dev/tty"], &["sudo", "cat", "/dev/tty"]],
+    );
+    let told: [&[&str]; 2] = [&["echo", "/dev/tty"], &["printf", "/dev/tty"]];
+    none_gives(agent, input, &told);
+    let code = "dynamic/code";
+    write(dir, "steps.py", "WORD = \"heron\"\n");
+    for (id, import, line) in [
+        (input, "", "token = input(\"Token: \")"),
+        (input, "import getpass", "token = getpass.getpass()"),
+        (input, "import sys", "token = sys.stdin.read()"),
+        (input, "", "token = open(\"/dev/tty\").read()"),
+        (input, "", "run([\"cat\", \"/dev/tty\"])"),
+        (code, "", "eval(\"1\")"),
+        (code, "", "exec(\"1\")"),
+        (code, "", "compile(\"1\", \"steps\", \"exec\")"),
+        (code, "", "__import__(\"steps\")"),
+        (
+            code,
+            "import importlib",
+            "importlib.import_module(\"steps\")",
+        ),
+        (code, "import runpy", "runpy.run_path(\"steps.py\")"),
+    ] {
+        let imports = format!("{import}\n\nfrom agents_army import run, script");
+        let _ = python_gives(agent, dir, id, &calling(imports.trim(), line), line);
+    }
+
+    let both = calling(
+        "import steps\n\nfrom agents_army import run, script",
+        "token = input(\"Token: \")\nrun([\"tell\", steps.WORD, token])",
+    );
+    let checked = python_gives(agent, dir, code, &both, "import steps").says("steps");
+    let lines = lines_with(&checked, input, "error");
+    assert_eq!(lines, [line_of(&both, "input(") as u64], "{checked}");
+    let found = findings(&checked).into_iter();
+    let mut fixes = found.filter(|one| one["id"] == input);
+    let fix = fixes.next().unwrap()["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains("secret"), "{fix}");
+    let words = ["script", "new", "both", "gives.py"];
+    let refused = agent.run(&words).refused();
+    let _ = refused.error_says(code).error_says(input);
+    is_not_queued(world, "both");
+}
+
+/// A checker that ends with an error of its own says nothing about the script.
+#[track_caller]
+fn a_checker_that_fails_refuses_the_script() {
+    let (world, packages, shop, worker) = python_world();
+    let text = calling(
+        "from agents_army import run, script",
+        "run([\"tell\", \"it works\"])",
+    );
+    write(&shop.dir, "works.py", &text);
+    let _ = check_file(&worker, "works.py").ok();
+    let real = format!("mypy=={}", packages.version_of("mypy"));
+    packages.add_a_broken_tool("mypy", "0.1");
+    let pyproject = world.read(PYPROJECT);
+    assert!(pyproject.contains(&real), "{pyproject}");
+    world.write(PYPROJECT, &pyproject.replace(&real, "mypy==0.1"));
+    let checked = finds_on(check_file(&worker, "works.py"), "check/failed", 0);
+    let _ = checked.says("types/mypy").says("itself failed");
+    let _ = worker
+        .run(&["script", "new", "works", "works.py"])
+        .refused()
+        .error_says("check/failed")
+        .error_says("types/mypy");
+    is_not_queued(&world, "works");
+}
+
 // VERIFIES script-files:queue-refuses-a-failed-check
 #[test]
 fn queue_refuses_a_failed_check() {
+    let (world, _packages, shop, worker) = python_world();
+    input_and_code_need_a_check(&world, &worker, &shop.dir);
+    drop(world);
+    a_checker_that_fails_refuses_the_script();
+
     let world = World::new();
     world.install_command_that_ends("tell", 0);
     let shop = world.project("shop");
@@ -462,6 +800,7 @@ fn queue_refuses_a_failed_check() {
         .error_says("text/control");
     is_not_queued(&world, "bell");
     a_wrong_shape_is_refused(&worker);
+    each_value_has_its_step(&worker);
 
     // A warning shows, and the script is queued.
     for (slug, command, warning) in [
@@ -634,12 +973,100 @@ fn the_start_runs_no_test_and_no_preview(world: &World, shop: &Project, worker: 
     assert_eq!(starts(world, "tell"), [["it ran"]]);
 }
 
+/// Several comments stand above one line, and one for the whole script anywhere.
+#[track_caller]
+fn comments_stand_together(agent: &Agent) {
+    let reasons = [
+        ("safety/force-push", "the branch is mine"),
+        ("safety/no-verify", "the hooks passed"),
+    ];
+    let comments = reasons.map(|(id, reason)| format!("  # agents-army: allow {id} {reason}\n"));
+    let push = "  - run: [git, push, --force, --no-verify]\n";
+    let text = format!("{HEAD}{}{push}", comments.concat());
+    let checked = check(agent, &text).ok();
+    for (id, reason) in reasons {
+        assert_eq!(lines_with(&checked, id, "accepted"), [6], "{checked}");
+        let _ = checked.clone().says(reason);
+    }
+    let _ = finds(check(agent, &format!("{text}{push}")), "safety/no-verify");
+
+    let commands = steps(&[&["ls"], &["ls", "-l"]]);
+    let id = "scope/user-only";
+    assert_eq!(
+        lines_with(&check(agent, &commands).ok(), id, "warning"),
+        [0]
+    );
+    let comment = format!("# agents-army: allow {id} the user wants to see it\n");
+    let last = "  - run: [\"ls\", \"-l\"]";
+    let above_the_last = commands.replace(last, &format!("  {comment}{last}"));
+    for text in [format!("{comment}{commands}"), above_the_last] {
+        let checked = check(agent, &text).ok();
+        assert_eq!(lines_with(&checked, id, "accepted"), [0], "{checked}");
+    }
+}
+
+/// The commands that skip the hooks, replace a branch, or run a download.
+#[track_caller]
+fn a_risk_needs_a_reason(agent: &Agent, dir: &Path) {
+    let verify: [&[&str]; 4] = [
+        &["git", "commit", "-n"],
+        &["git", "push", "--no-verify"],
+        &["just", "land", "--no-verify"],
+        &["sudo", "git", "commit", "--no-verify"],
+    ];
+    each_gives(agent, "safety/no-verify", &verify);
+    let told: [&[&str]; 2] = [&["echo", "--no-verify"], &["printf", "--no-verify"]];
+    none_gives(agent, "safety/no-verify", &told);
+    let force: [&[&str]; 3] = [
+        &["git", "push", "-f"],
+        &["git", "push", "origin", "+login"],
+        &["env", "A=1", "git", "push", "--force"],
+    ];
+    each_gives(agent, "safety/force-push", &force);
+    let lease: &[&[&str]] = &[&["git", "push", "--force-with-lease"]];
+    none_gives(agent, "safety/force-push", lease);
+
+    let imports = "from agents_army import read, run, script";
+    let page = "read([\"curl\", \"https://example.com/i\"])";
+    let id = "safety/download-runs";
+    for line in [
+        format!("run([\"python\"], input={page})"),
+        format!("run([\"node\", \"-e\", {page}])"),
+    ] {
+        let _ = python_gives(agent, dir, id, &calling(imports, &line), &line);
+    }
+    let told = calling(imports, &format!("run([\"tell\"], input={page})"));
+    write(dir, "told.py", &told);
+    let _ = check_file(agent, "told.py").ok();
+}
+
+/// A comment accepts a process beside the library, and never a hidden name of it.
+#[track_caller]
+fn only_a_public_name_is_accepted(agent: &Agent, dir: &Path) {
+    let id = "command/outside-library";
+    let accepted = calling(
+        "import os\n\nfrom agents_army import script",
+        "# agents-army: allow command/outside-library the tool needs it\nos.system(\"tell\")",
+    );
+    write(dir, "accepted.py", &accepted);
+    let checked = check_file(agent, "accepted.py").ok();
+    let line = line_of(&accepted, "os.system(\"tell\")") as u64;
+    assert_eq!(lines_with(&checked, id, "accepted"), [line], "{checked}");
+    let comment = "# agents-army: allow command/outside-library it is right\n";
+    let hidden = calling(
+        &format!("{comment}from agents_army import _heron, script"),
+        "_heron()",
+    );
+    let _ = python_gives(agent, dir, id, &hidden, "import _heron");
+}
+
 // VERIFIES script-files:one-finding-can-be-accepted
 #[test]
 fn one_finding_can_be_accepted() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let (world, _packages, shop, worker) = python_world();
+    comments_stand_together(&worker);
+    a_risk_needs_a_reason(&worker, &shop.dir);
+    only_a_public_name_is_accepted(&worker, &shop.dir);
     let force: &[&str] = &["git", "push", "--force", "origin", "login"];
     let above = |comment: &str, command: &[&str]| {
         steps(&[command]).replace("steps:\n", &format!("steps:\n  # agents-army: {comment}\n"))
@@ -682,6 +1109,10 @@ fn one_finding_can_be_accepted() {
         "package/not-built",
         "package/other-source",
         "command/not-fixed",
+        "check/failed",
+        "text/control",
+        "allow/reason",
+        "allow/rule",
         "safety/no-such-check",
     ] {
         let text = above(&format!("allow {id} it is right"), &["ls"]);
@@ -726,6 +1157,11 @@ fn a_leak_in_python_is_found(shop: &Project, worker: &Agent) {
             "import os\n\n;run, script, secret",
             "os.environ[\"FORGE_TOKEN\"] = str(token)",
         ),
+        (all, "token.value.strip()"),
+        (
+            "import agents_army\n;run, script, secret",
+            "agents_army.heron(token)",
+        ),
     ];
     for (names, line) in leaks {
         let text = script(names, line);
@@ -769,6 +1205,8 @@ fn secret_checks_stay_on() {
         "integrity/folder",
         "package/not-built",
         "package/other-source",
+        "check/failed",
+        "input/outside-library",
     ] {
         for level in ["off", "warning"] {
             set(id, level);
@@ -793,9 +1231,13 @@ fn secret_checks_stay_on() {
             match id {
                 "secret/literal" => drop(finds(warns(check(&worker, &literal)), id)),
                 "secret/leak" => drop(finds(warns(check(&worker, &leak)), id)),
+                "input/outside-library" => {
+                    let reads = steps(&[&["cat", "/dev/tty"]]);
+                    drop(finds(warns(check(&worker, &reads)), id));
+                }
                 "package/not-built" => finds_it(&warns(lock("needs_raw.py"))),
                 "package/other-source" => finds_it(&warns(lock("other.py"))),
-                // Such a mistake stops each start, and only a start finds these two.
+                // Such a mistake stops each start, and only a start or a broken tool gives these.
                 _ => drop(world.user(&["run", "--yes"]).ends_with(78).says(id)),
             }
         }
@@ -872,6 +1314,21 @@ fn environment_comes_from_the_program() {
     let wrong = script.replace("-> str:", "-> int:");
     write(&shop.dir, "wrong.py", &wrong);
     let _ = finds(check_file(&worker, "wrong.py"), "types/mypy");
+
+    // The header of a script holds no settings.
+    for (table, id) in [
+        ("tool.ruff", "package/tool-table"),
+        ("tool.heron", "package/tool-table"),
+        ("tool.uv", "package/other-source"),
+    ] {
+        let more = format!("# [{table}]\n# line-length = 5\n# ///\n");
+        let with_a_table = script.replacen("# ///\n", &more, 1);
+        write(&shop.dir, "table.py", &with_a_table);
+        let checked = finds(check_file(&worker, "table.py"), id);
+        if id == "package/tool-table" {
+            let _ = checked.says(table).says("scripts/pyproject.toml");
+        }
+    }
 
     // A second index is a mistake, which stops only the scripts in Python.
     let text = packages.pyproject();
@@ -1374,7 +1831,8 @@ fn preview_changes_nothing() {
     let folder = shop.dir.display().to_string();
     // The user sees the script first, and the preview needs one answer.
     let words = ["agents-army", "script", "preview", "clean-up"];
-    for (answer, runs) in [("n\r", false), ("y\r", true)] {
+    // The end of the input is a no.
+    for (answer, runs) in [("n\r", false), ("\x04", false), ("y\r", true)] {
         let terminal = world.in_terminal_with(&words, &shop.dir, (200, 140), &[]);
         terminal.shows("Which word?").shows("[y/N]").keys(answer);
         if runs {
@@ -1502,7 +1960,65 @@ fn failed_command_stops_the_script() {
     assert_eq!(starts(&world, "tell").last().unwrap(), &["too late"]);
 
     the_time_of_the_user_does_not_count(&world, &worker);
+    a_command_that_cannot_start_fails(&world, &worker);
+    no_command_stays_behind(&worker, &shop.dir);
     a_script_in_python_stops_too(&world, &shop, &worker);
+}
+
+/// A command that cannot start is a failed command, and nothing runs instead.
+#[track_caller]
+fn a_command_that_cannot_start_fails(world: &World, worker: &Agent) {
+    let count = starts(world, "tell").len();
+    let gone = world.path("~/gone").display().to_string();
+    let fails = |slug: &str, step: &str, names: &str| {
+        let text = format!("{HEAD}{step}  - run: [tell, \"too late\"]\n");
+        let _ = send(worker, slug, &text).ok();
+        let _ = run(world, slug).refused();
+        let script = record(world, slug);
+        assert_eq!(script["state"], "failed", "{script}");
+        assert_eq!(script["exit_code"], 1, "{script}");
+        assert_eq!(script["steps"].as_array().unwrap().len(), 1, "{script}");
+        let error = script["steps"][0]["stderr"].as_str().unwrap();
+        assert!(error.contains(names), "no `{names}` in {script}");
+        assert_eq!(starts(world, "tell").len(), count);
+    };
+    let step = format!("  - run: [tell]\n    in: {gone}\n");
+    fails("no-folder", &step, &gone);
+    fails("no-program", "  - run: [no-such-heron]\n", "no-such-heron");
+
+    // The user leaves out the step that saves the value.
+    let text = format!(
+        "{HEAD}  - confirm: {{ text: \"Name it?\", else: skip }}\n  \
+         - ask: {{ save: word, text: \"Which word?\" }}\n  - run: [tell, \"{{word}}\"]\n"
+    );
+    let _ = send(worker, "no-word", &text).ok();
+    let terminal = world.in_terminal(&["agents-army", "run", "no-word", "--yes"]);
+    wait_for_the_prompt(world, &terminal, "Name it?");
+    terminal.keys("n\r");
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    let script = record(world, "no-word");
+    assert_eq!(script["state"], "failed", "{script}");
+    assert!(script.to_string().contains("word"), "{script}");
+    let steps = script["steps"].as_array().unwrap();
+    let error = steps.last().unwrap()["stderr"].as_str().unwrap();
+    assert!(error.contains("word"), "{script}");
+    assert_eq!(starts(world, "tell").len(), count);
+}
+
+/// A command behind `setsid` can outlive its step.
+#[track_caller]
+fn no_command_stays_behind(worker: &Agent, dir: &Path) {
+    let id = "command/left-behind";
+    let behind: [&[&str]; 3] = [
+        &["setsid", "tell"],
+        &["sudo", "/usr/bin/setsid", "-f", "tell"],
+        &["env", "A=1", "setsid", "tell"],
+    ];
+    each_gives(worker, id, &behind);
+    none_gives(worker, id, &[&["nohup", "tell"], &["echo", "setsid"]]);
+    let line = "run([\"setsid\", \"tell\"])";
+    let text = calling("from agents_army import run, script", line);
+    let _ = python_gives(worker, dir, id, &text, line);
 }
 
 #[track_caller]
@@ -1746,12 +2262,17 @@ fn each_step_is_recorded() {
          def main() -> None:\n    subprocess.run([\"tell\"], check=True)\n",
     );
     write(&shop.dir, "outside.py", &outside);
+    let id = "command/outside-library";
     let line = line_of(&outside, "subprocess.run");
-    let _ = finds_on(
-        check_file(&worker, "outside.py"),
-        "command/outside-library",
-        line,
-    );
+    let _ = finds_on(check_file(&worker, "outside.py"), id, line);
+    let imports = "import os\n\nimport agents_army\nfrom agents_army import script";
+    for line in [
+        "os.system(\"tell\")",
+        "os.execvp(\"tell\", [\"tell\"])",
+        "agents_army.heron([\"tell\"])",
+    ] {
+        let _ = python_gives(&worker, &shop.dir, id, &calling(imports, line), line);
+    }
 }
 
 // VERIFIES script-files:tests-run-with-the-check

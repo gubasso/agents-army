@@ -258,6 +258,7 @@ fn queued_script_can_go_back() {
 fn yes_holds_the_unclear_scripts() {
     let world = World::new();
     let (shop, worker) = shop(&world);
+    world.configure("[run]\nwatch = [\"justfile\"]\n");
     let login = shop.worktree("login");
     shop.commit_in(&login, "justfile", "deploy:\n");
     let other = world.open("worker-login", "worker", &login);
@@ -351,20 +352,40 @@ fn plain_terminal_runs_the_queue() {
         assert_eq!(state(&world, "copy-b"), "waiting");
     };
 
-    let output = world.user(&["run"]).refused();
-    assert!(!output.stderr.is_empty(), "{output}");
-    let _ = output.says("terminal");
+    let output = world.user(&["run"]).ok();
+    let text = format!("{}{}", output.stdout, output.stderr);
+    assert!(text.contains("terminal"), "{output}");
+    assert!(text.contains("--yes"), "{output}");
     nothing_started();
     for no in ["\r", "n\r"] {
         let terminal = world.in_terminal(&["agents-army", "run"]);
         terminal.shows("copy-a").shows("copy-b").shows("[y/N]");
         terminal.keys(no);
-        assert_eq!(terminal.wait_for_the_end(), 1);
+        assert_eq!(terminal.wait_for_the_end(), 0);
         nothing_started();
     }
+    // Another answer asks again, three times at most.
+    let terminal = world.in_terminal(&["agents-army", "run"]);
+    let asked = |times: usize| {
+        terminal.wait_until(&format!("question {times}"), |_| {
+            terminal.raw().matches("[y/N]").count() == times
+        });
+    };
+    for times in 1..=3 {
+        asked(times);
+        assert_eq!(terminal.end(), None);
+        terminal.keys("maybe\r");
+    }
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    asked(3);
+    nothing_started();
 
     let terminal = world.in_terminal(&["agents-army", "run"]);
-    terminal.shows("[y/N]").keys("y\r");
+    terminal.shows("[y/N]").keys("later\r");
+    terminal.wait_until("second question", |_| {
+        terminal.raw().matches("[y/N]").count() == 2
+    });
+    terminal.keys("y\r");
     let (a, b) = (
         wait_for_start(&world, "copy-a"),
         wait_for_start(&world, "copy-b"),

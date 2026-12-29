@@ -5,13 +5,16 @@ use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
 
+use rustix::fs::{Mode, OFlags};
+use rustix::process::WaitOptions;
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
 
 use crate::link::{self, Receiver, Sender};
 use crate::protocol::{Order, Role, ToFake, ToWorld};
-use crate::{agent, isolate};
+use crate::{agent, isolate, unit};
 
 pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
     let role = fs::read_to_string(root.join("roles").join(name))?;
@@ -29,7 +32,13 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         }
         Role::Command => command(root, name, argv),
         Role::Editor => editor(root, name, argv),
+        Role::Terminal if argv.get(1).is_some_and(|word| word == "window") => {
+            window(root, name, argv)
+        }
         Role::Desktop | Role::Systemctl | Role::Terminal => call(root, role, name, argv),
+        Role::SystemdRun => unit::systemd_run(root, name, argv),
+        // The program of a terminal plays it.
+        Role::Window => window(root, name, argv),
         Role::Interpreter => {
             let no_script = || io::Error::other(format!("{name}: no script"));
             let script = fs::read_to_string(argv.get(1).ok_or_else(no_script)?)?;
@@ -46,6 +55,13 @@ pub fn call(root: &Path, role: Role, name: &str, argv: &[String]) -> io::Result<
     if !io::stdin().is_terminal() {
         io::stdin().read_to_string(&mut stdin)?;
     }
+    let opens = role == Role::Terminal && argv.get(1).is_some_and(|word| word == "open");
+    if opens && root.join("windows-are-programs").exists() {
+        let input: Value = serde_json::from_str(&stdin)?;
+        if input["window"].is_null() {
+            start_a_window(name)?;
+        }
+    }
     sender.send(&ToWorld::Call { stdin })?;
     match receiver.next()? {
         Some(ToFake::Answer(answer)) => {
@@ -55,6 +71,53 @@ pub fn call(root: &Path, role: Role, name: &str, argv: &[String]) -> io::Result<
         }
         other => Err(io::Error::other(format!("no answer, but {other:?}"))),
     }
+}
+
+/// Start the program of a new window, in the background.
+fn start_a_window(name: &str) -> io::Result<()> {
+    Command::new(std::env::current_exe()?)
+        .arg0(name)
+        .args(["window", &std::process::id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}
+
+/// The program of one window. Each program in its tabs is a child of it, and it
+/// ends with the last one.
+fn window(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
+    let (sender, mut receiver, _) = link::connect(root, Role::Window, name, argv)?;
+    let mut waits = false;
+    follow(&sender, &mut receiver, |order| match order {
+        Order::Start {
+            argv,
+            dir,
+            env,
+            terminal,
+        } => {
+            let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+            let terminal = rustix::fs::open(&terminal, flags, Mode::empty())?;
+            let child = Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(dir)
+                .env_clear()
+                .envs(env)
+                .stdin(terminal)
+                .spawn()?;
+            if !waits {
+                waits = true;
+                thread::spawn(|| {
+                    while rustix::process::wait(WaitOptions::empty()).is_ok() {}
+                    std::process::exit(0);
+                });
+            }
+            Ok(json!(child.id()))
+        }
+        other => Err(io::Error::other(format!("a window cannot do {other:?}"))),
+    })
 }
 
 /// A command that does what the test says, and waits for it.

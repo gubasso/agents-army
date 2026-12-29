@@ -1,12 +1,9 @@
 //! Everybody who can send and get a message, as they are now.
 
-use std::path::Path;
-
 use super::by_hand::{ByHand, Profiles};
-use super::event::SOCKET;
 use super::focus::Target;
 use super::{Caller, Service};
-use crate::adapters::processes::{self, variable};
+use crate::adapters::processes;
 use crate::adapters::state::StateError;
 use crate::domain::name::USER;
 use crate::domain::party::{Party, PartyId};
@@ -56,8 +53,7 @@ impl People {
         };
         let above = pid.map_or_else(Vec::new, processes::above);
         let profiles = Profiles::load(service);
-        // A terminal can keep the variable of a session after its agent, so only an
-        // agent and what stands above it tell something.
+        // Only an agent and what stands above it tell something.
         let Some(agent) = above.iter().position(|one| profiles.is_an_agent(one)) else {
             return without_an_agent;
         };
@@ -66,13 +62,9 @@ impl People {
             if let Some(agent) = by_hand.find(|agent| agent.id == process.id()) {
                 return Some(of_an_agent(agent));
             }
-            if let Some(socket) = variable(process.pid, SOCKET) {
-                let mut sessions = self.sessions.iter();
-                let own =
-                    sessions.find(|one| service.sessions.socket_of(one) == Path::new(&socket));
-                if let Some(session) = own {
-                    return Some(of_a_session(session));
-                }
+            let mut sessions = self.sessions.iter();
+            if let Some(session) = sessions.find(|one| one.has_the_process(process.id())) {
+                return Some(of_a_session(session));
             }
         }
         None

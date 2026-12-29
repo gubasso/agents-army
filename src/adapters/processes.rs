@@ -1,11 +1,8 @@
 //! The running processes of this user, as `/proc` shows them.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs;
-use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -203,15 +200,18 @@ pub fn folder(pid: u32) -> Option<PathBuf> {
 /// about a process that can be the wanted one, by its command or its place, because the
 /// environment of each other one can hold a secret.
 pub fn variable(pid: u32, name: &str) -> Option<String> {
-    read_variable(pid, name).ok().flatten()
-}
-
-/// As `variable`, with an error where this user cannot read the environment.
-pub fn read_variable(pid: u32, name: &str) -> io::Result<Option<String>> {
-    let all = fs::read(format!("/proc/{pid}/environ"))?;
+    let all = fs::read(format!("/proc/{pid}/environ")).ok()?;
     let mut all = all.split(|byte| *byte == 0);
     let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
-    Ok(value.map(|value| String::from_utf8_lossy(value).into_owned()))
+    value.map(|value| String::from_utf8_lossy(value).into_owned())
+}
+
+/// Whether a process runs the program of this one.
+pub fn runs_this_program(id: ProcessId) -> bool {
+    let program = |of: &str| fs::metadata(format!("/proc/{of}/exe")).ok();
+    let own = program("self").map(|file| (file.dev(), file.ino()));
+    let other = program(&id.pid.to_string()).map(|file| (file.dev(), file.ino()));
+    other.is_some() && own == other
 }
 
 /// The outermost process above this one whose variable names this path. After the end
@@ -258,62 +258,6 @@ impl EndOf {
     }
 }
 
-/// The addresses of the Unix sockets where a process waits for a caller. One in
-/// no folder starts with a NUL character.
-pub fn sockets(pid: u32) -> Vec<Vec<u8>> {
-    let links = fs::read_dir(format!("/proc/{pid}/fd"))
-        .into_iter()
-        .flatten();
-    let links = links
-        .flatten()
-        .filter_map(|entry| fs::read_link(entry.path()).ok());
-    let own: Vec<String> = links
-        .filter_map(|link| {
-            let link = link.to_str()?.strip_prefix("socket:[")?;
-            Some(link.strip_suffix(']')?.to_owned())
-        })
-        .collect();
-    let table = fs::read(format!("/proc/{pid}/net/unix")).unwrap_or_default();
-    addresses(&table, &own)
-}
-
-/// The addresses in the table of the kernel for these inodes.
-fn addresses(table: &[u8], inodes: &[String]) -> Vec<Vec<u8>> {
-    /// The flag of a socket that waits for a caller.
-    const WAITS: &[u8] = b"00010000";
-    let mut found = Vec::new();
-    for line in table.split(|byte| *byte == b'\n') {
-        // The last field is an address, which can hold spaces.
-        let mut rest = line;
-        let mut fields = Vec::new();
-        while fields.len() < 7 {
-            rest = rest.trim_ascii_start();
-            let end = rest.iter().position(|byte| *byte == b' ');
-            let end = end.unwrap_or(rest.len());
-            fields.push(&rest[..end]);
-            rest = &rest[end..];
-        }
-        let is_own = |field: &[u8]| inodes.iter().any(|inode| inode.as_bytes() == field);
-        let address = rest.strip_prefix(b" ").unwrap_or(rest);
-        if fields[3] == WAITS && is_own(fields[6]) && !address.is_empty() {
-            let mut address = address.to_vec();
-            if address[0] == b'@' {
-                address[0] = 0;
-            }
-            found.push(address);
-        }
-    }
-    found
-}
-
-/// The last part of the program that a process names.
-pub fn is_named(process: &Process, name: &str) -> bool {
-    let program = process.command.first().map(OsStr::new);
-    program.is_some_and(|program| {
-        program.as_bytes().rsplit(|byte| *byte == b'/').next() == Some(name.as_bytes())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,19 +267,6 @@ mod tests {
         let stat = b"12 (a) 1 (b) S 7 12 12 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987 1 1";
         assert_eq!(parent_and_start(stat), Some((7, 987)));
         assert_eq!(parent_and_start(b"12 (a) S"), None);
-    }
-
-    #[test]
-    fn only_a_waiting_socket_of_the_process_has_an_address() {
-        let table = b"Num       RefCount Protocol Flags    Type St Inode Path\n\
-            0000000000000000: 00000002 00000000 00010000 0001 01 41 /run/a b\n\
-            0000000000000000: 00000002 00000000 00010000 0001 01   42 @kitty\n\
-            0000000000000000: 00000002 00000000 00010000 0001 01 43 /run/other\n\
-            0000000000000000: 00000003 00000000 00000000 0001 03 44 /run/caller\n\
-            0000000000000000: 00000002 00000000 00010000 0001 01 45\n";
-        let own = ["41", "42", "44", "45"].map(str::to_owned);
-        let expected: [&[u8]; 2] = [b"/run/a b", b"\0kitty"];
-        assert_eq!(addresses(table, &own), expected);
     }
 
     #[test]
