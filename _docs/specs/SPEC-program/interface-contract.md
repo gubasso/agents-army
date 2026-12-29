@@ -74,6 +74,32 @@ The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `co
 | `agents-army skill list`                         | `skills`   | `name`, `summary`                                                                                                                                                                                                                                                                                                                                                                                     |
 | `agents-army doctor <category>`, except `config` | `checks`   | the fields of `agents-army doctor --json`                                                                                                                                                                                                                                                                                                                                                             |
 
+### The lines of a command with no `--json`
+
+- Stream: stdout, when it is no terminal
+- Format: one line `key=value` for each key, in the order of the table
+- Rule: `program:output-fits-its-reader`
+
+| Command                   | Keys                                                                                                             |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `agents-army open`        | `home`, only when the session works in another folder than the given one. Then `name`, `conversation`, `desktop` |
+| `agents-army resume`      | `name`, `conversation`, `desktop`                                                                                |
+| `agents-army adopt`       | `name`, `conversation`, `rank`, `superior`                                                                       |
+| `agents-army promote`     | `name`, `conversation`, `rank`, `superior`, `promoted_from`, the earlier name                                    |
+| `agents-army move`        | `moved`, the name of the session, `from`, the earlier superior, `superior`                                       |
+| `agents-army task start`  | `name`, `conversation`, `desktop`, of the worker that got the task                                               |
+| `agents-army restart`     | `name`, `conversation`, `desktop`, `events`                                                                      |
+| `agents-army refresh`     | `name`, `generation`, the number of the next one, `handoff`, the id of the handoff                               |
+| `agents-army handoff new` | `id`                                                                                                             |
+| `agents-army ask`         | `id`                                                                                                             |
+| `agents-army answer`      | `id`, `question`, `answer`, `answered_at`                                                                        |
+| `agents-army script new`  | `id`                                                                                                             |
+| `agents-army script done` | `state`, `exit_code`, as in `agents-army script show --json`, also when the script stays                         |
+
+A command prints them after its work, and `open --here` and `resume --here` print them before the agent starts. `open` prints them only when it starts a session. A fact that does not exist or that the agent did not tell yet has an empty value. A line end in a value shows as `\n`, and a time has the form of `--json`. No other line of these commands starts with a word and `=`. In a terminal, `ask`, `handoff new`, and `script new` print the same line, and each other command shows the same facts in its layout.
+
+`events` is `ok` when the event `started` of the new process arrived within 20 seconds, `missing` when it did not, and empty when the profile does not name this event. With `missing`, the session runs on, the error names `agents-army agent settings`, and the command ends with 1.
+
 ## Outside programs
 
 | Program                                                             | What needs it                                           | Rule                                  |

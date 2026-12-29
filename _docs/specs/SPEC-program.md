@@ -80,6 +80,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::machine_output_i
 
 When a command prints to a terminal, the program MUST use the layout with color, and otherwise plain lines with no color and no control characters.
 
+A command that starts or changes something and has no `--json` gives its facts to a program as lines `key=value`, by the table of the contract.
+
 `NO_COLOR` turns the color off in a terminal too, and so does a `TERM` that is empty or `dumb`. Where the locale does not name UTF-8, each mark and each line that the program draws itself is plain ASCII. The first of `LC_ALL`, `LC_CTYPE`, and `LANG` that holds a value gives the locale. Both hold for the dashboard too.
 
 #### Scenario: A list in a pipe
@@ -87,6 +89,12 @@ When a command prints to a terminal, the program MUST use the layout with color,
 - GIVEN three sessions
 - WHEN the user runs `agents-army list | grep worker`
 - THEN each line is one session, with no color code in it
+
+#### Scenario: A captain needs the name of its new worker
+
+- GIVEN a captain in `shop`, and a worker with the name `worker-shop`
+- WHEN the captain runs `agents-army open worker --new` with a brief
+- THEN stdout holds the line `name=worker-shop-2`
 
 #### Scenario: A plain console
 

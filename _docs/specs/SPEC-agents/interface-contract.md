@@ -253,4 +253,4 @@ For an agent with no rank, it ends with 1 and says that the program knows no rul
 
 When both apply, the program prints `tools.deny`, and the text waits for the next event.
 
-At `turn_ended`, it prints nothing while an accepted refresh, a restart, or a retirement with its report waits for the end of the turn. A waiting text then goes to the new process. After a retirement, its sender learns that the session ended.
+At `turn_ended`, it prints nothing while an accepted refresh, a restart, an adoption, a promotion, or a retirement with its report waits for the end of the turn. A waiting text then goes to the new process. After a retirement, its sender learns that the session ended.

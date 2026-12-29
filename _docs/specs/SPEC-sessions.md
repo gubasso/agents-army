@@ -130,7 +130,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_the_fi
 
 When a brief holds a line that looks like an option or a command, the program MUST pass it to the agent as text.
 
-A brief comes from the scratch folder of a session or from stdin, and the program refuses each other file, also through a link.
+A brief comes from the scratch folder of any session or from stdin, and the program refuses each other file, also through a link.
 
 #### Scenario: A brief that starts with two dashes
 
@@ -144,7 +144,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::brief_is_only_t
 
 When the program opens a session, it MUST report success only after the agent runs, and otherwise report the last output of the agent within 60 seconds.
 
-After a failed opening, the program ends the process of the session. When that process is gone, the session leaves the list, and its task goes back to `todo`. Until then, the session stays in the list as `starting`, and no other worker can take the task. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one. A session that waits for a terminal of the user is no such opening, and stays `starting`.
+When the agent ends or its tab closes before that, the command ends at once. Where the program cannot see this, the wait goes on. After a failed opening of a new session, the program ends the process of the session. When that process is gone, the session leaves the list, and its task goes back to `todo`. Until then, the session stays in the list as `starting`, and no other worker can take the task. A session that waits for a terminal of the user, by `SPEC-places.md`, is `starting` until the user opens it. If the service ends during an opening, the next service confirms the opening when the agent runs, and otherwise treats it as a failed one. A session that waits for a terminal of the user is no such opening, and stays `starting`.
 
 #### Scenario: The agent is not logged in
 
@@ -206,7 +206,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so.
+The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process, and the session is `ended`, also when it was retired. It keeps everything that it held.
 
 If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
@@ -278,7 +278,7 @@ Each script keeps its state. A start that the user gave still counts only for th
 
 The session gets a new brief with the order of an adopted session, by `sessions:adoption-keeps-the-conversation`. With a new rank, it takes the desktop and the place of that rank. With only a new name, it keeps both, except that a desktop in `places.sessions` for the new name counts.
 
-If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate. While an accepted refresh waits, the program refuses the change, and names `agents-army restart`, which finishes the refresh. While the session works or waits at a prompt, the program refuses the change at once, and changes nothing.
+If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate. While an accepted refresh waits, the program refuses the change, and names `agents-army restart`, which finishes the refresh. While the session works or waits at a prompt, the program refuses the change at once, and changes nothing. It looks again directly before it ends the old process. If the session works or waits at a prompt then, the promotion waits up to two minutes for the end of the turn, and then refuses and changes nothing.
 
 #### Scenario: A worker becomes a captain
 
