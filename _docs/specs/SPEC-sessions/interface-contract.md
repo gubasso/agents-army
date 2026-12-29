@@ -35,7 +35,7 @@ Where `open` starts nothing, its exit code tells whether an order got lost. A ca
 | a project                  | `<rank>-<folder of the main checkout>`                                               |
 | an agent outside the chain | `agent-<folder of the main checkout>`, or `agent-<its folder>` outside every project |
 
-A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user` and `agents-army` are no session names, and only the general has the name `general`. A command that would give one of these three names to another session ends with 2. The name of an aide of a captain starts with `aide-<captain>-`.
+A number, such as `-2`, follows a name in use. A session name has 1 to 64 characters of `a-z`, `0-9`, and `-`, and starts with a letter. `user`, `agents-army`, `list`, `show`, and `wait` are no session names, because `agents-army message` takes these words itself. Only the general has the name `general`. A command that would give one of these six names to another session ends with 2. The name of an aide of a captain starts with `aide-<captain>-`.
 
 ## File formats
 
