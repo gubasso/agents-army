@@ -88,15 +88,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::script_is_shown_
 
 ### `scripts:changed-tools-show-first` — Changes of the project tools show before the start
 
-When a script runs in a git worktree, the program MUST show each change of the watched files since the worktree left the default branch.
+When a script runs in a git worktree, the program MUST show each change of the files that `run.watch` names since the worktree left the default branch.
 
-An agent can edit the files that decide what a command does, such as `justfile`. The configuration lists the watched files. A long difference is cut after 200 lines, with the count of the rest. A folder outside git, a repository with no default branch, and a branch with no common commit show that no check was possible. The program shows in the same way each hook, and each program that the configuration of the repository names, that is new or changed since the last script that the user started there. A script with such a change, or with no possible check, asks for one confirmation at its start.
+An agent can edit the files that decide what a command does, such as `justfile`. Only `run.watch` decides which files are watched, git hooks included, and the program has no list of its own. With an empty list, which is the default, the program checks nothing here, and a change of a git hook or of a `justfile` shows nowhere before a script starts. Committed, uncommitted, and untracked changes all count, as the files stand on disk. A long difference is cut after 200 lines, with the count of the rest. A folder outside git, a repository with no default branch, and a branch with no common commit show that no check was possible. The list can also name a file that git does not keep, such as an ignored `.envrc` or a hook in `.git/hooks/`. git holds no earlier version of it, so the program shows it when it is new or changed since the last script that the user started there. In an ignored folder, a file that git does not keep counts only when a pattern names the folder that the ignore rule names, alone or as a part of a path. So `scripts/` finds nothing inside an ignored `node_modules/`. Where `.git` is no folder, such as in a linked worktree or a submodule, `.git/hooks/` means the hooks of the repository to which it leads. A script with such a change, or with no possible check, asks for one confirmation at its start.
 
 #### Scenario: A changed recipe
 
-- GIVEN a script in a worktree whose branch changes the watched `justfile`
+- GIVEN `run.watch` names `justfile`, and a script in a worktree whose branch changes this file
 - WHEN the user selects the script
 - THEN the change shows with it, and its start asks for one confirmation
+
+#### Scenario: Nobody named a file
+
+- GIVEN a configuration with no `run.watch`, and a script in a worktree whose branch changes `justfile`
+- WHEN the user starts the script
+- THEN it starts with no confirmation, and no change shows
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::changed_tools_show_first)'`
 

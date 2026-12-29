@@ -32,8 +32,15 @@ When several sessions had one name, `<session>/<slug>` and a plain `<slug>` name
 | Key                   | Type            | Default                                                                                 | Allowed values                      | Rule                                           |
 | --------------------- | --------------- | --------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------------- |
 | `run.command_timeout` | duration        | `10m`                                                                                   | a duration                          | `script-files:failed-command-stops-the-script` |
-| `run.watch`           | list of strings | `justfile`, `flake.nix`, `.envrc`, `Makefile`, `package.json`, `scripts/`               | patterns in the syntax of gitignore | `scripts:changed-tools-show-first`             |
+| `run.watch`           | list of strings | an empty list                                                                           | patterns in the syntax of gitignore | `scripts:changed-tools-show-first`             |
 | `run.variables`       | list of strings | `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` | names of variables                  | `scripts:script-environment-is-stated`         |
+
+The section of a project can hold `run.watch` too, as in the example. This list then counts alone for that project, by `config:highest-level-wins`. No file of a repository gives a value, by `config:project-changes-nothing`. No command writes a list by itself, also not `agents-army setup`. The skill `setup` helps the user to build one. The topic `scripts` of `agents-army docs` says in one sentence that, with an empty list, a change of a git hook or of a `justfile` shows nowhere before a script starts.
+
+```toml
+[projects."~/Projects/shop".run]
+watch = ["justfile", ".envrc", ".git/hooks/"]
+```
 
 Each program that the service starts gets the default action of each signal, by `scripts:script-environment-is-stated` and `sessions:environment-is-clean`.
 

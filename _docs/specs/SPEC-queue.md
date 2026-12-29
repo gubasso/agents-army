@@ -71,7 +71,7 @@ Each script that stays back is still `waiting` in the box `Inbox`, and the summa
 
 #### Scenario: One of two scripts changed its tools
 
-- GIVEN two waiting scripts, and only one of them runs in a worktree with a changed `justfile`
+- GIVEN two waiting scripts, and only one of them runs in a worktree with a changed `justfile` that `run.watch` names
 - WHEN the user runs `agents-army run --yes`
 - THEN the other one runs, and the summary names the first one with its reason
 

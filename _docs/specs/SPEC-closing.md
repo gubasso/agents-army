@@ -85,7 +85,7 @@ If the input line of a session holds text that nobody sent, then the program MUS
 
 No option closes over it. Where the agent cannot show its input line, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
 
-The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. A 2 ends the request for the refresh and keeps the handoff. While the question is open, it is the only item for this refresh.
+The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the session as usual. If a text of the user, a message, or an answer reaches the session in this time, it writes its story again before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
 
 #### Scenario: A half-written message
 

@@ -14,9 +14,22 @@ The public interface of `SPEC-skills.md`. Each entry serves the rule that its `R
 
 | Skill      | Who reads it                                               | Parts                                                                                                                                                                                                                                              | Rule                               |
 | ---------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `setup`    | the agent that helps a new user                            | the setup, the choice of the agents, their settings, the test of each one, the sandbox, and the correction of a problem                                                                                                                            | `skills:each-skill-covers-its-job` |
+| `setup`    | the agent that helps a new user                            | the setup, the choice of the agents, their settings, the test of each one, the sandbox, the list `run.watch` of each project, and the correction of a problem                                                                                      | `skills:each-skill-covers-its-job` |
 | `tasks`    | a captain, a lieutenant                                    | the domains and their lieutenants, the split of a scope into tasks and tracks, the dependencies, the orders, the parallel work, the review, and the merge                                                                                          | `skills:each-skill-covers-its-job` |
 | `scripts`  | every session                                              | when a script is right, steps or Python, the templates, typed forms, good libraries, tests, the checks and their corrections, prompts, the preview, a script that is safe to run twice, when a script becomes a project of its own, and the result | `skills:each-skill-covers-its-job` |
 | `handoff`  | every session                                              | the clean point, each part of the story, the evidence, the check, and an example of a good one and a bad one                                                                                                                                       | `skills:each-skill-covers-its-job` |
 | `recovery` | the general, and each owner of a handoff                   | what to write before a restart of the host, how the sessions come back, how to continue, and what to do when a check fails                                                                                                                         | `skills:each-skill-covers-its-job` |
 | `rules`    | the user, and each session that records a rule of the user | when a rule belongs into the configuration, the narrowest place for it, how to change, add, and end a rule, for all projects or one, and how the running sessions learn it                                                                         | `skills:each-skill-covers-its-job` |
+
+## The candidates for `run.watch`
+
+One document ships in the folder of the skill `setup`, with the name `watched-files.md`. It lists files that decide what a command does, grouped by area. `agents-army skill show setup` prints it below the skill, and `agents-army skill land` writes it beside the skill. It holds at least these areas:
+
+| Area                               | Examples                                 |
+| ---------------------------------- | ---------------------------------------- |
+| task runners                       | `Makefile`, `justfile`                   |
+| loaders of the dev environment     | `.envrc`, `mise.toml`                    |
+| definitions of builds and packages | `flake.nix`, `package.json`              |
+| git hooks                          | `.git/hooks/`, `.pre-commit-config.yaml` |
+
+The skill tells its reader to look which of these files a project has, to ask the user for each project which ones to watch, and to say what an empty list means, by the interface contract of `SPEC-scripts.md`. The list goes into the section of the project in the user's own `config.toml`, and never into the repository. The document is no default: nothing in it counts before it stands in that section.

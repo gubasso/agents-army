@@ -60,13 +60,19 @@ Where the terminal can order its tabs, the program MUST place a new or a resumed
 
 The new tab stands directly before the first tab of a session with a lower rank, and at the end where none exists. So it stands after the tabs of its own rank. Each tab with no session keeps its place, and does not count.
 
-A restart, a refresh, or a promotion that keeps the rank keeps the place.
+A restart, a refresh, an adoption, or a promotion that keeps the rank keeps the place, also in a tab that the user opened. Such a session also stays in the window of its old tab, also when its project has another window. An aide and a colonel go to the window of their superior.
 
 #### Scenario: A captain refreshes
 
 - GIVEN a window with the tabs of a captain and two workers, in this order
 - WHEN the captain refreshes
 - THEN its new tab is before both workers
+
+#### Scenario: A tab that the user opened
+
+- GIVEN an agent that the user started by hand in the second of three tabs
+- WHEN the user adopts it as a worker
+- THEN its old tab is gone, and the worker runs in the second of three tabs
 
 Verify: `cargo nextest run --test acceptance -E 'test(=places::tabs_follow_the_ranks)'`
 
