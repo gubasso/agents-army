@@ -12,12 +12,12 @@ The program is in development, and it has no release yet.
 - Work survives a full context, a closed terminal, and a restart of the host with no loss.
 - The user alone decides, gives access, and runs what no agent can run.
 - The program works well with no configuration, and the user can change every part of its guidance.
-- Any coding agent, sandbox, terminal, and desktop fits in through one file.
+- Any coding agent, terminal, and desktop fits in through one file, and any tool around an agent through its command.
 
 ## Non-goals
 
 - It is no coding agent, and calls no language model itself.
-- It is no sandbox. It starts sessions inside the one that the user picks.
+- It is no sandbox. The command of an agent can start the one that the user wants.
 - It creates no worktree, commit, branch, or merge in a project. The sessions do this with the tools of the project.
 - It is no shared service: it serves one user on one Linux host with systemd.
 - It sends no usage data.
@@ -40,7 +40,7 @@ In another terminal, open a session in a folder of a git repository. The session
 target/debug/agents-army open worker      # a worker in this checkout
 target/debug/agents-army list             # each session with its rank, its superior, and its state
 target/debug/agents-army focus worker-shop # the tab of this session in front
-target/debug/agents-army agent list       # each coding agent that a session can use
+target/debug/agents-army agent list       # each coding agent with its command and its profile
 ```
 
 An agent reports its state only with the settings of its profile. Each profile in [`assets/agents/`](./assets/agents/) names the file and the text for them. The settings call `agents-army event`, so put the program on the `PATH`. The program prints the text, and changes no file of an agent:
@@ -67,7 +67,20 @@ target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes
 
 The questions need `git`, which keeps the history of each item in the state folder.
 
-A file `agents/<name>.toml`, `terminals/<name>.toml`, or `desktops/<name>.toml` in the configuration folder adds an agent, a terminal, or a desktop, or replaces one with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
+With no configuration, the only agent is `claude`. The table `agents.list` in `config.toml` names each agent that a session can use, with the command that starts it. The command can start any tool around the agent, such as a container:
+
+```toml
+[[agents.list]]
+id = "claude"
+command = ["claude"]
+
+[[agents.list]]
+id = "codex-safe"
+command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}", "codex"]
+profile = "codex"
+```
+
+A session then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
 
 The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. These commands show it:
 

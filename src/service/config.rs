@@ -1,10 +1,9 @@
 //! What the configuration says in one context.
 
-use super::places;
+use super::{agents, places};
 use crate::adapters::folders::Folders;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Key, Problem, Reading, unknown_key};
-use crate::domain::rank::Rank;
 use crate::protocol::{Answer, Configured, Exit, Failure, Reply};
 
 const NOT_SHOWN: &str = "The configuration was not shown.";
@@ -12,7 +11,7 @@ const NOT_SHOWN: &str = "The configuration was not shown.";
 /// The value in use of each key.
 pub async fn list(folders: &Folders, context: &Context) -> Answer {
     let mut configuration = load(folders, context)?;
-    must_name_profiles(folders, &configuration)?;
+    must_be_complete(folders, &configuration)?;
     places::set_the_default(folders, &mut configuration).await;
     let values = configuration.values();
     Ok(reply(configuration, values))
@@ -22,7 +21,7 @@ pub async fn list(folders: &Folders, context: &Context) -> Answer {
 pub async fn get(folders: &Folders, context: &Context, key: &str, all_levels: bool) -> Answer {
     let key = known_key(key)?;
     let mut configuration = load(folders, context)?;
-    must_name_profiles(folders, &configuration)?;
+    must_be_complete(folders, &configuration)?;
     if key == Key::of(&places::TERMINAL) {
         places::set_the_default(folders, &mut configuration).await;
     }
@@ -41,7 +40,7 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
     let mut problems = of_the_profiles::<Agent>(folders);
     problems.extend(of_the_profiles::<Terminal>(folders));
     problems.extend(of_the_profiles::<Desktop>(folders));
-    problems.extend(missing_profiles(folders, &configuration));
+    problems.extend(missing(folders, &configuration));
     for problem in problems {
         if !configuration.problems.contains(&problem) {
             configuration.problems.push(problem);
@@ -52,16 +51,10 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
     Ok(reply(configuration, values))
 }
 
-/// The mistake of each key that names a profile, where no such one exists.
-pub fn missing_profiles(folders: &Folders, configuration: &Configuration) -> Vec<Problem> {
-    let mut agents = vec![vec!["agents", "default"]];
-    agents.extend(Rank::ALL.map(|rank| vec!["ranks", rank.name(), "agent"]));
-    let mut all: Vec<Problem> = Vec::new();
-    for key in agents {
-        let problem = unknown_profile::<Agent>(folders, configuration, &key);
-        // Several ranks can take the value of one key.
-        all.extend(problem.filter(|problem| !all.contains(problem)));
-    }
+/// The mistake of each key that names an agent or a profile that does not exist, and
+/// of each agent with no profile.
+pub fn missing(folders: &Folders, configuration: &Configuration) -> Vec<Problem> {
+    let mut all = agents::missing(folders, configuration);
     all.extend(places::missing_profiles(folders, configuration));
     all
 }
@@ -76,8 +69,7 @@ fn of_the_profiles<T: Profile>(folders: &Folders) -> Vec<Problem> {
         .collect()
 }
 
-/// The mistake of a key that names a profile, where no such one exists. A missing
-/// agent stops only what would use it.
+/// The mistake of a key that names a profile, where no such one exists.
 pub fn unknown_profile<T: Profile>(
     folders: &Folders,
     configuration: &Configuration,
@@ -96,12 +88,7 @@ pub fn unknown_profile<T: Profile>(
     );
     let fix = format!("name another profile, or write `{file}`");
     let origin = reading.origin.as_deref().unwrap_or(&file);
-    let problem = Problem::of_everything(origin, reading.line, message, &fix);
-    Some(if T::EVERYTHING_NEEDS_IT {
-        problem
-    } else {
-        problem.of_the_users_of(&file)
-    })
+    Some(Problem::of_everything(origin, reading.line, message, &fix))
 }
 
 fn load(folders: &Folders, context: &Context) -> Result<Configuration, Failure> {
@@ -123,10 +110,11 @@ pub fn must_be_right(configuration: &Configuration, what: &str) -> Result<(), Fa
     first.map_or(Ok(()), |problem| Err(mistake(problem, what)))
 }
 
-/// The values show only where each key has a right one, with a profile that exists.
-fn must_name_profiles(folders: &Folders, configuration: &Configuration) -> Result<(), Failure> {
+/// The values show only where each key has a right one, with an agent or a profile
+/// that exists.
+fn must_be_complete(folders: &Folders, configuration: &Configuration) -> Result<(), Failure> {
     must_be_right(configuration, NOT_SHOWN)?;
-    let missing = missing_profiles(folders, configuration);
+    let missing = missing(folders, configuration);
     let first = missing.first();
     first.map_or(Ok(()), |problem| Err(mistake(problem, NOT_SHOWN)))
 }

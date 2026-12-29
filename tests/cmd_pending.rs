@@ -175,6 +175,21 @@ fn an_event_ends_the_item_about_missing_ones() {
     assert_eq!(world.session("one")["state"], "working");
 }
 
+/// The id of the agent is the name of no profile.
+// VERIFIES agents:missing-events-are-found
+#[test]
+fn an_agent_with_another_id_than_its_profile_is_silent_too() {
+    let world = World::new();
+    world.install_disabled_agent(&AgentProfile::new("robin").without_its_settings());
+    world.enable_agent("mine", &["robin"], "robin");
+    let shop = world.project("shop");
+    let agent = open(&world, &shop.dir, "one", "mine");
+    agent.start_turn("Go on.");
+    agent.end_turn();
+    let item = world.wait_for_item("stuck", Some("one"));
+    assert_eq!(item["title"], "events: agents-army agent settings mine");
+}
+
 // VERIFIES agents:missing-events-are-found
 #[test]
 fn the_end_of_a_silent_agent_ends_its_item() {

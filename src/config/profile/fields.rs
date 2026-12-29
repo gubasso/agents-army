@@ -34,6 +34,8 @@ pub enum Takes {
     Command,
     /// A list of texts.
     List,
+    /// The arguments of a command. One can be empty.
+    Arguments,
     /// One text, or a list of texts.
     TextOrList,
     /// A regular expression with one group.
@@ -51,11 +53,13 @@ impl Takes {
             Self::Text => "a text that is not empty".to_owned(),
             Self::Version => "a version such as `1.2.3`".to_owned(),
             Self::Path => "a path that starts with `/` or `~/`".to_owned(),
-            Self::Programs => "a list of names, or of paths that start with `/` or `~/`".to_owned(),
+            Self::Programs => {
+                "a list of one or more names, or of paths that start with `/` or `~/`".to_owned()
+            }
             Self::Command => {
                 "a command, which is a list with a program and its arguments".to_owned()
             }
-            Self::List => "a list of texts".to_owned(),
+            Self::List | Self::Arguments => "a list of texts".to_owned(),
             Self::TextOrList => "a text or a list of texts".to_owned(),
             Self::Pattern => "a regular expression with one group".to_owned(),
             Self::OneOf(all) => format!("one of {}", all.join(", ")),
@@ -73,15 +77,19 @@ impl Takes {
             Self::Programs => {
                 let is_program = |text: &str| is_full(text) || !text.contains(['/', '*']);
                 is_list(value)
-                    && value
-                        .as_array()
-                        .is_some_and(|all| all.iter().filter_map(Value::as_str).all(is_program))
+                    && value.as_array().is_some_and(|all| {
+                        let mut all = all.iter().filter_map(Value::as_str).peekable();
+                        all.peek().is_some() && all.all(is_program)
+                    })
             }
             // An argument can be empty, and the name of a program cannot.
             Self::Command => value.as_array().is_some_and(|all| {
                 all.first().is_some_and(is_text) && all.iter().all(Value::is_str)
             }),
             Self::List | Self::Abilities => is_list(value),
+            Self::Arguments => value
+                .as_array()
+                .is_some_and(|all| all.iter().all(Value::is_str)),
             Self::TextOrList => {
                 is_text(value)
                     || (is_list(value) && value.as_array().is_some_and(|all| !all.is_empty()))

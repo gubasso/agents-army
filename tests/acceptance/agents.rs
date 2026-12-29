@@ -1,9 +1,10 @@
 //! The acceptance tests of `SPEC-agents.md`.
 
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
@@ -47,13 +48,23 @@ fn profile_adds_an_agent() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
+    // Each shipped profile shows, and only `claude` is enabled.
     for shipped in ["claude", "claude-session", "codex", "codex-session", "pi"] {
-        assert!(
-            listed(&world, shipped).is_some(),
-            "no `{shipped}` in the list"
-        );
+        let entry = listed(&world, shipped).unwrap_or_else(|| panic!("no `{shipped}`"));
+        let command = if shipped == "claude" {
+            json!(["claude"])
+        } else {
+            Value::Null
+        };
+        assert_eq!(entry["command"], command, "{entry}");
     }
     assert_eq!(listed(&world, "robin"), None);
+    let dir = shop.dir.display().to_string();
+    let words = open_words(&dir, "worker-late", &["--agent", "codex"]);
+    let _ = captain
+        .run_with_stdin(&words, BRIEF)
+        .refused()
+        .error_says("claude");
 
     // The service already runs, and nothing else changes.
     let robin = AgentProfile::new("robin");
@@ -61,6 +72,8 @@ fn profile_adds_an_agent() {
     let entry = listed(&world, "robin").unwrap();
     let file = world.path(PROFILE).display().to_string();
     assert_eq!(entry["file"], file, "{entry}");
+    assert_eq!(entry["command"], json!(["robin"]), "{entry}");
+    assert_eq!(entry["profile"], "robin", "{entry}");
     let worker = open_with(
         &world,
         &captain,
@@ -76,11 +89,11 @@ fn profile_adds_an_agent() {
     assert_eq!(listed(&world, "robin").unwrap()["in_use"], true);
 
     // Another text of the same file replaces the profile.
-    let text = robin.toml().replacen(
-        "\"robin\", \"--name",
-        "\"robin\", \"--model=blue\", \"--name",
-        1,
-    );
+    let with_model = |profile: &AgentProfile, model: &str| {
+        let start = format!("start = [\"--model={model}\", ");
+        profile.toml().replacen("start = [", &start, 1)
+    };
+    let text = with_model(&robin, "blue");
     world.write(PROFILE, &text);
     let next = open_with(
         &world,
@@ -92,15 +105,198 @@ fn profile_adds_an_agent() {
     assert!(next.argv().iter().any(|word| word == "--model=blue"));
 
     // The same for a profile of the program.
-    let claude = AgentProfile::new("claude").toml();
-    let text = claude.replacen(
-        "\"claude\", \"--name",
-        "\"claude\", \"--model=green\", \"--name",
-        1,
-    );
+    let text = with_model(&AgentProfile::new("claude"), "green");
     world.write("~/.config/agents-army/agents/claude.toml", &text);
     let last = open_with(&world, &captain, "worker-form", &shop.dir, &[]);
     assert!(last.argv().iter().any(|word| word == "--model=green"));
+}
+
+/// The words of the agent `codex-safe`: Codex in a tool of the user.
+const SAFE: [&str; 7] = [
+    "cage",
+    "--open={dir}",
+    "--open={program}",
+    "--write={socket_dir}",
+    "--write={scratch}",
+    "--",
+    "codex",
+];
+
+/// Folders with a false `cage` and a false `codex` that write each start.
+#[track_caller]
+fn false_programs(world: &World) -> (String, PathBuf) {
+    let folder = world.path("~/false");
+    let starts = world.path("~/false-starts");
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["cage", "codex"] {
+        let file = folder.join(name);
+        let text = format!("#!/bin/sh\necho {name} >> '{}'\n", starts.display());
+        std::fs::write(&file, text).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", folder.display(), world.env()["PATH"]);
+    (path, starts)
+}
+
+/// The worker runs in `codex` inside the tool, with each place in its words.
+#[track_caller]
+fn runs_in_the_tool(world: &World, worker: &Agent, name: &str) {
+    assert_eq!(worker.program(), "codex");
+    assert_eq!(world.session(name)["agent"], "codex-safe");
+    let start = world.cage_starts().pop().expect("a start of the tool");
+    let split = start.iter().position(|word| word == "--").unwrap();
+    // After the command come the words of the profile, and nothing else.
+    assert_eq!(start[split + 1], "codex", "{start:?}");
+    assert_eq!(start[split + 1..], *worker.argv(), "{start:?}");
+    assert!(worker.argv().len() > 1, "{start:?}");
+    let program = start[2].strip_prefix("--open=").unwrap();
+    assert!(program.starts_with('/'), "{start:?}");
+    assert_eq!(Path::new(program).file_name().unwrap(), "agents-army");
+    let place = |variable: &str| worker.env(variable).unwrap();
+    // The program can name its full path.
+    assert_eq!(Path::new(&start[0]).file_name().unwrap(), "cage");
+    let expected = [
+        format!("--open={}", worker.dir().display()),
+        start[2].clone(),
+        format!("--write={}", place("AGENTS_ARMY_SOCKET_DIR")),
+        format!("--write={}", place("AGENTS_ARMY_SCRATCH")),
+    ];
+    assert_eq!(start[1..split], expected, "{start:?}");
+}
+
+/// Neither the user nor a session gives the command with its own `PATH`.
+#[track_caller]
+fn caller_changes_no_command(world: &World, captain: &Agent, dir: &Path) {
+    let (path, starts) = false_programs(world);
+    let folder = dir.display().to_string();
+    let words = |name| open_words(&folder, name, &["--agent", "codex-safe"]);
+    let of_the_user = world.command(&words("of-the-user"));
+    let _ = of_the_user.env("PATH", &path).stdin(BRIEF).run().ok();
+    runs_in_the_tool(world, &world.agent("of-the-user"), "of-the-user");
+
+    let brief = Path::new(captain.env("AGENTS_ARMY_SCRATCH").unwrap()).join("brief.md");
+    std::fs::write(&brief, BRIEF).unwrap();
+    let brief = brief.display().to_string();
+    let path = format!("PATH={path}");
+    let mut own = words("of-the-captain");
+    *own.last_mut().unwrap() = "codex-safe";
+    let place = own.iter().position(|word| *word == "-").unwrap();
+    own[place] = &brief;
+    let start = ["env", &path, "agents-army"];
+    let _ = captain.run_program(&[&start[..], &own].concat()).ok();
+    runs_in_the_tool(world, &world.agent("of-the-captain"), "of-the-captain");
+    assert!(!starts.exists(), "a false program started");
+}
+
+/// Each new process uses the present entry and the present keys, except the
+/// keys that name an agent.
+#[track_caller]
+fn present_entry_counts(world: &World, captain: &Agent, name: &str) {
+    world.configure(
+        "[agents]\ndefault = \"claude\"\n\n[ranks.worker]\nagent = \"claude\"\n\
+         args = [\"--model=blue\"]\n",
+    );
+    let _ = captain.run(&["restart", name]).ok();
+    let worker = world.agent(name);
+    let _ = worker.wait_until_idle();
+    runs_in_the_tool(world, &worker, name);
+    assert!(worker.argv().iter().any(|word| word == "--model=blue"));
+
+    let mut changed = SAFE.to_vec();
+    let scratch = SAFE[4].replace("--write", "--open");
+    changed.insert(1, &scratch);
+    world.enable_agent("codex-safe", &changed, "codex");
+    worker.start_turn("Go on in a fresh context.");
+    let _ = crate::handoff::ready(&worker, "refresh");
+    let worker = crate::handoff::refresh(world, name, &worker);
+    assert_eq!(worker.program(), "codex");
+    assert_eq!(world.session(name)["agent"], "codex-safe");
+    let start = world.cage_starts().pop().unwrap();
+    let scratch = worker.env("AGENTS_ARMY_SCRATCH").unwrap();
+    assert_eq!(start[1], format!("--open={scratch}"), "{start:?}");
+    assert!(start.ends_with(worker.argv()), "{start:?}");
+}
+
+/// Without its entry, a session gets no new process and keeps the one it has.
+#[track_caller]
+fn missing_entry_starts_nothing(world: &World, captain: &Agent, name: &str, ended: &str) {
+    let worker = world.agent(name);
+    worker.start_turn("Go on in a fresh context.");
+    let _ = crate::handoff::ready(&worker, "refresh");
+    world.agent(ended).end();
+    world.wait_for_session(ended, "state", "ended");
+    world.disable_agent("codex-safe");
+    let starts = world.cage_starts().len();
+    let agents = world.agents().len();
+    for output in [
+        worker.run(&["refresh"]),
+        captain.run(&["restart", name]),
+        captain.run(&["resume", ended]),
+    ] {
+        let _ = output
+            .refused()
+            .error_says("codex-safe")
+            .error_says("agents.list");
+    }
+    worker.end_turn();
+    let _ = worker.wait_until_idle();
+    never_within(Duration::from_secs(1), "another process", || {
+        (world.agents().len() != agents || world.cage_starts().len() != starts).then_some(())
+    });
+    assert!(worker.runs());
+    world.enable_agent("codex-safe", &SAFE, "codex");
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn command_comes_only_from_the_list() {
+    let world = World::new();
+    world.install_cage(&[]);
+    world.install_disabled_agent(&AgentProfile::new("codex"));
+    world.enable_agent("codex-safe", &SAFE, "codex");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "codex-safe"];
+    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
+    runs_in_the_tool(&world, &worker, "worker-login");
+    assert!(worker.first_message().contains("Do the work."));
+    let _ = captain
+        .run(&["message", "worker-login", "order: look at the lamp"])
+        .ok();
+    let _ = worker.wait_for_message("order: look at the lamp");
+
+    caller_changes_no_command(&world, &captain, &shop.dir);
+    present_entry_counts(&world, &captain, "worker-login");
+    missing_entry_starts_nothing(&world, &captain, "worker-login", "of-the-captain");
+
+    // The list has only one entry, and `claude` is not enabled.
+    let task = [
+        "task",
+        "add",
+        "fix-cart",
+        "--summary",
+        "A part.",
+        "--order",
+        "Do it.",
+        "--done-when",
+        "It works.",
+        "--agent",
+        "claude",
+    ];
+    world.configure("");
+    let _ = captain.run(&task).ok();
+    for id in ["claude", "caged"] {
+        world.disable_agent(id);
+    }
+    let sessions = world.sessions().len();
+    let dir = shop.dir.display().to_string();
+    let words = open_words(&dir, "worker-cart", &["--agent", "claude"]);
+    let opened = captain.run_with_stdin(&words, BRIEF);
+    let started = captain.run(&["task", "start", "fix-cart", "--new-worker"]);
+    for output in [opened, started] {
+        let _ = output.refused().error_says("codex-safe");
+    }
+    assert_eq!(world.sessions().len(), sessions);
 }
 
 // VERIFIES agents:agents-mix-in-one-chain
@@ -432,12 +628,7 @@ fn event_below_a_launcher_counts() {
     // The last command keeps each shell from becoming the next program.
     world.install_shell_program("swan-start", "swan.js \"$@\"\nexit $?\n");
     world.install_shell_program("swan.js", "swan \"$@\"\nexit $?\n");
-    let profile = swan
-        .toml()
-        .replace("start = [\"swan\"", "start = [\"swan-start\"")
-        .replace("resume = [\"swan\"", "resume = [\"swan-start\"");
-    assert_eq!(profile.matches("= [\"swan-start\", \"--").count(), 2);
-    world.write("~/.config/agents-army/agents/swan.toml", &profile);
+    world.enable_agent("swan", &["swan-start"], "swan");
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let more = ["--agent", "swan"];
@@ -547,6 +738,8 @@ fn settings_are_only_printed() {
         files.retain(|path, _| !path.starts_with(world.path("~/.claude/sessions")));
         (files, world.snapshot("~/.config"))
     };
+    world.install_disabled_agent(&AgentProfile::new("heron"));
+    let of_heron = world.read("~/.heron/hooks.json");
     let before = files();
 
     let prints = |output: Output, file: &str, text: &str| {
@@ -560,6 +753,12 @@ fn settings_are_only_printed() {
     prints(captain.run(&claude), "/.claude/hooks.json", &of_claude);
     let robin = ["agent", "settings", "robin"];
     prints(world.user(&robin), "/.robin/hooks.json", settings);
+    // A profile with no entry has its settings too.
+    prints(
+        world.user(&["agent", "settings", "heron"]),
+        "/.heron/hooks.json",
+        &of_heron,
+    );
 
     assert!(files() == before, "a file of an agent changed");
     assert!(!world.path("~/.robin/hooks.json").exists());
@@ -583,7 +782,6 @@ fn results(output: &Output) -> Vec<(String, String)> {
 #[test]
 fn agent_is_tested() {
     let world = World::new();
-    world.install_cage(&[]);
     let codex = AgentProfile::new("codex").without("quiet");
     world.install_agent(&codex);
     let broken = codex.toml().replacen("--resume=", "--come-back=", 1);
@@ -629,7 +827,7 @@ fn agent_is_tested() {
     }
     closes();
 
-    // A session tests it too, and a sandbox can be around the trial.
+    // A session tests it too, and a tool can be around the trial.
     world.write(file, &codex.toml());
     let output = captain.run(&test);
     for ability in [
@@ -646,12 +844,23 @@ fn agent_is_tested() {
         assert_eq!(of(&output, ability).0, "ok", "`{ability}` in {output}");
     }
     closes();
-    assert!(world.cage_starts().is_empty());
-    let output = world.user_in(&shop.dir, &[&test[..], &["--sandbox", "cage"]].concat());
+    world.install_shell_program(
+        "look",
+        "case \"$2\" in --name=*) echo \"$(pwd)|$(ls -A)\" >> \"$HOME/looks\" ;; esac\n\
+         exec \"$@\"\n",
+    );
+    world.enable_agent("codex-seen", &["look", "codex"], "codex");
+    let output = world.user_in(&shop.dir, &["agent", "test", "codex-seen"]);
     assert_eq!(of(&output, "start").0, "ok", "{output}");
-    let starts = world.cage_starts();
-    assert!(starts.iter().flatten().any(|word| word == "codex"));
+    let looks = world.read("~/looks");
+    let (dir, files) = looks.lines().next().unwrap().split_once('|').unwrap();
+    assert!(!Path::new(dir).starts_with(&shop.dir), "{looks}");
+    assert_eq!(files, "", "the trial starts in a folder with files");
     closes();
+    let _ = world
+        .user(&["agent", "test", "pi"])
+        .refused()
+        .error_says("codex-seen");
 }
 
 /// The program knows the menu from `tools.menu`. The event after it changes the
@@ -793,12 +1002,8 @@ fn broken_profile_stops_only_itself() {
     let world = World::new();
     let robin = AgentProfile::new("robin");
     world.install_agent(&robin);
-    let text = robin.toml().replacen(
-        "\ncommand = [\"robin\", \"queue\"",
-        "\ncomand = [\"robin\", \"queue\"",
-        1,
-    );
-    let line = text.lines().position(|line| line.starts_with("comand"));
+    let text = robin.toml().replacen("process = [", "processes = [", 1);
+    let line = text.lines().position(|line| line.starts_with("processes"));
     let line = line.unwrap() + 1;
     world.write(PROFILE, &text);
     world.install_agent(&AgentProfile::new("heron"));
@@ -816,7 +1021,7 @@ fn broken_profile_stops_only_itself() {
     let file = world.path(PROFILE).display().to_string();
     let output = stops("robin", 78)
         .error_says("agents/robin.toml")
-        .error_says("command");
+        .error_says("process");
     let place = [format!("{file}:{line}"), format!("line {line}")];
     assert!(
         place.iter().any(|place| output.stderr.contains(place)),

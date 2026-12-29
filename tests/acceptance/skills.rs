@@ -76,7 +76,7 @@ const COMMANDS: [&str; 59] = [
     "whoami",
 ];
 /// The first part of each path below the folders of the program.
-const FILES: [&str; 14] = [
+const FILES: [&str; 13] = [
     "agents",
     "config.toml",
     "desktops",
@@ -85,7 +85,6 @@ const FILES: [&str; 14] = [
     "log",
     "python",
     "rules",
-    "sandboxes",
     "scratch",
     "scripts",
     "sessions",

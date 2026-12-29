@@ -22,8 +22,9 @@ pub struct People {
 #[derive(Clone, Copy, Debug)]
 pub struct Receiver<'a> {
     pub target: Target<'a>,
-    /// The name of the agent profile.
+    /// The id of the agent in `agents.list`.
     pub agent: &'a str,
+    pub profile: &'a str,
     pub state: State,
     /// Whether an event of the agent arrived.
     pub has_events: bool,
@@ -142,6 +143,7 @@ impl People {
             return Some(Receiver {
                 target: Target::Session(session),
                 agent: &session.agent,
+                profile: session.profile(),
                 state: session.state,
                 has_events: session.has_events,
                 conversation: session.conversation.as_deref(),
@@ -155,6 +157,7 @@ impl People {
         Some(Receiver {
             target: Target::ByHand(agent),
             agent: &agent.agent,
+            profile: &agent.profile,
             state: agent.state,
             has_events: agent.has_events,
             conversation: agent.conversation.as_deref(),

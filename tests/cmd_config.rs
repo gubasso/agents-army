@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::{Output, Project, World};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
@@ -62,8 +62,7 @@ fn related_keys_stand_together_and_the_values_have_the_same_order() {
     let options = world.user(&["config", "options"]).ok();
     let of_the_options = tables(keys(&options));
     let expected = [
-        "agents", "sandbox", "ranks", "general", "places", "messages", "refresh", "inbox", "run",
-        "scripts",
+        "agents", "ranks", "general", "places", "messages", "refresh", "inbox", "run", "scripts",
     ];
     assert_eq!(of_the_options, expected);
 
@@ -225,6 +224,7 @@ fn without_a_service_the_error_names_the_next_step() {
 #[test]
 fn a_level_shows_the_key_that_it_falls_back_to() {
     let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
     world.configure("[agents]\ndefault = \"codex\"\n");
     let words = [
         "config",
@@ -414,6 +414,7 @@ fn the_root_of_a_bare_repository_is_its_git_folder() {
 #[test]
 fn the_root_of_a_separate_git_folder_is_that_folder() {
     let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
     let shop = world.project("shop");
     let checkout = world.path("~/apart");
     let store = world.path("~/store/apart.git");
@@ -459,9 +460,79 @@ fn the_checkout_in_the_configuration_of_git_counts_first() {
     let _ = shop.git_in(&hidden, &["config", "core.bare", "false"]);
     // The value is relative to the git folder.
     let _ = shop.git_in(&hidden, &["config", "core.worktree", "../../other"]);
-    for folder in [&above, &one, &hidden] {
-        let found = project_in(&world, folder);
-        assert_eq!(found, other.display().to_string(), "{}", folder.display());
+    // Nothing in that folder names this repository, so the value does not count.
+    let folders = [&*above, &*one, &*hidden];
+    all_have_the_root(&world, &above, &folders);
+    let git = other.join(".git");
+    let blog = world.project("blog");
+    for repository in [blog.dir.join(".git"), world.path("~/missing")] {
+        fs::write(&git, format!("gitdir: {}\n", repository.display())).unwrap();
+        all_have_the_root(&world, &above, &folders);
+    }
+    fs::write(&git, "gitdir: ../above/.bare\n").unwrap();
+    all_have_the_root(&world, &other, &folders);
+}
+
+/// The agent of a project and the options of its ranks belong to that project alone.
+// VERIFIES config:highest-level-wins
+#[test]
+fn no_repository_takes_the_section_of_another_one() {
+    let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    world.configure("[projects.\"~/Projects/shop\"]\nagent = \"codex\"\n");
+    let own = shop.dir.display().to_string();
+    let _ = blog.git(&["config", "core.worktree", &own]);
+    assert_eq!(
+        project_in(&world, &blog.dir),
+        blog.dir.display().to_string()
+    );
+    let agent = |dir: &Path| value_in(&world, dir, "agents.default").0;
+    assert_eq!(agent(&blog.dir), "claude");
+    assert_eq!(agent(&shop.dir), "codex");
+}
+
+/// Only a worktree in the folder `worktrees` of a repository shares its project.
+// VERIFIES config:highest-level-wins
+#[test]
+fn no_git_folder_joins_another_repository() {
+    let world = World::new();
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    let login = shop.worktree("login");
+    world.configure(
+        "[projects.\"~/Projects/shop\".ranks.worker]\nargs = [\"--model=blue\"]\nquiet = false\n\
+         [projects.\"~/Projects/shop\".ranks.captain]\nedits = true\n",
+    );
+    let keys = [
+        ("ranks.worker.args", json!(["--model=blue"]), json!([])),
+        ("ranks.worker.quiet", json!(false), json!(true)),
+        ("ranks.captain.edits", json!(true), json!(false)),
+    ];
+    let place = blog.dir.join(".git/commondir");
+    let of_shop = shop.dir.join(".git").display().to_string();
+    for named in [&of_shop, "../../shop/.git", "../../missing"] {
+        fs::write(&place, format!("{named}\n")).unwrap();
+        all_have_the_root(&world, &blog.dir, &[&blog.dir, &blog.dir.join(".git")]);
+        for (key, _, default) in &keys {
+            let found = value_in(&world, &blog.dir, key);
+            assert_eq!(found, (default.clone(), "default".into()), "{key}");
+        }
+    }
+    let opened = world.user_in(&blog.dir, &["open"]).ok();
+    let _ = opened.says("captain-blog");
+
+    // A worktree can name its repository by a full path and through a link.
+    std::os::unix::fs::symlink(world.path("~/Projects"), world.path("~/code")).unwrap();
+    let through_a_link = world.path("~/code/shop/.git").display().to_string();
+    let place = shop.dir.join(".git/worktrees/shop@login/commondir");
+    assert!(place.is_file());
+    for named in ["../..", &of_shop, &through_a_link] {
+        fs::write(&place, format!("{named}\n")).unwrap();
+        all_have_the_root(&world, &shop.dir, &[&login]);
+        for (key, own, _) in &keys {
+            let found = value_in(&world, &login, key);
+            assert_eq!(found, (own.clone(), "project".into()), "{key}");
+        }
     }
 }
 
@@ -482,6 +553,9 @@ fn list_holds_each_key() {
 #[test]
 fn the_longer_of_two_sections_wins() {
     let world = World::new();
+    for id in ["codex", "pi"] {
+        world.enable_agent(id, &[id], id);
+    }
     let shop = world.project("shop");
     let short = "[projects.\"~/Projects/*\"]\nagent = \"codex\"\n";
     let long = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
@@ -496,6 +570,7 @@ fn the_longer_of_two_sections_wins() {
 #[test]
 fn a_section_finds_its_project_through_a_link_and_a_worktree() {
     let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
     let shop = world.project("shop");
     let login = shop.worktree("login");
     std::os::unix::fs::symlink(world.path("~/Projects"), world.path("~/code")).unwrap();
@@ -512,6 +587,9 @@ fn a_section_finds_its_project_through_a_link_and_a_worktree() {
 #[test]
 fn a_value_for_one_rank_counts_before_the_common_value() {
     let world = World::new();
+    for id in ["claude-session", "codex", "codex-session", "pi"] {
+        world.enable_agent(id, &[id], id);
+    }
     let shop = world.project("shop");
     let user = "[agents]\ndefault = \"claude-session\"\n[ranks.worker]\nagent = \"codex\"\n";
     world.configure(user);
@@ -535,6 +613,7 @@ fn a_value_for_one_rank_counts_before_the_common_value() {
 #[test]
 fn a_star_never_stands_for_a_slash() {
     let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
     let shop = world.project("shop");
     let agent = |path: &str| {
         world.configure(&format!("[projects.\"{path}\"]\nagent = \"codex\"\n"));
@@ -646,4 +725,72 @@ fn a_service_with_a_wrong_answer_has_a_next_step() {
         .error_says("next: ")
         .error_says("agents-army service run");
     broken.join().unwrap();
+}
+
+// VERIFIES config:list-shows-the-values-in-use
+#[test]
+fn the_list_of_agents_shows_as_one_value() {
+    let world = World::new();
+    world.write(
+        "~/.config/agents-army/config.toml",
+        "[agents]\n\n[[agents.list]]\nid = \"one\"\ncommand = [\"env\", \"claude\"]\n\
+         profile = \"claude\"\n\n[[agents.list]]\nid = \"pi\"\ncommand = [\"pi\"]\n",
+    );
+    let words = ["config", "get", "agents.list", "--json"];
+    let setting = world.user(&words).ok().json()["settings"][0].take();
+    assert_eq!(setting["line"], 3);
+    assert_eq!(setting["level"], "user");
+    assert_eq!(setting["value"][0]["id"], "one");
+    assert_eq!(setting["value"][1]["command"][0], "pi");
+    let list = world.user(&["config", "list"]).ok();
+    let list = list.says("agents.list=[{ id = \"one\", command = [\"env\", \"claude\"]");
+    // The first entry is the default one.
+    let _ = list.says("agents.default=\"one\"");
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_mistake_in_the_list_of_agents_stops_each_opening() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = "[[agents.list]]\nid = \"claude\"\ncommand = [\"claude\"]\n";
+    for (more, line, part) in [
+        (one, 5, "`claude`"),
+        (
+            "[[agents.list]]\nid = \"A b\"\ncommand = [\"claude\"]\n",
+            5,
+            "`id`",
+        ),
+        (
+            "[[agents.list]]\nid = \"one\"\ncommand = [\"claude\"]\n",
+            5,
+            "`one`",
+        ),
+        ("[[agents.list]]\nid = \"two\"\n", 4, "`command`"),
+    ] {
+        world.write("~/.config/agents-army/config.toml", &[one, more].concat());
+        let doctor = world.user(&["doctor", "config"]).ends_with(78);
+        let place = format!("config.toml:{line}");
+        let _ = doctor.says(&place).says(part);
+        if part != "`one`" {
+            let open = world.user_in(&shop.dir, &["open", "worker"]).ends_with(78);
+            let _ = open.error_says(&place);
+        }
+    }
+    let mistakes = [
+        "\"/{dir}/run\"",
+        "\"{program}\"",
+        "\"~/{scratch}/run\"",
+        "\"/run{socket_dir}\"",
+        "\"claude\", \"a\\u0000b\"",
+    ];
+    for command in mistakes {
+        let entry = format!("[[agents.list]]\nid = \"claude\"\ncommand = [{command}]\n");
+        world.write("~/.config/agents-army/config.toml", &entry);
+        let doctor = world.user(&["doctor", "config"]).ends_with(78);
+        let _ = doctor.says("config.toml:3").says("`command`");
+        let open = world.user_in(&shop.dir, &["open", "worker"]).ends_with(78);
+        let _ = open.error_says("config.toml:3");
+    }
+    assert!(world.agents().is_empty());
 }

@@ -63,6 +63,12 @@ fn escaped(text: &str, in_quotes: bool) -> String {
     shown
 }
 
+/// The words of a command as a user can type them.
+pub fn in_a_shell(words: &[String]) -> String {
+    // No word of a command holds a NUL character.
+    shlex::try_join(words.iter().map(String::as_str)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

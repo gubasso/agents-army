@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::dashboard::{self, holds_a_time};
 use crate::handoff::{check, new, ready, story, write_story};
-use crate::support::{Agent, Output, World, never_within, wait_for};
+use crate::support::{Agent, AgentProfile, Output, World, never_within, wait_for};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(1000);
@@ -228,6 +228,8 @@ fn mistake_stops_only_what_needs_it() {
     let shop = world.project("shop");
     let blog = world.project("blog");
     let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.install_agent(&AgentProfile::new("robin"));
+    world.configure("[ranks.worker]\nagent = \"robin\"\n");
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let other = world.open("captain-blog", "captain", &blog.dir);
     let _ = ready(&worker, "reboot");
@@ -249,19 +251,23 @@ fn mistake_stops_only_what_needs_it() {
     only_these_run(&world, &[]);
     world.write(RULE, "");
 
-    world.configure("[ranks.worker]\nsandbox = \"nowhere\"\n");
+    // The entry of one session is gone.
+    world.configure("");
+    world.disable_agent("robin");
     let output = world.user(&["recover"]).ends_with(1);
     let failed = line(&output, "failed worker-shop");
     assert!(failed.len() > 2, "no cause in {output}");
+    let _ = output.clone().says("robin").says("agents.list");
     let _ = line(&output, "resumed captain-shop");
     let _ = line(&output, "resumed captain-blog");
     only_these_run(&world, &["captain-blog", "captain-shop"]);
 
+    world.enable_agent("robin", &["robin"], "robin");
     // Each session keeps its agent, so this key stops none of them.
     world.configure("[ranks.worker]\nagent = \"nowhere\"\n");
     let _ = world.user(&["recover"]).ok();
     only_these_run(&world, &["captain-blog", "captain-shop", "worker-shop"]);
-    assert_eq!(world.agent("worker-shop").program(), "claude");
+    assert_eq!(world.agent("worker-shop").program(), "robin");
 }
 
 // VERIFIES recovery:owner-continues-from-the-handoff
@@ -287,9 +293,13 @@ fn owner_continues_from_the_handoff() {
     for part in [STORY[0], STORY[1], check_part] {
         assert!(first.contains(part), "no `{part}` in {first}");
     }
-    let named = first.contains(&commit) || first.contains("Change late.rs");
-    assert!(named, "no `{commit}` in {first}");
-    assert!(!first.contains("Change early.rs"), "{first}");
+    assert!(first.contains("agents-army handoff show"), "{first}");
+    let shown = owner.run(&["handoff", "show"]).ok().stdout;
+    let named = shown.contains(&commit) || shown.contains("Change late.rs");
+    assert!(named, "no `{commit}` in {shown}");
+    for text in [&first, &shown] {
+        assert!(!text.contains("Change early.rs"), "{text}");
+    }
 
     // The program leaves the check to the owner.
     world.wait_for_session("captain-shop", "state", "idle");

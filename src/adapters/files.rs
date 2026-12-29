@@ -1,18 +1,19 @@
 //! Reads and writes files. Each new file and folder belongs to the user alone.
 
+use std::ffi::{CStr, CString};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rustix::fs::OFlags;
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::path_pattern::fits;
+use crate::domain::path_pattern::{Below, fits};
 
 /// The size of the largest file that a person writes for the program.
 pub const BY_HAND: u64 = 1024 * 1024;
@@ -87,10 +88,10 @@ pub fn read_up_to(source: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     Ok(content)
 }
 
-/// The start of a file, up to the limit.
-pub fn read_start(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+/// The start of an open file, up to the limit.
+pub fn read_start(mut file: &File, limit: u64) -> io::Result<Vec<u8>> {
     let mut content = Vec::new();
-    let file = File::open(path)?;
+    file.rewind()?;
     file.take(limit).read_to_end(&mut content)?;
     Ok(content)
 }
@@ -136,37 +137,62 @@ pub fn remove_folder(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether a file fits a full path, where `*` stands for any text inside one name.
-pub fn is_there(pattern: &str) -> bool {
-    find(pattern, |_| Some(())).is_some()
+/// Whether a plain file stands there, as [`find`] looks for one.
+pub fn is_there(place: &Below) -> bool {
+    find(place, |_| Some(())).is_some()
 }
 
-/// What the caller finds first in the files that fit a full path with `*`.
-pub fn find<T>(pattern: &str, look: impl Fn(&Path) -> Option<T>) -> Option<T> {
-    fn below<T>(place: &Path, names: &[&str], look: &dyn Fn(&Path) -> Option<T>) -> Option<T> {
-        let Some((name, rest)) = names.split_first() else {
-            return place.is_file().then(|| look(place)).flatten();
+/// What the caller finds first in the plain files that stand there. The folder
+/// itself can be a link of the user, and no link below it counts. A session can
+/// change what is below at each moment, so each step starts at an open folder.
+pub fn find<T>(place: &Below, look: impl Fn(&File) -> Option<T>) -> Option<T> {
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::PATH | OFlags::DIRECTORY).bits().cast_signed())
+        .open(&place.folder);
+    find_below(&folder.ok()?.into(), &place.names, &look)
+}
+
+fn find_below<T>(
+    folder: &OwnedFd,
+    names: &[String],
+    look: &dyn Fn(&File) -> Option<T>,
+) -> Option<T> {
+    let (name, rest) = names.split_first()?;
+    let go_on = |name: &CStr| {
+        let open = |flags: OFlags| {
+            let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            openat(folder, name, flags, Mode::empty()).ok()
         };
-        if !name.contains('*') {
-            return below(&place.join(name), rest, look);
+        if !rest.is_empty() {
+            return find_below(&open(OFlags::PATH | OFlags::DIRECTORY)?, rest, look);
         }
-        let entries = fs::read_dir(place).into_iter().flatten().flatten();
-        entries
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|own| fits(name, own))
-            })
-            .find_map(|entry| below(&entry.path(), rest, look))
+        // The open of a device can do something, so the look comes first.
+        let data = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+        if FileType::from_raw_mode(data.st_mode) != FileType::RegularFile {
+            return None;
+        }
+        let file = File::from(open(OFlags::RDONLY | OFlags::NONBLOCK)?);
+        must_be_regular(&file.metadata().ok()?).ok()?;
+        look(&file)
+    };
+    if !name.contains('*') {
+        return go_on(&CString::new(name.as_str()).ok()?);
     }
-    let names: Vec<&str> = pattern.split('/').filter(|name| !name.is_empty()).collect();
-    below(Path::new("/"), &names, &look)
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let list = openat(folder, ".", flags, Mode::empty()).ok()?;
+    let entries = Dir::read_from(list).ok()?.flatten();
+    entries
+        .filter(|entry| {
+            let own = entry.file_name().to_str();
+            own.is_ok_and(|own| !matches!(own, "." | "..") && fits(name, own))
+        })
+        .find_map(|entry| go_on(entry.file_name()))
 }
 
-/// When a file changed last.
-pub fn changed(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).and_then(|data| data.modified()).ok()
+/// When an open file changed last.
+pub fn changed(file: &File) -> Option<SystemTime> {
+    file.metadata().and_then(|data| data.modified()).ok()
 }
 
 /// Whether this user can start the file as a program.
@@ -245,11 +271,43 @@ mod tests {
         let folder = root.path().join("me/projects/shop");
         fs::create_dir_all(folder.join("b.jsonl")).unwrap();
         fs::write(folder.join("a-1.jsonl"), "").unwrap();
-        let is_there = |pattern: &str| is_there(&format!("{}/{pattern}", root.path().display()));
+        let is_there = |names: &str| is_there(&below(root.path(), names));
         assert!(is_there("me/projects/shop/a-1.jsonl"));
         assert!(is_there("*/projects/s*/*-1.jsonl"));
-        for pattern in ["*/a-1.jsonl", "*/projects/*/b.jsonl", "none/*/*/a-1.jsonl"] {
-            assert!(!is_there(pattern), "{pattern}");
+        for names in ["*/a-1.jsonl", "*/projects/*/b.jsonl", "none/*/*/a-1.jsonl"] {
+            assert!(!is_there(names), "{names}");
+        }
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[test]
+    fn no_link_below_the_folder_leads_to_a_file() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        fs::create_dir_all(real.join("one")).unwrap();
+        fs::create_dir(root.path().join("other")).unwrap();
+        fs::write(real.join("one/a.jsonl"), "").unwrap();
+        fs::write(root.path().join("other/b.jsonl"), "").unwrap();
+        symlink("a.jsonl", real.join("one/c.jsonl")).unwrap();
+        symlink("../other", real.join("two")).unwrap();
+        // The user can put the folder itself at another place.
+        let link = root.path().join("link");
+        symlink(&real, &link).unwrap();
+        for folder in [&real, &link] {
+            assert!(is_there(&below(folder, "*/a.jsonl")));
+            for names in ["one/c.jsonl", "*/c.jsonl", "two/b.jsonl", "*/b.jsonl"] {
+                assert!(!is_there(&below(folder, names)), "{names}");
+            }
+        }
+        // A star is no way up.
+        assert!(!is_there(&below(&real, "*/other/b.jsonl")));
+    }
+
+    fn below(folder: &Path, names: &str) -> Below {
+        Below {
+            folder: folder.display().to_string(),
+            names: names.split('/').map(str::to_owned).collect(),
         }
     }
 }

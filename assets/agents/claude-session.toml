@@ -1,7 +1,7 @@
 # Claude Code, which claude-session starts with one of its accounts.
 
-start = ["claude-session", "--", "--name={name}", "--append-system-prompt={rules}", "{message}"]
-resume = ["claude-session", "--", "--resume={conversation}", "--name={name}", "--append-system-prompt={rules}"]
+start = ["--", "--name={name}", "--append-system-prompt={rules}", "{message}"]
+resume = ["--", "--resume={conversation}", "--name={name}", "--append-system-prompt={rules}"]
 process = ["claude", "claude.exe", "~/.local/share/claude/versions/*"]
 skills = "~/.claude/skills"
 cannot = [
@@ -17,7 +17,7 @@ cannot = [
 [version]
 # The first version with the event `Interrupt`.
 lowest = "2.1.335"
-command = ["claude-session", "--", "--version"]
+args = ["--", "--version"]
 
 [message]
 way = "event"

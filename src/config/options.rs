@@ -246,7 +246,7 @@ mod tests {
         };
         let path = |text: &str| Some(text.split('.').map(str::to_owned).collect::<Vec<_>>());
         assert_eq!(of("ranks.<rank>.agent"), path("agents.default"));
-        assert_eq!(of("ranks.<rank>.sandbox"), path("sandbox.default"));
+        assert_eq!(of("agents.default"), None);
         assert_eq!(of("ranks.<rank>.quiet"), None);
         assert_eq!(of("general.home"), None);
     }

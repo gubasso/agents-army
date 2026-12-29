@@ -151,7 +151,7 @@ impl Look {
         };
         let screen = terminal::screen(&screen, &at).await;
         let screen = screen.map_err(|error| error.to_string())?;
-        let profile = profile::load::<Agent>(&service.folders, receiver.agent);
+        let profile = profile::load::<Agent>(&service.folders, receiver.profile);
         let profile = profile.and_then(|loaded| loaded.content.ok());
         let unsent = profile.and_then(|profile| profile.unsent_text(&screen));
         Ok(Self { at, unsent, enter })

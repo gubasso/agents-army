@@ -18,8 +18,13 @@ pub struct Session {
     pub name: SessionName,
     pub rank: Rank,
     pub superior: Superior,
-    /// The name of the agent profile.
+    /// The id of the agent in `agents.list`. Each new process takes the present
+    /// command of this entry.
     pub agent: String,
+    /// The name of the profile that its running agent has. An older version of the
+    /// program kept none, because the agent had the name of its profile.
+    #[serde(default)]
+    pub profile: Option<String>,
     pub state: State,
     /// The folder where the session works.
     pub dir: PathBuf,
@@ -55,6 +60,14 @@ pub struct Instructions {
     /// The text of the brief, or `None` where the user gives the order.
     pub order: Option<String>,
     pub rules: Vec<Rule>,
+}
+
+impl Session {
+    /// The profile that says how to talk to its running agent. A change of the list
+    /// counts only for the next process.
+    pub fn profile(&self) -> &str {
+        self.profile.as_deref().unwrap_or(&self.agent)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -304,6 +317,7 @@ mod tests {
             rank,
             superior,
             agent: "robin".to_owned(),
+            profile: None,
             state: State::Idle,
             dir: dir.into(),
             project: Some("/shop".into()),

@@ -1,6 +1,7 @@
 //! The rules of `_docs/specs/SPEC-scripts.md`.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -290,7 +291,7 @@ fn only_the_user_starts_a_script() {
     world.install_cage(&[]);
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    world.configure("[agents]\ndefault = \"caged\"\n");
     let caged = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     caged.send_script("push-login", &["push"]);
     for agent in [&caged, &captain] {
@@ -511,8 +512,52 @@ fn changed_tools_show_first() {
     assert!(!list.contains("ship the-crown-jewels"), "{list}");
 
     a_long_change_is_cut(&world, &login, &worker);
+    a_new_program_of_the_repository_shows(&world);
     a_repository_with_no_remote_has_a_default_branch(&world, &worker);
     a_folder_with_no_possible_check_says_so(&world, &shop, &worker);
+}
+
+/// A hook, and a program that the configuration of the repository names, show
+/// until a script started there.
+#[track_caller]
+fn a_new_program_of_the_repository_shows(world: &World) {
+    let farm = world.project("farm");
+    let worker = world.open("worker-farm", "worker", &farm.dir);
+    let deploy = steps(&[&["deploy", "five"]]);
+    let _ = send(&worker, "farm-one", &[], &deploy).ok();
+    let _ = run(world, "farm-one").ok();
+    let hook = farm.dir.join(".git/hooks/pre-push");
+    let monitor = world.path("~/tools/watch-the-farm").display().to_string();
+    let add_hook = |text: &str| {
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\necho {text}\n")).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let add_monitor = || {
+        farm.git(&["config", "core.fsmonitor", &monitor]);
+    };
+    let changes: [(&str, &dyn Fn()); 3] = [
+        ("pre-push", &|| add_hook("a-first-wren")),
+        ("pre-push", &|| add_hook("a-second-wren")),
+        ("watch-the-farm", &add_monitor),
+    ];
+    for (number, (name, change)) in changes.iter().enumerate() {
+        let same = format!("farm-same-{number}");
+        let _ = send(&worker, &same, &[], &deploy).ok();
+        assert!(!list_of_one(world, &same).contains(name));
+        change();
+        assert!(list_of_one(world, &same).contains(name), "no `{name}`");
+        let item = item_of(world, "worker-farm");
+        let inbox = dashboard(world, &item);
+        inbox.shows(name).keys("r");
+        never_within(Duration::from_secs(1), "start with no confirmation", || {
+            (state(world, &same) != "waiting").then_some(())
+        });
+        confirm(&inbox, "start of the script", || {
+            state(world, &same) == "ok"
+        });
+        inbox.close();
+    }
 }
 
 #[track_caller]

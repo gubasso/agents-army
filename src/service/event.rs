@@ -76,7 +76,7 @@ struct Taken {
 /// Each text that waits for an agent at its event, as one text.
 fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report: &Value) -> Given {
     let profile = people.receiver(to).and_then(|receiver| {
-        let loaded = profile::load::<Agent>(&service.folders, receiver.agent)?;
+        let loaded = profile::load::<Agent>(&service.folders, receiver.profile)?;
         loaded.content.ok()
     });
     let Some(profile) = profile else {
@@ -145,7 +145,7 @@ fn take_of_a_session(
         return Ok(None);
     }
     let sender = senders.first().map(|sender| sender.id);
-    let loaded = profile::load::<Agent>(&service.folders, &session.agent);
+    let loaded = profile::load::<Agent>(&service.folders, session.profile());
     // The session goes on with a profile that got a mistake later.
     let profile = loaded.and_then(|loaded| loaded.content.ok());
     let tells_turns = profile
@@ -196,12 +196,13 @@ fn take_of_a_session(
 /// The id of the conversation in the field of an event, such as `session.id`.
 pub fn conversation(report: &Value, field: &str) -> Option<String> {
     let id = field_of(report, field)?;
-    // It goes into the arguments and the paths of later commands.
+    // It goes into the arguments and the paths of later commands, and a star in a
+    // path fits the file of another conversation.
     let is_id = |id: &&str| {
         !id.is_empty()
             && id.len() <= LONGEST_ID
             && !id.starts_with(['-', '.'])
-            && !id.contains(|sign: char| sign.is_control() || sign == '/')
+            && !id.contains(|sign: char| sign.is_control() || matches!(sign, '/' | '*'))
     };
     id.as_str().filter(is_id).map(str::to_owned)
 }
@@ -222,7 +223,7 @@ mod tests {
         for field in ["session", "session.n", "other", "plain.id"] {
             assert_eq!(of(text, field), None, "{field}");
         }
-        for id in ["", "--resume=x", "../x", "a/b", "a\\nb"] {
+        for id in ["", "--resume=x", "../x", "a/b", "a*b", "a\\nb"] {
             assert_eq!(of(&format!(r#"{{"id": "{id}"}}"#), "id"), None, "{id}");
         }
         let long = "a".repeat(LONGEST_ID + 1);

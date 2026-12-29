@@ -8,7 +8,7 @@ mod support;
 use std::fs;
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::{AgentProfile, World};
 
 const SHIPPED: [&str; 5] = ["claude", "claude-session", "codex", "codex-session", "pi"];
@@ -121,6 +121,7 @@ fn a_profile_that_is_no_text_file_stops_nothing_else() {
         assert!(list.stderr.contains(&format!("{name}.toml")), "{list}");
     }
     let shop = world.project("shop");
+    world.enable_agent("pipe", &["claude"], "pipe");
     let words = ["open", "worker", "--agent=pipe"];
     let _ = world.user_in(&shop.dir, &words).ends_with(78);
     let _ = world.open("worker-shop", "worker", &shop.dir);
@@ -152,4 +153,86 @@ fn the_settings_come_from_the_profile() {
         .user(&["agent", "settings", "robin"])
         .refused()
         .error_says("robin.toml:1");
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn the_list_shows_the_command_and_the_profile_of_each_entry() {
+    let world = World::new();
+    world.enable_agent("safe", &["env", "SAFE=a b", "codex"], "codex");
+    let all = entries(&world);
+    let of = |one: &Value| ["name", "command", "profile"].map(|field| one[field].clone());
+    let shown: Vec<[Value; 3]> = all.iter().map(of).collect();
+    let none = Value::Null;
+    let expected = [
+        ["claude".into(), json!(["claude"]), "claude".into()],
+        [
+            "safe".into(),
+            json!(["env", "SAFE=a b", "codex"]),
+            "codex".into(),
+        ],
+        // A profile with no entry comes after the entries.
+        [
+            "claude-session".into(),
+            none.clone(),
+            "claude-session".into(),
+        ],
+        ["codex-session".into(), none.clone(), "codex-session".into()],
+        ["pi".into(), none, "pi".into()],
+    ];
+    assert_eq!(shown, expected);
+    let list = world.user(&["agent", "list"]).ok();
+    let line = |name: &str| {
+        let mut rows = list.stdout.lines().map(|line| line.split('\t').collect());
+        let row: Vec<&str> = rows.find(|row: &Vec<&str>| row[0] == name).unwrap();
+        [row[1], row[2]]
+    };
+    assert_eq!(line("safe"), ["env 'SAFE=a b' codex", "codex"]);
+    assert_eq!(line("pi"), ["-", "pi"]);
+}
+
+// VERIFIES agents:settings-are-only-printed
+#[test]
+fn the_settings_of_an_entry_are_the_ones_of_its_profile() {
+    let world = World::new();
+    world.enable_agent("safe", &["cage", "codex"], "codex");
+    // The id counts before the profile with the same name.
+    world.enable_agent("pi", &["cage", "codex"], "codex");
+    let shown = |name: &str| world.user(&["agent", "settings", name]).ok().stdout;
+    let of_the_profile = shown("codex");
+    assert_eq!(shown("safe"), of_the_profile);
+    assert_eq!(shown("pi"), of_the_profile);
+    assert_ne!(shown("codex-session"), of_the_profile);
+}
+
+/// Another entry has the id of the session now, so only the session itself still
+/// knows its profile.
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_disabled_agent(&AgentProfile::new("robin"));
+    world.enable_agent("mine", &["robin"], "robin");
+    let words = ["open", "worker", "--agent", "mine"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let worker = world.agent("worker-shop");
+    let _ = worker.wait_until_idle();
+    let is_in_use = |name: &str| {
+        let all = entries(&world);
+        let one = all.iter().find(|one| one["name"] == name).unwrap();
+        one["in_use"].as_bool().unwrap()
+    };
+    let has_a_note = || {
+        let doctor = world.user(&["doctor", "agents"]);
+        doctor.stdout.contains("robin: no key and no live session")
+    };
+    world.enable_agent("mine", &["claude"], "claude");
+    assert!(is_in_use("mine") && is_in_use("robin") && !is_in_use("pi"));
+    assert!(!has_a_note());
+    worker.end();
+    worker.wait_for_the_end();
+    world.wait_for_session("worker-shop", "state", "ended");
+    assert!(!is_in_use("mine") && !is_in_use("robin"));
+    assert!(has_a_note());
 }

@@ -1,13 +1,13 @@
 //! The levels of the configuration, and the value that each one gives.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::slice::from_ref;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::check::{Checked, Entries, Entry, check};
+use super::check::{Checked, Entries, Entry, LIST, check};
 use super::key::Key;
 use super::options::{Part, Setting, settings};
 use super::problem::{Problem, place};
@@ -16,6 +16,7 @@ use super::types::Config;
 use crate::adapters::files;
 use crate::adapters::folders::Folders;
 use crate::adapters::project::{root_of, root_of_checkout};
+use crate::domain::enabled::Enabled;
 use crate::domain::path_pattern::{PathPattern, fits};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
@@ -89,8 +90,13 @@ pub struct Configuration {
     rules: Rules,
     /// Whether nobody can read the file of the user.
     pub is_closed: bool,
-    /// The agents that the sections of the projects name.
-    agents_of_projects: BTreeSet<String>,
+    /// The agents that the sections of the projects name, with the first key and
+    /// its line.
+    agents_of_projects: BTreeMap<String, (Key, Option<usize>)>,
+    /// The line of each id in `agents.list`.
+    lines_of_agents: BTreeMap<String, usize>,
+    /// Whether a mistake hides which agents the user enabled.
+    hides_the_agents: bool,
 }
 
 impl Configuration {
@@ -116,8 +122,13 @@ impl Configuration {
             .partition(|(path, _)| path[0] == "projects");
         let is_agent = |path: &[String]| path.last().is_some_and(|name| name == "agent");
         let agents = of_projects.iter().filter(|(path, _)| is_agent(path));
-        let agents = agents.filter_map(|(_, entry)| entry.value.as_ref()?.as_str());
-        let agents_of_projects = agents.map(str::to_owned).collect();
+        let mut agents_of_projects = BTreeMap::new();
+        for (path, entry) in agents {
+            if let Some(id) = entry.value.as_ref().and_then(Value::as_str) {
+                let place = agents_of_projects.entry(id.to_owned());
+                place.or_insert_with(|| (Key(path.clone()), entry.line));
+            }
+        }
         let mut levels = Vec::new();
         if let Some(project) = &project {
             let entries = section(&checked.projects, folders, project)
@@ -129,7 +140,7 @@ impl Configuration {
         let mut rules = Rules::load(folders, project.as_deref());
         let mut problems = checked.problems;
         problems.append(&mut rules.problems);
-        Ok(Self {
+        let mut configuration = Self {
             project,
             problems,
             origin,
@@ -137,16 +148,51 @@ impl Configuration {
             rules,
             is_closed: checked.is_closed,
             agents_of_projects,
-        })
+            lines_of_agents: checked.agents,
+            hides_the_agents: checked.hides_the_agents,
+        };
+        if let Some(first) = configuration.agents().into_iter().flatten().next() {
+            configuration.set_default(&["agents", "default"], first.id);
+        }
+        Ok(configuration)
+    }
+
+    /// Each agent that the user enabled, or `None` where a mistake hides them.
+    pub fn agents(&self) -> Option<Vec<Enabled>> {
+        if self.hides_the_agents {
+            return None;
+        }
+        serde_json::from_value(self.value(&Key::of(&LIST)).value?).ok()
+    }
+
+    /// The file and the line of an entry of `agents.list`.
+    pub fn place_of_the_agent(&self, id: &str) -> (&str, Option<usize>) {
+        (&self.origin, self.lines_of_agents.get(id).copied())
     }
 
     /// Each agent that a key names, the ones of every project included.
     pub fn named_agents(&self) -> BTreeSet<String> {
-        let mut names = self.agents_of_projects.clone();
-        names.extend(self.text(&["agents", "default"]));
+        let mut names = self.agents_of_the_user();
+        names.extend(self.agents_of_projects.keys().cloned());
+        names
+    }
+
+    /// Each agent that a key outside the sections of the projects names.
+    fn agents_of_the_user(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::from_iter(self.text(&["agents", "default"]));
         let of_ranks = Rank::ALL.map(|rank| self.text(&["ranks", rank.name(), "agent"]));
         names.extend(of_ranks.into_iter().flatten());
         names
+    }
+
+    /// The key and the line of an agent that only the section of a project names.
+    pub fn only_in_a_project(&self, id: &str) -> Option<String> {
+        if self.agents_of_the_user().contains(id) {
+            return None;
+        }
+        let (key, line) = self.agents_of_projects.get(id)?;
+        let line = line.map_or_else(String::new, |line| format!(":{line}"));
+        Some(format!("`{key}` in {}{line}", self.origin))
     }
 
     /// The rules that a session of this rank gets.

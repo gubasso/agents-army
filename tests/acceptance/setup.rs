@@ -173,7 +173,7 @@ fn setup_shows_before_it_writes() {
     }
     // Of the completion, it shows the command that prints it.
     assert!(shown.contains("agents-army completion bash"), "{shown}");
-    // It writes no settings of an agent and no sandbox, and names the commands
+    // It writes no settings of an agent, and names the commands
     // that print what they need.
     let after = world.snapshot("~");
     assert!(before.iter().all(|(path, file)| after[path] == *file));

@@ -10,7 +10,6 @@ use super::Profile;
 use super::fields::{Field, Given, Takes};
 use crate::domain::conversation::{Form, field as field_of};
 use crate::domain::gap::{Gap, gaps};
-use crate::domain::process::last_part;
 use crate::domain::session::Event;
 use crate::domain::template::{Word, fill, fill_json, takes_more};
 use crate::domain::version::Version as Lowest;
@@ -20,6 +19,7 @@ use crate::domain::wait::WaitKind;
 /// the contract.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Agent {
+    /// The arguments that start a session.
     pub start: Vec<String>,
     resume: Option<Vec<String>>,
     /// The arguments that turn its notifications off.
@@ -34,7 +34,8 @@ pub struct Agent {
     fields: Fields,
     #[serde(default)]
     conversation: Conversation,
-    process: Option<Vec<String>>,
+    /// The names or the paths of the program of a running agent.
+    pub process: Vec<String>,
     #[serde(default)]
     tools: Tools,
     #[serde(default)]
@@ -46,11 +47,11 @@ pub struct Agent {
     skills: Option<String>,
 }
 
-/// The lowest version that works, and the command that prints the version.
+/// The lowest version that works, and the arguments that print the version.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Version {
     pub lowest: Option<Lowest>,
-    pub command: Vec<String>,
+    pub args: Vec<String>,
 }
 
 /// One way of a message to the agent.
@@ -69,7 +70,7 @@ pub enum Way {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Message {
     way: Way,
-    command: Option<Vec<String>>,
+    args: Option<Vec<String>>,
     when_idle: Option<Way>,
     #[serde(default)]
     answers: BTreeMap<String, String>,
@@ -176,9 +177,9 @@ impl Agent {
         }
     }
 
-    /// The command that gives a message to the agent.
-    pub fn message_command(&self, words: &[Word<'_>]) -> Option<Vec<String>> {
-        Some(fill(self.message.command.as_ref()?, words))
+    /// The arguments that give a message to the agent.
+    pub fn message_args(&self, words: &[Word<'_>]) -> Option<Vec<String>> {
+        Some(fill(self.message.args.as_ref()?, words))
     }
 
     /// The answer to an event that adds a text to the context of the agent, or
@@ -257,12 +258,6 @@ impl Agent {
             event => self.events.contains_key(event),
         }
     }
-
-    /// The names of the program of a running agent.
-    pub fn process(&self) -> Vec<String> {
-        let own = || vec![last_part(&self.start[0]).to_owned()];
-        self.process.clone().unwrap_or_else(own)
-    }
 }
 
 const fn field(path: &'static str, takes: Takes) -> Field {
@@ -285,16 +280,16 @@ impl Profile for Agent {
         ("pi", include_str!("../../../assets/agents/pi.toml")),
     ];
     const FIELDS: &'static [Field] = &[
-        field("start", Takes::Command),
-        field("resume", Takes::Command),
+        field("start", Takes::Arguments),
+        field("resume", Takes::Arguments),
         field("quiet", Takes::List),
         field("version.lowest", Takes::Version),
-        field("version.command", Takes::Command),
+        field("version.args", Takes::Arguments),
         field(
             "message.way",
             Takes::OneOf(&["event", "command", "terminal"]),
         ),
-        field("message.command", Takes::Command),
+        field("message.args", Takes::Arguments),
         field("message.answers.started", Takes::Text),
         field("message.answers.prompt", Takes::Text),
         field("message.answers.tool", Takes::Text),
@@ -337,17 +332,18 @@ impl Profile for Agent {
 
     fn check(given: &mut Given<'_>) {
         given.must_have("start");
+        given.must_have("process");
         given.must_have("message.way");
         if given.is("message.way", "command") {
-            given.needs("message.way", "message.command");
+            given.needs("message.way", "message.args");
         } else if given.is("message.way", "event") {
             given.needs("message.way", "message.answers");
         }
         if given.is("message.when_idle", "command") {
-            given.needs("message.when_idle", "message.command");
+            given.needs("message.when_idle", "message.args");
         }
         for (because, path) in [
-            ("version.lowest", "version.command"),
+            ("version.lowest", "version.args"),
             ("conversation.context_tokens", "conversation.files"),
             ("conversation.author", "conversation.files"),
             ("conversation.author", "conversation.user"),
@@ -367,11 +363,11 @@ impl Profile for Agent {
         ] {
             given.needs(because, path);
         }
-        // No place of the command is safe for its arguments.
+        // No place in the arguments is safe for these ones.
         let start = given.value("start").and_then(toml::Value::as_array);
         let start = start.into_iter().flatten().filter_map(toml::Value::as_str);
         let start: Vec<String> = start.map(str::to_owned).collect();
-        if given.has("quiet") && !start.is_empty() && !takes_more(&start) {
+        if given.has("quiet") && !takes_more(&start) {
             let why = "`quiet` has no safe place in `start`, because its arguments can take the \
                        message as their value";
             let fix = "put `--` or an option of the form `--option=value` before `{message}` in \
@@ -389,74 +385,49 @@ mod tests {
     use super::super::fields::read;
     use super::*;
 
-    const EXAMPLE: &str = r#"start = ["robin", "--name={name}", "--rules={rules}", "--", "{message}"]
-resume = ["robin", "--resume={conversation}", "--rules={rules}"]
-quiet = ["--no-notifications"]
-cannot = ["input_line"]
-
-[message]
-way = "command"
-command = ["robin", "queue", "{conversation}", "{message}"]
-
-[conversation]
-files = "~/.robin/sessions/{conversation}.jsonl"
-context_tokens = ["usage.input_tokens", "usage.cached_tokens"]
-author = "role"
-user = ["human"]
-agent = ["robin"]
-text = "content"
-
-[events]
-turn_ended = "on_stop"
-needs_user = "on_permission"
-tool = "on_tool"
-
-[tools]
-edit = ["write_file", "edit_file"]
-menu = ["ask_user"]
-path = "input.path"
-deny = '{ "allow": false, "reason": "{reason}" }'
-
-[fields]
-conversation = "session_id"
-tool = "tool_name"
-wait = "reason"
-
-[waits]
-permission = ["tool_approval"]
-menu = ["choice"]
-
-[settings]
-file = "~/.robin/hooks.json"
-text = '''
-{
-  "on_stop": "agents-army event turn_ended",
-  "on_permission": "agents-army event needs_user",
-  "on_tool": "agents-army event tool"
-}
-'''
-"#;
-
     /// The smallest right profile.
-    const SMALL: &str = "start = [\"robin\"]\nmessage.way = \"terminal\"\n";
+    const SMALL: &str = "start = []\nprocess = [\"robin\"]\nmessage.way = \"terminal\"\n";
 
     fn agent(text: &str) -> Agent {
         read("robin.toml", text.as_bytes()).unwrap_or_else(|error| panic!("{error:?}"))
     }
 
     #[test]
+    fn a_profile_holds_no_command() {
+        let found = problems(&format!("{SMALL}version.command = [\"robin\"]\n"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].1.contains("lowest, args"), "{found:?}");
+        // Nobody can guess the name of a running agent.
+        let found = problems("start = []\nmessage.way = \"terminal\"\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].1.contains("`process`"), "{found:?}");
+    }
+
+    #[test]
     fn the_lowest_version_holds_a_number() {
-        let with = |lowest: &str| {
-            format!("{SMALL}[version]\nlowest = \"{lowest}\"\ncommand = [\"robin\"]\n")
-        };
+        let with =
+            |lowest: &str| format!("{SMALL}[version]\nlowest = \"{lowest}\"\nargs = [\"-v\"]\n");
         for right in ["1", "1.4.0", "v2.0", "1.4.0-rc1", "robin 1.4.0"] {
             assert_eq!(problems(&with(right)), [], "{right}");
         }
         for wrong in ["", "new", "."] {
             let found = problems(&with(wrong));
             assert_eq!(found.len(), 1, "{wrong}: {found:?}");
-            assert_eq!(found[0].0, Some(4), "{found:?}");
+            assert_eq!(found[0].0, Some(5), "{found:?}");
             assert!(found[0].1.contains("`version.lowest`"), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_running_agent_has_the_name_or_the_path_of_its_program() {
+        let with =
+            |process: &str| SMALL.replace("process = [\"robin\"]", &format!("process = {process}"));
+        let right = agent(&with("[\"robin\", \"~/.robin/versions/*\"]"));
+        assert_eq!(right.process, ["robin", "~/.robin/versions/*"]);
+        for wrong in ["[]", "[\"bin/robin\"]", "[\"robin/*\"]", "[\"ro*\"]"] {
+            let found = problems(&with(wrong));
+            assert_eq!(found.len(), 1, "{wrong}: {found:?}");
+            assert!(found[0].1.contains("`process`"), "{found:?}");
         }
     }
 
@@ -471,13 +442,15 @@ text = '''
 
     #[test]
     fn the_example_of_the_contract_is_right() {
-        let agent = agent(EXAMPLE);
-        assert_eq!(agent.start[0], "robin");
+        let contract = include_str!("../../../_docs/specs/SPEC-agents/interface-contract.md");
+        let example = contract.split("```toml\n").nth(1).unwrap();
+        let agent = agent(example.split("```\n").next().unwrap());
+        assert_eq!(agent.start[0], "--name={name}");
         assert_eq!(agent.cannot, ["input_line"]);
         assert_eq!(agent.conversation_field(), Some("session_id"));
         assert!(agent.reports(Event::TurnEnded));
         assert!(!agent.tells_turns());
-        assert_eq!(agent.process(), ["robin"]);
+        assert_eq!(agent.process, ["robin"]);
     }
 
     #[test]
@@ -485,17 +458,17 @@ text = '''
         let text = format!("{SMALL}quiet = \"-q\"\n[events]\nstart = \"x\"\n");
         let found = problems(&text);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!(found[0].0, Some(3));
+        assert_eq!(found[0].0, Some(4));
         assert!(found[0].1.contains("a list of texts"), "{found:?}");
-        assert_eq!(found[1].0, Some(5));
+        assert_eq!(found[1].0, Some(6));
         assert!(found[1].1.contains("started, prompt"), "{found:?}");
     }
 
     #[test]
     fn a_field_that_needs_another_one_names_it() {
         for (more, missing) in [
-            ("message.when_idle = \"command\"", "message.command"),
-            ("version.lowest = \"1\"", "version.command"),
+            ("message.when_idle = \"command\"", "message.args"),
+            ("version.lowest = \"1\"", "version.args"),
             ("conversation.skip = [\"x\"]", "conversation.files"),
             ("settings.file = \"~/x\"", "settings.text"),
             ("fields.wait = \"x\"", "waits"),
@@ -506,20 +479,21 @@ text = '''
         ] {
             let found = problems(&format!("{SMALL}{more}\n"));
             assert_eq!(found.len(), 1, "{more}: {found:?}");
-            assert_eq!(found[0].0, Some(3), "{found:?}");
+            assert_eq!(found[0].0, Some(4), "{found:?}");
             assert!(found[0].1.contains(&format!("`{missing}`")), "{found:?}");
         }
         let found = problems("message.way = \"command\"\n");
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found[0].1.contains("`start`"), "{found:?}");
-        assert!(found[1].1.contains("`message.command`"), "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
+        for (found, field) in found.iter().zip(["start", "process", "message.args"]) {
+            assert!(found.1.contains(&format!("`{field}`")), "{found:?}");
+        }
     }
 
     // VERIFIES messages:message-arrives-once
     #[test]
     fn the_way_of_a_message_follows_the_turn() {
         let ways = |more: &str| {
-            let agent = agent(&format!("start = [\"robin\"]\n{more}"));
+            let agent = agent(&format!("start = []\nprocess = [\"robin\"]\n{more}"));
             (agent.way(true), agent.way(false))
         };
         let answers = "message.answers.prompt = \"{message}\"\n";
@@ -527,7 +501,7 @@ text = '''
         assert_eq!(ways(&event), (Way::Event, Way::Event));
         let typed = format!("{event}message.when_idle = \"terminal\"\n");
         assert_eq!(ways(&typed), (Way::Event, Way::Terminal));
-        let command = "message.way = \"command\"\nmessage.command = [\"robin\"]\n";
+        let command = "message.way = \"command\"\nmessage.args = []\n";
         assert_eq!(ways(command), (Way::Command, Way::Command));
         // The field is for the way `event` alone.
         let both = format!("{command}message.when_idle = \"terminal\"\n");
@@ -556,7 +530,8 @@ text = '''
     fn quiet_needs_a_safe_place() {
         let with = |start: &str| {
             problems(&format!(
-                "start = [\"robin\", {start}]\nmessage.way = \"terminal\"\nquiet = [\"-q\"]\n"
+                "{}quiet = [\"-q\"]\n",
+                SMALL.replace("[]", &format!("[{start}]"))
             ))
         };
         for safe in [
@@ -569,7 +544,7 @@ text = '''
         }
         let found = with("\"--name\", \"{name}\", \"{message}\"");
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, Some(3));
+        assert_eq!(found[0].0, Some(4));
         assert!(found[0].1.contains("`quiet`"), "{found:?}");
         assert!(found[0].1.contains("`start`"), "{found:?}");
     }
@@ -580,8 +555,8 @@ text = '''
             ("input_line = '^> (.*'", "regular expression"),
             ("input_line = '^> .*$'", "one group"),
             ("input_line = '(a)(b)'", "one group"),
-            ("resume = []", "a program"),
-            ("resume = [\"\"]", "a program"),
+            ("resume = \"--continue\"", "a list of texts"),
+            ("resume = [1]", "a list of texts"),
             ("message.when_idle = \"event\"", "command, terminal"),
             ("tools.path = []", "a list of texts"),
             ("cannot = [\"fly\"]", "`fly`"),
@@ -591,8 +566,8 @@ text = '''
             assert_eq!(found.len(), 1, "{more}: {found:?}");
             assert!(found[0].1.contains(words), "{more}: {found:?}");
         }
-        let with_no_value = "start = [\"robin\", \"{conversation}\"]\nmessage.way = \"terminal\"";
-        assert!(problems(with_no_value)[0].1.contains("{conversation}"));
+        let with_no_value = SMALL.replace("[]", "[\"{conversation}\"]");
+        assert!(problems(&with_no_value)[0].1.contains("{conversation}"));
         let each = "cannot = [\"resume\", \"waits\", \"tool\", \"conversation.skip\"]";
         assert_eq!(problems(&format!("{SMALL}{each}")), []);
     }
@@ -608,21 +583,6 @@ text = '''
             let found = problems(&text);
             assert_eq!(found.len(), 1, "{found:?}");
             assert!(!found[0].1.contains(&token), "{found:?}");
-        }
-    }
-
-    #[test]
-    fn a_profile_names_the_program_that_runs() {
-        assert_eq!(agent(SMALL).process(), ["robin"]);
-        let own = agent("start = [\"/opt/robin/robin.js\"]\nmessage.way = \"terminal\"\n");
-        assert_eq!(own.process(), ["robin.js"]);
-        let paths = "process = [\"robin\", \"~/.robin/versions/*\"]";
-        let paths = agent(&format!("{SMALL}{paths}"));
-        assert_eq!(paths.process(), ["robin", "~/.robin/versions/*"]);
-        for wrong in ["bin/robin", "robin/*", "ro*"] {
-            let found = problems(&format!("{SMALL}process = [\"{wrong}\"]"));
-            assert_eq!(found.len(), 1, "{wrong}: {found:?}");
-            assert_eq!(found[0].0, Some(3));
         }
     }
 

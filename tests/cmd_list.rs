@@ -201,6 +201,59 @@ fn the_conversation_tells_which_profile_an_agent_has() {
     assert_eq!(world.session(&name)["agent"], "finch");
 }
 
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_conversation_behind_a_link_does_not_count() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("heron"));
+    world.install_agent(&AgentProfile::new("finch").process(&["heron"]));
+    world.configure("[agents]\ndefault = \"finch\"\n");
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    agent.start_turn("Hello.");
+    agent.end_turn();
+    world.wait_for_session(&name, "agent", "heron");
+    let file = format!("~/.heron/sessions/{}.jsonl", agent.conversation());
+    let (file, real) = (world.path(&file), world.path("~/real.jsonl"));
+    fs::rename(&file, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    // Neither of the two finds it now, so the default one counts.
+    assert_eq!(world.session(&name)["agent"], "finch");
+    fs::rename(&real, &file).unwrap();
+    assert_eq!(world.session(&name)["agent"], "heron");
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn an_agent_of_the_user_has_the_id_of_an_entry_with_its_profile() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    agent.wait_until_idle();
+    let name = world.unknown_session(&shop.dir);
+    let text = |entries: &[&str], default: &str| {
+        let entries = entries.iter().map(|id| {
+            format!("[[agents.list]]\nid = \"{id}\"\ncommand = [\"env\", \"claude\"]\nprofile = \"claude\"\n")
+        });
+        format!(
+            "[agents]\ndefault = \"{default}\"\n{}",
+            entries.collect::<String>()
+        )
+    };
+    let pi = "[[agents.list]]\nid = \"pi\"\ncommand = [\"pi\"]\n";
+    for (text, id) in [
+        (text(&["one", "two"], "two"), "two"),
+        // The default agent has another profile, so the first entry counts.
+        (text(&["one", "two"], "pi") + pi, "one"),
+        // No entry has the profile.
+        (text(&[], "pi") + pi, "claude"),
+    ] {
+        world.write("~/.config/agents-army/config.toml", &text);
+        assert_eq!(world.session(&name)["agent"], id, "{text}");
+    }
+}
+
 // VERIFIES service:missing-service-is-named
 #[test]
 fn each_command_names_a_missing_service() {
@@ -310,10 +363,7 @@ fn a_session_whose_agent_lost_its_variable_stays_the_session() {
     let world = World::new();
     // The program that starts the agent takes the variable away from it.
     world.install_shell_program("bare", "env -u AGENTS_ARMY_SOCKET claude \"$@\"\n");
-    let profile = world.read("~/.config/agents-army/agents/claude.toml");
-    let start = profile.replacen("start = [\"claude\"", "start = [\"bare\"", 1);
-    let start = start.replacen('\n', "\nprocess = [\"claude\"]\n", 1);
-    world.write("~/.config/agents-army/agents/claude.toml", &start);
+    world.enable_agent("claude", &["bare"], "claude");
     let shop = world.project("shop");
     let words = ["open", "worker", "--new", "--name", "one"];
     let _ = world.user_in(&shop.dir, &words).ok();

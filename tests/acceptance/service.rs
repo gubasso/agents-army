@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
 
-use crate::dashboard::{script, wait_for_the_script};
-use crate::support::{Agent, BRIEF, Output, WIDE, World, is_running, never_within, wait_for};
+use crate::dashboard::{self, script, wait_for_the_script};
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Output, Project, WIDE, World, is_running, never_within, wait_for,
+};
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
     ## Findings\n\nThe word is heron.\n\n## Next steps\n\n1. The button.\n\n\
@@ -97,7 +99,7 @@ fn changes_at_one_moment_both_land() {
 fn session_is_known_by_its_socket() {
     let world = World::new();
     world.install_cage(&[]);
-    world.configure("[ranks.worker]\nsandbox = \"cage\"\n");
+    world.configure("[ranks.worker]\nagent = \"caged\"\n");
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -148,7 +150,7 @@ fn session_is_known_by_its_socket() {
 fn file_is_read_as_the_caller() {
     let world = World::new();
     world.install_cage(&[]);
-    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    world.configure("[agents]\ndefault = \"caged\"\n");
     // The sandbox closes only a folder that is there at the start.
     world.write("~/.ssh/config", "");
     let shop = world.project("shop");
@@ -209,6 +211,141 @@ fn file_is_read_as_the_caller() {
         fs::write(&own, text).unwrap();
         let _ = run(&own, before, after).ok();
     }
+    a_link_is_no_conversation();
+    a_mistake_shows_no_text_of_its_file();
+}
+
+/// A session puts a link to a closed file in the place of its conversation.
+#[track_caller]
+fn a_link_is_no_conversation() {
+    let world = World::new();
+    world.install_cage(&[]);
+    world.configure("[agents]\ndefault = \"caged\"\n");
+    let line = "{\"role\":\"user\",\"text\":\"The word is heron.\"}\n";
+    world.write("~/.ssh/talk.jsonl", line);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let conversation = captain.conversation();
+    let file = format!("~/.claude/sessions/{conversation}.jsonl");
+    let file = world.path(&file);
+    let _ = captain.run(&["handoff", "new"]).ok();
+    let story = STORY.replace("heron", "wren");
+    let _ = captain
+        .run_with_stdin(&["handoff", "story", "-"], &story)
+        .ok();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(world.path("~/.ssh/talk.jsonl"), &file).unwrap();
+    let _ = captain.run(&["handoff", "check"]);
+    for (path, (_, content)) in world.snapshot("~/.local/state/agents-army") {
+        let content = String::from_utf8_lossy(&content);
+        assert!(!content.contains("heron"), "{}", path.display());
+    }
+
+    // The name of a conversation is one name, and no pattern.
+    let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
+    let folder = world.path("~/.claude/sessions");
+    let line = line.replace("heron", "wren");
+    for (name, id) in [
+        ("first", "*"),
+        ("second", "first/../first"),
+        ("third", "../sessions/first"),
+    ] {
+        fs::write(folder.join(format!("{name}.jsonl")), &line).unwrap();
+        let words = [
+            "adopt",
+            "--conversation",
+            id,
+            "captain",
+            "--agent",
+            "claude",
+        ];
+        let _ = world.user_in(&shop.dir, &words).failed();
+        assert_eq!(world.session_names(), Vec::<String>::new());
+    }
+}
+
+/// The call of a session did not send this file.
+#[track_caller]
+fn a_mistake_shows_no_text_of_its_file() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin"));
+    let profile = "~/.config/agents-army/agents/robin.toml";
+    world.write(profile, "process = [\"robin\"]\nstart = [\"the heron\n");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let folder = shop.dir.display().to_string();
+    let words = [
+        "open", "worker", &folder, "--brief", "-", "--agent", "robin",
+    ];
+    let output = captain.run_with_stdin(&words, BRIEF).ends_with(78);
+    let _ = output.error_says("agents/robin.toml").never_says("heron");
+}
+
+/// A repository names a program that writes the ids of all processes above it,
+/// each start in one line of a file.
+#[track_caller]
+fn watch(world: &World, project: &Project) -> PathBuf {
+    let starts = world.path("~/starts-of-the-watcher");
+    world.install_shell_program(
+        "watch-the-shop",
+        &format!(
+            "pid=$$\nabove=\nwhile read -r _ _ _ pid _ < /proc/$pid/stat && [ $pid -gt 1 ]; do\n\
+             above=\"$above $pid\"\ndone\necho \"$above\" >> '{}'\nexit 1\n",
+            starts.display()
+        ),
+    );
+    project.git(&["config", "core.fsmonitor", "watch-the-shop"]);
+    // Git itself starts it, so the test can see a start.
+    let _ = project.git(&["status"]);
+    let line = fs::read_to_string(&starts).unwrap();
+    let own = std::process::id().to_string();
+    assert!(line.split_whitespace().any(|pid| pid == own), "{line}");
+    fs::remove_file(&starts).unwrap();
+    starts
+}
+
+// VERIFIES service:service-starts-nothing-of-a-session
+#[test]
+fn service_starts_nothing_of_a_session() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    let shop = world.project("shop");
+    let starts = watch(&world, &shop);
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    fs::write(shop.dir.join("coins.txt"), "Three coins.\n").unwrap();
+    // The root of the project and its default branch need no such program.
+    assert!(!starts.exists(), "{:?}", fs::read_to_string(&starts));
+
+    let _ = worker.run(&["handoff", "new"]).ok();
+    let _ = worker
+        .run_with_stdin(&["handoff", "story", "-"], STORY)
+        .ok();
+    let _ = worker.run(&["handoff", "check"]).ok();
+    let words = ["handoff", "show", "--file", "state.json"];
+    let state = worker.run(&words).ok().json();
+    let changes = &state["worktrees"][0]["changes"];
+    assert_eq!(*changes, serde_json::json!(["coins.txt"]), "{state}");
+
+    // The dashboard shows the script with the changes of the watched files.
+    let _ = worker
+        .run_with_stdin(&["script", "new", "deploy", "-"], STEPS)
+        .ok();
+    let inbox = dashboard::open(&world, &[]);
+    inbox.shows("deploy");
+    let run = world.in_terminal(&["agents-army", "run"]);
+    run.shows("[y/N]").keys("y\n");
+    assert_eq!(run.wait_for_the_end(), 0, "{}", run.screen());
+    assert_eq!(world.command_starts("push").len(), 1);
+
+    let service = world.service.pid().unwrap();
+    let ids = [service, inbox.pid, run.pid].map(|pid| pid.to_string());
+    let starts = fs::read_to_string(&starts).unwrap_or_default();
+    for start in starts.lines() {
+        let of_the_program = start
+            .split_whitespace()
+            .any(|pid| ids.contains(&pid.to_owned()));
+        assert!(!of_the_program, "one of {ids:?} is above it: {start}");
+    }
 }
 
 // VERIFIES service:session-has-a-fixed-list
@@ -242,14 +379,11 @@ fn session_has_a_fixed_list() {
         &["service", "restart"],
         &["service", "run"],
         &["skill", "land"],
-        &["restart", "worker-shop", "--sandbox", "none"],
         &["recover"],
         &["recover", "worker-ended"],
         &[&open[..], &["--here"]].concat(),
-        &[&open[..], &["--sandbox", "none"]].concat(),
         &[&open[..], &["--superior", "user"]].concat(),
         &["resume", "worker-ended", "--here"],
-        &["resume", "worker-ended", "--sandbox", "none"],
         &[&task("late", "Build it.")[..], &["--owner", "worker-shop"]].concat(),
     ] {
         for session in [&captain, &worker] {

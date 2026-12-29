@@ -11,9 +11,8 @@ use super::event::SOCKET;
 use crate::adapters::{clock, files, processes};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::{Form, Progress, progress};
-use crate::domain::path_pattern::PathPattern;
+use crate::domain::path_pattern::Below;
 use crate::domain::session::{Session, SessionId, State};
-use crate::domain::template::fill;
 use crate::domain::wait::{Wait, WaitKind};
 
 /// The file of the state with the number of the last wait.
@@ -121,7 +120,7 @@ fn change(service: &Service, id: &SessionId, change: impl FnOnce(&mut Session)) 
 /// The search for the conversation of one session. The first message names the
 /// scratch folder, so no other conversation has it.
 struct Search {
-    pattern: String,
+    files: Below,
     form: Option<Form>,
     mark: String,
     /// No file of this conversation is older.
@@ -133,14 +132,12 @@ struct Search {
 impl Search {
     /// The search, or `None` where the agent reports no event or tells no file.
     fn of(service: &Service, session: &Session) -> Option<Self> {
-        let loaded = profile::load::<Agent>(&service.folders, &session.agent)?;
+        let loaded = profile::load::<Agent>(&service.folders, session.profile())?;
         let profile = loaded.content.ok().filter(Agent::has_events)?;
-        let files = profile.conversation_files()?.to_owned();
-        let files = fill(&[files], &[("conversation", "*")]).swap_remove(0);
         let home = service.folders.home.display().to_string();
         let scratch = service.folders.scratch(session.name.as_str());
         Some(Self {
-            pattern: PathPattern::parse(&files).ok()?.expand(&home),
+            files: Below::of(profile.conversation_files()?, "*", &home)?,
             form: profile.conversation_form(),
             // Without the marks, the folder of `one` stands in the one of `one-more`.
             mark: format!("`{}`", scratch.display()),
@@ -150,7 +147,7 @@ impl Search {
     }
 
     fn finds_the_end_of_a_turn(&self) -> bool {
-        let found = files::find(&self.pattern, |file| {
+        let found = files::find(&self.files, |file| {
             let changed = files::changed(file).filter(|time| *time >= self.since)?;
             let progress = |limit| {
                 let text = files::read_start(file, limit).ok()?;
@@ -197,7 +194,10 @@ mod tests {
         };
         let search = |mark: &str, opened: u64, starts_with_an_event: bool| {
             let search = Search {
-                pattern: format!("{}/*.jsonl", folder.display()),
+                files: Below {
+                    folder: folder.display().to_string(),
+                    names: vec!["*.jsonl".to_owned()],
+                },
                 form: None,
                 mark: format!("`{mark}`"),
                 since: now - Duration::from_secs(opened),

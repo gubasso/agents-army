@@ -84,8 +84,9 @@ pub struct AskArgs {
     #[arg(long)]
     pub open: bool,
     /// Ask for one action: `retire <session>`, `restart <session>`,
-    /// `adopt <session> <rank> <superior>`, `promote <session> <rank> <superior>`, or
-    /// `move <session> <superior>`. The question and the context are then the reason.
+    /// `adopt <session> <rank> <superior> [<agent>]`,
+    /// `promote <session> <rank> <superior>`, or `move <session> <superior>`. The
+    /// question and the context are then the reason.
     #[arg(
         long,
         value_name = "ACTION",

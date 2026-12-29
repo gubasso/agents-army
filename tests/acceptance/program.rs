@@ -771,7 +771,7 @@ fn help_is_at_every_level() {
 fn manual_is_inside() {
     let world = World::new();
     world.install_cage(&["--no-network"]);
-    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    world.configure("[agents]\ndefault = \"caged\"\n");
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
     assert!(!world.cage_starts().is_empty());
@@ -886,10 +886,10 @@ fn missing_tool_is_named_first() {
         assert_eq!(world.agents().len(), agents);
     };
     // Each one that is missing has its name in the error.
-    world.configure("[ranks.worker]\nsandbox = \"cage\"\n");
-    opens_nothing(&["robin", "cage"], &["--agent", "robin"]);
+    world.configure("[ranks.worker]\nagent = \"caged\"\n");
+    opens_nothing(&["cage"], &[]);
     world.configure("[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n");
-    opens_nothing(&["roost"], &[]);
+    opens_nothing(&["robin", "roost"], &["--agent", "robin"]);
     opens_nothing(&["lark"], &[]);
     world.configure("");
     opens_nothing(&["git"], &[]);

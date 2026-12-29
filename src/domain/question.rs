@@ -4,9 +4,10 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use super::enabled::is_id;
 use super::party::{Party, PartyId};
 use super::rank::Rank;
-use super::text::{lines_of, visible};
+use super::text::{in_a_shell, lines_of, visible};
 
 /// The two options of an authorization.
 const YES_OR_NO: [&str; 2] = ["yes", "no"];
@@ -145,37 +146,61 @@ pub struct WantedAction {
     pub rank: Option<Rank>,
     /// The new superior, or `None` where the action keeps the present one.
     pub superior: Option<String>,
+    /// The id of the agent, where an adoption names one.
+    pub agent: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "it takes `retire <session>`, `restart <session>`, `adopt <session> <rank> <superior>`, \
-     `promote <session> <rank> <superior>`, or `move <session> <superior>`"
-)]
-pub struct NoAction;
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoAction {
+    #[error(
+        "it takes `retire <session>`, `restart <session>`, \
+         `adopt <session> <rank> <superior> [<agent>]`, `promote <session> <rank> <superior>`, or \
+         `move <session> <superior>`"
+    )]
+    Form,
+    #[error("`{0}` is no id of an agent, which has 1 to 64 characters of `a-z`, `0-9`, and `-`")]
+    Agent(String),
+}
 
 impl WantedAction {
     pub fn parse(text: &str) -> Result<Self, NoAction> {
         let words: Vec<&str> = text.split_whitespace().collect();
-        let (verb, words) = words.split_first().ok_or(NoAction)?;
+        let (verb, words) = words.split_first().ok_or(NoAction::Form)?;
         let mut all = Verb::ALL.into_iter();
-        let verb = all.find(|one| one.name() == *verb).ok_or(NoAction)?;
+        let verb = all.find(|one| one.name() == *verb).ok_or(NoAction::Form)?;
+        let (words, agent) = match (verb, words) {
+            (Verb::Adopt, [words @ .., agent]) if words.len() == 3 => (words, Some(agent)),
+            _ => (words, None),
+        };
+        if let Some(id) = agent.filter(|id| !is_id(id)) {
+            return Err(NoAction::Agent(visible(id)));
+        }
         let (session, rank, superior) = match (verb, words) {
             (Verb::Retire | Verb::Restart, [session]) => (session, None, None),
             (Verb::Adopt | Verb::Promote, [session, rank, superior]) => {
-                let rank = Rank::parse(rank).ok_or(NoAction)?;
+                let rank = Rank::parse(rank).ok_or(NoAction::Form)?;
                 (session, Some(rank), Some(superior))
             }
             (Verb::Move, [session, superior]) => (session, None, Some(superior)),
-            _ => return Err(NoAction),
+            _ => return Err(NoAction::Form),
         };
         Ok(Self {
             verb,
             session: (*session).to_owned(),
             rank,
             superior: superior.map(|name| (*name).to_owned()),
+            agent: agent.map(|id| (*id).to_owned()),
         })
     }
+}
+
+/// The agent that an adoption starts again. It permits no other one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptedAgent {
+    /// The id in `agents.list`.
+    pub id: String,
+    pub command: Vec<String>,
+    pub dir: String,
 }
 
 /// The one action that an authorization is for.
@@ -186,6 +211,8 @@ pub struct Action {
     pub rank: Option<Rank>,
     /// The new superior, or the present one where the action keeps it.
     pub superior: Party,
+    /// What an adoption starts.
+    pub agent: Option<AdoptedAgent>,
 }
 
 impl Action {
@@ -205,6 +232,15 @@ impl Action {
              `{session}`{how}.",
             asker.name
         );
+        if let Some(agent) = &self.agent {
+            let _ = write!(
+                context,
+                " It starts the agent `{}` in the folder `{}` with the command `{}`.",
+                agent.id,
+                visible(&agent.dir),
+                visible(&in_a_shell(&agent.command))
+            );
+        }
         for text in reason {
             let _ = write!(context, "\n\n{text}");
         }
@@ -544,7 +580,9 @@ mod tests {
     fn only_the_forms_of_the_contract_are_an_action() {
         let parse = |text: &str| {
             let action = WantedAction::parse(text).ok()?;
-            Some((action.verb, action.session, action.rank, action.superior))
+            let agent = action.agent;
+            let own = (action.verb, action.session, action.rank, action.superior);
+            Some((own, agent))
         };
         let shop = || "captain-shop".to_owned();
         let superior = || Some("general".to_owned());
@@ -567,8 +605,10 @@ mod tests {
                 (Verb::Move, shop(), None, superior()),
             ),
         ] {
-            assert_eq!(parse(text), Some(expected), "{text}");
+            assert_eq!(parse(text), Some((expected, None)), "{text}");
         }
+        let (_, agent) = parse("adopt captain-shop captain general claude").unwrap();
+        assert_eq!(agent.as_deref(), Some("claude"));
         for text in [
             "",
             "retire",
@@ -576,6 +616,9 @@ mod tests {
             "praise captain-shop",
             "adopt captain-shop general",
             "adopt captain-shop king general",
+            "adopt captain-shop king general claude",
+            "adopt captain-shop captain general claude more",
+            "promote captain-shop captain general claude",
             "move captain-shop",
         ] {
             assert_eq!(parse(text), None, "{text}");
@@ -591,6 +634,11 @@ mod tests {
                 session: party("captain-shop"),
                 rank,
                 superior: party("colonel-move"),
+                agent: (verb == Verb::Adopt).then(|| AdoptedAgent {
+                    id: "claude-safe".to_owned(),
+                    command: vec!["env".to_owned(), "a b".to_owned()],
+                    dir: "/work/shop".to_owned(),
+                }),
             };
             action.content(&party("general"), &["Can it go?", "The shop is closed."])
         };
@@ -613,6 +661,9 @@ mod tests {
                 assert!(question.contains(word), "no `{word}` in {question}");
             }
             let reason = &content.context;
+            let agent = "the agent `claude-safe` in the folder `/work/shop` with the command \
+                         `env 'a b'`.";
+            assert_eq!(reason.contains(agent), verb == Verb::Adopt, "{reason}");
             assert!(
                 reason.ends_with("\n\nCan it go?\n\nThe shop is closed."),
                 "{reason}"

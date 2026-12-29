@@ -1,5 +1,6 @@
 //! The rules of `_docs/specs/SPEC-questions.md`.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -349,6 +350,34 @@ fn only_a_reason_stands_beside_the_action(world: &World, general: &Agent) {
         .ok();
 }
 
+/// The question of an adoption names the agent, its command, and the folder, and
+/// it permits no other agent.
+#[track_caller]
+fn an_adoption_names_its_agent(world: &World, general: &Agent, unknown: &str, dir: &Path) {
+    world.enable_agent("claude-safe", &["env", "claude"], "claude");
+    let agents = world.agents();
+    let by_hand = agents.iter().find(|agent| agent.session().is_none());
+    let by_hand = by_hand.unwrap();
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
+    let ask = |action: &str| general.run(&["ask", "--authorize", action]);
+    let action = format!("adopt {unknown} worker captain-blog");
+    // Two entries have the profile, so the action has to name one of them.
+    let _ = ask(&action).failed();
+    let order = id_of(&ask(&format!("{action} claude-safe")).ok());
+    let inbox = dashboard::open_item(world, &order, unknown);
+    inbox.shows("claude-safe").shows("env claude");
+    inbox.shows(&dir.display().to_string());
+    dashboard::leave(&inbox);
+    let _ = world.user(&["answer", &order, "1"]).ok();
+    let words = ["adopt", unknown, "worker", "--superior", "captain-blog"];
+    let words = [&words[..], &["--order", &order, "--agent"]].concat();
+    let _ = general.run(&[&words[..], &["claude"]].concat()).refused();
+    assert!(by_hand.runs());
+    let _ = general.run(&[&words[..], &["claude-safe"]].concat()).ok();
+    world.disable_agent("claude-safe");
+}
+
 // VERIFIES questions:authorization-names-one-action
 #[test]
 fn authorization_names_one_action() {
@@ -403,6 +432,7 @@ fn authorization_names_one_action() {
         &format!("adopt {unknown} worker captain-blog"),
         &["adopt", &unknown, "worker", "captain-blog"],
     );
+    an_adoption_names_its_agent(&world, &general, &unknown, &shop.dir);
 
     // An action that failed does not use the authorization up.
     let order = authorize(

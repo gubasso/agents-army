@@ -750,7 +750,7 @@ fn caller_is_session_or_user() {
     let shop = world.project("shop");
     let blog = world.project("blog");
     world.configure(&format!(
-        "[projects.\"{}\"]\nsandbox = \"cage\"\n",
+        "[projects.\"{}\"]\nagent = \"caged\"\n",
         blog.dir.display()
     ));
     let worker = world.open("worker-shop", "worker", &shop.dir);

@@ -1,31 +1,14 @@
 //! The rules of `_docs/specs/SPEC-sandbox.md`.
 
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::support::{Agent, BRIEF, Output, World, wait_for};
+use crate::support::{Agent, Output, Service, World, wait_for};
 
 const PYTHON_FOLDER: &str = "~/.local/share/agents-army/python";
-
-/// The words of the last start of the sandbox `cage`.
-#[track_caller]
-fn last_cage(world: &World) -> Vec<String> {
-    world.cage_starts().pop().expect("a start of `cage`")
-}
-
-/// The user opens one more worker in a folder.
-#[track_caller]
-fn open_worker(world: &World, dir: &Path, name: &str, more: &[&str]) -> Output {
-    let words = [&["open", "worker", "--new", "--name", name][..], more].concat();
-    world.user_in(dir, &words)
-}
-
-/// Each session of the chain, by its name.
-#[track_caller]
-fn is_no_session(world: &World, name: &str) {
-    assert!(!world.session_names().iter().any(|one| one == name));
-}
 
 #[track_caller]
 fn add_task(owner: &Agent, id: &str) {
@@ -56,256 +39,6 @@ fn folders_of(agent: &Agent) -> (PathBuf, PathBuf) {
     (socket.parent().unwrap().to_owned(), scratch)
 }
 
-// VERIFIES sandbox:profile-adds-a-sandbox
-#[test]
-fn profile_adds_a_sandbox() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let blog = world.project("blog");
-    world.write("~/.ssh/id_ed25519", "a key of the user");
-    let key = world.path("~/.ssh/id_ed25519").display().to_string();
-    world.install_cage(&[]);
-    world.configure("[projects.\"~/Projects/shop\"]\nsandbox = \"cage\"\n");
-
-    let inside = world.open("inside", "worker", &shop.dir);
-    let words = last_cage(&world);
-    assert_eq!(words[0], "cage");
-    let command = words.iter().position(|word| word == "--").unwrap() + 1;
-    assert_eq!(words[command..], *inside.argv());
-    let _ = inside.run_program(&["cat", &key]).failed();
-    let _ = world.user(&["restart", "inside"]).ok();
-    assert_eq!(world.cage_starts().len(), 2);
-    let outside = world.open("outside", "worker", &blog.dir);
-    let _ = outside.run_program(&["cat", &key]).ok();
-    assert_eq!(world.cage_starts().len(), 2);
-
-    // Another text of the profile, with each word in braces.
-    let words = "command = [\"cage\", \"--open={dir}\", \"--open={program}\", \
-                 \"--write={socket_dir}\", \"--write={scratch}\", \"--\", \"{agent}\"]\n";
-    world.write("~/.config/agents-army/sandboxes/cage.toml", words);
-    let second = world.open("second", "worker", &shop.dir);
-    let words = last_cage(&world);
-    let (sockets, own) = folders_of(&second);
-    assert_eq!(words[1], format!("--open={}", shop.dir.display()));
-    let opened = words[2].strip_prefix("--open=").unwrap();
-    let version = second.run_program(&[opened, "--version"]).ok();
-    assert_eq!(version.stdout, second.run(&["--version"]).ok().stdout);
-    assert_eq!(words[3], format!("--write={}", sockets.display()));
-    assert_eq!(words[4], format!("--write={}", own.display()));
-
-    // The shipped profiles exist, and a file of the user replaces one.
-    for (sandbox, tool) in [("agents-bunker", "agents-bunker"), ("bubblewrap", "bwrap")] {
-        let error = format!("the wall of {tool} fell");
-        world.install_shell_program(tool, &format!("echo '{error}' >&2\nexit 1\n"));
-        world.configure(&format!("[sandbox]\ndefault = \"{sandbox}\"\n"));
-        let _ = world.user(&["doctor", "config"]).ok();
-        let _ = open_worker(&world, &blog.dir, "third", &[])
-            .refused()
-            .says(&error);
-        is_no_session(&world, "third");
-    }
-    world.configure("[sandbox]\ndefault = \"none\"\n");
-    let _ = open_worker(&world, &blog.dir, "free", &[]).ok();
-    assert_eq!(world.cage_starts().len(), 3);
-    world.write(
-        "~/.config/agents-army/sandboxes/bubblewrap.toml",
-        "command = [\"cage\", \"--write={socket_dir}\", \"--\", \"{agent}\"]\n",
-    );
-    world.configure("[sandbox]\ndefault = \"bubblewrap\"\n");
-    let _ = open_worker(&world, &blog.dir, "third", &[]).ok();
-    assert_eq!(world.cage_starts().len(), 4);
-}
-
-// VERIFIES sandbox:sandbox-comes-from-the-configuration
-#[test]
-fn sandbox_comes_from_the_configuration() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let blog = world.project("blog");
-    world.install_cage(&[]);
-    // Each profile opens a folder with its own name.
-    let sandboxes = ["by-default", "by-rank", "by-project", "by-both"];
-    for name in sandboxes {
-        world.write(&format!("~/marks/{name}/mark"), "");
-        let folder = world.path(&format!("~/marks/{name}"));
-        world.write(
-            &format!("~/.config/agents-army/sandboxes/{name}.toml"),
-            &format!(
-                "command = [\"cage\", \"--open={}\", \"--\", \"{{agent}}\"]\n",
-                folder.display()
-            ),
-        );
-    }
-    let levels = [
-        "[sandbox]\ndefault = \"by-default\"\n",
-        "[ranks.worker]\nsandbox = \"by-rank\"\n",
-        "[projects.\"~/Projects/shop\"]\nsandbox = \"by-project\"\n",
-        "[projects.\"~/Projects/shop\".ranks.worker]\nsandbox = \"by-both\"\n",
-    ];
-    let used = || {
-        let words = last_cage(&world);
-        words[1].rsplit('/').next().unwrap().to_owned()
-    };
-    for (number, sandbox) in sandboxes.iter().enumerate() {
-        world.configure(&levels[..=number].concat());
-        let name = format!("level-{number}");
-        let _ = open_worker(&world, &shop.dir, &name, &[]).ok();
-        assert_eq!(used(), *sandbox);
-        assert_eq!(world.cage_starts().len(), number + 1);
-    }
-    let _ = open_worker(&world, &blog.dir, "of-the-blog", &[]).ok();
-    assert_eq!(used(), "by-rank");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    assert_eq!(used(), "by-project");
-
-    // Only the user picks another one.
-    let starts = world.cage_starts().len();
-    let names = world.session_names();
-    for sandbox in ["none", "by-default"] {
-        let words = ["open", "worker", "--brief", "-", "--sandbox", sandbox];
-        let _ = captain
-            .run_with_stdin(&words, BRIEF)
-            .refused()
-            .error_says("user");
-        assert_eq!(world.session_names(), names);
-    }
-    let worker = world.open_under(&captain, "of-the-captain", "worker", &shop.dir);
-    assert_eq!(used(), "by-both");
-    let words = ["restart", "of-the-captain", "--sandbox", "none"];
-    let _ = captain.run(&words).refused().error_says("user");
-    assert!(worker.runs());
-    assert_eq!(world.cage_starts().len(), starts + 1);
-
-    let _ = open_worker(&world, &shop.dir, "free", &["--sandbox", "none"]).ok();
-    assert_eq!(world.cage_starts().len(), starts + 1);
-    let _ = open_worker(&world, &shop.dir, "picked", &["--sandbox", "by-default"]).ok();
-    assert_eq!(used(), "by-default");
-    let words = ["restart", "of-the-captain", "--sandbox", "by-rank"];
-    let _ = world.user(&words).ok();
-    assert_eq!(used(), "by-rank");
-    let _ = world.user(&["retire", "picked", "--now"]).ok();
-    let _ = world
-        .user(&["resume", "picked", "--sandbox", "by-both"])
-        .ok();
-    assert_eq!(used(), "by-both");
-}
-
-// VERIFIES sandbox:no-start-without-the-sandbox
-#[test]
-fn no_start_without_the_sandbox() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    let _ = world.open("worker-old", "worker", &shop.dir);
-    let _ = world.user(&["retire", "worker-old", "--now"]).ok();
-    add_task(&captain, "add-login");
-    world.install_cage(&[]);
-    world.configure("[projects.\"~/Projects/shop\"]\nsandbox = \"cage\"\n");
-    let names = world.session_names();
-    let agents = world.agents().len();
-    let starts_nothing = |error: &str| {
-        let words = ["task", "start", "add-login"];
-        let _ = captain.run(&words).refused().error_says(error);
-        assert_eq!(task_status(&captain, "add-login"), "todo");
-        let _ = open_worker(&world, &shop.dir, "late", &[])
-            .refused()
-            .error_says(error);
-        let _ = world
-            .user(&["resume", "worker-old"])
-            .refused()
-            .error_says(error);
-        assert_eq!(world.session_names(), names);
-        assert_eq!(world.agents().len(), agents);
-    };
-
-    world.uninstall("cage");
-    starts_nothing("cage");
-    // The check of its profile works, and only the start fails.
-    world.install_shell_program(
-        "cage",
-        "if [ \"$1\" = --version ]; then exit 0; fi\n\
-         echo 'no user namespaces here' >&2\nexit 1\n",
-    );
-    starts_nothing("no user namespaces here");
-
-    world.install_cage(&[]);
-    let _ = captain.run(&["task", "start", "add-login"]).ok();
-    assert_eq!(task_status(&captain, "add-login"), "doing");
-    missing_profile_stops_only_its_own_openings();
-    session_comes_back_only_with_its_sandbox();
-}
-
-/// A resume and a restart take the sandbox from the key, and keep the agent.
-#[track_caller]
-fn session_comes_back_only_with_its_sandbox() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let runs = world.open("worker-runs", "worker", &shop.dir);
-    world.open("worker-ended", "worker", &shop.dir).end();
-    world.wait_for_session("worker-ended", "state", "ended");
-    let restart = ["restart", "worker-runs"];
-    let resume = ["resume", "worker-ended"];
-
-    world.configure("[ranks.worker]\nsandbox = \"nowhere\"\n");
-    let before = world.sessions();
-    for words in [restart, resume] {
-        let output = world.user(&words).ends_with(78);
-        let _ = output.says("ranks.worker.sandbox").says("nowhere");
-        assert_eq!(world.sessions(), before, "after {words:?}");
-        assert_eq!(world.agents().len(), 1, "after {words:?}");
-        assert!(runs.runs(), "after {words:?}");
-    }
-
-    world.configure("[ranks.worker]\nagent = \"nowhere\"\n");
-    for words in [restart, resume] {
-        let _ = world.user(&words).ok();
-        world.wait_for_session(words[1], "state", "idle");
-        assert_eq!(world.agent(words[1]).program(), "claude");
-    }
-}
-
-/// A key that names a sandbox that does not exist never means no sandbox.
-#[track_caller]
-fn missing_profile_stops_only_its_own_openings() {
-    let world = World::new();
-    world.install_cage(&[]);
-    let shop = world.project("shop");
-    let file = world.path("~/.config/agents-army/config.toml");
-    let file = file.display().to_string();
-    let open = |rank: &str, name: &str, more: &[&str]| {
-        let words = [&["open", rank, "--new", "--name", name][..], more].concat();
-        world.user_in(&shop.dir, &words)
-    };
-    for (number, (configuration, key)) in [
-        (
-            "[ranks.captain]\nsandbox = \"nowhere\"\n",
-            "ranks.captain.sandbox",
-        ),
-        (
-            "[sandbox]\ndefault = \"nowhere\"\n\n[ranks.worker]\nsandbox = \"cage\"\n",
-            "sandbox.default",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        world.configure(configuration);
-        // The worker takes its sandbox from another key.
-        let _ = open("worker", &format!("worker-{number}"), &[]).ok();
-        assert_eq!(world.cage_starts().len(), number);
-        let names = world.session_names();
-        let agents = world.agents().len();
-        let output = open("captain", "late", &[]).ends_with(78);
-        let _ = output.says(&file).says(key).says("nowhere");
-        assert_eq!(world.session_names(), names, "with {key}");
-        assert_eq!(world.agents().len(), agents, "with {key}");
-        // The user picks another one for this session.
-        let name = format!("captain-{number}");
-        let _ = open("captain", &name, &["--sandbox", "none"]).ok();
-        assert_eq!(world.cage_starts().len(), number);
-    }
-}
-
 // VERIFIES sandbox:commands-work-the-same-inside
 #[test]
 fn commands_work_the_same_inside() {
@@ -318,8 +51,8 @@ fn commands_work_the_same_inside() {
     world.install_cage(&["--no-network", &close]);
 
     let mut results = Vec::new();
-    for (task, sandbox) in [("outside", "none"), ("inside", "cage")] {
-        world.configure(&format!("[sandbox]\ndefault = \"{sandbox}\"\n"));
+    for (task, agent) in [("outside", "claude"), ("inside", "caged")] {
+        world.configure(&format!("[agents]\ndefault = \"{agent}\"\n"));
         add_task(&captain, task);
         let _ = captain.run(&["task", "start", task]).ok();
         let worker = world.agent(&format!("worker-{task}"));
@@ -374,7 +107,9 @@ fn each_command(worker: &Agent, task: &str) -> Vec<String> {
             assert!(value.get(*field).is_some(), "no `{field}` in {value}");
         }
         let values: Vec<String> = fields.iter().map(|one| value[*one].to_string()).collect();
-        values.join(" ").replace(task, "<task>")
+        let values = values.join(" ").replace(task, "<task>");
+        // The two sessions differ in the command of their agent.
+        values.replace("\"caged\"", "\"claude\"")
     };
     let of_a_session = ["name", "rank", "superior", "task", "agent", "dir"];
     let own = worker.run(&["whoami", "--json"]).ok().json();
@@ -483,19 +218,24 @@ fn folders_exist_before_the_start() {
         "strict",
         "for folder in \"$1\" \"$2\"; do\n  if ! [ -d \"$folder\" ]; then\n    \
          echo \"$folder is missing\" >&2\n    exit 1\n  fi\ndone\n\
-         printf '%s\\n' \"$1\" \"$2\" \"$AGENTS_ARMY_SOCKET\" \"$AGENTS_ARMY_SCRATCH\" > \"$HOME/seen\"\n\
+         case \"$5\" in\n  queue | --version) ;;\n  *) printf '%s\\n' \"$1\" \"$2\" \
+         \"$AGENTS_ARMY_SOCKET\" \"$AGENTS_ARMY_SCRATCH\" \"$AGENTS_ARMY_SOCKET_DIR\" \
+         > \"$HOME/seen\" ;;\nesac\n\
          shift 3\nexec \"$@\"\n",
     );
-    world.write(
-        "~/.config/agents-army/sandboxes/strict.toml",
-        "command = [\"strict\", \"{socket_dir}\", \"{scratch}\", \"--\", \"{agent}\"]\n",
-    );
-    world.configure("[sandbox]\ndefault = \"strict\"\n");
+    let words = ["strict", "{socket_dir}", "{scratch}", "--", "claude"];
+    world.enable_agent("limited", &words, "claude");
+    world.configure("[agents]\ndefault = \"limited\"\n");
     let fits = |worker: &Agent| {
         let seen = world.read("~/seen");
         let seen: Vec<&Path> = seen.lines().map(Path::new).collect();
         assert_eq!(seen[2].parent(), Some(seen[0]));
         assert_eq!(seen[3], seen[1]);
+        assert_eq!(seen[4], seen[0]);
+        for path in &seen {
+            let real = path.canonicalize().unwrap();
+            assert_eq!(real.as_os_str(), path.as_os_str());
+        }
         let (socket_dir, scratch) = folders_of(worker);
         assert_eq!(seen[..2], [socket_dir.as_path(), &scratch]);
         assert!(socket_dir.is_dir() && scratch.is_dir());
@@ -510,6 +250,34 @@ fn folders_exist_before_the_start() {
     let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
     let _ = world.user(&["resume", "worker-shop"]).ok();
     let _ = fits(&world.agent("worker-shop"));
+    folders_stay_the_same();
+}
+
+/// A new folder at the same path does not show in a sandbox that opened the
+/// first one.
+#[track_caller]
+fn folders_stay_the_same() {
+    let world = World::new();
+    world.install_cage(&[]);
+    world.configure("[agents]\ndefault = \"caged\"\n");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let (socket_dir, scratch) = folders_of(&worker);
+    let folders = || {
+        [&socket_dir, &scratch].map(|folder| {
+            let folder = fs::metadata(folder).unwrap();
+            (folder.dev(), folder.ino())
+        })
+    };
+    let before = folders();
+    let _ = worker.run(&["whoami"]).ok();
+    for end in [Service::stop, Service::crash] {
+        end(&world.service);
+        world.start_service();
+        assert_eq!(folders(), before);
+        let _ = worker.run(&["whoami"]).ok().says("worker-shop");
+    }
+    assert_eq!(world.cage_starts().len(), 1);
 }
 
 // VERIFIES sandbox:sandbox-is-checked-from-inside
@@ -518,23 +286,38 @@ fn sandbox_is_checked_from_inside() {
     let world = World::new();
     let shop = world.project("shop");
     world.write(&format!("{PYTHON_FOLDER}/mark"), "");
-    let worker = world.open("worker-shop", "worker", &shop.dir);
     world.install_cage(&[]);
+    let worker = world.open("worker-shop", "worker", &shop.dir);
     let (socket_dir, scratch) = folders_of(&worker);
-    let (socket_dir, scratch) = (
-        socket_dir.display().to_string(),
-        scratch.display().to_string(),
-    );
+    let socket_dir = socket_dir.display().to_string();
+    let scratch = scratch.display().to_string();
     let python = world.path(PYTHON_FOLDER).display().to_string();
     let state = world.state_dir().display().to_string();
-    let closed = [
-        format!("--close={}", world.runtime_dir().display()),
-        format!("--close={}", world.path("~/.local/share").display()),
-        format!("--close={state}"),
-    ];
+    let sockets = world.runtime_dir().display().to_string();
+    let settings = world.path("~/.config/agents-army").display().to_string();
+    let runtime = format!("--close={sockets}");
+    let data = format!("--close={}", world.path("~/.local/share").display());
+    let whole_state = format!("--close={state}");
+    let above_settings = format!("--close={}", world.path("~/.config").display());
     let socket = format!("--write={socket_dir}");
     let own = format!("--write={scratch}");
     let environment = format!("--open={python}");
+    let read_settings = format!("--open={settings}");
+    // A sandbox that opens each need, and nothing else.
+    let right = [
+        &runtime,
+        &data,
+        &whole_state,
+        &above_settings,
+        &socket,
+        &own,
+        &environment,
+        &read_settings,
+    ];
+    let without = |closed: &[&String]| -> Vec<&String> {
+        let options = right.iter().copied();
+        options.filter(|option| !closed.contains(option)).collect()
+    };
     let check = |options: &[&String], more: &[&str]| {
         let mut words = vec!["cage"];
         words.extend(options.iter().map(|option| option.as_str()));
@@ -543,15 +326,10 @@ fn sandbox_is_checked_from_inside() {
         words.extend(["agents-army", "doctor", "sandbox"]);
         worker.run_program(&words)
     };
-    let [runtime, data, whole_state] = &closed;
 
-    let good = check(
-        &[runtime, data, whole_state, &socket, &own, &environment],
-        &[],
-    )
-    .ok();
+    let good = check(&right, &[]).ok();
     // No socket: nothing works.
-    let output = check(&[runtime, data, whole_state, &own, &environment], &[]).refused();
+    let output = check(&without(&[&socket]), &[]).refused();
     let said = |output: &Output| output.stdout.to_lowercase().contains("no command");
     assert!(output.stdout.contains(&socket_dir), "{output}");
     assert!(said(&output) && !said(&good), "{output}");
@@ -562,47 +340,33 @@ fn sandbox_is_checked_from_inside() {
         let new = lines.any(|line| line.contains(name) && !good.stdout.contains(line));
         assert!(new, "no `{name}` in {output}");
     };
-    names(
-        &check(&[runtime, data, whole_state, &socket, &environment], &[]).refused(),
-        &scratch,
-    );
+    names(&check(&without(&[&own]), &[]).refused(), &scratch);
     let read_only = format!("--open={scratch}");
-    let options = [
-        runtime,
-        data,
-        whole_state,
-        &socket,
-        &read_only,
-        &environment,
-    ];
+    let options = [&without(&[&own])[..], &[&read_only]].concat();
     names(&check(&options, &[]).refused(), &scratch);
-    names(
-        &check(&[runtime, data, whole_state, &socket, &own], &[]).ok(),
-        &python,
-    );
-    let options = [runtime, data, whole_state, &socket, &own, &environment];
-    for variable in ["AGENTS_ARMY_SCRATCH", "AGENTS_ARMY_SOCKET"] {
-        names(
-            &check(&options, &["env", "-u", variable]).refused(),
-            variable,
-        );
-    }
+    names(&check(&without(&[&environment]), &[]).ok(), &python);
+    let variable = "AGENTS_ARMY_SCRATCH";
+    let output = check(&right, &["env", "-u", variable]).refused();
+    names(&output, variable);
 
-    // An open part of the state that no session needs.
-    names(
-        &check(&[runtime, data, &socket, &own, &environment], &[]).refused(),
-        &state,
-    );
+    // What is open without a need: the state, one part of it, the other sockets,
+    // and the configuration for writing.
+    names(&check(&without(&[&whole_state]), &[]).refused(), &state);
     world.write(&format!("{state}/log/mark"), "");
     let log = format!("--open={state}/log");
-    let options = [
-        runtime,
-        data,
-        whole_state,
-        &socket,
-        &own,
-        &environment,
-        &log,
-    ];
+    let options = [&right[..], &[&log]].concat();
     names(&check(&options, &[]).refused(), &format!("{state}/log"));
+    names(&check(&without(&[&runtime]), &[]).refused(), &sockets);
+    let options = without(&[&above_settings, &read_settings]);
+    names(&check(&options, &[]).refused(), &settings);
+
+    // All three are open, so nothing limits this session.
+    let free = worker.run(&["doctor", "sandbox"]).ok();
+    for name in [&settings, &scratch, &format!("{state}/log")] {
+        assert!(!free.stdout.contains(name.as_str()), "{free}");
+    }
+    let free = worker.run(&["doctor", "sandbox", "--json"]).ok().json();
+    let checks = free["checks"].as_array().unwrap();
+    let skipped = checks.iter().all(|check| check["result"] == "skipped");
+    assert!(skipped && !checks.is_empty(), "{free}");
 }

@@ -61,11 +61,7 @@ fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
     if !own.join("HEAD").is_file() {
         return Ok(None);
     }
-    // Only the folder of a worktree names the one that all worktrees share.
-    let named = read(&own.join("commondir"))?;
-    let is_linked_worktree = named.is_some();
-    let shared = named.map_or_else(|| own.clone(), |shared| own.join(shared.trim()));
-    let shared = fs::canonicalize(shared)?;
+    let (shared, is_linked_worktree) = shared_by(&own)?;
     let has_no_files = is_git_folder || (!is_linked_worktree && is_bare(&shared)?);
     Ok(Some(Checkout {
         top: top.to_owned(),
@@ -74,6 +70,37 @@ fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
         is_linked_worktree,
         has_no_files,
     }))
+}
+
+/// The folder that all worktrees share, from the git folder of one checkout, and
+/// whether this checkout is a linked worktree.
+fn shared_by(own: &Path) -> io::Result<(PathBuf, bool)> {
+    let own = fs::canonicalize(own)?;
+    let Some(named) = read(&own.join("commondir"))? else {
+        return Ok((own, false));
+    };
+    // A session can write this file in its own git folder. Only a repository
+    // itself holds the folders of its worktrees, so no other one belongs to it.
+    let shared = fs::canonicalize(own.join(named.trim())).ok();
+    let shared = shared.filter(|shared| {
+        let worktrees = fs::canonicalize(shared.join("worktrees")).ok();
+        worktrees.is_some() && worktrees.as_deref() == own.parent()
+    });
+    let is_linked_worktree = shared.is_some();
+    Ok((shared.unwrap_or(own), is_linked_worktree))
+}
+
+/// Whether the `.git` in a folder leads to this repository. A folder that nobody
+/// can read leads nowhere.
+fn leads_to(top: &Path, shared: &Path) -> bool {
+    let git = top.join(".git");
+    let own = if git.is_dir() {
+        Some(git)
+    } else {
+        named_folder(top).ok().flatten()
+    };
+    own.and_then(|own| shared_by(&own).ok())
+        .is_some_and(|(found, _)| found == shared)
 }
 
 impl Checkout {
@@ -117,7 +144,8 @@ fn checkout_that_owns(shared: &Path) -> io::Result<PathBuf> {
         named = value_in(&second, "[core]", "worktree").or(named);
     }
     let checkout = named.and_then(|path| fs::canonicalize(shared.join(path)).ok());
-    if let Some(checkout) = checkout {
+    // A repository can name each folder, also the one of another project.
+    if let Some(checkout) = checkout.filter(|checkout| leads_to(checkout, shared)) {
         return Ok(checkout);
     }
     if let Some(above) = shared.parent() {

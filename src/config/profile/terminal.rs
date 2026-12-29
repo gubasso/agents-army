@@ -30,7 +30,6 @@ const fn action(path: &'static str) -> Field {
 
 impl Profile for Terminal {
     const FOLDER: &'static str = "terminals";
-    const EVERYTHING_NEEDS_IT: bool = true;
     const SHIPPED: &'static [(&'static str, &'static str)] = &[(
         "kitty",
         include_str!("../../../assets/terminals/kitty.toml"),

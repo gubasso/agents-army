@@ -59,6 +59,7 @@ mod tests {
             rank,
             superior: under(superior),
             agent: "robin".to_owned(),
+            profile: None,
             state: State::Idle,
             dir: "/shop".into(),
             project: None,

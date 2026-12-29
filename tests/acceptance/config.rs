@@ -378,11 +378,48 @@ fn mistake_is_found_before_the_start() {
     }
     let _ = world.open("other", "worker", &shop.dir);
     each_profile_of_a_session_counts(&world, &shop.dir);
+    each_entry_of_the_agents_is_right();
     listing_refuses_each_mistake();
     missing_agent_stops_only_its_own_openings();
     missing_default_agent_has_no_stand_in();
     missing_place_stops_each_opening();
     missing_profile_stops_no_script_without_need();
+}
+
+/// A mistake in an entry stops everything, as each one in `config.toml`.
+#[track_caller]
+fn each_entry_of_the_agents_is_right() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let with = |entry: &str| {
+        let above = "[[agents.list]]\nid = \"claude\"\ncommand = [\"claude\"]\n";
+        world.write(CONFIG, &format!("{above}\n[[agents.list]]\n{entry}\n"));
+        world.user(&["doctor", "config"])
+    };
+    let open = ["open", "worker", "--new", "--name", "late"];
+    let path = world.path("~/tools/claude").display().to_string();
+    for command in [
+        "[\"claude\"]",
+        "[\"~/tools/claude\"]",
+        &format!("[{path:?}]"),
+    ] {
+        let entry = format!("id = \"other\"\ncommand = {command}\nprofile = \"claude\"");
+        let _ = with(&entry).ok();
+    }
+    for wrong in [
+        "id = \"claude\"\ncommand = [\"claude\"]",
+        "id = \"Two Words\"\ncommand = [\"claude\"]\nprofile = \"claude\"",
+        "command = [\"claude\"]\nprofile = \"claude\"",
+        "id = \"other\"\nprofile = \"claude\"",
+        "id = \"other\"\ncommand = [\"tools/claude\"]\nprofile = \"claude\"",
+        "id = \"other\"\ncommand = [\"./claude\"]\nprofile = \"claude\"",
+    ] {
+        let doctor = with(wrong);
+        assert_eq!(doctor.code, 78, "{wrong}: {doctor}");
+        let _ = doctor.says("config.toml");
+        let _ = world.user_in(&shop.dir, &open).ends_with(78);
+        assert_eq!(world.session_names(), Vec::<String>::new());
+    }
 }
 
 /// A command that the mistake in this line of the configuration stops.
@@ -411,13 +448,27 @@ fn listing_refuses_each_mistake() {
     let _ = world.user(&["config", "list"]).ok();
 
     let origin = world.path(CONFIG).display().to_string();
-    for (section, key, folder) in [
-        ("agents", "default", "agents"),
-        ("ranks.worker", "agent", "agents"),
-        ("sandbox", "default", "sandboxes"),
-        ("ranks.worker", "sandbox", "sandboxes"),
-        ("places", "terminal", "terminals"),
-        ("places", "desktop", "desktops"),
+    // An entry with no profile stops only its own agent.
+    world.enable_agent("ghost", &["ghost"], "nowhere");
+    listing_refuses("an entry with no profile");
+    let doctor = world.user(&["doctor", "config", "--json"]).ends_with(78);
+    let missing = world.path("~/.config/agents-army/agents/nowhere.toml");
+    let missing = missing.display().to_string();
+    for problem in doctor.json()["problems"].as_array().unwrap() {
+        assert_eq!(problem["origin"], origin, "{doctor}");
+        assert_eq!(problem["stops"], missing, "{doctor}");
+    }
+    let _ = world
+        .user(&["doctor", "config"])
+        .ends_with(78)
+        .never_says(NOTHING_NEW);
+    world.disable_agent("ghost");
+
+    for (section, key) in [
+        ("agents", "default"),
+        ("ranks.worker", "agent"),
+        ("places", "terminal"),
+        ("places", "desktop"),
     ] {
         let above = "\n".repeat(36);
         world.configure(&format!("{above}[{section}]\n{key} = \"nowhere\"\n"));
@@ -426,12 +477,7 @@ fn listing_refuses_each_mistake() {
         let doctor = world.user(&["doctor", "config", "--json"]).ends_with(78);
         // Without a terminal or a desktop, no session and no script starts.
         let stops_all = section == "places";
-        let missing = format!("~/.config/agents-army/{folder}/nowhere.toml");
-        let stopped = if stops_all {
-            "everything".to_owned()
-        } else {
-            world.path(&missing).display().to_string()
-        };
+        let stopped = if stops_all { "everything" } else { &name };
         let report = doctor.json();
         let problems = report["problems"].as_array().unwrap();
         assert!(!problems.is_empty(), "{name}: {doctor}");
@@ -525,7 +571,7 @@ fn missing_default_agent_has_no_stand_in() {
     }
 }
 
-/// A script needs no agent and no sandbox.
+/// A script needs no agent.
 #[track_caller]
 fn missing_profile_stops_no_script_without_need() {
     let world = World::new();
@@ -535,8 +581,6 @@ fn missing_profile_stops_no_script_without_need() {
     for (number, (section, key, runs)) in [
         ("agents", "default", true),
         ("ranks.worker", "agent", true),
-        ("sandbox", "default", true),
-        ("ranks.worker", "sandbox", true),
         ("places", "terminal", false),
         ("places", "desktop", false),
     ]
@@ -588,11 +632,11 @@ fn missing_place_stops_each_opening() {
     }
 }
 
-/// A mistake in the profile of a terminal, a sandbox, or a desktop stops each
+/// A mistake in the profile of an agent, a terminal, or a desktop stops each
 /// session that uses it.
 #[track_caller]
 fn each_profile_of_a_session_counts(world: &World, dir: &Path) {
-    world.install_cage(&[]);
+    world.install_agent(&AgentProfile::new("robin"));
     let sessions = world.session_names();
     let open = |name: &str| {
         let words = ["open", "worker", "--new", "--tab", "--name", name];
@@ -605,9 +649,9 @@ fn each_profile_of_a_session_counts(world: &World, dir: &Path) {
             "[actions]\nlist = [\"lark\", \"list\"]\nopen = 5\n",
         ),
         (
-            "[sandbox]\ndefault = \"cage\"\n",
-            "sandboxes/cage.toml",
-            "command = 5\n",
+            "[ranks.worker]\nagent = \"robin\"\n",
+            "agents/robin.toml",
+            "process = 5\n",
         ),
         (
             "[places]\ndesktop = \"roost\"\n",
@@ -782,6 +826,14 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
     let folder = of_plain.display().to_string();
     let words = ["worktree", "add", "--quiet", "-b", "login", &folder];
     seal.git_in(&plain, &words);
+    // `core.worktree` names a folder of another repository.
+    let far = world.path("~/Projects/far.git");
+    let of_far = world.path("~/Projects/far");
+    let git_folder = format!("--separate-git-dir={}", far.display());
+    let folder = of_far.display().to_string();
+    seal.git(&["clone", "--quiet", &git_folder, ".", &folder]);
+    let other = shop.dir.display().to_string();
+    seal.git_in(&far, &["config", "core.worktree", &other]);
     for (folder, root) in [
         (deep.as_path(), &shop.dir),
         (login, &shop.dir),
@@ -790,6 +842,7 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
         (&proj.join(".bare"), &proj),
         (&proj.join("login"), &proj),
         (&of_plain, &plain),
+        (&of_far, &far),
     ] {
         let root = root.display().to_string();
         assert_eq!(context(folder), root, "in {}", folder.display());
@@ -814,7 +867,7 @@ fn list_shows_the_values_in_use() {
     ));
     let of_the_project = format!("project\t{file}:12\tagents.default=\"codex\"");
     let of_the_user = format!("user\t{file}:2\trun.jobs=6");
-    let of_the_program = "default\t-\tsandbox.default=\"none\"";
+    let of_the_program = "default\t-\tranks.worker.quiet=true";
 
     let from_the_project = world.user_in(&shop.dir, &["config", "list"]).ok();
     let from_a_worktree = world.user_in(&login, &["config", "list"]).ok();
@@ -823,9 +876,17 @@ fn list_shows_the_values_in_use() {
     for list in [&from_the_project, &from_a_worktree, &with_the_option] {
         assert_eq!(lines_of(list, "agents.default"), [of_the_project.as_str()]);
         assert_eq!(lines_of(list, "run.jobs"), [of_the_user.as_str()]);
-        assert_eq!(lines_of(list, "sandbox.default"), [of_the_program]);
+        assert_eq!(lines_of(list, "ranks.worker.quiet"), [of_the_program]);
         let unset = "default\t-\tplaces.desktop=<unset>";
         assert_eq!(lines_of(list, "places.desktop"), [unset]);
+        // The whole list is one value, with the line of its first entry.
+        let agents = lines_of(list, "agents.list");
+        assert_eq!(agents.len(), 1, "{list}");
+        let place = format!("user\t{file}:20\tagents.list=");
+        assert!(agents[0].starts_with(&place), "{list}");
+        for id in ["\"claude\"", "\"codex\""] {
+            assert!(agents[0].contains(id), "{list}");
+        }
         holds_each_key(&world, &keys_of(list));
     }
 
@@ -964,6 +1025,7 @@ fn options_show_what_exists() {
     // Each key of the contracts that holds no name of the user.
     for key in [
         "agents.default",
+        "agents.list",
         "general.home",
         "inbox.notify",
         "messages.inline",
@@ -978,7 +1040,6 @@ fn options_show_what_exists() {
         "run.jobs",
         "run.variables",
         "run.watch",
-        "sandbox.default",
     ] {
         let count = keys.iter().filter(|known| **known == key).count();
         assert_eq!(count, 1, "`{key}` in {keys:#?}");
@@ -993,7 +1054,6 @@ fn options_show_what_exists() {
         "ranks.<rank>.agent",
         "ranks.<rank>.args",
         "ranks.<rank>.quiet",
-        "ranks.<rank>.sandbox",
         "scripts.checks.\"<id>\"",
     ] {
         let count = keys.iter().filter(|known| **known == key).count();
@@ -1047,9 +1107,7 @@ fn shown_value_is_the_used_value() {
             default,
         ),
         (
-            format!(
-                "[ranks.worker]\nagent = \"codex\"\n{section}]\nagent = \"pi\"\nsandbox = \"none\"\n"
-            ),
+            format!("[ranks.worker]\nagent = \"codex\"\n{section}]\nagent = \"pi\"\n"),
             ("pi", "project", Some(4)),
             ("codex", "user", Some(2)),
         ),
@@ -1082,10 +1140,6 @@ fn shown_value_is_the_used_value() {
         "default\t-\tranks.worker.agent=\"claude\"".to_owned(),
     ];
     assert_eq!(levels.lines().collect::<Vec<_>>(), expected);
-    let sandbox = get(&shop.dir, "ranks.worker.sandbox");
-    assert_eq!(sandbox["value"], "none");
-    assert_eq!(sandbox["level"], "project");
-    assert_eq!(sandbox["line"], 5);
 }
 
 // VERIFIES config:secret-is-no-value

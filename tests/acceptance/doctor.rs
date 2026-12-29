@@ -91,21 +91,22 @@ fn shows(output: &Output, check: &Value) {
 fn version_of_an_agent_fits(world: &World) {
     let file = "~/.config/agents-army/agents/claude.toml";
     let profile = world.read(file);
+    let mut table: toml::Table = profile.parse().unwrap();
+    let version = table["version"].as_table_mut().unwrap();
+    version.insert("lowest".into(), "1.4.0".into());
+    world.write(file, &table.to_string());
     let with = |command: &str| {
-        let mut table: toml::Table = profile.parse().unwrap();
-        let words = ["sh", "-c", command].map(toml::Value::from).to_vec();
-        let version = table["version"].as_table_mut().unwrap();
-        version.insert("lowest".into(), "1.4.0".into());
-        version.insert("command".into(), words.into());
-        world.write(file, &table.to_string());
+        let words = ["sh", "-c", command, "{dir}", "{socket_dir}", "{scratch}"];
+        world.enable_agent("claude", &words, "claude");
         checks(world)
     };
-    for fits in ["1.4.0", "1.4.0-rc1", "1.10.0"] {
+    // The first number with a dot counts, else the first number.
+    for fits in ["1.4.0", "1.4.0-rc1", "1.10.0", "1 of 1.4.0", "2 or 1"] {
         let checks = with(&format!("echo claude {fits}"));
         let failed = with_result(&checks, "agents", "failed");
         assert!(failed.is_empty(), "{fits}: {failed:?}");
     }
-    for old in ["1.3.9", "1.3.9-rc1"] {
+    for old in ["1.3.9", "1.3.9-rc1", "9 of 1.3.9", "1 or 2"] {
         let checks = with(&format!("echo claude {old}"));
         let check = failure(&checks, "agents", &["claude"]);
         let next = check["next"].as_str().unwrap();
@@ -127,7 +128,19 @@ fn version_of_an_agent_fits(world: &World) {
     let seen = world.read(seen);
     assert!(!seen.is_empty(), "no version in {}", doctor.screen());
     assert!(seen.lines().all(|line| line == "no"), "{seen}");
+
+    // Outside a session, the three folders of the command are one new empty
+    // folder, where the command runs.
+    let _ = with("echo \"$(pwd)|$0|$1|$2|$(ls -A)\" >> ~/folders; echo 1.4.0");
+    let seen = world.read("~/folders");
+    assert!(!seen.is_empty());
+    for line in seen.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        assert!(parts[1..4].iter().all(|part| *part == parts[0]), "{seen}");
+        assert_eq!(parts[4], "", "{seen}");
+    }
     world.write(file, &profile);
+    world.enable_agent("claude", &["claude"], "claude");
 }
 
 // VERIFIES doctor:each-problem-has-a-next-step
@@ -154,9 +167,9 @@ fn each_problem_has_a_next_step() {
     problem("places", &["lark"]);
 
     world.install_cage(&[]);
-    world.configure(&format!("{PLACES}[sandbox]\ndefault = \"cage\"\n"));
+    world.configure(&format!("{PLACES}[agents]\ndefault = \"caged\"\n"));
     world.uninstall("cage");
-    problem("sandbox", &["cage"]);
+    problem("agents", &["cage"]);
 
     world.configure(&format!("{MISTAKE}{PLACES}"));
     problem("config", &["config.toml", "heron"]);
@@ -339,9 +352,8 @@ fn doctor_runs_on_a_broken_host() {
     for category in CATEGORIES {
         assert!(!results(&broken, category).is_empty(), "{category}");
     }
-    // The agents and the sandboxes in use stand in the configuration.
+    // The agents in use stand in the configuration.
     skipped("agents", "config");
-    skipped("sandbox", "config");
     world.configure(PLACES);
 
     // Outside tools are missing or fail.

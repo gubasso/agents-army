@@ -9,7 +9,8 @@ pub struct Problem {
     pub line: Option<usize>,
     pub message: String,
     pub next: String,
-    /// `everything`, or the file whose users the mistake stops.
+    /// `everything`, the file whose users the mistake stops, or the key whose value
+    /// it is.
     pub stops: String,
 }
 
@@ -25,10 +26,10 @@ impl Problem {
         }
     }
 
-    /// The same mistake, where it stops only the users of one file.
+    /// The same mistake, where it stops only the users of one file or key.
     #[must_use]
-    pub fn of_the_users_of(mut self, file: &str) -> Self {
-        file.clone_into(&mut self.stops);
+    pub fn of_the_users_of(mut self, source: &str) -> Self {
+        source.clone_into(&mut self.stops);
         self
     }
 

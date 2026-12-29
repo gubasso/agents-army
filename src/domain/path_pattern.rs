@@ -55,6 +55,34 @@ impl From<PathPattern> for String {
     }
 }
 
+/// The files of a conversation: a folder that the user trusts, and the names below
+/// it, which can hold `*`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Below {
+    pub folder: String,
+    pub names: Vec<String>,
+}
+
+impl Below {
+    /// Split the path of a profile before its first `*` or `{conversation}`, and put
+    /// the id in. Without either, only the file itself stands below the folder.
+    pub fn of(files: &str, conversation: &str, home: &str) -> Option<Self> {
+        const ID: &str = "{conversation}";
+        let first = [files.find('*'), files.find(ID)];
+        let end = first.into_iter().flatten().min().unwrap_or(files.len());
+        let (folder, names) = files.split_at(files[..end].rfind('/')?);
+        let folder = PathPattern::parse(&format!("{folder}/")).ok()?;
+        let names = names.split('/').filter(|name| !matches!(*name, "" | "."));
+        let names: Vec<String> = names.map(|name| name.replace(ID, conversation)).collect();
+        // It would lead out of the folder.
+        let leads_out = names.iter().any(|name| name == "..");
+        (!leads_out).then(|| Self {
+            folder: folder.expand(home),
+            names,
+        })
+    }
+}
+
 /// Whether an expanded pattern fits a full path.
 pub fn fits(pattern: &str, path: &str) -> bool {
     let mut names = path.split('/');
@@ -155,6 +183,22 @@ mod tests {
         assert_eq!(expand("~/"), "/home/me");
         assert_eq!(expand("/a/~b"), "/a/~b");
         assert_eq!(expand("/"), "/");
+    }
+
+    #[test]
+    fn the_folder_of_a_conversation_ends_before_the_first_star_or_id() {
+        for (files, folder, names) in [
+            ("~/.a/b/{conversation}.jsonl", "/me/.a/b", &["1.jsonl"][..]),
+            ("~/.a/*/x-{conversation}", "/me/.a", &["*", "x-1"]),
+            ("~/a-*/b/{conversation}", "/me", &["a-*", "b", "1"]),
+            ("/{conversation}/*/log", "/", &["1", "*", "log"]),
+            ("~/a/log", "/me/a", &["log"]),
+        ] {
+            let below = Below::of(files, "1", "/me").unwrap();
+            assert_eq!(below.folder, folder, "{files}");
+            assert_eq!(below.names, names, "{files}");
+        }
+        assert_eq!(Below::of("~/a/*/../../{conversation}", "1", "/me"), None);
     }
 
     #[test]

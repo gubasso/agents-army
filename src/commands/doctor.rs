@@ -1,6 +1,5 @@
 //! `doctor agents` and `doctor config`.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::client;
@@ -10,6 +9,7 @@ use crate::cli::config::ContextArgs;
 use crate::cli::doctor::DoctorCommand;
 use crate::domain::check::Verdict;
 use crate::protocol::{Ask, Exit, Failure, Reply, Request};
+use crate::service::InUse;
 use crate::{service, ui};
 
 /// How long the check waits for a service that hangs.
@@ -37,23 +37,32 @@ fn agents(as_json: bool) -> Result<Exit, Failure> {
     })
 }
 
-/// The agent of each live session, or why nobody knows them.
-fn agents_of_the_sessions() -> Result<BTreeSet<String>, String> {
+/// What the live sessions use, or why nobody knows it.
+fn agents_of_the_sessions() -> Result<InUse, String> {
     let runtime = folders::runtime();
     let runtime = runtime.ok_or("the service has no folder: `XDG_RUNTIME_DIR` is not set")?;
     let request = Request::List {
         live: true,
         dir: None,
     };
-    match client::call(&runtime, &request, Some(LIMIT), NO_AGENTS) {
-        Ok(Reply::Sessions(sessions)) => {
-            // An agent without a rank belongs to no session.
-            let own = sessions.into_iter().filter(|one| one.rank.is_some());
-            Ok(own.map(|session| session.agent).collect())
-        }
-        Ok(_) => Err(client::wrong_answer(NO_AGENTS).why),
-        Err(failure) => Err(failure.why),
-    }
+    let ask = |request: &Request| {
+        let answer = client::call(&runtime, request, Some(LIMIT), NO_AGENTS);
+        answer.map_err(|failure| failure.why)
+    };
+    let (Reply::Sessions(sessions), Reply::Agents(agents)) =
+        (ask(&request)?, ask(&Request::Agents)?)
+    else {
+        return Err(client::wrong_answer(NO_AGENTS).why);
+    };
+    // An agent without a rank belongs to no session.
+    let own = sessions.into_iter().filter(|one| one.rank.is_some());
+    let alone = agents
+        .into_iter()
+        .filter(|one| one.command.is_none() && one.in_use);
+    Ok(InUse {
+        ids: own.map(|session| session.agent).collect(),
+        profiles: alone.map(|one| one.profile).collect(),
+    })
 }
 
 fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {

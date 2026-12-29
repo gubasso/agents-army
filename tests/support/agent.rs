@@ -28,6 +28,11 @@ pub enum Way {
     Terminal,
 }
 
+/// The arguments that start a session, and the ones that continue it.
+const START: &str = "start = [\"--name={name}\", \"--rules={rules}\", \"--\", \"{message}\"]\n";
+const RESUME: &str =
+    "resume = [\"--resume={conversation}\", \"--name={name}\", \"--rules={rules}\"]\n";
+
 /// The profile of a fake agent, which the test writes as a normal file.
 #[derive(Clone, Debug)]
 pub struct AgentProfile {
@@ -60,7 +65,7 @@ impl AgentProfile {
             settings_installed: true,
             tokens_in_two_fields: false,
             path_in_two_fields: false,
-            process: Vec::new(),
+            process: vec![name.to_owned()],
         }
     }
 
@@ -102,7 +107,8 @@ impl AgentProfile {
         self
     }
 
-    /// The names and the paths of the program of a running agent.
+    /// The names and the paths of the program of a running agent. Without this,
+    /// it is the name of the agent.
     #[must_use]
     pub fn process(mut self, names: &[&str]) -> Self {
         self.process = names.iter().map(|name| (*name).to_owned()).collect();
@@ -158,18 +164,11 @@ impl AgentProfile {
     #[must_use]
     pub fn toml(&self) -> String {
         let name = &self.name;
-        let mut text = format!(
-            "start = [\"{name}\", \"--name={{name}}\", \"--rules={{rules}}\", \"--\", \"{{message}}\"]\n"
-        );
+        let mut text = START.to_owned();
         if self.has("resume") {
-            let _ = writeln!(
-                text,
-                "resume = [\"{name}\", \"--resume={{conversation}}\", \"--name={{name}}\", \"--rules={{rules}}\"]"
-            );
+            text += RESUME;
         }
-        if !self.process.is_empty() {
-            let _ = writeln!(text, "process = {:?}", self.process);
-        }
+        let _ = writeln!(text, "process = {:?}", self.process);
         if self.has("quiet") {
             text += "quiet = [\"--no-notifications\"]\n";
         }
@@ -189,8 +188,7 @@ impl AgentProfile {
             // A terminal cuts the space at the end of an empty input line.
             text += "input_line = '^> ?(.*)$'\n";
         }
-        text += "\n[version]\nlowest = \"1.0.0\"\n";
-        let _ = writeln!(text, "command = [\"{name}\", \"--version\"]");
+        text += "\n[version]\nlowest = \"1.0.0\"\nargs = [\"--version\"]\n";
         text += "\n[message]\n";
         text += match self.way {
             Way::Command => "way = \"command\"\n",
@@ -199,10 +197,7 @@ impl AgentProfile {
             Way::Terminal => "way = \"terminal\"\n",
         };
         if self.way == Way::Command {
-            let _ = writeln!(
-                text,
-                "command = [\"{name}\", \"queue\", \"{{conversation}}\", \"{{message}}\"]"
-            );
+            text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";
         }
         text += "\n[message.answers]\n";
         for (event, _) in self.events() {

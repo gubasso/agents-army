@@ -9,6 +9,7 @@ use serde_json::Value;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use super::enabled::List;
 use super::key::{Key, unknown_key};
 use super::options::{Setting, settings};
 use super::problem::Problem;
@@ -16,6 +17,9 @@ use super::types::Config;
 use crate::domain::keyboard::{self, Conflict, Prefix};
 use crate::domain::path_pattern::NoPath;
 use crate::domain::secret;
+
+/// The key with the agents that the user enabled.
+pub const LIST: [&str; 2] = ["agents", "list"];
 
 /// The value of one key, or `None` where it is hidden.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +39,10 @@ pub struct Checked {
     pub problems: Vec<Problem>,
     /// Whether nobody can read the file, so that what it sets stays unknown.
     pub is_closed: bool,
+    /// The line of each id in `agents.list`.
+    pub agents: BTreeMap<String, usize>,
+    /// Whether a mistake in `agents.list` hides which agents the user enabled.
+    pub hides_the_agents: bool,
 }
 
 /// Read a file and check each key of it.
@@ -176,7 +184,11 @@ impl Walk<'_> {
             return;
         }
         if let Some(setting) = key.setting() {
-            self.value(&key, line, setting, value);
+            if key == Key::of(&LIST) {
+                self.agents(&key, line, place, value);
+            } else {
+                self.value(&key, line, setting, value);
+            }
         } else if !settings().iter().any(|setting| setting.starts_with(&key.0)) {
             self.unknown(&key, line);
         } else if let (Some(table), Some(values)) = (place.get_ref().as_table(), value.as_table()) {
@@ -192,11 +204,44 @@ impl Walk<'_> {
         }
     }
 
-    fn value(&mut self, key: &Key, line: usize, setting: &Setting, value: &toml::Value) {
-        if holds_a_secret(value) {
+    /// Take the list of the agents, or name each mistake in it.
+    fn agents(
+        &mut self,
+        key: &Key,
+        line: usize,
+        place: &Spanned<DeValue<'_>>,
+        value: &toml::Value,
+    ) {
+        if self.hides_a_secret(key, line, value) {
+            self.checked.hides_the_agents = true;
+            return;
+        }
+        let list = List::read(line, place.get_ref(), value, self.bytes);
+        self.checked.agents = list.lines;
+        if list.mistakes.is_empty() {
+            let value = serde_json::to_value(list.entries).unwrap_or_default();
+            self.keep(key, list.line.unwrap_or(line), Some(value));
+        } else {
+            self.checked.hides_the_agents = true;
+        }
+        for mistake in list.mistakes {
+            self.add(mistake.line, mistake.message, &mistake.fix);
+        }
+    }
+
+    /// Whether a value holds a secret, which is a mistake.
+    fn hides_a_secret(&mut self, key: &Key, line: usize, value: &toml::Value) -> bool {
+        let is_secret = holds_a_secret(value);
+        if is_secret {
             let message = format!("`{key}` holds a secret, and the configuration takes none");
             self.add(line, message, &format!("remove the secret from `{key}`"));
             self.keep(key, line, None);
+        }
+        is_secret
+    }
+
+    fn value(&mut self, key: &Key, line: usize, setting: &Setting, value: &toml::Value) {
+        if self.hides_a_secret(key, line, value) {
             return;
         }
         // The types say what a value is, so each value is read alone with them.
@@ -335,7 +380,7 @@ ranks.captain.edits = true
         has_one_problem("refresh.notice_at = -1", 1, "a number of tokens");
         has_one_problem("run.command_timeout = \"soon\"", 1, "a duration");
         has_one_problem("run.variables = [\"A=B\"]", 1, "names of variables");
-        has_one_problem("agents.default = \"../x\"", 1, "the name of a profile");
+        has_one_problem("agents.default = \"../x\"", 1, "the id of an agent");
         has_one_problem("places.default = \"\"", 1, "the name of a desktop");
         has_one_problem("general.home = \"here\"", 1, "a folder");
         has_one_problem("inbox.prefix = \"b\"", 1, "ctrl or alt");
@@ -347,6 +392,78 @@ ranks.captain.edits = true
         );
         has_one_problem("run = 5", 1, "a table");
         has_one_problem("agents.default.name = \"claude\"", 1, "a string");
+    }
+
+    // VERIFIES agents:command-comes-only-from-the-list
+    #[test]
+    fn each_mistake_of_an_agent_has_its_line() {
+        let list = |rest: &str| format!("[[agents.list]]\nid = \"a\"\ncommand = [\"a\"]\n{rest}");
+        for (rest, line, words) in [
+            ("comand = 1", 4, "`comand`"),
+            ("profile = \"../x\"", 4, "`profile`"),
+            (
+                "[[agents.list]]\nid = \"a\"\ncommand = [\"b\"]",
+                5,
+                "two entries",
+            ),
+            ("[[agents.list]]\ncommand = [\"b\"]", 4, "an `id`"),
+            (
+                "[[agents.list]]\ncommand = [\"b\"]\nid = \"B\"",
+                6,
+                "an `id`",
+            ),
+            ("[[agents.list]]\nid = \"b\"", 4, "a `command`"),
+            (
+                "[[agents.list]]\nid = \"b\"\ncommand = []",
+                6,
+                "a `command`",
+            ),
+            (
+                "[[agents.list]]\nid = \"b\"\ncommand = \"b\"",
+                6,
+                "a `command`",
+            ),
+            (
+                "[[agents.list]]\nid = \"b\"\ncommand = [\"./b\"]",
+                6,
+                "a `command`",
+            ),
+            (
+                "[[agents.list]]\nid = \"b\"\ncommand = [\"b\", 1]",
+                6,
+                "a `command`",
+            ),
+        ] {
+            has_one_problem(&list(rest), line, words);
+        }
+        has_one_problem("agents.list = \"claude\"", 1, "a list of tables");
+        has_one_problem("agents.list = [\"claude\"]", 1, "a list of tables");
+        has_one_problem("\nagents.list = []", 2, "no entry");
+        // One entry with several mistakes names each one.
+        let text = "[[agents.list]]\nid = \"A\"\ncomand = [\"a\"]\n";
+        let lines: Vec<usize> = problems(text).iter().map(|(line, _)| *line).collect();
+        assert_eq!(lines, [1, 2, 3]);
+    }
+
+    // VERIFIES config:shown-value-is-the-used-value
+    #[test]
+    fn the_list_of_agents_is_one_value() {
+        let text = "[agents]\ndefault = \"b\"\n\n[[agents.list]]\nid = \"a\"\ncommand = [\"a\"]\n\n\
+                    [[agents.list]]\ncommand = [\"cage\", \"\", \"b\"]\nid = \"b\"\nprofile = \"a\"\n";
+        let checked = check("config.toml", text.as_bytes());
+        assert_eq!(checked.problems, []);
+        let own = &checked.entries[&LIST.map(str::to_owned)[..]];
+        assert_eq!(own.line, Some(4));
+        let expected = serde_json::json!([
+            {"id": "a", "command": ["a"]},
+            {"id": "b", "command": ["cage", "", "b"], "profile": "a"},
+        ]);
+        assert_eq!(own.value, Some(expected));
+        let lines: Vec<usize> = checked.agents.into_values().collect();
+        assert_eq!(lines, [5, 10]);
+        let text = "[agents]\nlist = [\n  { id = \"a\", command = [\"a\"] },\n]\n";
+        let checked = check("config.toml", text.as_bytes());
+        assert_eq!(checked.entries[&LIST.map(str::to_owned)[..]].line, Some(3));
     }
 
     #[test]
@@ -376,6 +493,10 @@ ranks.captain.edits = true
             (format!("[ranks.worker]\nargs = [\"--model={token}\"]"), 2),
             (format!("[ranks.worker]\nargs = {pair:?}"), 2),
             (format!("agents.default = \"{token}\""), 1),
+            (
+                format!("[[agents.list]]\nid = \"a\"\ncommand = [\"a\", \"{token}\"]"),
+                1,
+            ),
             (format!("run.jobs = \"{token}\""), 1),
         ] {
             let checked = check("config.toml", text.as_bytes());

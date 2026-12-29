@@ -1,12 +1,11 @@
 # Codex, which codex-session starts with one of its accounts.
 
-start = ["codex-session", "--", "--config=developer_instructions={rules}", "{message}"]
-resume = ["codex-session", "--", "resume", "{conversation}", "--config=developer_instructions={rules}"]
+start = ["--", "--config=developer_instructions={rules}", "{message}"]
+resume = ["--", "resume", "{conversation}", "--config=developer_instructions={rules}"]
 quiet = ["--config=tui.notifications=false"]
 process = ["codex-session", "codex", "codex.js"]
 skills = "~/.agents/skills"
 cannot = [
-  "message.when_idle",
   "input_line",
   "conversation.context_tokens",
   "conversation.author",
@@ -18,8 +17,14 @@ cannot = [
   "message.answers.compacted",
 ]
 
+[version]
+# The first version that finds the account of a conversation for each command.
+lowest = "0.2.0"
+args = ["version"]
+
 [message]
-way = "event"
+way = "command"
+args = ["--", "queue", "--thread={conversation}", "--message={message}"]
 
 [message.answers]
 started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'

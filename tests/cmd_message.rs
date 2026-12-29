@@ -65,12 +65,16 @@ fn is_delivered(world: &World, line: &str) -> bool {
 fn install_robin_with_a_giver(world: &World) {
     let robin = AgentProfile::new("robin").way(Way::Command);
     world.install_agent(&robin);
-    let own = "command = [\"robin\", \"queue\", \"{conversation}\", \"{message}\"]";
-    let other = "command = [\"giver\", \"{conversation}\", \"{message}\", \"{name}\"]";
+    let own = "args = [\"queue\", \"{conversation}\", \"{message}\"]";
+    let other = "args = [\"queue\", \"{conversation}\", \"{message}\", \"{name}\"]";
     let profile = robin.toml();
     assert!(profile.contains(own), "{profile}");
     let place = "~/.config/agents-army/agents/robin.toml";
     world.write(place, &profile.replace(own, other));
+    // The command of the entry gets the arguments of a start and of a message.
+    let text = "if [ \"$1\" = queue ]; then shift; exec giver \"$@\"; fi\nexec robin \"$@\"";
+    world.install_shell_program("tool", text);
+    world.enable_agent("robin", &["tool"], "robin");
 }
 
 // VERIFIES messages:message-arrives-once
@@ -264,14 +268,91 @@ fn the_command_of_an_agent_gets_the_text_as_one_argument() {
     assert_eq!(rest, text);
     assert_eq!(argv[3], "one");
     assert_eq!(run.dir(), world.state_dir());
-    // With it, the command counts as a part of the session.
-    let socket = "AGENTS_ARMY_SOCKET";
-    assert_eq!(run.env(socket), robin.env(socket));
+    // With the socket, the command counts as a part of the session.
+    for place in [
+        "AGENTS_ARMY_SOCKET",
+        "AGENTS_ARMY_SOCKET_DIR",
+        "AGENTS_ARMY_SCRATCH",
+    ] {
+        assert!(run.env(place).is_some());
+        assert_eq!(run.env(place), robin.env(place));
+    }
     for mark in marks {
         assert_eq!(run.env(mark), None);
     }
     // The login shell of the user gives the environment.
     assert_eq!(run.env("EDITOR"), Some("quill"));
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn a_message_goes_through_the_command_of_the_entry() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").way(Way::Command);
+    world.install_disabled_agent(&robin);
+    let text = "echo \"$1 $2 $3 $4\" >> ~/starts; shift 3; exec robin \"$@\"";
+    world.install_shell_program("tool", text);
+    let command = ["tool", "{dir}", "{socket_dir}", "{scratch}"];
+    world.enable_agent("robin-safe", &command, "robin");
+    let starts = || world.read("~/starts").lines().count();
+    let shop = world.project("shop");
+    let robin = open(&world, &shop.dir, "one", "robin-safe");
+    send(&world, "one", "The first text.");
+    arrives_once(&robin, "The first text.");
+    let own = |variable: &str| robin.env(variable).unwrap().to_owned();
+    let expected = format!(
+        "{} {} {} queue",
+        shop.dir.display(),
+        own("AGENTS_ARMY_SOCKET_DIR"),
+        own("AGENTS_ARMY_SCRATCH")
+    );
+    let log = world.read("~/starts");
+    assert_eq!(log.lines().last(), Some(&*expected), "{log}");
+    let before = starts();
+
+    // Without its entry, or with another profile there, no command starts.
+    robin.wait_until_idle();
+    world.disable_agent("robin-safe");
+    let waits = |text: &str| {
+        let output = world.user(&["message", "one", text]).ok();
+        let _ = output.says("waits for the next event");
+        never_within(A_MOMENT, "a start", || (starts() != before).then_some(()));
+    };
+    waits("The second text.");
+    world.enable_agent("robin-safe", &command, "claude");
+    waits("The third text.");
+    robin.start_turn("Go on.");
+    arrives_once(&robin, "The second text.");
+    arrives_once(&robin, "The third text.");
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn an_agent_of_the_user_needs_a_command_with_no_folder_of_a_session() {
+    let world = World::new();
+    world.install_disabled_agent(&AgentProfile::new("robin").way(Way::Command));
+    world.install_shell_program("tool", "echo x >> ~/starts; exec robin \"$@\"");
+    // The id of the entry is not the name of its profile.
+    world.enable_agent("robin-safe", &["tool"], "robin");
+    let shop = world.project("shop");
+    let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
+    robin.start_turn("Hello.");
+    robin.end_turn();
+    let name = world.unknown_session(&shop.dir);
+    send(&world, &name, "The first text.");
+    arrives_once(&robin, "The first text.");
+    robin.wait_until_idle();
+    let before = world.read("~/starts");
+
+    world.install_shell_program("tool", "echo x >> ~/starts; shift; exec robin \"$@\"");
+    world.enable_agent("robin-safe", &["tool", "{scratch}"], "robin");
+    let output = world.user(&["message", &name, "The second text."]).ok();
+    let _ = output.says("waits for the next event");
+    never_within(A_MOMENT, "a start", || {
+        (world.read("~/starts") != before).then_some(())
+    });
+    robin.start_turn("Go on.");
+    arrives_once(&robin, "The second text.");
 }
 
 // VERIFIES messages:message-starts-with-its-state

@@ -1,28 +1,28 @@
 //! What an opening does, before it changes something.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::home::{self, HomeFolder};
 use super::{NOT_OPENED, refused};
-use crate::config::profile::{self, agent::Agent};
-use crate::config::{Configuration, Context, Problem};
+use crate::config::profile::agent::Agent;
+use crate::config::{Configuration, Context};
 use crate::domain::brief::Brief;
+use crate::domain::enabled::{Enabled, is_id};
 use crate::domain::home::Home;
 use crate::domain::name::{NoName, SessionName, USER, of_a_session};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::path_pattern::PathPattern;
 use crate::domain::rank::Rank;
 use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_of_the_chain};
+use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
 use crate::service::Service;
 use crate::service::by_hand::{ByHand, of_the_project};
-use crate::service::config::{must_be_right, unknown_profile};
+use crate::service::config::must_be_right;
 use crate::service::people::People;
-use crate::service::places;
 use crate::service::sessions::{failed, unknown};
-
-/// The only sandbox that this version can use.
-const NO_SANDBOX: &str = "none";
+use crate::service::{agents, places};
 
 /// An order whose form is right.
 pub struct Draft<'a> {
@@ -46,7 +46,7 @@ pub struct New {
     pub superior: Superior,
     pub superior_name: Option<String>,
     pub home: HomeFolder,
-    pub agent: String,
+    pub agent: Enabled,
     pub profile: Agent,
     pub configuration: Configuration,
     /// What the caller has to know about the new session.
@@ -79,6 +79,14 @@ impl<'a> Draft<'a> {
         let name = name.map_err(|error| wrong_name(&error))?;
         if let Some(name) = &name {
             name.fits(rank, None).map_err(|error| wrong_name(&error))?;
+        }
+        if let Some(id) = order.agent.as_deref().filter(|id| !is_id(id)) {
+            let why = format!(
+                "`{}` is no id of an agent. An id has 1 to 64 characters of `a-z`, `0-9`, and `-`",
+                visible(id)
+            );
+            let next = "Give an id of `agents-army agent list` with `--agent`.";
+            return Err(wrong_use("agents/id", why).next(next));
         }
         match order.scope.as_deref() {
             None if rank.needs_a_scope() => {
@@ -201,7 +209,12 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     } else {
         general
     };
-    must_name_profiles(service, draft, &configuration)?;
+    // A mistake in what the order names counts also where a session fits and nothing
+    // opens.
+    let asked = draft.order.agent.as_deref();
+    let folders = &service.folders;
+    let agent = agents::choose(folders, &configuration, draft.rank, asked, NOT_OPENED)?;
+    places::must_exist(folders, &configuration, NOT_OPENED)?;
     // A second general is never an answer to `--new`.
     if (!draft.order.is_new || draft.rank == Rank::General)
         && let Some(session) = fitting(&sessions, &wanted)
@@ -216,7 +229,8 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         && draft.caller.is_none()
         && !draft.order.is_new
     {
-        must_not_leave_out(&of_the_project(&by_hand, project), draft)?;
+        let enabled = configuration.agents().unwrap_or_default();
+        must_not_leave_out(&of_the_project(&by_hand, project), &enabled, draft)?;
     }
     let warnings = match &home.project {
         Some(project) if draft.rank == Rank::Captain => {
@@ -243,8 +257,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
             of_a_session(draft.rank, captain, after, is_in_use)
         }
     };
-    let (agent, profile) = agent(service, draft, &configuration)?;
-    must_need_no_sandbox(draft.rank, &configuration)?;
+    let profile = agents::profile_of(folders, &configuration, &agent, NOT_OPENED)?;
     Ok(Plan::New(Box::new(New {
         name,
         superior,
@@ -258,25 +271,16 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     })))
 }
 
-/// No sandbox works in this version.
-fn must_need_no_sandbox(rank: Rank, configuration: &Configuration) -> Result<(), Failure> {
-    let sandbox = configuration.text(&["ranks", rank.name(), "sandbox"]);
-    if let Some(sandbox) = sandbox.filter(|sandbox| sandbox != NO_SANDBOX) {
-        let why = format!("the session needs the sandbox `{sandbox}`, and no sandbox works yet");
-        return Err(refused("sandbox/none-works", why).next(format!(
-            "Set `ranks.{}.sandbox` to `{NO_SANDBOX}`, where the session can work with no sandbox.",
-            rank.name()
-        )));
-    }
-    Ok(())
-}
-
 /// The user can adopt an agent of the project in place of a new session.
-fn must_not_leave_out(agents: &[&ByHand], draft: &Draft<'_>) -> Result<(), Failure> {
+fn must_not_leave_out(
+    agents: &[&ByHand],
+    enabled: &[Enabled],
+    draft: &Draft<'_>,
+) -> Result<(), Failure> {
     if agents.is_empty() {
         return Ok(());
     }
-    let command = |agent: &&ByHand| {
+    let command = |agent: &ByHand, id: Option<&str>| {
         let mut words = vec![
             "agents-army",
             "adopt",
@@ -284,8 +288,9 @@ fn must_not_leave_out(agents: &[&ByHand], draft: &Draft<'_>) -> Result<(), Failu
             draft.rank.name(),
         ];
         for (option, value) in [
-            ("--superior", &draft.order.superior),
-            ("--scope", &draft.order.scope),
+            ("--agent", id),
+            ("--superior", draft.order.superior.as_deref()),
+            ("--scope", draft.order.scope.as_deref()),
         ] {
             if let Some(value) = value {
                 words.extend([option, value]);
@@ -294,10 +299,30 @@ fn must_not_leave_out(agents: &[&ByHand], draft: &Draft<'_>) -> Result<(), Failu
         // No argument of a command holds a NUL character.
         shlex::try_join(words).unwrap_or_default()
     };
-    let why = "agents that you started by hand run in this project";
-    let mut failure = refused("sessions/by-hand", why)
-        .next("Adopt one with its command below, or open a new session with `--new`.");
-    failure.commands = agents.iter().map(command).collect();
+    let mut why = "agents that you started by hand run in this project".to_owned();
+    let mut commands = Vec::new();
+    for agent in agents {
+        match agent.choices(enabled)[..] {
+            [] => {
+                let profiles = agent.profiles.join("`, `");
+                let _ = write!(
+                    why,
+                    ". `{}` has the profile `{profiles}`, and no entry of `agents.list` has it",
+                    agent.name
+                );
+            }
+            // Only here is it sure which command starts the agent again.
+            [_] if agent.profiles.len() == 1 => commands.push(command(agent, None)),
+            ref all => commands.extend(all.iter().map(|one| command(agent, Some(&one.id)))),
+        }
+    }
+    let next = if commands.is_empty() {
+        "Add an entry with this profile to `agents.list`, or open a new session with `--new`."
+    } else {
+        "Adopt one with its command below, or open a new session with `--new`."
+    };
+    let mut failure = refused("sessions/by-hand", why).next(next);
+    failure.commands = commands.into();
     Err(failure)
 }
 
@@ -377,7 +402,8 @@ fn must_not_wait_for_its_return(
     };
     if draft.order.is_bare {
         // The way back needs the agent of the general, and a tab as an opening does.
-        must_have_no_mistake(service, &ended.agent)?;
+        let agent = agents::with_the_id(configuration, &ended.agent, NOT_OPENED)?;
+        agents::profile_of(&service.folders, configuration, &agent, NOT_OPENED)?;
         if !draft.order.is_here {
             places::must_be_right(&service.folders, configuration, NOT_OPENED)?;
         }
@@ -452,64 +478,5 @@ fn home_of_the_general(service: &Service, general: &Configuration) -> Result<Pat
             );
             Err(refused("sessions/no-folder", why).next("Give the key another folder."))
         }
-    }
-}
-
-/// Each profile that a key names for this order is there, also where a session fits
-/// and nothing opens.
-fn must_name_profiles(
-    service: &Service,
-    draft: &Draft<'_>,
-    configuration: &Configuration,
-) -> Result<(), Failure> {
-    let key = ["ranks", draft.rank.name(), "agent"];
-    if draft.order.agent.is_none()
-        && let Some(problem) = unknown_profile::<Agent>(&service.folders, configuration, &key)
-    {
-        return Err(wrong_agent(&problem));
-    }
-    places::must_exist(&service.folders, configuration, NOT_OPENED)
-}
-
-fn must_have_no_mistake(service: &Service, agent: &str) -> Result<(), Failure> {
-    let loaded = profile::load::<Agent>(&service.folders, agent);
-    let problems = loaded.and_then(|loaded| loaded.content.err());
-    let first = problems.as_ref().and_then(|all| all.first());
-    first.map_or(Ok(()), |problem| Err(wrong_agent(problem)))
-}
-
-fn wrong_agent(problem: &Problem) -> Failure {
-    let why = problem.text();
-    let failure = Failure::new(Exit::Configuration, "agents/mistake", NOT_OPENED, why);
-    failure.next(problem.next.clone())
-}
-
-/// The agent of the session, by the option or else by the configuration.
-fn agent(
-    service: &Service,
-    draft: &Draft<'_>,
-    configuration: &Configuration,
-) -> Result<(String, Agent), Failure> {
-    let key = ["ranks", draft.rank.name(), "agent"];
-    let name = draft
-        .order
-        .agent
-        .clone()
-        .or_else(|| configuration.text(&key));
-    let name = name.unwrap_or_default();
-    let known = profile::is_name(&name)
-        .then(|| profile::load::<Agent>(&service.folders, &name))
-        .flatten();
-    let Some(loaded) = known else {
-        let why = format!("no agent profile is named `{name}`");
-        let failure = refused("agents/unknown", why);
-        return Err(failure.next("Run `agents-army agent list`, which shows each one."));
-    };
-    match loaded.content {
-        Ok(profile) => Ok((name, profile)),
-        Err(problems) => Err(problems.first().map_or_else(
-            || refused("agents/mistake", format!("the profile `{name}` is wrong")),
-            wrong_agent,
-        )),
     }
 }

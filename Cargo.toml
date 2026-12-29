@@ -71,6 +71,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 shlex = "2.0.1"
 strsim = "0.11.1"
+tempfile = "3.27.0"
 thiserror = "2.0.27"
 tokio = { version = "1.55.1", default-features = false, features = ["rt", "net", "signal", "io-util", "macros", "time", "process", "sync"] }
 toml = "1.2.3"

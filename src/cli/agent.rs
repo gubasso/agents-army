@@ -7,7 +7,7 @@ use crate::domain::session::Event;
 
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
-    /// Show each agent profile.
+    /// Show each agent that a session can use, and each profile that no agent has.
     #[command(after_help = "\
 Exit codes:
   0  the list was shown
@@ -25,7 +25,7 @@ Exit codes:
   1  the command failed, or the agent needs no settings
   2  wrong use")]
     Settings {
-        /// The name of the agent profile.
+        /// The id of an agent, or the name of an agent profile.
         agent: String,
     },
 }

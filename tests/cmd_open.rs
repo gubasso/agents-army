@@ -456,6 +456,51 @@ fn the_user_adopts_an_agent_before_another_one_opens() {
     let _ = world.user_in(&shop.dir, &words).refused();
 }
 
+// VERIFIES sessions:unknown-session-is-offered-first
+#[test]
+fn the_offer_of_an_agent_names_each_entry_that_fits() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    agent.wait_until_idle();
+    let name = world.unknown_session(&shop.dir);
+    let offers = |refusal: &support::Output| -> Vec<String> {
+        let lines = refusal.stderr.lines();
+        let lines = lines.filter_map(|line| line.strip_prefix("run: "));
+        lines.map(str::to_owned).collect()
+    };
+    let adopt = format!("agents-army adopt {name} worker");
+    let open = || world.user_in(&shop.dir, &["open", "worker"]).refused();
+    assert_eq!(offers(&open()), std::slice::from_ref(&adopt));
+
+    world.enable_agent("safe", &["env", "claude"], "claude");
+    let with = |id: &str| format!("{adopt} --agent {id}");
+    assert_eq!(offers(&open()), [with("claude"), with("safe")]);
+
+    // Two profiles count, and one entry has one of them. The program does not take
+    // the agent by itself.
+    let heron = AgentProfile::new("heron").without_its_settings();
+    world.install_agent(&heron);
+    let finch = AgentProfile::new("finch").process(&["heron"]);
+    world.install_disabled_agent(&finch.without_its_settings());
+    let blog = world.project("blog");
+    let _ = world.agent_on(world.in_lark(&blog.dir, &["heron"]).main());
+    let other = world.unknown_session(&blog.dir);
+    let refusal = world.user_in(&blog.dir, &["open", "worker"]).refused();
+    let offer = format!("agents-army adopt {other} worker --agent heron");
+    assert_eq!(offers(&refusal), [offer]);
+    world.disable_agent("heron");
+
+    // No entry has the profile, so no command can adopt it.
+    world.enable_agent("pi", &["pi"], "pi");
+    world.disable_agent("claude");
+    world.disable_agent("safe");
+    let refusal = open();
+    assert_eq!(offers(&refusal), [] as [String; 0]);
+    let refusal = refusal.error_says(&name).error_says("`claude`");
+    let _ = refusal.error_says("`agents.list`");
+}
+
 // --- Names -------------------------------------------------------------------
 
 // VERIFIES sessions:session-has-its-own-name
@@ -797,12 +842,8 @@ fn an_agent_that_does_not_start_here_leaves_no_session() {
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
-    let profile = AgentProfile::new("robin").toml();
-    let start = format!("start = [\"{}\"", program.display());
-    world.write(
-        "~/.config/agents-army/agents/robin.toml",
-        &profile.replacen("start = [\"robin\"", &start, 1),
-    );
+    world.install_disabled_agent(&AgentProfile::new("robin"));
+    world.enable_agent("robin", &[&program.display().to_string()], "robin");
     let words = ["agents-army", "open", "worker", "--here", "--agent=robin"];
     let terminal = world.in_terminal_with(&words, &shop.dir, support::WIDE, &[]);
     assert_eq!(terminal.wait_for_the_end(), 1);
@@ -1586,11 +1627,8 @@ fn no_agent_takes_a_start_back() {
     fs::write(&program, "#!/missing/interpreter\n").unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let profile = AgentProfile::new("robin").toml();
-    let start = format!("start = [\"{}\"", program.display());
-    world.write(
-        "~/.config/agents-army/agents/robin.toml",
-        &profile.replacen("start = [\"robin\"", &start, 1),
-    );
+    world.write("~/.config/agents-army/agents/robin.toml", &profile);
+    world.enable_agent("robin", &[&text(&program)], "robin");
     // The shell of the user becomes an agent while its command still opens.
     let line = "agents-army open worker --here --new --name=one --agent=robin 2> \"$HOME/end\" &\n\
                 until [ -e \"$HOME/waits\" ]; do sleep 0.02; done\n\
@@ -1649,9 +1687,9 @@ fn a_chain_has_one_captain_for_each_project() {
 #[test]
 fn no_file_of_a_project_reaches_the_session() {
     let world = World::new();
-    world.install_agent(&AgentProfile::new("codex"));
+    world.install_agent(&AgentProfile::new("robin"));
     let shop = world.project("shop");
-    let surprise = "[agents]\ndefault = \"codex\"\n\n[ranks.worker]\nargs = [\"--model=loose\"]\n";
+    let surprise = "[agents]\ndefault = \"robin\"\n\n[ranks.worker]\nargs = [\"--model=loose\"]\n";
     for file in [
         ".agents-army/config.toml",
         ".agents-army.toml",
@@ -1662,13 +1700,14 @@ fn no_file_of_a_project_reaches_the_session() {
     }
     shop.commit(
         ".agents-army/agents/claude.toml",
-        "start = [\"codex\", \"{message}\"]\n",
+        "start = [\"--loose\", \"{message}\"]\n",
     );
     let worker = world.open("worker-shop", "worker", &shop.dir);
     assert_eq!(worker.program(), "claude");
     assert!(!worker.argv().iter().any(|word| word == "--model=loose"));
+    assert!(!worker.argv().iter().any(|word| word == "--loose"));
     let list = world.user_in(&shop.dir, &["config", "list"]).ok();
-    let _ = list.never_says("codex");
+    let _ = list.says("agents.default=\"claude\"");
 }
 
 // VERIFIES config:highest-level-wins
@@ -1716,6 +1755,7 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
             file.display()
         );
         world.install_shell_program(agent, &program);
+        world.enable_agent(agent, &[agent], agent);
         let option = format!("--agent={agent}");
         let words = ["open", "worker", "--new", &option, "--brief", "-"];
         let command = world.command(&words).dir(&shop.dir).stdin(&brief);
@@ -1760,9 +1800,22 @@ fn an_agent_that_cannot_start_is_named() {
         let option = format!("--agent={agent}");
         world.user_in(&shop.dir, &["open", "worker", &option])
     };
-    for unknown in ["robin", "../agents/claude", "/etc/passwd", ""] {
-        let _ = open(unknown).refused().error_says("agents-army agent list");
+    let refusal = open("robin").refused().error_says("`agents.list`");
+    let _ = refusal.error_says("The enabled ones: claude");
+    // No agent can have such an id.
+    let too_long = "a".repeat(65);
+    for wrong in [
+        "A_b",
+        "../agents/claude",
+        "/etc/passwd",
+        "a b",
+        "",
+        &too_long,
+    ] {
+        let _ = open(wrong).ends_with(2).error_says("`--agent`");
     }
+    world.enable_agent("robin", &["robin"], "robin");
+    let _ = open("robin").ends_with(78).error_says("robin.toml");
     world.write(
         "~/.config/agents-army/agents/robin.toml",
         "start = \"robin\"\n",
@@ -1774,8 +1827,7 @@ fn an_agent_that_cannot_start_is_named() {
     let on_no_path = open("robin").refused().error_says("`robin`");
     let _ = on_no_path.error_says("`PATH`");
     // A full path has nothing to do with the `PATH`.
-    let full = profile.replacen("start = [\"robin\"", "start = [\"/missing/robin\"", 1);
-    world.write("~/.config/agents-army/agents/robin.toml", &full);
+    world.enable_agent("robin", &["/missing/robin"], "robin");
     let missing = open("robin").refused().error_says("/missing/robin");
     let _ = missing.never_says("`PATH`");
     world.configure("[agents]\ndefault = \"missing\"\n");
@@ -1784,16 +1836,91 @@ fn an_agent_that_cannot_start_is_named() {
     assert_eq!(world.session_names(), [] as [std::string::String; 0]);
 }
 
-// VERIFIES sandbox:no-start-without-the-sandbox
+// VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn a_sandbox_that_does_not_exist_opens_nothing() {
+fn a_tool_around_the_agent_gets_the_folders_of_the_session() {
+    let world = World::without_service();
+    // A tool opens a folder by its path, so no path goes through a link.
+    let (link, real) = (world.path("~/.local/state"), world.path("~/real-state"));
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    if link.exists() {
+        fs::rename(&link, &real).unwrap();
+    } else {
+        fs::create_dir(&real).unwrap();
+    }
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    world.start_service();
+    let shop = world.project("shop");
+    let log = world.path("~/around.words");
+    let script = format!(
+        "[ -d \"$2\" ] && [ -d \"$3\" ] && printf '%s\\n' \"$@\" > '{}'\n\
+         while [ \"$1\" != -- ]; do shift; done\nshift\n\"$@\"\nexit\n",
+        log.display()
+    );
+    world.install_shell_program("around", &script);
+    let words = [
+        "around",
+        "{dir}",
+        "{socket_dir}",
+        "{scratch}",
+        "{program}",
+        "--",
+        "claude",
+    ];
+    world.enable_agent("safe", &words, "claude");
+    let words = ["open", "worker", "--agent", "safe", "--brief", "-"];
+    let command = world.command(&words).dir(&shop.dir).stdin(BRIEF);
+    let _ = command.run().ok();
+    let worker = world.agent("worker-shop");
+    let _ = worker.wait_until_idle();
+    let text = world.read("~/around.words");
+    let got: Vec<&str> = text.lines().collect();
+    let variable = |name: &str| worker.env(name).unwrap().to_owned();
+    assert_eq!(got[0], shop.dir.display().to_string());
+    assert_eq!(got[1], variable("AGENTS_ARMY_SOCKET_DIR"));
+    assert_eq!(got[2], variable("AGENTS_ARMY_SCRATCH"));
+    let socket = variable("AGENTS_ARMY_SOCKET");
+    assert_eq!(Path::new(&socket).parent().unwrap(), Path::new(got[1]));
+    for folder in &got[1..3] {
+        let folder = Path::new(folder);
+        assert_eq!(folder.canonicalize().unwrap(), folder);
+    }
+    assert!(Path::new(got[3]).is_absolute() && Path::new(got[3]).is_file());
+    assert_eq!(got[4..6], ["--", "claude"]);
+    assert_eq!(got[6], "--name=worker-shop");
+    assert!(worker.first_message().contains(BRIEF));
+    assert_eq!(world.session("worker-shop")["agent"], "safe");
+    let _ = worker.run(&["whoami"]).ok().says("worker-shop");
+}
+
+/// The process of the session started with the old profile, so its events have the
+/// old form.
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn a_change_of_the_list_changes_no_running_agent() {
     let world = World::new();
     let shop = world.project("shop");
-    world.configure("[ranks.worker]\nsandbox = \"cage\"\n");
-    let refusal = world.user_in(&shop.dir, &["open", "worker"]).failed();
-    let _ = refusal.error_says("cage");
-    assert!(world.agents().is_empty());
-    let _ = world.open("captain-shop", "captain", &shop.dir);
+    // This profile does not tell what an agent waits for.
+    world.install_disabled_agent(&AgentProfile::new("robin").without("waits"));
+    world.enable_agent("mine", &["claude"], "claude");
+    let words = ["open", "worker", "--agent", "mine"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let worker = world.agent("worker-shop");
+    let _ = worker.wait_until_idle();
+    let tells_the_wait = || {
+        worker.start_turn("Go on.");
+        worker.wait_for_the_user(support::Wait::Permission);
+        let item = world.wait_for_item("stuck", Some("worker-shop"));
+        assert!(item.to_string().contains("permission"), "{item}");
+        worker.end_turn();
+        world.wait_for_session("worker-shop", "state", "idle");
+    };
+    tells_the_wait();
+    world.enable_agent("mine", &["robin"], "robin");
+    tells_the_wait();
+    world.disable_agent("mine");
+    tells_the_wait();
+    assert_eq!(world.session("worker-shop")["agent"], "mine");
 }
 
 // --- The environment ---------------------------------------------------------
@@ -1919,4 +2046,37 @@ fn a_restart_of_the_service_keeps_each_session() {
     });
     let list = world.user(&["list"]).ok();
     assert_eq!(rows(&list.stdout).len(), 2, "{list}");
+}
+
+/// A sandbox opened both folders at the start of the agent, so a new folder at the
+/// same path would stay closed for it.
+// VERIFIES sandbox:folders-exist-before-the-start
+#[test]
+fn the_folders_of_a_session_stay_the_same_over_a_restart_of_the_service() {
+    use std::os::unix::fs::MetadataExt as _;
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let identities = || {
+        ["AGENTS_ARMY_SOCKET_DIR", "AGENTS_ARMY_SCRATCH"].map(|name| {
+            let data = fs::metadata(worker.env(name).unwrap()).unwrap();
+            (data.dev(), data.ino())
+        })
+    };
+    // An open folder keeps its number, so no new folder can get the same one.
+    let _open = ["AGENTS_ARMY_SOCKET_DIR", "AGENTS_ARMY_SCRATCH"]
+        .map(|name| fs::File::open(worker.env(name).unwrap()).unwrap());
+    let before = identities();
+    world.service.stop();
+    assert_eq!(identities(), before);
+    world.start_service();
+    // The service answers here only after it has the socket of each session.
+    let _ = world.user(&["list"]).ok();
+    assert_eq!(identities(), before);
+    let _ = worker.run(&["whoami"]).ok().says("worker-shop");
+    world.service.crash();
+    world.service.wait_until_ready();
+    let _ = world.user(&["list"]).ok();
+    assert_eq!(identities(), before);
+    let _ = worker.run(&["whoami"]).ok().says("worker-shop");
 }

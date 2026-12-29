@@ -1,4 +1,4 @@
-//! The commands of a profile, with a word in braces for each value.
+//! The arguments of a profile, with a word in braces for each value.
 
 /// A word in braces and its value, such as `name` for `{name}`.
 pub type Word<'a> = (&'a str, &'a str);
@@ -71,7 +71,7 @@ fn place_of_more(command: &[String]) -> Option<usize> {
     }
     // The words up to another `--` belong to a wrapper.
     let own = before.iter().rposition(|part| part == "--");
-    let own = own.map_or(1, |end| end + 1);
+    let own = own.map_or(0, |end| end + 1);
     let holds_its_value = |part: &String| part.starts_with("--") && part.contains('=');
     let last = before.get(own..)?.iter().rposition(holds_its_value)?;
     Some(own + last)
@@ -152,6 +152,8 @@ mod tests {
                     "{message}",
                 ],
             ),
+            (&["--a=1", "{message}"], &["--fast", "--a=1", "{message}"]),
+            (&["--", "{message}"], &["--fast", "--", "{message}"]),
             (&["w", "--", "r", "-a"], &["w", "--", "r", "-a", "--fast"]),
         ] {
             let command = words(command);

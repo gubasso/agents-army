@@ -1,6 +1,7 @@
 //! The load and the check of the configuration.
 
 mod check;
+mod enabled;
 mod key;
 mod levels;
 mod options;

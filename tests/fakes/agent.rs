@@ -59,7 +59,10 @@ fn the_profile_is_toml_with_each_field_of_the_contract() {
         .parse()
         .unwrap();
 
-    assert_eq!(profile["start"][0].as_str(), Some("robin"));
+    // A profile holds only arguments, and the entry holds the command.
+    assert_eq!(profile["start"][0].as_str(), Some("--name={name}"));
+    assert_eq!(profile["process"][0].as_str(), Some("robin"));
+    assert_eq!(profile["version"]["args"][0].as_str(), Some("--version"));
     assert_eq!(profile["message"]["when_idle"].as_str(), Some("terminal"));
     assert_eq!(profile["events"]["turn_ended"].as_str(), Some("on_stop"));
     assert!(profile["events"].get("compacted").is_none());
@@ -432,4 +435,47 @@ fn an_edit_holds_the_fields_that_the_test_gives() {
     assert_eq!(input["path"], second.display().to_string());
     assert_eq!(world.read("~/first.txt"), "new");
     assert!(!second.exists());
+}
+
+#[test]
+fn the_configuration_keeps_the_entries_of_the_agents() {
+    let world = World::before_setup();
+    let file = "~/.config/agents-army/config.toml";
+    assert!(!world.path(file).exists());
+    // With one agent, the text of the test is the whole file.
+    world.configure("[run]\njobs = 2\n");
+    assert_eq!(world.read(file), "[run]\njobs = 2\n");
+
+    let entries = || -> Vec<(String, String)> {
+        let table: toml::Table = world.read(file).parse().unwrap();
+        let list = table["agents"]["list"].as_array().unwrap();
+        list.iter()
+            .map(|entry| ["id", "profile"].map(|field| entry[field].as_str().unwrap().to_owned()))
+            .map(Into::into)
+            .collect()
+    };
+    let of = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        let pairs = pairs.iter();
+        pairs
+            .map(|(id, profile)| ((*id).to_owned(), (*profile).to_owned()))
+            .collect()
+    };
+    world.install_agent(&AgentProfile::new("robin"));
+    world.enable_agent("safe", &["cage", "--", "robin"], "robin");
+    let all = of(&[("claude", "claude"), ("robin", "robin"), ("safe", "robin")]);
+    assert_eq!(entries(), all);
+    assert!(world.read(file).starts_with("[run]\njobs = 2\n"));
+
+    world.configure("[agents]\ndefault = \"safe\"\n");
+    assert_eq!(entries(), all);
+    world.disable_agent("robin");
+    world.install_disabled_agent(&AgentProfile::new("heron"));
+    assert_eq!(entries(), of(&[("claude", "claude"), ("safe", "robin")]));
+
+    // The file shows the default again, also with no text of the test.
+    let world = World::before_setup();
+    world.enable_agent("safe", &["claude"], "claude");
+    assert!(world.read(file).contains("safe"));
+    world.disable_agent("safe");
+    assert_eq!(world.read(file), "");
 }

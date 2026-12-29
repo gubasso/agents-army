@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
 
-use super::config::missing_profiles;
+use super::config::missing;
 use super::focus;
 use super::messages::{caller_of, known};
 use super::people::{People, of_a_session as party_of};
@@ -153,7 +153,7 @@ async fn show_the_general(service: &Service, general: &Session) -> Answer {
     let mut problems = Vec::new();
     if let Ok(mut configuration) = configuration {
         problems.append(&mut configuration.problems);
-        problems.extend(missing_profiles(&service.folders, &configuration));
+        problems.extend(missing(&service.folders, &configuration));
     }
     let warnings = problems.iter().map(Problem::text);
     match focus::show(service, general).await {
@@ -289,7 +289,6 @@ fn create(
     new: &New,
     mut env: Variables,
 ) -> Result<(Session, Start), Failure> {
-    let program = agents::find_program(&new.agent, &new.profile.start[0], &env, NOT_OPENED)?;
     let instructions = Instructions {
         order: draft.brief.as_ref().map(|brief| brief.as_str().to_owned()),
         rules: new.configuration.rules(draft.rank),
@@ -300,7 +299,8 @@ fn create(
         name: new.name.clone(),
         rank: draft.rank,
         superior: new.superior.clone(),
-        agent: new.agent.clone(),
+        agent: new.agent.id.clone(),
+        profile: Some(new.agent.profile().to_owned()),
         state: if new.profile.tells_its_start() {
             State::Starting
         } else {
@@ -319,15 +319,14 @@ fn create(
         instructions: Some(instructions),
     };
     let scratch = service.folders.scratch(session.name.as_str());
+    let mut command = agents::command_of(service, &new.agent, Some(&session), NOT_OPENED)?;
+    // The files of the login shell can change the `PATH` of the terminal.
+    let program = agents::find_program(&new.agent.id, &command[0], &env, NOT_OPENED)?;
+    command[0] = program.display().to_string();
     let message = message_of(new, draft, &session, &scratch);
     let given = with_no_false_heading(&message);
-    let command = command_of(new, &session, &rules, &program, &given)?;
-    for (name, path) in [
-        ("AGENTS_ARMY_SOCKET", service.sessions.socket_of(&session)),
-        ("AGENTS_ARMY_SCRATCH", scratch.clone()),
-    ] {
-        env.insert(name.to_owned(), path.display().to_string());
-    }
+    command.extend(arguments_of(new, &session, &rules, &given)?);
+    env.extend(agents::places_of(service, &session));
 
     let at = |path: &Path| {
         let path = path.display().to_string();
@@ -395,12 +394,11 @@ fn message_of(new: &New, draft: &Draft<'_>, session: &Session, scratch: &Path) -
     first_message(&facts, draft.brief.as_ref())
 }
 
-/// The command of the agent, with its first message.
-fn command_of(
+/// The arguments of the profile, with the first message.
+fn arguments_of(
     new: &New,
     session: &Session,
     rules: &str,
-    program: &Path,
     message: &str,
 ) -> Result<Vec<String>, Failure> {
     let dir = session.dir.display().to_string();
@@ -419,21 +417,19 @@ fn command_of(
     };
     more.extend(new.configuration.texts(&of_the_rank("args")));
     let filled = with_options(template, &fill(template, &words), &more);
-    let mut command = filled.ok_or_else(|| {
+    let arguments = filled.ok_or_else(|| {
         let why = format!(
             "`ranks.{}.args` has no safe place in `start` of the agent `{}`, because such an \
              option can take the message as its value",
             session.rank.name(),
-            new.agent
+            new.agent.id
         );
         Failure::new(Exit::Configuration, "agents/mistake", NOT_OPENED, why).next(
             "Put `--` or an option of the form `--option=value` before `{message}` in the \
              profile, as the agent allows it.",
         )
     })?;
-    // The files of the login shell can change the `PATH` of the terminal.
-    command[0] = program.display().to_string();
-    if command.iter().any(|part| part.len() > LONGEST_ARGUMENT) {
+    if arguments.iter().any(|part| part.len() > LONGEST_ARGUMENT) {
         let (what, next) = if rules.len() > message.len() {
             (
                 "the text of the rules",
@@ -446,7 +442,7 @@ fn command_of(
         let why = format!("{what} has more than {LONGEST_ARGUMENT} bytes");
         return Err(refused("sessions/too-long", why).next(next));
     }
-    Ok(command)
+    Ok(arguments)
 }
 
 /// The caller did not become the agent, so the session never ran.

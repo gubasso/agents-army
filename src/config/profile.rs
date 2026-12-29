@@ -21,8 +21,6 @@ use fields::{Field, Given};
 pub trait Profile: DeserializeOwned {
     /// The folder of the files in the configuration folder.
     const FOLDER: &'static str;
-    /// Whether nothing can start while a key names a profile that is missing.
-    const EVERYTHING_NEEDS_IT: bool = false;
     /// The names and the texts of the shipped profiles.
     const SHIPPED: &'static [(&'static str, &'static str)];
     const FIELDS: &'static [Field];
@@ -142,7 +140,7 @@ mod tests {
         // place where no text can reach the agent in time.
         let no_ability = [
             "version.lowest",
-            "version.command",
+            "version.args",
             "process",
             "cannot",
             "message.answers.needs_user",
@@ -156,7 +154,7 @@ mod tests {
             ("tools.path", "tools.edit"),
             ("tools.deny", "tools.edit"),
             ("fields.tool", "tools.edit"),
-            ("message.command", "message.when_idle"),
+            ("message.args", "message.when_idle"),
         ];
         let whole = parts.iter().find(|(part, _)| *part == path);
         let is_gap = |whole: &str| words(profile, "cannot").iter().any(|gap| gap == whole);
@@ -241,7 +239,7 @@ mod tests {
             let before = &command[command.len() - 2];
             assert!(before == "--" || before.contains('='), "{command:?}");
             if name.ends_with("-session") {
-                assert_eq!(command[..2], [name, "--"]);
+                assert_eq!(command[0], "--");
             }
         }
     }
@@ -252,8 +250,8 @@ mod tests {
             let (own, inner) = (shipped(wrapper), shipped(agent));
             for field in ["start", "resume"] {
                 let own = words(&own, field);
-                assert_eq!(own[..2], [wrapper, "--"]);
-                assert_eq!(own[2..], words(&inner, field)[1..]);
+                assert_eq!(own[0], "--");
+                assert_eq!(own[1..], words(&inner, field)[..]);
             }
             for field in ["events", "fields", "waits", "skills"] {
                 assert_eq!(own[field], inner[field], "{wrapper}: {field}");
@@ -267,10 +265,16 @@ mod tests {
             words(&shipped("codex-session"), "process"),
             ["codex-session", "codex", "codex.js"]
         );
-        // Only a resume finds the account of a conversation.
-        let message = shipped("codex-session")["message"].clone();
-        assert_eq!(message["way"].as_str(), Some("event"));
-        assert!(message.get("command").is_none() && message.get("when_idle").is_none());
+        // A message goes to Codex as every other command that names a conversation.
+        let [own, inner] = ["codex-session", "codex"].map(|name| shipped(name)["message"].clone());
+        assert_eq!(own["way"].as_str(), Some("command"));
+        let words =
+            |message: &toml::Value| -> Vec<String> { message["args"].clone().try_into().unwrap() };
+        assert_eq!(words(&own)[0], "--");
+        assert_eq!(words(&own)[1..], words(&inner)[..]);
+        assert_eq!(own["answers"], inner["answers"]);
+        let version = shipped("codex-session")["version"].clone();
+        assert_eq!(version["args"].as_array().unwrap().len(), 1);
     }
 
     /// Each text for the settings calls the program with an event that the

@@ -109,24 +109,25 @@ fn a_cage_closes_all_but_the_folders_that_it_opens() {
     world.write("~/.ssh/id_ed25519", "a key");
     world.write("~/.local/state/agents-army/items/d1", "an item");
     world.write("~/.local/state/agents-army/scratch/worker/a", "own");
-    let profile: toml::Table = world
-        .read("~/.config/agents-army/sandboxes/cage.toml")
+    let configuration: toml::Table = world
+        .read("~/.config/agents-army/config.toml")
         .parse()
         .unwrap();
+    let agents = configuration["agents"]["list"].as_array().unwrap();
+    assert_eq!(agents[0]["id"].as_str(), Some("claude"));
+    assert_eq!(agents[1]["id"].as_str(), Some("caged"));
     let scratch = world.state_dir().join("scratch/worker");
-    let words: Vec<String> = profile["command"]
+    let words: Vec<String> = agents[1]["command"]
         .as_array()
         .unwrap()
         .iter()
         .map(|word| word.as_str().unwrap())
-        .filter(|word| *word != "{agent}")
         .map(|word| {
             word.replace("{scratch}", &scratch.display().to_string())
                 .replace("{socket_dir}", &world.runtime_dir().display().to_string())
         })
         .collect();
-    let mut argv: Vec<&str> = words.iter().map(String::as_str).collect();
-    argv.push("claude");
+    let argv: Vec<&str> = words.iter().map(String::as_str).collect();
 
     // It refuses a folder that does not exist.
     let refused = world.in_terminal(&argv);

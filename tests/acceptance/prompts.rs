@@ -311,6 +311,13 @@ fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str) {
         starts.find(CommandRun::runs)
     });
     assert_eq!(gh.argv()[1..], ["auth", "login", "--with-token"]);
+    // Without this, an environment that is not there yet would hide a token.
+    wait_for("words and environment of `gh`", || {
+        let environment = fs::read(format!("/proc/{}/environ", gh.pid())).ok()?;
+        let gh = processes().into_iter().find(|one| one.pid == gh.pid())?;
+        (holds(&environment, "HOME=") && gh.argv.ends_with(&["--with-token".to_owned()]))
+            .then_some(())
+    });
     for process in processes() {
         assert!(!process.argv.join(" ").contains(TOKEN), "{process:?}");
         let environment = fs::read(format!("/proc/{}/environ", process.pid));

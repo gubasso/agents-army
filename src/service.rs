@@ -23,7 +23,9 @@ mod rules;
 mod sessions;
 mod stuck;
 
-use std::collections::BTreeSet;
+pub use doctor::InUse;
+
+use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -146,7 +148,7 @@ pub fn check_configuration(folders: &Folders, context: &Context) -> Answer {
 /// session, or why nobody knows them.
 pub fn check_agents(
     folders: &Folders,
-    of_the_sessions: Result<BTreeSet<String>, String>,
+    of_the_sessions: Result<InUse, String>,
 ) -> Result<Vec<Check>, Failure> {
     let what = "The agents were not checked.";
     let failed = |why: String| Failure::new(Exit::Failed, "service/runtime", what, why);
@@ -179,11 +181,18 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let (Some(mut interrupt), Some(mut terminate)) = (interrupt, terminate) else {
         return Ok(());
     };
+    let folder = socket.parent().unwrap_or(runtime);
+    files::create_folder(folder).map_err(no_socket)?;
+    // A sandbox opens these folders by their paths, so no path holds a link.
+    let real = |folder: &Path| fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+    let runtime = &real(runtime);
+    let mut folders = folders.clone();
+    folders.state = real(&folders.state);
     let (sender, mut of_sessions) = mpsc::channel(16);
     let sessions = Sessions::new(state, runtime, sender);
     let not_read = |error: StateError| not_started("service/state", error.to_string());
     let service = Rc::new(Service {
-        folders: folders.clone(),
+        folders,
         messages: Messages::load(&sessions).map_err(not_read)?,
         questions: Records::load(&sessions, "questions").map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,

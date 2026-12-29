@@ -1,7 +1,7 @@
 # Codex.
 
-start = ["codex", "--config=developer_instructions={rules}", "{message}"]
-resume = ["codex", "resume", "{conversation}", "--config=developer_instructions={rules}"]
+start = ["--config=developer_instructions={rules}", "{message}"]
+resume = ["resume", "{conversation}", "--config=developer_instructions={rules}"]
 quiet = ["--config=tui.notifications=false"]
 process = ["codex", "codex.js"]
 skills = "~/.agents/skills"
@@ -19,7 +19,7 @@ cannot = [
 
 [message]
 way = "command"
-command = ["codex", "queue", "--thread={conversation}", "--message={message}"]
+args = ["queue", "--thread={conversation}", "--message={message}"]
 
 [message.answers]
 started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'

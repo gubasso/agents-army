@@ -16,12 +16,11 @@ use crate::config::profile;
 use crate::config::profile::agent::{Agent, Way};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::session::State;
-use crate::service::Service;
-use crate::service::agents::find_program;
 use crate::service::event::SOCKET;
 use crate::service::focus::Target;
 use crate::service::open::LONGEST_ARGUMENT;
 use crate::service::people::{People, Receiver};
+use crate::service::{Service, agents, focus};
 
 const NOT_GIVEN: &str = "The message was not given.";
 
@@ -64,7 +63,7 @@ async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
     if receiver.state == State::Ended || is_gone {
         return Next::AStart;
     }
-    let loaded = profile::load::<Agent>(&service.folders, receiver.agent);
+    let loaded = profile::load::<Agent>(&service.folders, receiver.profile);
     let Some(profile) = loaded.and_then(|loaded| loaded.content.ok()) else {
         return Next::AnEvent;
     };
@@ -88,7 +87,8 @@ async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
 }
 
 /// The command with the first waiting message, or `None` where the agent did not
-/// tell its conversation, or where Linux takes no argument of this size.
+/// tell its conversation, where `agents.list` holds no command for it, or where
+/// Linux takes no argument of this size.
 fn command_of(
     service: &Service,
     people: &People,
@@ -98,16 +98,24 @@ fn command_of(
 ) -> Option<Vec<String>> {
     let first = service.messages.waiting(to).into_iter().next();
     let text = texts(service, people, to, first.as_slice());
-    let (name, dir) = match receiver.target {
-        Target::Session(session) => (&session.name, &session.dir),
-        Target::ByHand(agent) => (&agent.name, &agent.dir),
+    let (name, dir, session) = match receiver.target {
+        Target::Session(session) => (&session.name, &session.dir, Some(session)),
+        Target::ByHand(agent) => (&agent.name, &agent.dir, None),
     };
-    let command = profile.message_command(&[
+    let args = profile.message_args(&[
         ("conversation", receiver.conversation?),
         ("message", text.first().map_or("", String::as_str)),
         ("name", name.as_str()),
         ("dir", &dir.display().to_string()),
     ])?;
+    let configuration = focus::configuration_of(service, receiver.target).ok()?;
+    let enabled = agents::with_the_id(&configuration, receiver.agent, NOT_GIVEN).ok()?;
+    // Under another profile, the entry starts another agent now.
+    if enabled.profile() != receiver.profile {
+        return None;
+    }
+    let mut command = agents::command_of(service, &enabled, session, NOT_GIVEN).ok()?;
+    command.extend(args);
     let fits = command.iter().all(|part| part.len() <= LONGEST_ARGUMENT);
     fits.then_some(command)
 }
@@ -283,14 +291,15 @@ fn start_of(
 ) -> Option<Command> {
     environment::remove_the_marks_of_a_wrapper(&mut env);
     let agent = people.receiver(to)?.agent;
-    let program = find_program(agent, &command[0], &env, NOT_GIVEN);
+    let program = agents::find_program(agent, &command[0], &env, NOT_GIVEN);
     let program = program.map_err(|failure| tracing::warn!("{NOT_GIVEN} {}", failure.why));
     // With a socket, the process is no agent that the user started by hand.
-    let socket = people.session(to).map_or_else(
-        || folders::user_socket(&folders::runtime().unwrap_or_default()),
-        |session| service.sessions.socket_of(session),
-    );
-    env.insert(SOCKET.to_owned(), socket.display().to_string());
+    if let Some(session) = people.session(to) {
+        env.extend(agents::places_of(service, session));
+    } else {
+        let socket = folders::user_socket(&folders::runtime().unwrap_or_default());
+        env.insert(SOCKET.to_owned(), socket.display().to_string());
+    }
     let mut start = Command::new(program.ok()?);
     start.args(&command[1..]).env_clear().envs(env);
     start.current_dir(&service.folders.state);

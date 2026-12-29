@@ -6,31 +6,69 @@
     "agents": {
       "type": "object",
       "properties": {
+        "list": {
+          "description": "Each agent that a session can use, with the command that starts it.",
+          "type": "array",
+          "items": {
+            "description": "One entry of `agents.list`.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The name of the agent in each key, option, and output.",
+                "type": "string"
+              },
+              "command": {
+                "description": "The program that starts the agent, and the words before the arguments of\nthe profile.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "profile": {
+                "description": "The name of the profile, where it is not the id.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "command"
+            ]
+          },
+          "default": [
+            {
+              "id": "claude",
+              "command": [
+                "claude"
+              ]
+            }
+          ],
+          "x-type": "list of tables",
+          "x-accepted": "one or more tables with `id`, `command`, and an optional `profile`"
+        },
         "default": {
           "description": "The agent of each session that no other key gives one.",
-          "type": "string",
-          "default": "claude",
-          "x-accepted": "the name of a profile"
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-accepted": "the id of an agent in `agents.list`",
+          "x-default": "the first entry of `agents.list`"
         }
       },
       "additionalProperties": false,
       "default": {
-        "default": "claude"
-      }
-    },
-    "sandbox": {
-      "type": "object",
-      "properties": {
-        "default": {
-          "description": "The sandbox of each session that no other key gives one.",
-          "type": "string",
-          "default": "none",
-          "x-accepted": "the name of a profile"
-        }
-      },
-      "additionalProperties": false,
-      "default": {
-        "default": "none"
+        "list": [
+          {
+            "id": "claude",
+            "command": [
+              "claude"
+            ]
+          }
+        ]
       }
     },
     "ranks": {
@@ -44,17 +82,8 @@
               "string",
               "null"
             ],
-            "x-accepted": "the name of a profile",
+            "x-accepted": "the id of an agent in `agents.list`",
             "x-default": "agents.default"
-          },
-          "sandbox": {
-            "description": "The sandbox of the sessions of this rank.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-accepted": "the name of a profile",
-            "x-default": "sandbox.default"
           },
           "args": {
             "description": "More arguments for the agent of this rank.",
@@ -445,15 +474,7 @@
               "string",
               "null"
             ],
-            "x-accepted": "the name of a profile"
-          },
-          "sandbox": {
-            "description": "The sandbox of the sessions of this project.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-accepted": "the name of a profile"
+            "x-accepted": "the id of an agent in `agents.list`"
           },
           "ranks": {
             "type": "object",
@@ -466,17 +487,8 @@
                     "string",
                     "null"
                   ],
-                  "x-accepted": "the name of a profile",
+                  "x-accepted": "the id of an agent in `agents.list`",
                   "x-default": "agents.default"
-                },
-                "sandbox": {
-                  "description": "The sandbox of the sessions of this rank.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "x-accepted": "the name of a profile",
-                  "x-default": "sandbox.default"
                 },
                 "args": {
                   "description": "More arguments for the agent of this rank.",

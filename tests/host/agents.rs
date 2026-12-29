@@ -179,8 +179,9 @@ fn environment(stage: &Stage) -> BTreeMap<String, String> {
 #[track_caller]
 fn the_program_must_start(stage: &Stage, agent: &str) {
     let profile = profile_of(agent);
-    let command = profile["version"]["command"].as_array().unwrap();
-    let command: Vec<&str> = command.iter().map(|word| word.as_str().unwrap()).collect();
+    let arguments = profile["version"]["args"].as_array().unwrap().iter();
+    let mut command = vec![agent];
+    command.extend(arguments.map(|word| word.as_str().unwrap()));
     // A program that hangs ends too, and its output shows.
     let mut version = Command::new("timeout");
     version.arg("30").args(&command).stdin(Stdio::null());
@@ -340,8 +341,11 @@ fn one_answer_of(agent: &str) {
     let conversations = conversations.get_or_init(|| own);
     let folder = stage.path("config/agents-army");
     fs::create_dir(&folder).unwrap();
-    let text = "[places]\nterminal = \"kitty\"\nfirst_tab = []\n\
-                [ranks.worker]\nsandbox = \"none\"\nargs = [\"--model=haiku\"]\n";
+    let text = format!(
+        "[places]\nterminal = \"kitty\"\nfirst_tab = []\n\
+         [ranks.worker]\nargs = [\"--model=haiku\"]\n\
+         [[agents.list]]\nid = \"{agent}\"\ncommand = [\"{agent}\"]\n"
+    );
     fs::write(folder.join("config.toml"), text).unwrap();
     let brief = stage.path("brief.md");
     fs::write(&brief, BRIEF).unwrap();

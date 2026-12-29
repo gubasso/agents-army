@@ -4,6 +4,7 @@ pub mod brief;
 pub mod check;
 pub mod conversation;
 pub mod duration;
+pub mod enabled;
 pub mod gap;
 pub mod home;
 pub mod item;

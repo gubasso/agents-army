@@ -1,5 +1,6 @@
 //! The questions to the user, and the way of each answer.
 
+use super::focus::{self, Target};
 use super::items::{NewVersion, must_have_git};
 use super::messages::{caller_of, note};
 use super::people::People;
@@ -9,9 +10,11 @@ use crate::adapters::clock;
 use crate::adapters::state::StateError;
 use crate::domain::message::{Form, Message};
 use crate::domain::party::{Party, PartyId};
-use crate::domain::question::{Action, Content, NoQuestion, Note, Question, WantedAction};
+use crate::domain::question::{
+    Action, AdoptedAgent, Content, NoQuestion, Note, Question, Verb, WantedAction,
+};
 use crate::domain::rank::Rank;
-use crate::domain::text::visible;
+use crate::domain::text::{in_a_shell, visible};
 use crate::protocol::{Answer, Asked, Exit, Failure, Reply, Sent};
 
 const NOT_ASKED: &str = "No question was asked.";
@@ -34,7 +37,7 @@ pub fn ask(service: &Service, caller: &Caller, pid: Option<u32>, wanted: Asked) 
     let (content, action) = match wanted {
         Asked::Question(content) => (content, None),
         Asked::Authorization { action, reason } => {
-            let action = action_of(&people, &action)?;
+            let action = action_of(service, &people, &action)?;
             let reason: Vec<&str> = reason.iter().map(String::as_str).collect();
             (action.content(&asker, &reason), Some(action))
         }
@@ -87,7 +90,7 @@ fn wrong(content: &Content, error: &NoQuestion) -> Failure {
 }
 
 /// The action with the sessions that its names mean now.
-fn action_of(people: &People, wanted: &WantedAction) -> Result<Action, Failure> {
+fn action_of(service: &Service, people: &People, wanted: &WantedAction) -> Result<Action, Failure> {
     let find = |name: &str| {
         let found = people.find(name);
         found.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))
@@ -103,12 +106,78 @@ fn action_of(people: &People, wanted: &WantedAction) -> Result<Action, Failure> 
             .direct_superior(&session.id)
             .unwrap_or_else(Party::user),
     };
+    let agent = if wanted.verb == Verb::Adopt {
+        Some(adopted(service, people, &session, wanted.agent.as_deref())?)
+    } else {
+        None
+    };
     Ok(Action {
+        agent,
         verb: wanted.verb,
         session,
         rank: wanted.rank,
         superior,
     })
+}
+
+/// The agent that an adoption of this session starts. The program takes one by
+/// itself only where no other one is possible.
+fn adopted(
+    service: &Service,
+    people: &People,
+    session: &Party,
+    wanted: Option<&str>,
+) -> Result<AdoptedAgent, Failure> {
+    let name = &session.name;
+    let receiver = people.receiver(&session.id);
+    let target = receiver.map(|receiver| receiver.target);
+    let target = target.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))?;
+    let configuration = focus::configuration_of(service, target)?;
+    let refused = |exit, code: &str, why| Failure::new(exit, code, NOT_ASKED, why);
+    let enabled = configuration.agents().filter(|_| !configuration.is_closed);
+    let enabled = enabled.ok_or_else(|| {
+        let why = "a mistake in the configuration hides the enabled agents".to_owned();
+        refused(Exit::Configuration, "agents/mistake", why).next("Run `agents-army doctor config`.")
+    })?;
+    let (choices, profiles, dir) = match target {
+        Target::Session(own) => {
+            let own_one = enabled.iter().filter(|one| one.id == own.agent);
+            (own_one.collect(), vec![own.profile().to_owned()], &own.dir)
+        }
+        Target::ByHand(own) => (own.choices(&enabled), own.profiles.clone(), &own.dir),
+    };
+    let own = match (wanted, &choices[..]) {
+        (Some(id), all) => all.iter().find(|one| one.id == id),
+        // Only here is it sure which command starts the agent again.
+        (None, [one]) if profiles.len() == 1 => Some(one),
+        (None, _) => None,
+    };
+    if let Some(own) = own {
+        return Ok(AdoptedAgent {
+            id: own.id.clone(),
+            command: own.command.clone(),
+            dir: dir.display().to_string(),
+        });
+    }
+    let code = "agents/no-choice";
+    if choices.is_empty() {
+        let profiles = profiles.join("`, `");
+        let why =
+            format!("`{name}` has the profile `{profiles}`, and no agent of `agents.list` fits");
+        let failure = refused(Exit::Failed, code, why);
+        return Err(failure.next("Add an entry with this profile to `agents.list`."));
+    }
+    let all = choices.iter().map(|one| {
+        let command = visible(&in_a_shell(&one.command));
+        format!("`{}` with the command `{command}`", one.id)
+    });
+    let all = all.collect::<Vec<_>>().join(", ");
+    let why = wanted.map_or_else(
+        || format!("nobody knows which agent `{name}` is. These fit: {all}"),
+        |id| format!("`{}` does not fit `{name}`. These fit: {all}", visible(id)),
+    );
+    let failure = refused(Exit::Failed, code, why);
+    Err(failure.next("Give one of these ids as the last word of the action."))
 }
 
 /// Write a question, its file, and a message about it as one change.

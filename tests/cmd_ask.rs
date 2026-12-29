@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 
 use serde_json::Value;
-use support::{Agent, Output, Project, World, wait_for};
+use support::{Agent, AgentProfile, Output, Project, World, wait_for};
 
 const CONTEXT: [&str; 2] = ["--context", "Any word works."];
 
@@ -333,4 +333,75 @@ fn an_authorization_names_the_action_and_the_reason() {
         .refused()
         .says("general");
     assert_eq!(world.pending().len(), count);
+}
+
+// VERIFIES questions:authorization-names-one-action
+#[test]
+fn an_authorized_adoption_names_its_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    agent.wait_until_idle();
+    let name = world.unknown_session(&shop.dir);
+    let adopt = |more: &str| {
+        let action = format!("adopt {name} worker general{more}");
+        general.run(&["ask", "--authorize", &action])
+    };
+    let names = |output: &Output, parts: &[&str]| {
+        let file = format!("items/{}.md", id_of(output));
+        let text = std::fs::read_to_string(world.state_dir().join(file)).unwrap();
+        let dir = shop.dir.to_string_lossy();
+        for part in [&[&*dir], parts].concat() {
+            assert!(text.contains(&format!("`{part}`")), "no {part} in {text}");
+        }
+    };
+    names(&adopt("").ok(), &["claude"]);
+    names(&adopt(" claude").ok(), &["claude"]);
+
+    // Two entries fit, so the action has to name one of them.
+    world.enable_agent("claude-safe", &["env", "claude"], "claude");
+    let refusal = adopt("").refused().error_says("`claude`");
+    let _ = refusal.error_says("`claude-safe` with the command `env claude`");
+    names(&adopt(" claude-safe").ok(), &["claude-safe", "env claude"]);
+    world.install_agent(&AgentProfile::new("pi"));
+    let _ = adopt(" pi").refused().error_says("`claude-safe`");
+    // No agent can have such an id.
+    for wrong in ["A_b", "../x"] {
+        let _ = adopt(&format!(" {wrong}"))
+            .ends_with(2)
+            .error_says(&format!("`{wrong}`"));
+    }
+
+    // No entry has the profile of this agent.
+    world.disable_agent("claude");
+    world.disable_agent("claude-safe");
+    let _ = adopt("").refused().error_says("`agents.list`");
+    let _ = adopt(" claude").refused();
+    for wrong in ["[agents]\nlist = 4\n", "[agents\n"] {
+        world.write("~/.config/agents-army/config.toml", wrong);
+        let _ = adopt("").ends_with(78).error_says("doctor config");
+    }
+}
+
+// VERIFIES questions:authorization-names-one-action
+#[test]
+fn an_adoption_between_two_profiles_needs_the_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let heron = AgentProfile::new("heron").without_its_settings();
+    world.install_agent(&heron);
+    let _agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let adopt = |more: &str| {
+        let action = format!("adopt {name} worker general{more}");
+        general.run(&["ask", "--authorize", &action])
+    };
+    let _ = adopt("").ok();
+    // The process can be this agent too, and only the other one has an entry.
+    let finch = AgentProfile::new("finch").process(&["heron"]);
+    world.install_disabled_agent(&finch);
+    let _ = adopt("").refused().error_says("`heron`");
+    let _ = adopt(" heron").ok();
 }

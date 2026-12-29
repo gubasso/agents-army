@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::profile::is_name;
 use crate::domain::duration::Duration;
+use crate::domain::enabled::{Enabled, is_id};
 use crate::domain::keyboard::{self, Key, Prefix};
 use crate::domain::path_pattern::{PathPattern, is_full};
 use crate::domain::rank::Rank;
@@ -27,7 +28,6 @@ use crate::domain::rank::Rank;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     agents: Agents,
-    sandbox: Sandbox,
     #[cfg_attr(test, schemars(with = "BTreeMap<String, RankTable>", extend("x-word" = "<rank>")))]
     ranks: Ranks,
     general: General,
@@ -45,18 +45,19 @@ pub struct Config {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Agents {
+    /// Each agent that a session can use, with the command that starts it.
+    #[cfg_attr(test, schemars(extend(
+        "x-type" = "list of tables",
+        "x-accepted" = "one or more tables with `id`, `command`, and an optional `profile`",
+    )))]
+    list: Vec<Enabled>,
     /// The agent of each session that no other key gives one.
-    #[cfg_attr(test, schemars(with = "String", extend("x-accepted" = "the name of a profile")))]
-    default: Profile,
-}
-
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(default, deny_unknown_fields)]
-struct Sandbox {
-    /// The sandbox of each session that no other key gives one.
-    #[cfg_attr(test, schemars(with = "String", extend("x-accepted" = "the name of a profile")))]
-    default: Profile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(with = "Option<String>", extend(
+        "x-accepted" = "the id of an agent in `agents.list`",
+        "x-default" = "the first entry of `agents.list`",
+    )))]
+    default: Option<Id>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,17 +71,10 @@ struct RankTable {
     /// The agent of the sessions of this rank.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
-        "x-accepted" = "the name of a profile",
+        "x-accepted" = "the id of an agent in `agents.list`",
         "x-default" = "agents.default",
     )))]
-    agent: Option<Profile>,
-    /// The sandbox of the sessions of this rank.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, schemars(with = "Option<String>", extend(
-        "x-accepted" = "the name of a profile",
-        "x-default" = "sandbox.default",
-    )))]
-    sandbox: Option<Profile>,
+    agent: Option<Id>,
     /// More arguments for the agent of this rank.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(extend(
@@ -237,12 +231,10 @@ struct Scripts {
 struct Project {
     /// The agent of the sessions of this project.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, schemars(with = "Option<String>", extend("x-accepted" = "the name of a profile")))]
-    agent: Option<Profile>,
-    /// The sandbox of the sessions of this project.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, schemars(with = "Option<String>", extend("x-accepted" = "the name of a profile")))]
-    sandbox: Option<Profile>,
+    #[cfg_attr(test, schemars(with = "Option<String>", extend(
+        "x-accepted" = "the id of an agent in `agents.list`",
+    )))]
+    agent: Option<Id>,
     #[cfg_attr(test, schemars(with = "BTreeMap<String, RankTable>", extend("x-word" = "<rank>")))]
     ranks: BTreeMap<Rank, RankTable>,
 }
@@ -294,6 +286,11 @@ text! {
 }
 
 text! {
+    /// The id of an entry of `agents.list`.
+    Id, is_id
+}
+
+text! {
     /// The name of a profile, which is the name of its file without the end.
     Profile, is_name
 }
@@ -315,15 +312,12 @@ fn words(all: &[&str]) -> Vec<String> {
 impl Default for Agents {
     fn default() -> Self {
         Self {
-            default: Profile("claude".to_owned()),
-        }
-    }
-}
-
-impl Default for Sandbox {
-    fn default() -> Self {
-        Self {
-            default: Profile("none".to_owned()),
+            list: vec![Enabled {
+                id: "claude".to_owned(),
+                command: words(&["claude"]),
+                profile: None,
+            }],
+            default: None,
         }
     }
 }

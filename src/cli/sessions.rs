@@ -39,7 +39,7 @@ pub struct OpenArgs {
     /// it is the caller, and for a colonel and an aide the general.
     #[arg(long, value_name = "SESSION")]
     pub superior: Option<String>,
-    /// The agent profile. By default, it is the one of the rank.
+    /// The id of an agent in `agents.list`. By default, it is the one of the rank.
     #[arg(long)]
     pub agent: Option<String>,
     /// The desktop of the window. An aide and a colonel take none, because they open

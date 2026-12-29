@@ -130,14 +130,21 @@ pub fn options(settings: &[&Setting], as_json: bool) -> Result<(), Failure> {
     super::text(&settings.iter().map(line).collect::<String>())
 }
 
-/// A value in the form of TOML, in one line. The configuration holds no table
-/// as a value.
+/// A value in the form of TOML, in one line. Each key of a table in a value is
+/// a field of the program, so none needs quotes.
 fn toml(value: &Value) -> String {
     match value {
         Value::String(text) => quoted(text),
         Value::Array(all) => {
             let all: Vec<String> = all.iter().map(toml).collect();
             format!("[{}]", all.join(", "))
+        }
+        Value::Object(fields) => {
+            let fields: Vec<String> = fields
+                .iter()
+                .map(|(name, value)| format!("{name} = {}", toml(value)))
+                .collect();
+            format!("{{ {} }}", fields.join(", "))
         }
         value => value.to_string(),
     }
@@ -149,9 +156,12 @@ mod tests {
 
     #[test]
     fn a_value_has_its_toml_form() {
-        let value = serde_json::json!(["a\n\"b\"", 4, true]);
+        let value = serde_json::json!(["a\n\"b\"", 4, true, { "id": "x", "words": ["y"] }]);
         let text = toml(&value);
-        assert_eq!(text, r#"["a\n\"b\"", 4, true]"#);
+        assert_eq!(
+            text,
+            r#"["a\n\"b\"", 4, true, { id = "x", words = ["y"] }]"#
+        );
         let back: toml::Table = toml::from_str(&format!("value = {text}")).unwrap();
         assert_eq!(serde_json::to_value(&back["value"]).unwrap(), value);
     }

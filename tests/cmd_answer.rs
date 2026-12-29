@@ -134,6 +134,24 @@ fn an_agent_that_outlives_its_session_does_not_answer() {
 
 // VERIFIES chain:caller-is-session-or-user
 #[test]
+fn an_agent_with_no_entry_does_not_answer() {
+    let world = World::new();
+    world.install_disabled_agent(&AgentProfile::new("robin"));
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let _ = robin.run(&["answer", &id, "1"]).refused();
+    assert_eq!(box_of(&world, &id), "inbox");
+    // It sends under its own name, and not as the user.
+    let _ = robin.run(&["message", "one", "info: hello."]).ok();
+    let message = one.wait_for_message("info: hello.");
+    assert!(message.contains(&format!(" from {name}]")), "{message}");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
 fn an_agent_of_another_service_does_not_answer() {
     let world = World::new();
     let shop = world.project("shop");

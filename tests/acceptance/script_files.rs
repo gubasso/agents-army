@@ -498,7 +498,7 @@ fn queue_refuses_a_failed_check() {
 #[track_caller]
 fn put_sessions_in_the_cage(world: &World, options: &[&str]) {
     world.install_cage(options);
-    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    world.configure("[agents]\ndefault = \"caged\"\n");
 }
 
 /// The option that opens the script environment.
@@ -535,6 +535,7 @@ fn session_code_runs_as_the_session() {
     put_sessions_in_the_cage(&world, &[&open_python(&world)]);
     let caged = world.open("caged", "worker", &shop.dir);
     let _ = finds(check_file(&caged, "tell_key.py"), "test/failed").says("test_key");
+    the_tests_run_below_the_command(&world, &shop, &caged);
     let _ = caged
         .run(&["script", "new", "tell-key", "tell_key.py"])
         .refused()
@@ -553,6 +554,48 @@ fn session_code_runs_as_the_session() {
     world.configure("");
 
     the_start_runs_no_test_and_no_preview(&world, &shop, &free);
+}
+
+/// A test writes the processes above it, up to the first one of the host.
+#[track_caller]
+fn the_tests_run_below_the_command(world: &World, shop: &Project, session: &Agent) {
+    let script = python(
+        &[],
+        "from agents_army import run, script\n\nWORD = \"wren\"\n\n\n\
+         @script(reason=\"The test.\")\n\
+         def main() -> None:\n    run([\"tell\", WORD])\n",
+    );
+    write(&shop.dir, "tell_family.py", &script);
+    write(
+        &shop.dir,
+        "test_tell_family.py",
+        "from pathlib import Path\n\nfrom tell_family import WORD\n\n\n\
+         def test_family() -> None:\n    \
+         assert WORD == \"wren\"\n    \
+         family = []\n    \
+         pid = \"self\"\n    \
+         while pid != \"0\":\n        \
+         lines = Path(\"/proc\", pid, \"status\").read_text().splitlines()\n        \
+         status = dict(line.split(\":\", 1) for line in lines if \":\" in line)\n        \
+         family.append(status[\"Pid\"].strip())\n        \
+         pid = status[\"PPid\"].strip()\n    \
+         Path(\"~/family\").expanduser().write_text(\" \".join(family))\n",
+    );
+    let pid = |pid: i32| pid.to_string();
+    for words in [
+        &["script", "check", "tell_family.py"][..],
+        &["script", "new", "tell-family", "tell_family.py"],
+    ] {
+        world.write("~/family", "");
+        let _ = session.run(words).ok();
+        let family = world.read("~/family");
+        let family: Vec<&str> = family.split(' ').collect();
+        assert!(family.contains(&pid(session.pid()).as_str()), "{family:?}");
+        let service = pid(world.service.pid().unwrap());
+        assert!(!family.contains(&service.as_str()), "{family:?}");
+    }
+    let _ = session.run(&["script", "withdraw", "tell-family"]).ok();
+    let _ = session.run(&["script", "done", "tell-family"]).ok();
 }
 
 #[track_caller]
@@ -576,6 +619,12 @@ fn the_start_runs_no_test_and_no_preview(world: &World, shop: &Project, worker: 
     let _ = worker
         .run(&["script", "new", "look-first", "look_first.py"])
         .ok();
+    // Another session reads none of this script.
+    let other = world.open("worker-other", "worker", &shop.dir);
+    for command in ["check", "preview"] {
+        let words = ["script", command, "worker-shop/look-first"];
+        let _ = other.run(&words).failed();
+    }
     let marks = world.read("~/marks");
     assert!(!marks.is_empty());
     assert_eq!(starts(world, "look").len(), 0);
@@ -1113,8 +1162,21 @@ fn packages_come_from_one_index() {
         trap.is_untouched();
     }
 
+    only_the_file_of_the_user_names_the_index(&world, &packages, &shop, &free, &plain);
+}
+
+#[track_caller]
+fn only_the_file_of_the_user_names_the_index(
+    world: &World,
+    packages: &Packages,
+    shop: &Project,
+    free: &Agent,
+    plain: &str,
+) {
+    let trap = Trap::new();
+    let address = trap.address();
     // The lock file names the index of another time.
-    write(&shop.dir, "moved.py", &plain);
+    write(&shop.dir, "moved.py", plain);
     let _ = free.run(&["script", "lock", "moved.py"]).ok();
     let new_index = world.path("~/new-packages");
     let old = world.read(PYPROJECT);
@@ -1124,10 +1186,12 @@ fn packages_come_from_one_index() {
         &new_index.display().to_string(),
     );
     world.write(PYPROJECT, &text);
-    let _ = finds(check_file(&free, "moved.py"), "package/other-source").says("helper");
+    let _ = finds(check_file(free, "moved.py"), "package/other-source").says("helper");
 
     // No other file of `uv`, and no variable, changes the index.
     let index = format!("[[index]]\nurl = \"{address}/simple\"\ndefault = true\n");
+    let index = format!("keyring-provider = \"subprocess\"\n{index}");
+    world.install_command_that_ends("keyring", 0);
     world.write("~/.config/uv/uv.toml", &index);
     write(&shop.dir, "uv.toml", &index);
     fs::remove_file(shop.dir.join("moved.py.lock")).unwrap();
@@ -1137,7 +1201,26 @@ fn packages_come_from_one_index() {
         .env("UV_DEFAULT_INDEX", &format!("{address}/simple"))
         .run()
         .ok();
-    let _ = check_file(&free, "moved.py").ok();
+    let _ = check_file(free, "moved.py").ok();
+    let _ = free.run(&["script", "lock", "moved.py"]).ok();
+    let lock = fs::read_to_string(shop.dir.join("moved.py.lock")).unwrap();
+    assert!(!lock.contains(&address), "{lock}");
+    trap.is_untouched();
+    assert!(starts(world, "keyring").is_empty());
+
+    // The lock file gives one wheel another address.
+    let changed: Vec<String> = lock
+        .split('"')
+        .map(|part| {
+            let is_the_wheel = part.contains("helper-1.0.0-py3-none-any.whl");
+            let own = format!("{address}/helper-1.0.0-py3-none-any.whl");
+            if is_the_wheel { own } else { part.to_owned() }
+        })
+        .collect();
+    let changed = changed.join("\"").replace("path = \"http", "url = \"http");
+    assert_ne!(changed, lock);
+    write(&shop.dir, "moved.py.lock", &changed);
+    let _ = finds(check_file(free, "moved.py"), "package/other-source").says("helper");
     trap.is_untouched();
 }
 
@@ -1272,8 +1355,20 @@ fn preview_changes_nothing() {
         .ok();
     let refs = shop.git(&["show-ref"]);
     let folder = shop.dir.display().to_string();
+    // The user sees the script first, and the preview needs one answer.
+    let words = ["agents-army", "script", "preview", "clean-up"];
+    for (answer, runs) in [("n\r", false), ("y\r", true)] {
+        let terminal = world.in_terminal_with(&words, &shop.dir, (200, 140), &[]);
+        terminal.shows("Which word?").shows("[y/N]").keys(answer);
+        if runs {
+            terminal.shows("git branch -d two").shows("tell heron");
+        }
+        let _ = terminal.wait_for_the_end();
+        let ran = terminal.screen().contains("git branch -d two");
+        assert_eq!(ran, runs, "{}", terminal.screen());
+    }
     for output in [
-        world.user(&["script", "preview", "clean-up"]),
+        worker.run(&["script", "preview", "clean-up"]),
         worker.run(&["script", "preview", "clean_up.py"]),
     ] {
         for branch in ["one", "two", "three"] {

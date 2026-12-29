@@ -40,11 +40,9 @@ fn a_mistake_about_a_desktop_is_named() {
 fn a_missing_profile_stops_what_needs_it() {
     // The check does the same with and without the service.
     for world in [World::new(), World::without_service()] {
-        let agent = world.path("~/.config/agents-army/agents/robin.toml");
-        let agent = agent.display().to_string();
         for (text, stops) in [
-            ("[agents]\ndefault = \"robin\"\n", agent.as_str()),
-            ("[ranks.worker]\nagent = \"robin\"\n", &agent),
+            ("[agents]\ndefault = \"robin\"\n", "agents.default"),
+            ("[ranks.worker]\nagent = \"robin\"\n", "ranks.worker.agent"),
             ("[places]\nterminal = \"robin\"\n", "everything"),
             ("[places]\ndesktop = \"robin\"\n", "everything"),
         ] {
@@ -288,9 +286,7 @@ fn the_check_of_a_version_shows_what_its_command_printed() {
     let file = "~/.config/agents-army/agents/claude.toml";
     world.install_shell_program("robin-version", "exec sh ~/version.sh");
     let right = AgentProfile::new("claude").toml();
-    let own = "command = [\"robin-version\"]";
-    let text = right.replace("command = [\"claude\", \"--version\"]", own);
-    world.write(file, &text);
+    world.enable_agent("claude", &["robin-version"], "claude");
     let with = |script: &str, result: &str| {
         world.write("~/version.sh", script);
         one(&world, "claude", "version", result)
@@ -310,11 +306,7 @@ fn the_check_of_a_version_shows_what_its_command_printed() {
     assert!(old.contains("its version is 0.9.9"), "{old}");
 
     // No color and no other word is a version.
-    let version = right.replace("\"1.0.0\"", "\"1.4.0\"");
-    world.write(
-        file,
-        &version.replace("command = [\"claude\", \"--version\"]", own),
-    );
+    world.write(file, &right.replace("\"1.0.0\"", "\"1.4.0\""));
     let old = with(r"printf '\033[32m1.3.9\033[0m\n'", "failed");
     assert!(old.contains("its version is 1.3.9"), "{old}");
     let new = with(r"printf '\033[1m1.5.0\033[0m\n'", "ok");
@@ -327,6 +319,9 @@ fn the_check_of_a_version_shows_what_its_command_printed() {
     assert!(old.contains("its version is 1,"), "{old}");
 
     // An older agent still opens.
+    world.enable_agent("claude", &["claude"], "claude");
+    world.write(file, &right.replace("\"1.0.0\"", "\"99.2\""));
+    let _ = one(&world, "claude", "version", "failed");
     let shop = world.project("shop");
     let _ = world.open("one", "worker", &shop.dir);
 }
@@ -336,6 +331,7 @@ fn the_check_of_a_version_shows_what_its_command_printed() {
 fn a_lowest_version_with_no_number_is_a_mistake() {
     let world = World::new();
     let shop = world.project("shop");
+    world.enable_agent("robin", &["claude"], "robin");
     let right = AgentProfile::new("robin").toml();
     for wrong in ["", "new"] {
         let text = right.replace("\"1.0.0\"", &format!("\"{wrong}\""));
@@ -396,7 +392,6 @@ fn a_skipped_check_tells_its_cause() {
 #[test]
 fn the_command_of_a_version_runs_without_the_marks_of_a_wrapper() {
     let world = World::new();
-    let file = "~/.config/agents-army/agents/claude.toml";
     world.install_shell_program(
         "robin-version",
         "test -z \"$CLAUDE_SESSION_REENTRY$CODEX_SESSION_REENTRY\" && echo robin 2.0",
@@ -404,12 +399,103 @@ fn the_command_of_a_version_runs_without_the_marks_of_a_wrapper() {
     let login = "~/.bash_profile";
     let marks = "export CLAUDE_SESSION_REENTRY=1 CODEX_SESSION_REENTRY=1";
     world.write(login, &format!("{}\n{marks}\n", world.read(login)));
-    let right = AgentProfile::new("claude").toml();
-    let own = "command = [\"robin-version\"]";
-    world.write(
-        file,
-        &right.replace("command = [\"claude\", \"--version\"]", own),
-    );
+    world.enable_agent("claude", &["robin-version"], "claude");
     let text = one(&world, "claude", "version", "ok");
     assert!(text.contains("its version is 2.0"), "{text}");
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn a_session_with_an_agent_that_left_the_list_has_a_next_step() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("robin"));
+    let words = ["open", "worker", "--agent", "robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let _ = world.agent("worker-shop").wait_until_idle();
+    world.disable_agent("robin");
+    let checks = agents(&world);
+    let own = |check: &&Value| check["text"].as_str().unwrap().starts_with("robin: ");
+    let own: Vec<&Value> = checks.iter().filter(own).collect();
+    assert_eq!(own.len(), 1, "{checks:?}");
+    assert_eq!(own[0]["result"], "failed");
+    assert!(own[0]["next"].as_str().unwrap().contains("`agents.list`"));
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+fn the_command_of_a_version_runs_in_one_new_empty_folder() {
+    let world = World::new();
+    let log = world.path("~/folder");
+    let script = format!(
+        "[ \"$(pwd -P)\" = \"$1\" ] && [ -z \"$(ls -A)\" ] && [ \"$1\" = \"$2\" ] &&\n\
+         [ \"$1\" = \"$3\" ] && [ \"$1\" = \"$AGENTS_ARMY_SOCKET_DIR\" ] &&\n\
+         [ \"$1\" = \"$AGENTS_ARMY_SCRATCH\" ] && [ \"$5\" = --version ] && [ -x \"$4\" ] &&\n\
+         echo \"$1\" > '{}' && touch here && echo robin 2.0\n",
+        log.display()
+    );
+    world.install_shell_program("around", &script);
+    let words = ["around", "{dir}", "{socket_dir}", "{scratch}", "{program}"];
+    world.enable_agent("claude", &words, "claude");
+    let _ = one(&world, "claude", "version", "ok");
+    let first = world.read("~/folder");
+    assert!(!std::path::Path::new(first.trim()).exists());
+    let _ = one(&world, "claude", "version", "ok");
+    assert_ne!(world.read("~/folder"), first);
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn the_next_step_of_a_version_is_a_command_that_runs() {
+    let world = World::new();
+    world.install_shell_program("around", "exit 3\n");
+    let next = || {
+        let checks = agents(&world);
+        let own = checks.iter().find(|one| one["check"] == "version").unwrap();
+        assert_eq!(own["result"], "failed");
+        own["next"].as_str().unwrap().to_owned()
+    };
+    world.enable_agent("claude", &["around", "a b", "claude"], "claude");
+    assert_eq!(next(), "Run `around 'a b' claude --version` in a terminal.");
+    // Nobody can type the folders of a session.
+    world.enable_agent("claude", &["around", "--write={dir}", "claude"], "claude");
+    let next = next();
+    assert!(
+        next.contains("the entry `claude`") && !next.contains('{'),
+        "{next}"
+    );
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn an_unknown_agent_of_a_project_has_the_place_of_its_key() {
+    let world = World::new();
+    let next = || {
+        let checks = agents(&world);
+        let mut own = checks.iter().filter(|check| {
+            let text = check["text"].as_str().unwrap();
+            text.starts_with("robin: ")
+        });
+        own.next().unwrap()["next"].as_str().unwrap().to_owned()
+    };
+    let section = "[projects.\"~/Projects/shop\"]\nagent = \"robin\"\n";
+    world.configure(section);
+    let place = "`projects.\"~/Projects/shop\".agent` in ";
+    let found = next();
+    assert!(
+        found.contains(place) && found.contains("config.toml:2"),
+        "{found}"
+    );
+    let _ = world.user(&["doctor", "agents"]).ends_with(78);
+    // The check of the configuration shows this one everywhere.
+    world.configure(&format!("[agents]\ndefault = \"robin\"\n{section}"));
+    assert_eq!(next(), "Run `agents-army doctor config`.");
+
+    // One mistake hides the whole list, so the entry of `robin` can be there.
+    let entry = |id: &str| format!("[[agents.list]]\nid = \"{id}\"\ncommand = [\"claude\"]\n");
+    let list = ["claude", "robin", "B_d"].map(entry).concat();
+    world.configure(&format!("{list}{section}"));
+    assert_eq!(next(), "Run `agents-army doctor config`.");
+    let shown = world.user(&["doctor", "config"]).ends_with(78);
+    let _ = shown.says("config.toml:8");
 }

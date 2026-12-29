@@ -15,13 +15,14 @@ use crate::adapters::project::checkout_of;
 use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
+use crate::domain::enabled::Enabled;
 use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
 use crate::domain::origin::{Lead, Origin, origin_of};
+use crate::domain::path_pattern::Below;
 use crate::domain::process::{
-    Known, ProcessId, Program, Sender, agent_of, agents_with, is_inside_another,
+    Known, ProcessId, Program, Sender, agents_with, choice, counting, is_inside_another,
 };
 use crate::domain::session::{Event, Session, State};
-use crate::domain::template::fill;
 use crate::domain::wait::{Draft, Wait};
 
 /// An agent that belongs to no session.
@@ -29,8 +30,13 @@ use crate::domain::wait::{Draft, Wait};
 pub struct ByHand {
     pub name: SessionName,
     pub id: ProcessId,
-    /// The name of the agent profile.
+    /// The id of the entry of `agents.list` with its profile, or the name of the
+    /// profile where no entry has it.
     pub agent: String,
+    /// The profile that says how to talk to it.
+    pub profile: String,
+    /// The profiles that count for its process.
+    pub profiles: Vec<String>,
     pub state: State,
     pub wait: Option<Wait>,
     /// The unsent text that stops a message.
@@ -41,6 +47,14 @@ pub struct ByHand {
     pub conversation: Option<String>,
     pub dir: PathBuf,
     pub project: Option<PathBuf>,
+}
+
+impl ByHand {
+    /// Each enabled agent whose profile counts for this one.
+    pub fn choices<'a>(&self, enabled: &'a [Enabled]) -> Vec<&'a Enabled> {
+        let counts = |one: &&Enabled| self.profiles.iter().any(|own| own == one.profile());
+        enabled.iter().filter(counts).collect()
+    }
 }
 
 /// What the program knows about such an agent beside its process.
@@ -65,7 +79,10 @@ pub struct Profiles {
     all: BTreeMap<String, Agent>,
     known: Vec<Known>,
     home: String,
-    default: String,
+    /// The agents that the user enabled, with the one of `agents.default` first.
+    first_ones: Vec<Enabled>,
+    /// The profile that counts first where several fit, and then each next one.
+    order: Vec<String>,
 }
 
 impl Profiles {
@@ -81,14 +98,22 @@ impl Profiles {
             .collect();
         let known = all.iter().map(|(name, profile)| Known {
             agent: name.clone(),
-            process: profile.process(),
+            process: profile.process.clone(),
         });
         let configuration = Configuration::load(folders, &Context::General).ok();
-        let default = configuration.and_then(|all| all.text(&["agents", "default"]));
+        let default = configuration.as_ref();
+        let default = default.and_then(|all| all.text(&["agents", "default"]));
+        let enabled = configuration.and_then(|all| all.agents());
+        let enabled = enabled.unwrap_or_default();
+        // The entry of `agents.default` goes before each other one.
+        let mut first_ones = enabled;
+        first_ones.sort_by_key(|one| Some(&one.id) != default.as_ref());
+        let order = first_ones.iter().map(|one| one.profile().to_owned());
         Self {
             known: known.collect(),
             home: folders.home.display().to_string(),
-            default: default.unwrap_or_default(),
+            order: order.collect(),
+            first_ones,
             all,
         }
     }
@@ -122,29 +147,29 @@ impl Profiles {
         self.agent_of(process, None).is_some()
     }
 
-    /// The agent that a process is.
+    /// The profile of the agent that a process is.
     fn agent_of(&self, process: &Process, kept: Option<&Kept>) -> Option<&str> {
+        choice(&self.counting(process, kept), &self.order)
+    }
+
+    /// The profiles that count for a process.
+    fn counting(&self, process: &Process, kept: Option<&Kept>) -> Vec<&str> {
         let finds = |agent: &str| {
             let files = self.all.get(agent).and_then(Agent::conversation_files);
             let id = kept.and_then(|kept| kept.conversations.get(agent));
             let (Some(files), Some(id)) = (files, id) else {
                 return false;
             };
-            let words = [("conversation", id.as_str())];
-            let path = fill(&[files.to_owned()], &words).swap_remove(0);
-            let path = path
-                .strip_prefix("~/")
-                .map_or_else(|| path.clone(), |rest| format!("{}/{rest}", self.home));
-            // A star in the id fits the file of another conversation.
-            !id.contains('*') && files::is_there(&path)
+            Below::of(files, id, &self.home).is_some_and(|place| files::is_there(&place))
         };
-        agent_of(
-            &process.command,
-            &self.known,
-            &self.home,
-            finds,
-            &self.default,
-        )
+        counting(&process.command, &self.known, &self.home, finds)
+    }
+
+    /// The name of an agent with this profile, as the user knows it.
+    fn name_of<'a>(&'a self, profile: &'a str) -> &'a str {
+        let mut enabled = self.first_ones.iter();
+        let own = enabled.find(|one| one.profile() == profile);
+        own.map_or(profile, |one| &one.id)
     }
 }
 
@@ -211,6 +236,8 @@ impl AllByHand {
             let Some(agent) = profiles.agent_of(process, kept.get(&process.id())) else {
                 continue;
             };
+            let counting = profiles.counting(process, kept.get(&process.id()));
+            let counting = counting.into_iter().map(str::to_owned).collect();
             let checkout = checkout_of(&dir).ok().flatten();
             let is_in_use = |name: &str| {
                 sessions.iter().any(|one| one.name.as_str() == name)
@@ -239,7 +266,9 @@ impl AllByHand {
                 name: own.name.clone(),
                 id: process.id(),
                 conversation: own.conversations.get(agent).cloned(),
-                agent: agent.to_owned(),
+                agent: profiles.name_of(agent).to_owned(),
+                profile: agent.to_owned(),
+                profiles: counting,
                 state: own.state,
                 wait: own.wait.clone(),
                 draft: own.draft.clone(),
@@ -354,7 +383,8 @@ mod tests {
                 process: vec!["heron".to_owned()],
             }],
             home: String::new(),
-            default: String::new(),
+            first_ones: Vec::new(),
+            order: Vec::new(),
         };
         let all = AllByHand::default();
         let look = |started: u64| {

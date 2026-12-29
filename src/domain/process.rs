@@ -463,24 +463,35 @@ pub struct Known {
     pub process: Vec<String>,
 }
 
-/// The agent that a process is. Where several match, the one that finds the
-/// conversation of the process comes first, then the default agent, and then the
-/// order of the alphabet counts. A name with a `/` is a path below `home`.
-pub fn agent_of<'a>(
+/// The profile of a process, among the ones that count for it: the first one in
+/// `order`, and else the first one in the alphabet.
+pub fn choice<'a>(counting: &[&'a str], order: &[String]) -> Option<&'a str> {
+    let place = |agent: &str| {
+        let place = order.iter().position(|one| one == agent);
+        place.unwrap_or(order.len())
+    };
+    let keyed = counting.iter().map(|agent| (place(agent), *agent));
+    keyed.min().map(|(_, agent)| agent)
+}
+
+/// The profiles that count for a process. Where several match, the ones that find
+/// its conversation count, and all of them where none does. A name with a `/` is a
+/// path below `home`.
+pub fn counting<'a>(
     command: &[String],
     known: &'a [Known],
     home: &str,
     finds_the_conversation: impl Fn(&str) -> bool,
-    default: &str,
-) -> Option<&'a str> {
+) -> Vec<&'a str> {
     let fitting = agents_with(command, known, home);
-    if let [one] = fitting[..] {
-        return Some(one);
+    if fitting.len() < 2 {
+        return fitting;
     }
-    let keyed = fitting
-        .into_iter()
-        .map(|agent| (!finds_the_conversation(agent), agent != default, agent));
-    keyed.min().map(|(_, _, agent)| agent)
+    let finding = fitting.iter().copied();
+    let finding: Vec<&str> = finding
+        .filter(|agent| finds_the_conversation(agent))
+        .collect();
+    if finding.is_empty() { fitting } else { finding }
 }
 
 /// The name of each profile whose `process` names the program of a command line.
@@ -531,7 +542,7 @@ mod tests {
         command.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    fn agent(command: &[&str], default: &str, with_the_conversation: &str) -> Option<String> {
+    fn agent(command: &[&str], first: &str, with_the_conversation: &str) -> Option<String> {
         let known = known(&[
             ("robin", "bird"),
             ("heron", "bird"),
@@ -540,7 +551,11 @@ mod tests {
             ("swift", "/opt/swift/bin/swift"),
         ]);
         let finds = |agent: &str| agent == with_the_conversation;
-        agent_of(&words(command), &known, "/home/me", finds, default).map(str::to_owned)
+        choice(
+            &counting(&words(command), &known, "/home/me", finds),
+            &words(&[first]),
+        )
+        .map(str::to_owned)
     }
 
     #[test]
@@ -687,14 +702,18 @@ mod tests {
     #[test]
     fn a_default_agent_that_finds_no_conversation_does_not_win() {
         let known = known(&[("finch", "heron"), ("heron", "heron"), ("ibis", "heron")]);
-        let of = |default: &str, finds: &[&str]| {
+        let of = |order: &[&str], finds: &[&str]| {
             let finds = |agent: &str| finds.contains(&agent);
-            agent_of(&words(&["heron"]), &known, "/home/me", finds, default).map(str::to_owned)
+            let all = counting(&words(&["heron"]), &known, "/home/me", finds);
+            choice(&all, &words(order)).map(str::to_owned)
         };
-        assert_eq!(of("finch", &["heron", "ibis"]).as_deref(), Some("heron"));
-        assert_eq!(of("ibis", &["heron", "ibis"]).as_deref(), Some("ibis"));
-        assert_eq!(of("finch", &["ibis"]).as_deref(), Some("ibis"));
-        assert_eq!(of("ibis", &[]).as_deref(), Some("ibis"));
+        assert_eq!(of(&["finch"], &["heron", "ibis"]).as_deref(), Some("heron"));
+        assert_eq!(of(&["ibis"], &["heron", "ibis"]).as_deref(), Some("ibis"));
+        assert_eq!(of(&["finch"], &["ibis"]).as_deref(), Some("ibis"));
+        assert_eq!(of(&["ibis"], &[]).as_deref(), Some("ibis"));
+        // The list of the user goes before the alphabet.
+        assert_eq!(of(&["wren", "ibis", "heron"], &[]).as_deref(), Some("ibis"));
+        assert_eq!(of(&["wren"], &[]).as_deref(), Some("finch"));
     }
 
     // VERIFIES agents:event-counts-for-its-own-session

@@ -227,10 +227,14 @@ pub struct Listed {
     pub older_rules: bool,
 }
 
-/// A profile of `agent list`.
+/// An agent of `agent list`, or a profile that no agent has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedAgent {
+    /// The id of the agent, or the name of the profile.
     pub name: String,
+    /// What starts the agent, or `None` for a profile alone.
+    pub command: Option<Vec<String>>,
+    pub profile: String,
     /// The file of the user, or `None` for a profile of the program.
     pub file: Option<String>,
     pub in_use: bool,

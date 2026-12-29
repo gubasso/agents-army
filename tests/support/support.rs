@@ -125,10 +125,22 @@
 //! and `argv`, `env`, and `dir` how it started. `kill`, `end`, and `compact` do
 //! what their names say.
 //!
-//! Another agent, one with fewer abilities, and one that does not start:
+//! The host has `claude`, and no `agents.list`. Another agent, one with fewer
+//! abilities, gets its profile and an entry, and the list then holds `claude`
+//! first. An entry can also start an agent through a tool, and an agent with no
+//! entry starts only by hand:
 //!
 //! ```ignore
 //! world.install_agent(&AgentProfile::new("pi").way(Way::Terminal).without("resume"));
+//! world.enable_agent("pi-safe", &["cage", "--", "pi"], "pi");
+//! world.disable_agent("pi");
+//! world.install_disabled_agent(&AgentProfile::new("heron"));
+//! world.configure("[agents]\ndefault = \"pi-safe\"\n"); // the entries stay
+//! ```
+//!
+//! An agent that does not start:
+//!
+//! ```ignore
 //! world.program_fails("claude", "Please log in");
 //! world.program_works("claude");
 //! ```
@@ -196,11 +208,12 @@
 //! let item = world.wait_for_item("decision", Some("worker-login"));
 //! ```
 //!
-//! A sandbox, which really closes the state, the sockets, and the keys:
+//! A sandbox, which really closes the state, the sockets, and the keys. The agent
+//! `caged` is `claude` inside it:
 //!
 //! ```ignore
 //! world.install_cage(&["--no-network"]);
-//! world.configure("[sandbox]\ndefault = \"cage\"\n");
+//! world.configure("[agents]\ndefault = \"caged\"\n");
 //! ```
 //!
 //! The service, its supervisor, `systemctl`, and the host:

@@ -553,23 +553,23 @@ fn shipped_profile_knows_its_process(world: &World) {
     a_session_of_the_wrapper_has(world, "from-npm", &from_npm, "claude-session");
 
     // A profile of the user that finds the conversation too. Now two of the three
-    // count, and Claude Code alone is none of them, also as the default agent.
+    // count, and Claude Code alone is none of them, also as the default agent. An
+    // entry of the list comes before the alphabet.
     let own = AgentProfile::new("magpie").process(&[
         "claude",
         "claude.exe",
         "~/.local/share/claude/versions/*",
     ]);
-    world.install_agent(&own);
+    world.install_disabled_agent(&own);
     let files = "~/.local/state/claude-session/accounts/*/config/projects/*/{conversation}.jsonl";
     let text = own.toml();
     let same_files = text.replace("~/.magpie/sessions/{conversation}.jsonl", files);
     assert_ne!(same_files, text);
     world.write("~/.config/agents-army/agents/magpie.toml", &same_files);
-    for (default, agent) in [("claude", "claude-session"), ("magpie", "magpie")] {
-        world.configure(&format!("[agents]\ndefault = \"{default}\"\n"));
-        let project = format!("default-{default}");
-        a_session_of_the_wrapper_has(world, &project, &from_npm, agent);
-    }
+    world.configure("[agents]\ndefault = \"claude\"\n");
+    a_session_of_the_wrapper_has(world, "no-entry", &from_npm, "claude-session");
+    world.enable_agent("magpie", &["magpie"], "magpie");
+    a_session_of_the_wrapper_has(world, "an-entry", &from_npm, "magpie");
 }
 
 /// The user starts a session of claude-session by hand. When its conversation
@@ -627,7 +627,7 @@ fn process_tells_the_agent(world: &World) {
     start(&version.to_string_lossy(), &blog.dir);
     // These two are scripts, so the program is `node`. One script fits with its
     // name, and the other one with its whole path.
-    install("wren", &[]);
+    install("wren", &["wren"]);
     install("jay", &["~/tools/*.js"]);
     for (name, path) in [("wren", "~/tools/wren"), ("jay", "~/tools/start.js")] {
         let script = world.install_agent_script(name, path);
@@ -668,13 +668,36 @@ fn process_tells_the_agent(world: &World) {
     }
     for (configuration, agent) in [
         ("[agents]\ndefault = \"tern\"\n", "tern"),
-        ("[agents]\ndefault = \"claude\"\n", "finch"),
+        ("[agents]\ndefault = \"claude\"\n", "swift"),
     ] {
         world.configure(configuration);
         let dir = world.project(&format!("of-{agent}")).dir;
         start("swift", &dir);
         assert_eq!(unknown_agent(world, &dir), agent, "{configuration}");
+        // The program takes none of the three by itself.
+        let output = world.user_in(&dir, &["open"]).refused();
+        for id in ["swift", "finch", "tern"] {
+            let option = format!("--agent {id}");
+            let mut lines = output.stderr.lines();
+            let line = lines.any(|line| line.contains("adopt") && line.contains(&option));
+            assert!(line, "no line with `{option}` in {output}");
+        }
     }
+
+    // No entry has one of these two profiles, so the alphabet decides.
+    for name in ["crane", "brant"] {
+        let profile = AgentProfile::new(name).without("conversation");
+        let profile = profile.without_its_settings().process(&["crane"]);
+        world.install_disabled_agent(&profile);
+    }
+    let dir = world.project("of-brant").dir;
+    start("crane", &dir);
+    assert_eq!(unknown_agent(world, &dir), "brant");
+    let output = world.user_in(&dir, &["open"]).refused();
+    let _ = output
+        .error_says("brant")
+        .error_says("agents.list")
+        .never_says("agents-army adopt");
 }
 
 // VERIFIES sessions:session-has-its-own-name
@@ -1405,6 +1428,7 @@ fn adoption_keeps_the_conversation() {
         assert!(agent.runs());
         assert_eq!(chain(&world), ["captain-shop"]);
     }
+    an_adoption_names_its_agent(&world);
     the_conversation_tells_the_agent(&world);
     a_separate_git_folder_stops_no_adoption(&world, &shop);
 }
@@ -1424,9 +1448,59 @@ fn a_separate_git_folder_stops_no_adoption(world: &World, shop: &Project) {
     assert_eq!(world.session(&new)["dir"], aside.display().to_string());
 }
 
+/// The list decides which command an adopted agent gets, and an adoption takes
+/// it by itself only where nothing else fits.
+#[track_caller]
+fn an_adoption_names_its_agent(world: &World) {
+    let by_hand = |program: &str, project: &str| {
+        let dir = world.project(project).dir;
+        let agent = world.agent_on(world.in_lark(&dir, &[program]).main());
+        agent.wait_until_idle();
+        agent.start_turn("The word is birch.");
+        agent.end_turn();
+        (world.unknown_session(&dir), agent)
+    };
+    world.install_agent(&AgentProfile::new("codex"));
+    world.enable_agent("codex-safe", &["env", "codex"], "codex");
+    let (name, agent) = by_hand("codex", "mill");
+    let before = chain(world);
+    let _ = world
+        .user(&["adopt", &name, "captain"])
+        .refused()
+        .error_says("codex-safe")
+        .error_says("env");
+    // The profile of `claude` does not count for this process.
+    let words = ["adopt", &name, "captain", "--agent", "claude"];
+    let _ = world.user(&words).refused().error_says("codex-safe");
+    assert!(agent.runs());
+    assert_eq!(chain(world), before);
+    let words = ["adopt", &name, "captain", "--agent", "codex-safe"];
+    let _ = world.user(&words).ok().says("codex-safe").says("env");
+    let captain = world.agent("captain-mill");
+    assert_eq!(captain.conversation(), agent.conversation());
+    assert!(knows(&captain, "The word is birch."));
+    assert_eq!(world.session("captain-mill")["agent"], "codex-safe");
+
+    // One entry has the profile, so nobody has to name it.
+    world.disable_agent("codex-safe");
+    let (name, _) = by_hand("codex", "dam");
+    let _ = world.user(&["adopt", &name, "captain"]).ok().says("codex");
+    assert_eq!(world.session("captain-dam")["agent"], "codex");
+
+    world.disable_agent("codex");
+    let (name, agent) = by_hand("codex", "lake");
+    let _ = world
+        .user(&["adopt", &name, "captain"])
+        .refused()
+        .error_says("codex")
+        .error_says("agents.list");
+    assert!(agent.runs());
+    assert!(!chain(world).contains(&"captain-lake".to_owned()));
+}
+
 /// Three profiles fit the process of an agent, and two of them find its
-/// conversation. Only these two count, so the default agent is no choice, and
-/// the alphabet decides.
+/// conversation. Only these two count, so the default agent is no choice. The
+/// first one of the list shows, and an adoption takes none of them by itself.
 #[track_caller]
 fn the_conversation_tells_the_agent(world: &World) {
     let farm = world.project("farm");
@@ -1448,7 +1522,15 @@ fn the_conversation_tells_the_agent(world: &World) {
     });
 
     let name = world.unknown_session(&farm.dir);
-    let _ = world.user(&["adopt", &name, "captain"]).ok();
+    let _ = world
+        .user(&["adopt", &name, "captain"])
+        .refused()
+        .error_says("heron")
+        .error_says("ibis")
+        .never_says("finch");
+    assert!(agent.runs());
+    let words = ["adopt", &name, "captain", "--agent", "heron"];
+    let _ = world.user(&words).ok();
     let captain = world.agent("captain-farm");
     assert_eq!(captain.program(), "heron");
     assert_eq!(captain.conversation(), agent.conversation());

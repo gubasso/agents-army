@@ -7,7 +7,7 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use rustix::process::Signal;
@@ -35,6 +35,13 @@ pub(super) const COMMAND_LIMIT: Duration = Duration::from_secs(75);
 
 /// A brief with an order and a condition of completion.
 pub const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
+
+/// An entry of `agents.list`: its id, and its text.
+fn entry(id: &str, command: &[&str], profile: &str) -> (String, String) {
+    let text =
+        format!("\n[[agents.list]]\nid = {id:?}\ncommand = {command:?}\nprofile = {profile:?}\n");
+    (id.to_owned(), text)
+}
 
 /// The programs of the host that each test finds on its `PATH`.
 const HOST_TOOLS: [&str; 31] = [
@@ -87,6 +94,14 @@ fn find_on_the_host(tool: &str) -> Option<PathBuf> {
         })
 }
 
+/// The `config.toml` of the user, as far as the test wrote it here.
+struct Configuration {
+    /// The text of [`World::configure`].
+    text: Option<String>,
+    /// The entries of `agents.list`, each with its id and its text.
+    agents: Vec<(String, String)>,
+}
+
 /// One host with one user, the program, and a fake for each border.
 ///
 /// It has the agent `claude`, the terminal `lark`, the desktop `roost`, the
@@ -102,6 +117,7 @@ pub struct World {
     /// The background service of the program.
     pub service: Service,
     env: BTreeMap<String, String>,
+    configuration: Mutex<Configuration>,
     boots: u32,
 }
 
@@ -194,6 +210,10 @@ impl World {
             ),
             root,
             env,
+            configuration: Mutex::new(Configuration {
+                text: None,
+                agents: vec![entry("claude", &["claude"], "claude")],
+            }),
             boots: 0,
         };
         world.fill();
@@ -277,10 +297,66 @@ impl World {
         fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
     }
 
-    /// Write the whole `config.toml`.
+    /// Write `config.toml`: this text, and after it the entries of
+    /// `agents.list`. The host has no list while `claude` is its only agent, so
+    /// the file then holds only this text. A test of the list itself writes the
+    /// file with [`World::write`].
     #[track_caller]
     pub fn configure(&self, text: &str) {
-        self.write("~/.config/agents-army/config.toml", text);
+        self.configuration().text = Some(text.to_owned());
+        self.write_configuration();
+    }
+
+    /// Add an entry to `agents.list`, or replace the one with this id. The
+    /// command is the program and the words before the arguments of the profile.
+    #[track_caller]
+    pub fn enable_agent(&self, id: &str, command: &[&str], profile: &str) {
+        let new = entry(id, command, profile);
+        let mut configuration = self.configuration();
+        let agents = &mut configuration.agents;
+        match agents.iter_mut().find(|(known, _)| known == id) {
+            Some(known) => *known = new,
+            None => agents.push(new),
+        }
+        drop(configuration);
+        self.write_configuration();
+    }
+
+    /// Remove an entry from `agents.list`. Its profile and its program stay.
+    #[track_caller]
+    pub fn disable_agent(&self, id: &str) {
+        let mut configuration = self.configuration();
+        let before = configuration.agents.len();
+        configuration.agents.retain(|(known, _)| known != id);
+        let after = configuration.agents.len();
+        drop(configuration);
+        assert!(after < before, "no entry `{id}`");
+        assert!(after > 0, "the list needs an entry");
+        self.write_configuration();
+    }
+
+    fn configuration(&self) -> MutexGuard<'_, Configuration> {
+        self.configuration
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[track_caller]
+    fn write_configuration(&self) {
+        let configuration = self.configuration();
+        let is_the_default = configuration.agents == [entry("claude", &["claude"], "claude")];
+        let list = configuration.agents.iter().map(|(_, text)| text.as_str());
+        let list: String = list.collect();
+        let text = configuration.text.clone();
+        drop(configuration);
+        let file = "~/.config/agents-army/config.toml";
+        let text = match text {
+            // A new host has no such file, and an older one holds an old list.
+            None if is_the_default && !self.path(file).exists() => return,
+            text if is_the_default => text.unwrap_or_default(),
+            text => format!("{}{list}", text.unwrap_or_default()),
+        };
+        self.write(file, &text);
     }
 
     /// Each file below a folder with its mode and its content, to compare the
@@ -394,9 +470,18 @@ impl World {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
 
-    /// Install an agent: its program, its settings, and its profile.
+    /// Install an agent and enable it: its program, its settings, its profile,
+    /// and an entry of `agents.list` with its name as the id and as the command.
     #[track_caller]
     pub fn install_agent(&self, profile: &AgentProfile) {
+        self.install_disabled_agent(profile);
+        self.enable_agent(&profile.name, &[&profile.name], &profile.name);
+    }
+
+    /// Install an agent with no entry in `agents.list`. The user can start it by
+    /// hand, and the program cannot.
+    #[track_caller]
+    pub fn install_disabled_agent(&self, profile: &AgentProfile) {
         let name = &profile.name;
         self.install_agent_program(name);
         if let Some(settings) = profile.settings() {
@@ -503,9 +588,10 @@ impl World {
         self.install("sudo", Role::Sudo);
     }
 
-    /// Install the sandbox `cage` with its profile. It closes the state, the
-    /// data, the sockets, and the keys of the user, except the two folders of
-    /// the session. More options are `--no-network` and `--open=<path>`.
+    /// Install the sandbox `cage`, and enable the agent `caged`: `claude` inside
+    /// it. It closes the state, the data, the sockets, and the keys of the user,
+    /// except the two folders of the session. More options are `--no-network`
+    /// and `--open=<path>`.
     #[track_caller]
     pub fn install_cage(&self, options: &[&str]) {
         self.install("cage", Role::Cage);
@@ -520,12 +606,10 @@ impl World {
         }
         words.extend(options.iter().map(|option| (*option).to_owned()));
         words.extend(
-            ["--write={socket_dir}", "--write={scratch}", "--", "{agent}"].map(str::to_owned),
+            ["--write={socket_dir}", "--write={scratch}", "--", "claude"].map(str::to_owned),
         );
-        self.write(
-            "~/.config/agents-army/sandboxes/cage.toml",
-            &format!("command = {words:?}\ncheck = [\"cage\", \"--version\"]\n"),
-        );
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        self.enable_agent("caged", &words, "claude");
     }
 
     /// Start the session bus with a server of notifications. Before it, no
@@ -822,13 +906,20 @@ impl World {
         Editor { fake }
     }
 
-    /// The words of each start of the sandbox `cage`.
+    /// The words of each start of the sandbox `cage`, except a start that gives a
+    /// message to an agent or asks for its version.
     #[must_use]
     pub fn cage_starts(&self) -> Vec<Vec<String>> {
+        let is_no_session = |argv: &[String]| {
+            let command = argv.iter().skip_while(|word| *word != "--");
+            let first = command.map(String::as_str).nth(2);
+            matches!(first, Some("queue" | "--version"))
+        };
         self.registry
             .all(Role::Cage)
             .into_iter()
             .map(|fake| fake.hello.argv.clone())
+            .filter(|argv| !is_no_session(argv))
             .collect()
     }
 

@@ -172,7 +172,7 @@ fn story_is_complete() {
 fn handoff_is_used_by_command() {
     let world = World::new();
     world.install_cage(&["--no-network"]);
-    world.configure("[sandbox]\ndefault = \"cage\"\n");
+    world.configure("[agents]\ndefault = \"caged\"\n");
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
     let log = format!("{}/build.log", worker.env("AGENTS_ARMY_SCRATCH").unwrap());
@@ -475,6 +475,28 @@ fn state_is_recorded() {
     each_rank_has_its_worktrees(&world, &captain, &worker, [&login, &cart]);
     let copy = read(&captain, &id, "conversation").ok();
     let _ = copy.says("The word is swan.");
+    a_closed_worktree_is_named();
+}
+
+/// The sandbox of the captain closes one worktree of its project.
+#[track_caller]
+fn a_closed_worktree_is_named() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    shop.commit_in(&login, "login.rs", "fn login() {}\n");
+    let login = login.display().to_string();
+    world.install_cage(&[&format!("--close={login}")]);
+    world.configure("[agents]\ndefault = \"caged\"\n");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let id = new(&captain, "refresh");
+    let _ = write_story(&captain, &id, &story("refresh", &[])).ok();
+    let _ = check(&captain, &id).ok().says(&login);
+    let state = read(&captain, &id, "state.json").ok().json();
+    let mut worktrees = state["worktrees"].as_array().unwrap().iter();
+    let closed = worktrees.find(|tree| tree["dir"] == login.as_str());
+    let expected = json!({ "dir": login, "unread": true });
+    assert_eq!(closed, Some(&expected), "{state}");
 }
 
 /// A session with another agent goes on from a handoff after one turn. This is
@@ -546,20 +568,25 @@ fn first_read_is_short() {
         shop.commit(file, "fn main() {}\n");
         shop.git(&["rev-parse", "--short=7", "HEAD"])
     });
+    fs::write(shop.dir.join("coins.txt"), "five\n").unwrap();
     let next = refresh(&world, "captain-shop", &captain);
     let message = next.first_message();
+    assert!(message.contains("agents-army handoff show"), "{message}");
     for (heading, text) in PARTS {
         if !ONLY_FOR_A_REBOOT.contains(&heading) {
             assert!(message.contains(heading), "no `{heading}` in {message}");
             assert!(message.contains(text), "no `{text}` in {message}");
         }
     }
+    let shown = next.run(&["handoff", "show"]).ok().says("coins.txt").stdout;
     for (commit, file) in commits.iter().zip(["cart.rs", "form.rs"]) {
-        let named = message.contains(commit) || message.contains(&format!("Change {file}"));
-        assert!(named, "no commit of `{file}` in {message}");
+        let named = shown.contains(commit) || shown.contains(&format!("Change {file}"));
+        assert!(named, "no commit of `{file}` in {shown}");
     }
     // This commit was there before the handoff.
-    assert!(!message.contains("Change README.md"), "{message}");
+    for text in [&message, &shown] {
+        assert!(!text.contains("Change README.md"), "{text}");
+    }
     // The other files are in a list, and their texts are not.
     assert!(message.contains("build.log"), "{message}");
     assert!(message.contains("Why the build stops."), "{message}");
