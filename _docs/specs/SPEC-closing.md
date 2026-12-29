@@ -119,6 +119,12 @@ When a session restarts, the program MUST continue the same conversation in the 
 - WHEN the user restarts `captain-shop`
 - THEN it has the new rule, and its tab is where it was
 
+#### Scenario: An editor beside the agent
+
+- GIVEN an editor with unsaved text that the user opened beside `captain-shop`, in the same tab
+- WHEN the user restarts `captain-shop`
+- THEN the captain runs again, and the editor runs on with its text
+
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::restart_keeps_the_place)'`
 
 ### `closing:each-close-is-recorded` — Each close leaves one line

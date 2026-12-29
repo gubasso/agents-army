@@ -244,7 +244,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::adoption_keeps_
 
 When an adoption, a promotion, a restart, or a refresh starts a new process, the program MUST end the old one first.
 
-For a refresh, the old process ends after the accepted refresh. If the program cannot reach the terminal then, the refresh waits as `refresh:stopped-refresh-waits` says, and the stuck item names two steps for the user: end the agent there, and run `agents-army resume`, which starts the next generation.
+The end of a session, also at a retirement, closes only the part of the tab where its agent runs. What the user started beside it runs on. For a refresh, the old process ends after the accepted refresh. If the program cannot reach the terminal then, the refresh waits as `refresh:stopped-refresh-waits` says, and the stuck item names two steps for the user: end the agent there, and run `agents-army resume`, which starts the next generation.
 
 If it cannot reach the terminal for one of the other three actions, it refuses, and names the steps for the user: end the agent there, and run `agents-army resume`, or `agents-army adopt` with the id of the conversation.
 
@@ -292,7 +292,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::promotion_takes
 
 If an adoption, a promotion, or a restart fails after the old process ended, then the program MUST restore the earlier state, print the command that brings the session back, and list the session as stuck with that command.
 
-If the folder of the session is gone, or `SPEC-chain.md` does not allow its place, the program refuses before it ends the old process, and names the cause. The same holds for a refresh, which then waits as `refresh:stopped-refresh-waits` says.
+If the folder of the session is gone, the desktop that it will use does not exist, or `SPEC-chain.md` does not allow its place, the program refuses before it ends the old process, and names the cause. The same holds for a refresh, which then waits as `refresh:stopped-refresh-waits` says.
 
 #### Scenario: The new process does not start
 

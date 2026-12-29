@@ -11,7 +11,7 @@ The public interface of `SPEC-places.md`. Each entry serves the rule that its `R
 
 An aide and a colonel take no `--desktop`, because they open beside their superior. For a session in the terminal of the user, `--desktop` has no effect at once, and the program keeps it for a later start in a tab. For each other session, it ends with 1 when no desktop profile is set.
 
-The program looks up the name of a desktop when a session opens, not when it reads the configuration. An unknown name stops only that session, with the exit code 78 when the configuration gives it, and 1 when `--desktop` or the earlier desktop of a resumed session gives it.
+The program looks up the name of a desktop when a session opens, and before a change ends the old process of a session, not when it reads the configuration. An unknown name stops only that session, with the exit code 78 when the configuration gives it, and 1 when `--desktop` or the earlier desktop of a resumed session gives it.
 
 ## File formats
 
@@ -27,7 +27,7 @@ The program starts the command of an action, gives it one JSON object on stdin, 
 | `list`     | terminal       | nothing more                                                       | `windows`                         |
 | `open`     | terminal       | `window`, `position`, `title`, `session`, `dir`, `commands`, `env` | `window`, `tab`, `desktop_window` |
 | `focus`    | terminal       | `window`, `tab`                                                    | nothing                           |
-| `close`    | terminal       | `window`, `tab`                                                    | nothing                           |
+| `close`    | terminal       | `window`, `tab`, `pid`                                             | nothing                           |
 | `screen`   | terminal       | `window`, `tab`, `pid`                                             | `text`                            |
 | `type`     | terminal       | `window`, `tab`, `pid`, `text`                                     | nothing                           |
 | `desktops` | desktop        | nothing more                                                       | `desktops`, `windows`             |
@@ -43,11 +43,11 @@ Each object that an action gets also holds `schema_version`, which is 1. An acti
 | `desktop_window` | string or null   | the id that the desktop knows for this window, or null where the terminal cannot tell it                                                                                                               |
 | `position`       | integer or null  | the place of the new tab, counted from 0, or null for the end. A terminal that cannot order its tabs ignores it                                                                                        |
 | `title`          | string           | the title of the tab. It stays when a program in the tab sets another one                                                                                                                              |
-| `session`        | string or null   | the name that `open` got for the tab, or null for each other tab                                                                                                                                       |
+| `session`        | string or null   | the name that `open` got for the tab, or null for each other tab, and for what stays of a tab after `close` ended the part of its agent                                                                |
 | `dir`            | string           | the full path of the folder where each command starts                                                                                                                                                  |
 | `commands`       | list of commands | each command is a list of strings, the program and its arguments. The first one is the main program of the tab, and each other one opens beside it in the same tab. A tab of a session has one command |
 | `processes`      | list of objects  | each program that runs in the tab, with `pid`, an integer, and `command`, a list of strings                                                                                                            |
-| `pid`            | integer          | one process of `processes`. The action works on the part of the tab where this process runs                                                                                                            |
+| `pid`            | integer or null  | one process of `processes`. The action works on the part of the tab where this process runs. Only `close` can get null                                                                                 |
 | `env`            | object           | the complete environment of each command. The terminal adds only the variables that describe the terminal itself, such as `TERM`                                                                       |
 | `text`           | string           | the text on the screen of that part of the tab, or the text to type. The text to type holds no control character except a line end and a tab, and the program shows each other one in a visible form   |
 | `desktops`       | list of strings  | the names of the desktops, in their order                                                                                                                                                              |
@@ -87,7 +87,7 @@ The two `windows` lists have these forms, first the one of `list`, then the one 
 }
 ```
 
-`open` keeps the name of the session with the tab, so that `list` can give it back. For a session that the user started in a terminal, the program finds the tab through the process of its agent in `processes`. The same field shows what runs in an empty window, for `closing:empty-window-is-kept`. The editor of the program counts as empty only while its `screen` shows the same text as after its start. In each other case, and where the profile has no action `screen`, it counts as in use. `type` enters the text as one paste, so that a line end in it submits nothing, and then submits it with Enter. The program uses `close` only for a tab that `open` created for a session, and for the tabs of an empty window that the user agreed to close. It ends each other session through its process, and the tab stays. The new process of such a session opens in a new tab directly after the old one. An aide and a colonel go to the window of their superior instead, by `places:helper-stays-with-its-superior`.
+`open` keeps the name of the session with the tab, so that `list` can give it back. For a session that the user started in a terminal, the program finds the tab through the process of its agent in `processes`. The same field shows what runs in an empty window, for `closing:empty-window-is-kept`. The editor of the program counts as empty only while its `screen` shows the same text as after its start. In each other case, and where the profile has no action `screen`, it counts as in use. `type` enters the text as one paste, so that a line end in it submits nothing, and then submits it with Enter. With `pid`, `close` ends only the part of the tab where this process runs, and each other part stays with its programs. A tab with no other part closes. With null, `close` ends the whole tab. The program uses `close` only for a tab that `open` created for a session, always with the `pid` of its agent, and with null for the tabs of an empty window that the user agreed to close. It ends each other session through its process, and the tab stays. The new process of such a session opens in a new tab directly after the old one. An aide and a colonel go to the window of their superior instead, by `places:helper-stays-with-its-superior`.
 
 `open`, `place`, and `type` leave the focus of the user where it is, and each window that exists shows the same tab as before. An action that fails ends with another exit code than 0, and the program shows its stderr as the cause. A window whose `desktop_window` is null is not placed, and `agents-army doctor places` says so.
 

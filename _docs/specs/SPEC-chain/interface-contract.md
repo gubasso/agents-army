@@ -16,6 +16,8 @@ The public interface of `SPEC-chain.md`. Each entry serves the rule that its `Ru
 | `agents-army prune`             | `--dry-run`      | none                      | off                                                                                                 | `closing:prune-archives-ended-sessions`   |
 | `agents-army list`              | `--json`         | none                      | off                                                                                                 | `chain:unknown-session-stands-under-user` |
 
+As the value of `<superior>` and of `--superior`, `general` means the general, whatever its name is.
+
 ## Configuration keys
 
 | Key                                             | Type    | Default | Allowed values  | Rule                          |

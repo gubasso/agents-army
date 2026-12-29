@@ -116,7 +116,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::desktop_by_the_fi
 
 If the desktop of a session does not exist, then the program MUST open nothing, and name the desktops that exist.
 
-Where the desktop profile gives no names, the program does not check the name, prints a warning, and goes on.
+Where the desktop profile gives no names, the program does not check the name, prints a warning, and goes on. A change that ends the old process of a running session, such as a promotion, is refused before that, by `sessions:failed-change-restores-the-session`.
 
 #### Scenario: A typing error in the configuration
 
