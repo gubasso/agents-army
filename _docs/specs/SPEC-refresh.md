@@ -11,6 +11,7 @@
   - [`refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn](#refreshrefresh-needs-the-end-of-a-turn--a-refresh-needs-a-known-end-of-the-turn)
   - [`refresh:next-generation-takes-over` — The next generation takes over the same seat](#refreshnext-generation-takes-over--the-next-generation-takes-over-the-same-seat)
   - [`refresh:messages-wait-for-the-next-generation` — A message during a refresh is not lost](#refreshmessages-wait-for-the-next-generation--a-message-during-a-refresh-is-not-lost)
+  - [`refresh:superior-sees-the-generation` — The superior sees a refresh without a turn](#refreshsuperior-sees-the-generation--the-superior-sees-a-refresh-without-a-turn)
   - [`refresh:stopped-refresh-waits` — A refresh that cannot finish waits](#refreshstopped-refresh-waits--a-refresh-that-cannot-finish-waits)
   - [`refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back](#refreshcompaction-gives-the-story-back--a-compaction-by-the-agent-gives-the-story-back)
   - [`refresh:earlier-generations-stay` — The earlier handoffs stay](#refreshearlier-generations-stay--the-earlier-handoffs-stay)
@@ -114,6 +115,20 @@ While a refresh runs, the program MUST keep each message and answer for the next
 - THEN the next generation gets the answer
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::messages_wait_for_the_next_generation)'`
+
+### `refresh:superior-sees-the-generation` — The superior sees a refresh without a turn
+
+When a refresh ends, the program MUST show the new generation in the heading of each later message of the session, and send no message about the refresh.
+
+A message would start a turn of the superior for nothing. `agents-army list` shows the generation of each session too.
+
+#### Scenario: A report after a refresh
+
+- GIVEN a worker that refreshed once, and its captain, which got no message about it
+- WHEN the worker sends its captain `done: the login works`
+- THEN the heading of that message names the worker and its second generation
+
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::superior_sees_the_generation)'`
 
 ### `refresh:stopped-refresh-waits` — A refresh that cannot finish waits
 
