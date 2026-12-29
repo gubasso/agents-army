@@ -19,6 +19,23 @@ With `--now`, the restart ends the running scripts as `interrupted`.
 | `$XDG_RUNTIME_DIR/agents-army/user.sock`               | the user     | `service:session-is-known-by-its-socket` |
 | `$XDG_RUNTIME_DIR/agents-army/sessions/<session>/sock` | that session | `service:session-is-known-by-its-socket` |
 
+## Limits of a request
+
+No caller blocks another caller. No request ends the service or a running script, whatever it holds, except a command whose own rule says so. The service refuses a request of another form. It also holds these limits, by `service:session-has-a-fixed-list`:
+
+| What                                                                    | Limit      | At the limit                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the size of one request                                                 | 16 MiB     | the request changes nothing. The command names the size and the limit, and ends with 1. For a file of `agents-army handoff add`, it also says to keep the file outside a temporary folder, and to name its path in the story |
+| the part of one answer that the service holds at one time               | 1 MiB      | the service reads the next part when the caller took this one. No answer is cut or refused                                                                                                                                   |
+| the arguments of one request, with the name of the command              | 256        | the request changes nothing. It is a wrong use, and the command ends with 2                                                                                                                                                  |
+| the time until a request arrived whole                                  | 30 seconds | the request changes nothing, and the service closes its connection                                                                                                                                                           |
+| the time in which a caller takes nothing of an answer that waits for it | 30 seconds | the service closes the connection. The request still runs to its end, by `service:request-runs-to-its-end`                                                                                                                   |
+| the open connections of one session                                     | 32         | only this session gets the error, and its command ends with 1. The commands of each other session and of the user still work                                                                                                 |
+
+A command whose connection the service closed at a limit says so, and ends with 1. If its request arrived whole, it says that the request runs to its end. `agents-army message wait` does not end at a limit of time or of connections. It tries again, as while it cannot reach the service, and a text that it did not take stays waiting. `agents-army event` ends with 0 at each limit, and its error counts by `program:failure-without-a-screen-is-seen`. The time in which the host sleeps counts for no limit.
+
+A command reads its own input to the end before it sends its request, and takes the answer also while its own output waits. So a slow pipe or a stopped terminal reaches no limit. No limit of time ends the wait for an answer that is not there yet, such as in `agents-army message wait`.
+
 ## Commands of a session
 
 A session can use these commands, by `service:session-has-a-fixed-list`. The program refuses each other one, with every option marked for the user.
