@@ -68,7 +68,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::size_gives_one_n
 
 When a session asks for its refresh, the program MUST check its handoff first, and refuse the refresh with each problem while the check fails.
 
-The session works on with its full context until the check passes. After three failed checks in a row, the program ends the request and lists the session as stuck with the problems, so that the user can look.
+The session works on with its full context until the check passes. Only the checks of `agents-army refresh` count, not those of `agents-army handoff check`. After three failed checks in a row, the program ends the request and lists the session as stuck with the problems, so that the user can look.
 
 #### Scenario: A story without its next steps
 

@@ -148,9 +148,9 @@ When the agent ends or its tab closes before that, the command ends at once. Whe
 
 #### Scenario: The agent is not logged in
 
-- GIVEN an agent that ends at once with the text `Please log in`
+- GIVEN an agent that ends at once with the text `Please log in`, so that its tab closes
 - WHEN a captain starts a worker from a task
-- THEN the command fails and shows that text, and the task is `todo` again
+- THEN the command fails within a few seconds and shows that text, and the task is `todo` again
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::start_is_confirmed)'`
 
@@ -206,7 +206,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process, and the session is `ended`, also when it was retired. It keeps everything that it held.
+The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While the opening of a session still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process. When that process is gone, the session is `ended`, also when it was retired. Until then, it is `starting`. It keeps everything that it held.
 
 If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
