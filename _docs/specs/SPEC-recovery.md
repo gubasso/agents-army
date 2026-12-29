@@ -66,7 +66,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_comes_
 
 When the owner of a ready handoff comes back, by the recovery or by a resume, or starts its next generation after a refresh, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
 
-After a refresh, the ready handoff stands after the one of the refresh, also when an earlier generation got it already. The owner runs the check of the handoff. The program never runs it.
+After a refresh, the ready handoff stands after the one of the refresh, also when an earlier generation got it already. The owner runs the check of the handoff before the first of its next steps. The program never runs it.
 
 #### Scenario: The check needs a graphics driver
 
