@@ -48,7 +48,7 @@ fn in_the_home(path: &str) -> PathBuf {
 
 /// The settings of the profile. The agent must report its events to the program of
 /// the test, which is on no `PATH`.
-pub fn settings_for_the_test(agent: &str) -> Value {
+fn settings_for_the_test(agent: &str) -> Value {
     let profile = profile_of(agent);
     let settings = profile["settings"]["text"].as_str().unwrap();
     let mut settings: Value = serde_json::from_str(settings).unwrap();
@@ -384,13 +384,6 @@ impl Opened {
             settings: &self.settings,
             last: RefCell::default(),
         }
-    }
-
-    /// The files of the conversation.
-    pub fn conversation_files(&self) -> Vec<PathBuf> {
-        let folders = self.conversations.folders().into_iter();
-        let files = folders.filter_map(|folder| fs::read_dir(folder).ok());
-        files.flatten().flatten().map(|file| file.path()).collect()
     }
 }
 
