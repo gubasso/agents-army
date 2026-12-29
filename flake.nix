@@ -1,5 +1,5 @@
 {
-  description = "The development environment of agents-army";
+  description = "Lead many sessions of coding agents on one computer";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -48,6 +48,14 @@
         );
     in
     {
+      packages = forEachSystem (pkgs: {
+        default = pkgs.callPackage ./nix/package.nix { };
+      });
+
+      checks = forEachSystem (pkgs: {
+        package = pkgs.callPackage ./nix/package.nix { };
+      });
+
       devShells = forEachSystem (
         pkgs:
         let

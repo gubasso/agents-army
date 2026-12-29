@@ -72,6 +72,17 @@ target/debug/agents-army rules show captain # the rules of a rank, each with its
 target/debug/agents-army whoami             # in a session: its name, rank, superior, and order
 ```
 
+### With Nix
+
+The flake holds a package, which needs no devshell:
+
+```bash
+nix build            # the program is result/bin/agents-army
+nix run . -- --help  # build it, and run it with these arguments
+```
+
+For a tag of the repository, `github:gubasso/agents-army/<tag>` takes the place of the folder: `nix build github:gubasso/agents-army/<tag>`. The package names x86-64 and ARM64, and the checks build it only for x86-64.
+
 ## Development
 
 The devshell of `flake.nix` supplies the tools. [`host-requirements.toml`](./host-requirements.toml) lists each tool of the host that a recipe, a hook, or `.envrc` calls. The host also supplies the coreutils and the standard ELF loader.

@@ -125,7 +125,7 @@ impl Agent {
     }
 
     /// Whether the agent reports anything at all.
-    pub const fn has_events(&self) -> bool {
+    pub fn has_events(&self) -> bool {
         !self.events.is_empty()
     }
 
