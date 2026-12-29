@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
+use serde_json::Value;
 use support::{Agent, AgentProfile, BROWSER, Output, Project, UserRun, WIDE, World, wait_for};
 
 const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
@@ -1691,6 +1692,164 @@ fn a_second_tab_of_a_failed_opening_gets_no_agent() {
         world.session_names().is_empty().then_some(())
     });
     assert_eq!(world.read("~/started"), "one\n");
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_link_in_a_folder_of_a_session_changes_no_target() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let own = world.path("~/own");
+    fs::create_dir(&own).unwrap();
+    world.write("~/own/note", "Only the user writes here.");
+    let set = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(&own, 0o755);
+    set(&own.join("note"), 0o644);
+    let state = || {
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let names = fs::read_dir(&own).unwrap().count();
+        let text = world.read("~/own/note");
+        (mode(&own), mode(&own.join("note")), names, text)
+    };
+    let before = state();
+    let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+
+    // The socket of one session, and the folder of the socket of another one.
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &shop.dir);
+    let folder = |agent: &Agent| PathBuf::from(agent.env("AGENTS_ARMY_SOCKET_DIR").unwrap());
+    world.service.stop();
+    let _ = fs::remove_file(folder(&one).join("sock"));
+    link(&own.join("note"), &folder(&one).join("sock"));
+    fs::remove_dir_all(folder(&two)).unwrap();
+    link(&own, &folder(&two));
+    world.start_service();
+    assert_eq!(state(), before);
+    let socket = fs::symlink_metadata(folder(&one).join("sock")).unwrap();
+    assert_eq!(socket.permissions().mode() & 0o777, 0o600);
+    let _ = one.run(&["whoami"]).ok().says("one");
+
+    let late = world.state_dir().join("scratch/three");
+    link(&own, &late);
+    let _ = world.open("three", "worker", &shop.dir);
+    assert_eq!(state(), before);
+    assert!(!late.is_symlink());
+}
+
+// VERIFIES sessions:session-works-at-its-home
+#[test]
+fn a_project_behind_a_link_opens_as_each_other_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+    link(&world.path("~/Projects"), &world.path("~/work"));
+    let git = world.path("~/vault");
+    fs::rename(shop.dir.join(".git"), &git).unwrap();
+    link(&git, &shop.dir.join(".git"));
+    let through = world.path("~/work/shop");
+    let _ = world
+        .user_in(&through, &["open", "worker", "--name=one"])
+        .ok();
+    assert_eq!(world.agent("one").dir(), shop.dir);
+}
+
+/// The one record in the state, with its id.
+fn one_session_in_the_state(world: &World) -> (String, Value) {
+    let folder = world.state_dir().join("sessions");
+    let mut all = fs::read_dir(folder).unwrap().map(Result::unwrap);
+    let own = all.next().unwrap();
+    assert!(all.next().is_none());
+    let text = fs::read(own.path().join("session.json")).unwrap();
+    let id = own.file_name().into_string().unwrap();
+    (id, serde_json::from_slice(&text).unwrap())
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn the_id_of_a_tab_opens_no_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    // A record outside the folder of the sessions, whose opening still counts.
+    let (_, mut record) = one_session_in_the_state(&world);
+    record["first"] = Value::Null;
+    let folder = world.state_dir().join("other");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("session.json"), record.to_string()).unwrap();
+    let full = folder.display().to_string();
+    let start = |id: &str| {
+        let words = ["start", id, "--", "sh", "-c", "touch ~/second"];
+        world.user_in(&shop.dir, &words).refused().stderr
+    };
+    let unknown = start("0000000000000001");
+    assert!(unknown.contains("sessions/opening-is-over"), "{unknown}");
+    assert_eq!(start("../other"), unknown);
+    assert_eq!(start(&full), unknown);
+    fs::write(folder.join("session.json"), "a secret").unwrap();
+    assert_eq!(start("../other"), unknown);
+    assert!(!world.path("~/second").exists());
+}
+
+// VERIFIES sessions:start-is-confirmed
+#[test]
+fn an_opening_starts_one_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // This agent reports nothing, so its session stays as starting.
+    world.install_shell_program("claude", "touch ~/started; sleep 600\n");
+    let words = ["open", "worker", "--name=one"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    wait_for("the agent", || {
+        world.path("~/started").exists().then_some(())
+    });
+    let (id, before) = one_session_in_the_state(&world);
+    assert!(before["first"]["pid"].is_number(), "{before}");
+    let words = ["start", &id, "--", "sh", "-c", "touch ~/second"];
+    let shown = world.user_in(&shop.dir, &words).refused();
+    let _ = shown.error_says("sessions/opening-is-over");
+    assert_eq!(one_session_in_the_state(&world).1, before);
+    assert!(!world.path("~/second").exists());
+}
+
+// VERIFIES sessions:start-is-confirmed
+#[test]
+fn a_tab_that_asks_again_starts_its_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // The process of the tab asks once more, as after a stop of the service.
+    let again = "until [ -e ~/id ]; do sleep 0.02; done\n\
+                 exec agents-army start \"$(cat ~/id)\" -- sh -c 'touch ~/started; sleep 600'\n";
+    world.install_shell_program("claude", again);
+    let words = ["open", "worker", "--name=one"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let (id, before) = wait_for("the process of the tab", || {
+        let own = one_session_in_the_state(&world);
+        own.1["first"]["pid"].is_number().then_some(own)
+    });
+    fs::write(world.path("~/new-id"), id).unwrap();
+    fs::rename(world.path("~/new-id"), world.path("~/id")).unwrap();
+    wait_for("the agent", || {
+        world.path("~/started").exists().then_some(())
+    });
+    assert_eq!(one_session_in_the_state(&world).1["first"], before["first"]);
+}
+
+// VERIFIES sessions:start-is-confirmed
+#[test]
+fn a_session_in_a_terminal_starts_no_agent_in_a_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let words = ["agents-army", "open", "worker", "--name=one", "--here"];
+    let _terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    let _ = wait_for("the session", || world.session_names().first().cloned());
+    world.wait_for_session("one", "state", "idle");
+    let (id, before) = one_session_in_the_state(&world);
+    let words = ["start", &id, "--", "sh", "-c", "touch ~/second"];
+    let shown = world.user_in(&shop.dir, &words).refused();
+    let _ = shown.error_says("sessions/opening-is-over");
+    assert_eq!(one_session_in_the_state(&world).1, before);
 }
 
 // VERIFIES sessions:start-is-confirmed

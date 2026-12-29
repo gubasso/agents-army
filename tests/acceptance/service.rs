@@ -1,7 +1,7 @@
 //! The rules of `_docs/specs/SPEC-service.md`.
 
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -348,9 +348,43 @@ fn service_starts_nothing_of_a_session() {
     }
 }
 
+/// A session can write in some folders of the program, so it can put a link there.
+/// The service changes nothing at the target of that link.
+#[track_caller]
+fn no_link_leads_the_service_to_another_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let mode = |path: &Path, mode: u32| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    // A link stands in the place of the socket when the service starts again.
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.write("~/own/papers/note", "Only the user writes here.");
+    mode(&world.path("~/own/papers/note"), 0o644);
+    mode(&world.path("~/own/papers"), 0o755);
+    let before = world.snapshot("~/own");
+    world.service.stop();
+    let place = PathBuf::from(socket(&captain));
+    let _ = fs::remove_file(&place);
+    symlink(world.path("~/own/papers/note"), &place).unwrap();
+    world.start_service();
+    assert_eq!(world.snapshot("~/own"), before, "after a start");
+
+    // A link stands in the place of the scratch folder of a later session. The
+    // program can open that session or refuse it.
+    let scratch = world.state_dir().join("scratch");
+    fs::create_dir_all(&scratch).unwrap();
+    symlink(world.path("~/own/papers"), scratch.join("worker-late")).unwrap();
+    let open = ["open", "worker", "--new", "--name", "worker-late"];
+    let _ = world.user_in(&shop.dir, &open);
+    assert_eq!(world.snapshot("~/own"), before, "after an opening");
+}
+
 // VERIFIES service:session-has-a-fixed-list
 #[test]
 fn session_has_a_fixed_list() {
+    no_link_leads_the_service_to_another_file();
     let world = World::new();
     world.install_command("push");
     let shop = world.project("shop");

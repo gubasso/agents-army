@@ -83,7 +83,7 @@ impl State {
     pub fn open(root: &Path) -> Result<Self, StateError> {
         let at = |path: PathBuf| |error| StateError::File(path, error);
         for folder in [root.to_owned(), root.join("log"), root.join(JOURNAL)] {
-            files::close_folder(&folder).map_err(at(folder))?;
+            files::close_own_folder(&folder).map_err(at(folder))?;
         }
         let lock_file = root.join("lock");
         let lock = files::open_to_append(&lock_file).map_err(at(lock_file.clone()))?;

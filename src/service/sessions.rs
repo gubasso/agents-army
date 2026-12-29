@@ -166,7 +166,7 @@ impl Sessions {
 
     /// Open the socket of a session. Who connects there is that session.
     pub fn listen(&self, session: &Session) -> std::io::Result<()> {
-        let listener = socket::listen(&self.socket_of(session))?;
+        let listener = socket::listen_for_a_session(&self.socket_of(session))?;
         let (id, sender) = (session.id.clone(), self.sender.clone());
         let work = async move {
             loop {

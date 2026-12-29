@@ -126,7 +126,7 @@ pub fn take_all(
 /// Make an empty folder that only this user can use. What was there goes away.
 pub fn create_empty_folder(path: &Path) -> io::Result<()> {
     remove_folder(path)?;
-    close_folder(path)
+    close_folder(path).map(drop)
 }
 
 /// Remove a folder with all that it holds. It can be gone already.
@@ -205,10 +205,42 @@ pub fn create_folder(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
-/// Create a folder, or close one that is there for every other user.
-pub fn close_folder(path: &Path) -> io::Result<()> {
+/// Create a folder, or close one that is there for every other user. A link in its place
+/// is an error. The result is the open folder, which no later link can replace.
+pub fn close_folder(path: &Path) -> io::Result<File> {
     create_folder(path)?;
-    fs::set_permissions(path, Permissions::from_mode(0o700))
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(path)?;
+    fs::set_permissions(path_of(&folder), Permissions::from_mode(0o700))?;
+    Ok(folder)
+}
+
+/// The same for a folder where no session writes. The user can keep it at another place.
+pub fn close_own_folder(path: &Path) -> io::Result<()> {
+    create_folder(path)?;
+    close_folder(&fs::canonicalize(path)?).map(drop)
+}
+
+/// Open what has this name, also a link or a socket, for a look at it and nothing more.
+/// The result is `None` where nothing has the name.
+pub fn open_the_name(path: &Path) -> io::Result<Option<File>> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(path);
+    match file {
+        Err(error) if is_nothing(&error) => Ok(None),
+        file => file.map(Some),
+    }
+}
+
+/// A path to an open file or folder, whatever stands at its first path now.
+pub fn path_of(file: &File) -> PathBuf {
+    format!("/proc/self/fd/{}", file.as_raw_fd()).into()
 }
 
 /// Open a file to add text at its end.
@@ -277,6 +309,26 @@ mod tests {
         for names in ["*/a-1.jsonl", "*/projects/*/b.jsonl", "none/*/*/a-1.jsonl"] {
             assert!(!is_there(names), "{names}");
         }
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[test]
+    fn a_link_in_place_of_a_folder_changes_no_target() {
+        let root = tempfile::tempdir().unwrap();
+        let other = root.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::set_permissions(&other, Permissions::from_mode(0o755)).unwrap();
+        fs::write(other.join("text"), "one").unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let mode = || fs::metadata(&other).unwrap().permissions().mode() & 0o777;
+        assert!(close_folder(&link).is_err());
+        assert_eq!(mode(), 0o755);
+        // An empty folder takes the place of the link, and the target keeps its files.
+        create_empty_folder(&link).unwrap();
+        assert!(!link.is_symlink() && link.is_dir());
+        assert_eq!(mode(), 0o755);
+        assert_eq!(fs::read(other.join("text")).unwrap(), b"one");
     }
 
     // VERIFIES service:file-is-read-as-the-caller

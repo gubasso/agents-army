@@ -26,6 +26,7 @@ use crate::domain::brief::{Facts, first_message};
 use crate::domain::message::{Delivery, Form, with_no_false_heading};
 use crate::domain::name::USER;
 use crate::domain::party::Party;
+use crate::domain::process::ProcessId;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
 use crate::domain::session::{Instructions, Session, SessionId, State, Tab};
@@ -73,7 +74,7 @@ pub async fn open(
     let caller = known(caller, NOT_OPENED)?;
     let draft = Draft::check(service, &people, &caller, order)?;
     if !is_the_user || order.rank != Some(Rank::General) {
-        let ended = open_one(service, &draft).await?;
+        let ended = open_one(service, &draft, caller_pid).await?;
         return answer(service, &draft, ended).await;
     }
     let is_gone = || caller_pid.is_some_and(|pid| !is_running(pid));
@@ -99,7 +100,7 @@ pub async fn open(
             });
         }
     }
-    let ended = open_one(service, &draft).await;
+    let ended = open_one(service, &draft, caller_pid).await;
     *last = ended.as_ref().err().cloned();
     // The opening ended here. To show a session that fits can take long, and no other
     // call waits for that.
@@ -127,7 +128,11 @@ async fn until(is_so: impl Fn() -> bool) {
     }
 }
 
-async fn open_one(service: &Service, draft: &Draft<'_>) -> Result<Ended, Failure> {
+async fn open_one(
+    service: &Service,
+    draft: &Draft<'_>,
+    caller_pid: Option<u32>,
+) -> Result<Ended, Failure> {
     let new = match plan::plan(service, draft)? {
         Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
@@ -137,7 +142,7 @@ async fn open_one(service: &Service, draft: &Draft<'_>) -> Result<Ended, Failure
             .next("Start a login shell of your own, and correct what it reports.")
     })?;
     if draft.order.is_here {
-        open_here(service, draft, variables)
+        open_here(service, draft, caller_pid, variables)
     } else {
         open_in_a_tab(service, draft, &new, variables).await
     }
@@ -183,6 +188,7 @@ fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
 fn open_here(
     service: &Service,
     draft: &Draft<'_>,
+    caller_pid: Option<u32>,
     mut variables: Variables,
 ) -> Result<Ended, Failure> {
     // Other requests ran during the waits, and nothing waits from here to the
@@ -192,7 +198,9 @@ fn open_here(
         Plan::New(new) => new,
     };
     give_the_desktop(&mut variables, &new);
-    let (session, start) = create(service, draft, &new, variables)?;
+    // The caller keeps its process when it becomes the agent.
+    let first = process_of(caller_pid, NOT_OPENED)?;
+    let (session, start) = create(service, draft, &new, variables, Some(first))?;
     Ok(Ended::Opened(Opened {
         start: Some(start),
         ..opened(&session, &new)
@@ -215,7 +223,7 @@ async fn open_in_a_tab(
     };
     let target = screen.target(service, draft, &new)?;
     give_the_desktop(&mut variables, &new);
-    let (session, start) = create(service, draft, &new, variables.clone())?;
+    let (session, start) = create(service, draft, &new, variables.clone(), None)?;
     let shown = screen.open(service, &new, &session, start, &target, &variables);
     let kept = shown.await.and_then(|(tab, warnings)| {
         service.sessions.change(&session.id, |session| {
@@ -291,6 +299,7 @@ fn create(
     draft: &Draft<'_>,
     new: &New,
     mut env: Variables,
+    first: Option<ProcessId>,
 ) -> Result<(Session, Start), Failure> {
     let instructions = Instructions {
         order: draft.brief.as_ref().map(|brief| brief.as_str().to_owned()),
@@ -321,7 +330,7 @@ fn create(
         draft: None,
         instructions: Some(instructions),
         desktop: draft.order.desktop.clone(),
-        first: None,
+        first,
         is_given_up: false,
     };
     let scratch = service.folders.scratch(session.name.as_str());
@@ -344,8 +353,13 @@ fn create(
             .next("Make sure that this user can write there.")
         }
     };
-    // Only the home of the general can be missing.
-    files::create_folder(&session.dir).map_err(at(&session.dir))?;
+    if session.project.is_none() {
+        // The home of the general can be missing.
+        files::create_folder(&session.dir).map_err(at(&session.dir))?;
+    } else if !session.dir.is_dir() {
+        let why = format!("the folder `{}` is gone", session.dir.display());
+        return Err(refused("sessions/no-folder", why).next("Give the folder of a checkout."));
+    }
     let not_kept = |error| failed(NOT_OPENED, &error);
     let own = Sessions::change_of(&session).map_err(not_kept)?;
     let mut first = service.messages.draw_up(
@@ -455,18 +469,39 @@ fn arguments_of(
 /// start after its opening failed, and another session can have the name then. The record
 /// keeps this process, so that a later failure of the opening ends it.
 pub fn still_counts(service: &Service, pid: Option<u32>, id: &SessionId) -> Answer {
-    let session = service.sessions.one(id);
-    let session = session.map_err(|error| failed(NOT_STARTED, &error))?;
-    let counts = |session: &Session| !session.is_given_up && session.state != State::Ended;
-    if session.as_ref().is_some_and(counts) {
-        let process = pid.and_then(processes::read);
-        let first = process.as_ref().map(Process::id);
-        let kept = service.sessions.change(id, |session| session.first = first);
+    let first = process_of(pid, NOT_STARTED)?;
+    // The id is a text of the caller, so it opens no file.
+    let sessions = service.sessions.all();
+    let sessions = sessions.map_err(|error| failed(NOT_STARTED, &error))?;
+    let counts = |session: &Session| {
+        // Another tab of the opening came first, or the session runs already. A tab asks
+        // again when the service stopped before its answer.
+        let is_own = session.first.is_none_or(|own| own == first);
+        !session.is_given_up && session.state != State::Ended && is_own
+    };
+    if sessions
+        .iter()
+        .any(|session| session.id == *id && counts(session))
+    {
+        let kept = service
+            .sessions
+            .change(id, |session| session.first = Some(first));
         return kept.map(|()| Reply::Nothing);
     }
     let why = "the opening of this tab failed before the tab started";
     let failure = Failure::new(Exit::Failed, "sessions/opening-is-over", NOT_STARTED, why);
     Err(failure.next("Open the session again with `agents-army open`."))
+}
+
+/// The process of a caller that becomes an agent. Without it, nobody can tell a second
+/// one of the same opening.
+fn process_of(pid: Option<u32>, what: &str) -> Result<ProcessId, Failure> {
+    let process = pid.and_then(processes::read);
+    process.as_ref().map(Process::id).ok_or_else(|| {
+        let why = "the process of the caller ended, or the service cannot see it";
+        let failure = Failure::new(Exit::Failed, "service/unknown-caller", what, why);
+        failure.next("Run the command on the same computer as the service, in no container.")
+    })
 }
 
 /// The caller did not become the agent, so the session never ran.

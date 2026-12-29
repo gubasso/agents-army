@@ -42,7 +42,8 @@ pub struct Session {
     /// The process of the agent that sent its last event.
     #[serde(default)]
     pub process: Option<ProcessId>,
-    /// The process of its tab, which asked the service before it became the agent.
+    /// The process of its tab, which asked the service before it became the agent, or the
+    /// one of the caller in a terminal of the user.
     #[serde(default)]
     pub first: Option<ProcessId>,
     /// Why it waits for the user, in the state `stuck`.

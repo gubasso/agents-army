@@ -3,13 +3,14 @@
 use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::Shutdown;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rustix::fs::{Mode, fchmod};
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::net::UnixListener;
 
@@ -20,6 +21,9 @@ const LONGEST: usize = 107;
 
 /// How long a call with no limit of its own tries to connect.
 const TO_CONNECT: Duration = Duration::from_secs(5);
+
+/// The most callers that wait for their turn.
+const QUEUE: i32 = 1024;
 
 /// The pause between two tries to connect to a listener with a full queue.
 const FULL_QUEUE: Duration = Duration::from_millis(10);
@@ -45,9 +49,8 @@ impl Short {
             return Ok(whole());
         };
         let folder = File::open(folder)?;
-        let number = folder.as_raw_fd();
         Ok(Self {
-            path: Path::new(&format!("/proc/self/fd/{number}")).join(name),
+            path: files::path_of(&folder).join(name),
             _folder: Some(folder),
         })
     }
@@ -140,16 +143,38 @@ pub fn is_in_use(error: &io::Error) -> bool {
 /// goes away, and one with a listener stays.
 pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     if let Some(folder) = socket.parent() {
-        files::close_folder(folder)?;
+        files::close_own_folder(folder)?;
     }
-    if has_a_listener(socket) {
+    listen_at(socket)
+}
+
+/// The same in the folder of a session. The session can write there, so each step starts
+/// at the open folder, and none follows a link.
+pub fn listen_for_a_session(socket: &Path) -> io::Result<UnixListener> {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let folder = files::close_folder(folder)?;
+    listen_at(&files::path_of(&folder).join(name))
+}
+
+fn listen_at(socket: &Path) -> io::Result<UnixListener> {
+    // The connect goes through the open file, so no link leads it to another socket.
+    if let Some(old) = files::open_the_name(socket)?
+        && old.metadata()?.file_type().is_socket()
+        && has_a_listener(&files::path_of(&old))
+    {
         return Err(io::ErrorKind::AddrInUse.into());
     }
     files::remove_if_any(socket)?;
     let short = Short::of(socket)?;
-    let listener = UnixListener::bind(&short.path)?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let own = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    // The file of the socket gets this mode, so at no moment another user reaches it.
+    fchmod(&own, Mode::from_raw_mode(0o600))?;
+    net::bind(&own, &SocketAddrUnix::new(&short.path)?)?;
+    net::listen(&own, QUEUE)?;
+    UnixListener::from_std(own.into())
 }
 
 #[cfg(test)]
@@ -178,6 +203,57 @@ mod tests {
         let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert!(connect_now(&socket).is_err());
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[tokio::test]
+    async fn a_link_in_place_of_a_socket_changes_no_target() {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let mode_of = |path: &Path| fs::symlink_metadata(path).unwrap().permissions().mode();
+        let home = tempfile::tempdir().unwrap();
+        let other = home.path().join("other");
+        fs::write(&other, "one").unwrap();
+        fs::set_permissions(&other, Permissions::from_mode(0o640)).unwrap();
+        let socket = home.path().join("one/sock");
+        fs::create_dir(home.path().join("one")).unwrap();
+        symlink(&other, &socket).unwrap();
+        let _listener = listen_for_a_session(&socket).unwrap();
+        assert_eq!(mode_of(&socket) & 0o777, 0o600);
+        assert!(connect_now(&socket).is_ok());
+        assert_eq!(mode_of(&other) & 0o777, 0o640);
+        assert_eq!(fs::read(&other).unwrap(), b"one");
+
+        // A session can put a link in place of its folder too.
+        let folder = home.path().join("two");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+        let link = home.path().join("link");
+        symlink(&folder, &link).unwrap();
+        assert!(listen_for_a_session(&link.join("sock")).is_err());
+        assert_eq!(mode_of(&folder) & 0o777, 0o755);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[tokio::test]
+    async fn a_link_to_another_listener_gives_it_no_call() {
+        let home = tempfile::tempdir().unwrap();
+        let place = home.path().join("other");
+        let other = std::os::unix::net::UnixListener::bind(&place).unwrap();
+        other.set_nonblocking(true).unwrap();
+        let socket = home.path().join("one/sock");
+        std::fs::create_dir(home.path().join("one")).unwrap();
+        std::os::unix::fs::symlink(&place, &socket).unwrap();
+        let own = listen_for_a_session(&socket).unwrap();
+        let call = other.accept().map(drop).unwrap_err();
+        assert_eq!(call.kind(), io::ErrorKind::WouldBlock);
+        let _caller = connect_now(&socket).unwrap();
+        let _ = own.accept().await.unwrap();
+        assert!(place.exists());
+        // A listener of the session itself still counts.
+        let error = listen_for_a_session(&socket).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     }
 
     #[tokio::test]

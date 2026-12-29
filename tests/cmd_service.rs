@@ -8,7 +8,7 @@ mod support;
 use std::fs;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -51,6 +51,24 @@ fn no_other_user_reads_the_state_or_the_socket() {
     for folder in [world.state_dir(), world.runtime_dir()] {
         assert_eq!(open_to_others(&folder), Vec::<PathBuf>::new());
     }
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn the_user_can_keep_the_state_at_another_place() {
+    let world = World::without_service();
+    let place = world.path("~/disk/state");
+    fs::create_dir_all(&place).unwrap();
+    fs::set_permissions(&place, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(world.state_dir().parent().unwrap()).unwrap();
+    symlink(&place, world.state_dir()).unwrap();
+    world.start_service();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    assert_eq!(world.session_names(), ["one"]);
+    assert!(world.state_dir().is_symlink());
+    assert!(place.join("log/service.log").is_file());
+    assert_eq!(open_to_others(&place), Vec::<PathBuf>::new());
 }
 
 // VERIFIES program:files-follow-the-xdg-folders
