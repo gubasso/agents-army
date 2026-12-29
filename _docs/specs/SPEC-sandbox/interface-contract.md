@@ -19,6 +19,8 @@ The program sets these variables in each session. Each value is an absolute path
 | `AGENTS_ARMY_SOCKET_DIR` | the folder of that socket, which holds nothing else | `sandbox:folders-exist-before-the-start` |
 | `AGENTS_ARMY_SCRATCH`    | the scratch folder of the session                   | `sandbox:folders-exist-before-the-start` |
 
+The commands of the program need only `AGENTS_ARMY_SOCKET`, so it is the only one of these variables in the output of `agents-army sandbox needs`. The other two name folders for the agent and for the tool around it.
+
 ## Machine output
 
 ### `agents-army sandbox needs --json`
