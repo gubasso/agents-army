@@ -27,7 +27,7 @@ macro_rules! shipped {
 }
 
 /// The name and the file of each shipped rule, in the order for a session.
-const FILES: [(&str, &str); 61] = shipped![
+const FILES: [(&str, &str); 62] = shipped![
     "rank-is-in-the-first-message",
     "user-order-is-final",
     "name-stays",
@@ -35,6 +35,7 @@ const FILES: [(&str, &str); 61] = shipped![
     "orders-from-the-superior",
     "orders-to-direct-subordinates",
     "talk-to-the-one-who-needs-it",
+    "message-shows-its-author",
     "work-within-the-scope",
     "project-rules-bind",
     "framework-stays-outside-the-project",
