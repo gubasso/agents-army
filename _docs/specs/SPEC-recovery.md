@@ -64,15 +64,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_comes_
 
 ### `recovery:owner-continues-from-the-handoff` — The owner continues from its handoff
 
-When the owner of a ready handoff comes back, by the recovery or by a resume, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
+When the owner of a ready handoff comes back, by the recovery or by a resume, or starts its next generation after a refresh, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
 
-The owner runs the check of the handoff. The program never runs it.
+After a refresh, the ready handoff stands after the one of the refresh, also when an earlier generation got it already. The owner runs the check of the handoff. The program never runs it.
 
 #### Scenario: The check needs a graphics driver
 
 - GIVEN a handoff whose check starts a program on the new driver
 - WHEN its owner comes back
 - THEN the owner reads the story, runs the check, and adds the result to the log
+
+#### Scenario: The owner refreshes before it closed the work
+
+- GIVEN an owner that got its ready handoff after the restart and did not close it
+- WHEN it refreshes
+- THEN the first message of its next generation holds the handoff of the refresh, and then the ready one
 
 Verify: `cargo nextest run --test acceptance -E 'test(=recovery::owner_continues_from_the_handoff)'`
 
@@ -92,7 +98,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_learns
 
 If the owner of a ready handoff runs at the recovery, then the program MUST start nothing, and send it the handoff as a message when it did not get it yet.
 
-An owner that the user resumed has its handoff already, by `recovery:owner-continues-from-the-handoff`, and gets no second one.
+An owner that the user resumed or that refreshed since the restart has its handoff already, by `recovery:owner-continues-from-the-handoff`, and gets no second one.
 
 #### Scenario: The user resumed the captain by hand
 
