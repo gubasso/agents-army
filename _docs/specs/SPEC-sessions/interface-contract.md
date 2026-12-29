@@ -71,6 +71,8 @@ A brief of the user needs none of these headings, and the session follows its wh
 | -------------- | ---- | --------------------------------- | -------------- | ------------------------------------ |
 | `general.home` | path | `$XDG_DATA_HOME/agents-army/home` | a folder       | `sessions:session-works-at-its-home` |
 
+The program makes the default folder when a session needs it. It does not make a folder that the configuration names. If that folder does not exist, each session that needs it does not open, with 78, and `agents-army doctor config` names the key and the folder.
+
 ## Machine output
 
 ### The fields of `agents-army list --json` that this spec adds

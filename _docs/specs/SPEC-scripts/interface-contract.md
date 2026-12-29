@@ -35,6 +35,8 @@ When several sessions had one name, `<session>/<slug>` and a plain `<slug>` name
 | `run.watch`           | list of strings | `justfile`, `flake.nix`, `.envrc`, `Makefile`, `package.json`, `scripts/`               | patterns in the syntax of gitignore | `scripts:changed-tools-show-first`             |
 | `run.variables`       | list of strings | `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` | names of variables                  | `scripts:script-environment-is-stated`         |
 
+Each program that the service starts gets the default action of each signal, by `scripts:script-environment-is-stated` and `sessions:environment-is-clean`.
+
 ## Machine output
 
 ### `agents-army script show <slug> --json`
