@@ -15,6 +15,8 @@ The public interface of `SPEC-closing.md`. Each entry serves the rule that its `
 | `agents-army restart <session>`      | `--order`        | an id of an authorization                           | required for a session of the user | `closing:go-before-a-close`               |
 | `agents-army list`                   | `--closed`       | none                                                | off                                | `closing:each-close-is-recorded`          |
 
+A restart of a session that ended is refused with 1, and the error names `agents-army resume`. When an accepted refresh of that session waits, the restart starts the next generation instead.
+
 `agents-army window close` ends with 1 when the window stays or when the session has no window any more, and the error says which. `agents-army retire --window` ends with 0 when the session retired and only the window stays.
 
 ## The final report

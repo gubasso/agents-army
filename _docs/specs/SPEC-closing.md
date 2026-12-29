@@ -179,7 +179,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_e
 
 When the last session of a project window closes and the window is empty, the program MUST keep the window, and ask the user with one decision of the program itself whether to close it.
 
-A window is empty when nothing runs there except an idle shell or the empty editor of the program. Where something else runs, no question comes, and the output of the close names it. The question comes only after the close, never before it. The decision has the options 1, close, and 2, keep. At the answer 1, the program looks at the window again. If something runs there now, it closes nothing and names it.
+A window is empty when nothing runs there except an idle shell or the empty editor of the program. Where something else runs, no question comes, and the output of the close names it. The question comes only after the close, never before it. The decision has the options 1, close, and 2, keep. At the answer 1, the program looks at the window again. If something runs there now, it closes nothing and names it. No session opens in the window between this look and the close: an opening that comes then waits, and gets a new window when this one closed. A prune that archives the last session of the window counts as such a close.
 
 The user can also close such a window with a command, by the same check, and no question about it stays open or comes later:
 

@@ -10,6 +10,8 @@ The public interface of `SPEC-inbox.md`. Each entry serves the rule that its `Ru
 | `agents-army inbox`   | `--tab`          | `all`, `decisions`, `scripts`, `stuck`, `reboot`, `messages` | `all`           | `inbox:tabs-split-the-kinds`     |
 | `agents-army pending` | `--json`         | none                                                         | off             | `inbox:one-place-for-everything` |
 
+For a session, `agents-army pending` lists the items that `questions:reminder-is-short` counts for it.
+
 ## Keys
 
 The keys of a list and of a decision:
@@ -35,11 +37,11 @@ The keys of a list and of a decision:
 
 The name is the `<action>` of `inbox.keys.<action>`. The arrows, the numbers of the tabs, and the mouse always work as in the table.
 
-| Input                           | Keys                                                                                                                               |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| a confirmation of the dashboard | `y` confirms at once, with no Enter. `n`, `esc`, and Enter refuse. Each other key does nothing                                     |
-| the answer after `a`            | the number of an option, or the text for an open question, in one line. Enter sends it with no confirmation, and `esc` cancels     |
-| the filter after `/`            | the list narrows with each letter. Enter goes back to the list and keeps the filter, and `esc` clears it, also later from the list |
+| Input                           | Keys                                                                                                                                                              |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a confirmation of the dashboard | `y` confirms at once, with no Enter. `n`, `esc`, and Enter refuse. Each other key does nothing                                                                    |
+| the answer after `a`            | the number of an option, or the text for an open question, in one line. Enter sends it with no confirmation, and on an empty line it sends nothing. `esc` cancels |
+| the filter after `/`            | the list narrows with each letter. Enter goes back to the list and keeps the filter, and `esc` clears it, also later from the list                                |
 
 `m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing.
 

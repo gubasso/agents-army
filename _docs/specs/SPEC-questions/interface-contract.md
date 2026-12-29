@@ -19,6 +19,8 @@ The public interface of `SPEC-questions.md`. Each entry serves the rule that its
 | `agents-army close <id>`  | `--result`                             | text                                                  | required  | `questions:asker-closes-its-question`      |
 | `agents-army assign <id>` | `<aide>`                               | the name of an aide                                   | required  | `questions:helper-takes-a-question`        |
 
+An answer with no text is refused, and the question stays open.
+
 With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption or a promotion also names the rank. The question of an adoption also names the id of the agent. An adoption with another agent is another action, so it is refused, and the authorization stays usable.
 
 | Form of `--authorize`                           | Permits                                                                                    |

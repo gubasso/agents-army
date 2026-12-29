@@ -31,6 +31,8 @@ The public interface of `SPEC-sessions.md`. Each entry serves the rule that its 
 
 As the value of `--superior`, `general` means the general, whatever its name is.
 
+For the user, a general, a colonel, and an aide take no `<dir>`, because the program gives their home. With one, `open` ends with 2 and opens nothing. When a session opens a colonel or an aide with a `<dir>`, the new session works at its home, and the output names it as `home`.
+
 With `--live`, the list holds only the sessions whose agent runs. It leaves out each `ended` one, and each `starting` one whose agent does not run yet.
 
 Where `open` starts nothing, its exit code tells whether an order got lost. A call of a session with no brief is refused with 1 in each case. For a fitting session, the exit code is 0 when the program shows it and the user gives no brief, and 1 when the call has one, because nobody got that brief. For agents outside the chain, it is 1. With the exit code 1, the name of the session and each `agents-army adopt` line stand on stderr.
