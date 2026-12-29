@@ -42,6 +42,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::one_window_per_pr
 
 When the user opens or resumes a session in a terminal, the program MUST run it in that terminal, and otherwise in a tab.
 
+A call is in a terminal when its stdin and its stdout are both one.
+
 The options `--here` and `--tab` choose the other place. An aide and a colonel that open in a tab follow `places:helper-stays-with-its-superior`. The rules about windows, tabs, and desktops hold for a session in a tab.
 
 #### Scenario: The user and a captain open a worker

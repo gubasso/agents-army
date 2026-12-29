@@ -30,6 +30,8 @@ When a session asks for its own refresh, or the user asks for it, the program MU
 
 A superior can propose a refresh in a message. If the session does not run, the program refuses the request of the user, and names `agents-army resume`.
 
+While an accepted refresh waits, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the handoff passed changes nothing in it, and the count of the failed checks stays.
+
 #### Scenario: A captain wants a fresh worker
 
 - GIVEN a worker in the middle of its task
@@ -80,7 +82,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_a_
 
 ### `refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn
 
-If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the session, then the program MUST refuse its refresh and name `agents-army agent settings`.
+If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the session, then the program MUST refuse its refresh and name `agents-army agent settings`, and `agents-army restart` for a session that started before its settings.
 
 A restart and a resume start a new process, and an event of an earlier one does not count.
 
@@ -165,7 +167,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_
 
 ### `refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back
 
-When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
+When the agent shortens its own context, the program MUST give the session its name, its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
 
 The texts of the user stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers and the messages of the user. A session with no handoff gets the texts since its start, and no story.
 
@@ -175,7 +177,7 @@ Where the agent does not report a compaction, `agents-army whoami` gives the sam
 
 - GIVEN a worker of the second generation
 - WHEN its agent compacts the conversation
-- THEN its next turn starts with its rank, its task, and the story
+- THEN its next turn starts with its name, its rank, its task, and the story
 
 #### Scenario: The user changed the plan after the last handoff
 

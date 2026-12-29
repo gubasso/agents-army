@@ -38,7 +38,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::restart_is_dete
 
 When the user starts the recovery with one key or command, the program MUST bring back the owner of each ready handoff, and each of its superiors that does not run.
 
-A session that a prune archived comes back too. The recovery brings back no other session. Without the go of the user, no session starts after a restart.
+An archived session comes back too, after a prune or a retirement, when it owns a ready handoff or is a superior of such an owner. The recovery brings back no other session. Without the go of the user, no session starts after a restart.
 
 #### Scenario: One of five sessions has a handoff
 
@@ -84,7 +84,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::owner_continues
 
 ### `recovery:superior-learns-only-its-part` — A superior learns only who comes back below it
 
-When the recovery brings back a superior with no handoff of its own, the program MUST tell it the names of its subordinates that come back, and no story.
+When the recovery brings back sessions below a superior with no handoff of its own, the program MUST tell that superior their names, also when it ran already, and no story.
 
 #### Scenario: The general comes back for one worker
 

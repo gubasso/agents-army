@@ -56,9 +56,7 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 | `script:<id>`   | the script ended as `ok`                         |
 | `reboot`        | the host started again after the entry was added |
 
-An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`.
-
-An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading. Each other command that refuses the file for a problem still counts, for each entry that it can assign to one task. It then records only the moment, and the task file stays as it is. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
+An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`. An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading. Each other command that refuses the file for a problem still counts, for each entry that it can assign to one task. It then records only the moment, and the task file stays as it is. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
 
 #### Scenario: A dependency was cut
 
@@ -196,16 +194,17 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::only_the_owner_clo
 
 If a command asks for a status change that the table does not hold, then the program MUST refuse, write nothing, and name the current status.
 
-| From     | To       | Command                 | Meaning                                        |
-| -------- | -------- | ----------------------- | ---------------------------------------------- |
-| `todo`   | `doing`  | `task start`            | a worker takes the task                        |
-| `doing`  | `review` | `task report`           | the worker delivers its result                 |
-| `review` | `doing`  | `task return`           | the owner sends the work back, with a reason   |
-| `doing`  | `todo`   | `task return`           | the worker ended, and the task is free again   |
-| `doing`  | `todo`   | `retire --now`, `prune` | the program archives the worker                |
-| `review` | `closed` | `task close`            | the owner accepts the result, or ends the task |
-| `todo`   | `closed` | `task close`            | the owner cuts or reshapes the task            |
-| `closed` | `todo`   | `task reopen`           | the work was not complete                      |
+| From     | To       | Command                 | Meaning                                                                                                               |
+| -------- | -------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `todo`   | `doing`  | `task start`            | a worker takes the task                                                                                               |
+| `doing`  | `review` | `task report`           | the worker delivers its result                                                                                        |
+| `review` | `doing`  | `task return`           | the owner sends the work back, with a reason                                                                          |
+| `doing`  | `todo`   | `task return`           | the worker ended, and the task is free again                                                                          |
+| `doing`  | `todo`   | `retire --now`, `prune` | the program archives the worker                                                                                       |
+| `todo`   | `doing`  | `resume`, `recover`     | the session comes back that had the task before a prune or `retire --now`, by `sessions:session-comes-back-as-it-was` |
+| `review` | `closed` | `task close`            | the owner accepts the result, or ends the task                                                                        |
+| `todo`   | `closed` | `task close`            | the owner cuts or reshapes the task                                                                                   |
+| `closed` | `todo`   | `task reopen`           | the work was not complete                                                                                             |
 
 A return from `review` sends the reason to the worker. A return from `doing` is refused while the worker runs. `task remove` works only for a task in `todo` that no other task depends on.
 
@@ -253,13 +252,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::writes_are_checked
 
 When the user or a session validates a task file, the program MUST print each problem with the file and the line, and change nothing.
 
-The checks are the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow.
+The checks are the size and the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow. A problem of the size names the file, its size, and the limit, and no line.
 
 - An empty text in a required field, and a `summary` of a task or a track with more than one line, are problems of the shape.
 - Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a session, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
 - A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. A task that was closed as `done` when a command changed it counts too, also when a person wrote that status by hand. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
 
-While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. The files of the other owners work.
+While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. Each other place of the program that shows the tasks of this file shows one line instead of them, with the file, the cause, and what to do. No place shows an empty list, as if there were no tasks. The files of the other owners work.
 
 #### Scenario: A hand edit breaks two rules
 

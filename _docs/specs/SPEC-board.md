@@ -103,7 +103,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::leaving_asks_about
 
 ### `board:summary-names-each-result` — A summary names each result
 
-When the execution queue is empty again, the program MUST show one summary with each script that ended since its first start, its result, each held script with its reason, each blocked script with the script that blocks it, and each script that its session withdrew.
+When the execution queue is empty again, the program MUST show one summary of the scripts that the user started since its first start: each one that ended with its result, each blocked one with the script that blocks it, and each one that its session withdrew. It also names each script that a start since then held back, with its reason.
 
 The summary of `agents-army run` also says how many scripts arrived during the run.
 

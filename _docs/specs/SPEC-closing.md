@@ -141,16 +141,17 @@ When the user or the general runs `agents-army prune`, the program MUST archive 
 
 It also prints one line for each session that moves, by `chain:orphan-moves-to-allowed-superior`, with its new superior. With `--dry-run`, it prints the same lines as a preview and changes nothing.
 
-| What the session held                  | After the prune                                                                                                                                                         |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a question with its answer, not closed | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
-| a question with no answer              | stays in the inbox, and its answer waits until `agents-army resume`                                                                                                     |
-| a script that waits                    | stays, the user can start it, and its result waits until `agents-army resume`                                                                                           |
-| a script that runs                     | runs on, and its result waits until `agents-army resume`                                                                                                                |
-| a task in `doing`                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
-| a task in `review`                     | stays for its owner                                                                                                                                                     |
-| a task file                            | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
-| a handoff for a restart of the host    | stays, and the recovery brings the session back, by `recovery:user-starts-the-recovery`                                                                                 |
+| What the session held                                  | After the prune                                                                                                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a question with its answer, not closed                 | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
+| a question with no answer                              | stays in the inbox, and its answer waits until `agents-army resume`                                                                                                     |
+| a script that waits, is queued, is held, or is blocked | stays in its state, the user can start one that waits, and its result waits until `agents-army resume`                                                                  |
+| a script that ended                                    | stays until its session cleans it up                                                                                                                                    |
+| a script that runs                                     | runs on, and its result waits until `agents-army resume`                                                                                                                |
+| a task in `doing`                                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
+| a task in `review`                                     | stays for its owner                                                                                                                                                     |
+| a task file                                            | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
+| a handoff for a restart of the host                    | stays, and the recovery brings the session back, by `recovery:user-starts-the-recovery`                                                                                 |
 
 Every session can run the preview. A prune by another session than the general is refused, and the error names the user, the general, and the preview. An archived session can come back with `agents-army resume`, with its task file.
 

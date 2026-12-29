@@ -190,9 +190,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::scratch_belongs
 
 ### `sessions:list-shows-the-real-state` — The list shows what each session does now
 
-When a caller lists the sessions, the program MUST show for each one its name, rank, superior, agent, state, task, folder, scope, and size of the context, as they are at that moment.
+When a caller lists the sessions, the program MUST show for each one its name, rank, superior, chain, agent, state, task, folder, scope, and size of the context, as they are at that moment.
 
-A session whose agent ended is `ended` until it comes back or its record goes. A value that an agent cannot give is `unknown`.
+The sessions of one chain stand together. A session whose agent ended is `ended` until it comes back or its record goes. A value that an agent cannot give is `unknown`.
 
 #### Scenario: An agent ended without a word
 
@@ -206,9 +206,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::list_shows_the_
 
 When the user or the superior resumes an ended or retired session, the program MUST continue the same conversation with the same name, rank, superior, and desktop, and the current rules of its rank.
 
-The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While an opening of the session or a process of it still runs, the program refuses the resume, and says so. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process. When that process is gone, the session is `ended`, also when it was retired. Until then, it is `starting`. It keeps everything that it held.
+The conversation is the last one of the session, also when the user started a new one inside the agent. The option `--desktop` gives it another desktop, which stays. For a session that waits for a terminal of the user, `agents-army resume` starts it in the terminal of the user, with its brief as the first message. While an opening of the session or its agent still runs, the program refuses the resume, and says so. If its folder is gone, the program refuses the resume too, and names the folder. A resume succeeds or fails as an opening does, by `sessions:start-is-confirmed`. After a failed one, the program ends the new process. When that process is gone, the session is `ended`, also when it was retired. Until then, it is `starting`. It keeps everything that it held.
 
-If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
+If a prune or `agents-army retire --now` set the task that it had in `doing` back to `todo`, and nobody changed the status since then, the session gets the task back, and it is `doing` again. It does not get it back when the task is gone, when `tasks:start-refuses-an-overlap` or a check of `agents-army task validate` forbids it, or when the file or the history cannot change. In each of these cases, and when its owner freed the task with `agents-army task return` or anybody changed its status in another way, the first message says that the task is no longer its own, and the session does not go on with it. If another session has the name of a retired one, the program refuses the resume, and names that session. If its superior no longer exists, the tree rules of `SPEC-chain.md` give it another one.
 
 #### Scenario: A terminal closed by mistake
 
@@ -248,7 +248,7 @@ For a refresh, the old process ends after the accepted refresh. If the program c
 
 If it cannot reach the terminal for one of the other three actions, it refuses, and names the steps for the user: end the agent there, and run `agents-army resume`, or `agents-army adopt` with the id of the conversation.
 
-A resume ends no process: while one runs, it is refused, by `sessions:session-comes-back-as-it-was`. If the old process still runs 15 seconds after the program ended it, the program starts no new one, and the error names the process. A refresh then waits as `refresh:stopped-refresh-waits` says.
+A resume ends no earlier process: while the agent runs, it is refused, by `sessions:session-comes-back-as-it-was`. If the old process still runs 15 seconds after the program ended it, the program starts no new one, and the error names the process. A refresh then waits as `refresh:stopped-refresh-waits` says.
 
 #### Scenario: An agent in an unknown terminal
 
@@ -312,7 +312,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::failed_change_r
 
 When a new session takes the name of a retired one, the program MUST keep the old records apart, and give the new session none of them.
 
-The opening, the adoption, or the promotion that gives the name to the new session names the earlier session and the place of its records on stderr. Of several retired sessions with one name, `agents-army resume` takes the one that retired last.
+Its open questions and scripts stay with the earlier session too. The new one gets no answer and no result of them, and a script with the same slug is a new one. The opening, the adoption, or the promotion that gives the name to the new session names the earlier session and the place of its records on stderr. Of several retired sessions with one name, `agents-army resume` takes the one that retired last.
 
 #### Scenario: The second worker of a name
 

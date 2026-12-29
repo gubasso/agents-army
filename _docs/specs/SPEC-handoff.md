@@ -27,7 +27,7 @@ The folder that carries work to a session with an empty context: after a refresh
 
 If a handoff lacks a part of the story that the contract names, then the program MUST fail its check, and name the part.
 
-The story holds the goal, what is done, why the work waits, the findings, the next steps, the check with its expected result, and what to do when the check fails. It also holds the orders of the superior and the words of the user that still bind, and what runs or waits outside the session, such as a pull request or a command in the background.
+The story holds the goal, what is done, why the work waits, the findings, the next steps, the check with its expected result, and what to do when the check fails. It also holds the orders of the superior and the words of the user that still bind, and what runs or waits outside the session, such as a pull request, a command in the background, or an order that a session below it works on.
 
 #### Scenario: A story with no way to check
 
@@ -40,6 +40,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::story_is_complet
 ### `handoff:handoff-is-used-by-command` — A session uses its handoff by commands
 
 When a session writes the story or reads a file of a handoff, the program MUST serve it through a command, and need no access to the folder of the handoff.
+
+Only a session with a rank starts a handoff. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`.
 
 #### Scenario: A session in a sandbox
 
