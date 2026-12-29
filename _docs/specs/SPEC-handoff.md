@@ -97,7 +97,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::state_is_recorde
 
 When a handoff passes its check, the program MUST store each text that the user wrote in the conversation of this generation, and each answer and message of the user to this session, word for word with its time.
 
-The session writes nothing for this, and it can forget nothing. For a refresh, the program makes this file and the copy of the conversation again when the old conversation ended. Where the agent does not give its conversation, the file holds the answers and the messages, and its first line says so. The first message of the next session names the file.
+The session writes nothing for this, and it can forget nothing. For a refresh, the program makes this file and the copy of the conversation again when the old conversation ended. Where the agent does not give its conversation, or its profile has no `conversation.author`, the file holds the answers and the messages, and its first line says so. The first message of the next session names the file.
 
 #### Scenario: A wish that the story leaves out
 
@@ -109,7 +109,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::words_of_the_use
 
 ### `handoff:first-read-is-short` — The next session reads the story and the changes first
 
-When a session starts from a handoff, the program MUST give it the story, the last exchange with the user, the list of the other files, and what the program knows of the changes since the handoff, such as the tasks and the answers.
+When a session starts from a handoff, the program MUST give it the story, the last exchange, the list of the other files, and what the program knows of the changes since the handoff, such as the tasks and the answers.
 
 `agents-army handoff show` adds the new commits and the uncommitted changes, and the first message names that command.
 
@@ -139,7 +139,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::log_only_grows)'
 
 If the story or an added file holds a token, a key, or a password, then the program MUST refuse it, and name the line.
 
-The copy of the conversation is not checked. Only the user can read the folder.
+The copy of the conversation and the words of the user are not checked. Only the user can read the folder.
 
 #### Scenario: A log with a token
 

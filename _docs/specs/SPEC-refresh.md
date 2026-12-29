@@ -133,7 +133,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_
 
 When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
 
-The texts of the user stand word for word, and of more than 4 KiB the last 4 KiB show. `agents-army whoami --words` prints all of them. A session with no handoff gets the texts since its start, and no story.
+The texts of the user stand word for word, and of more than 4 KiB the last 4 KiB show. `agents-army whoami --words` prints all of them. Where the profile has no `conversation.author`, these texts are the answers and the messages of the user. A session with no handoff gets the texts since its start, and no story.
 
 Where the agent does not report a compaction, `agents-army whoami` gives the same text.
 
