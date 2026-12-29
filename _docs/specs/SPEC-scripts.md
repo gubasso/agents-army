@@ -104,7 +104,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::changed_tools_sh
 
 The program MUST run each script at most once, also when two terminals start it together or the program ends during the script.
 
-When the program finds a script whose run ended with no result, it first ends each process that the script left behind, as a stop does. Only then does it record `interrupted` and tell the session. It ends no process of anything else, also when such a process now has the number of an earlier one.
+When the program finds a script whose run ended with no result, it first ends each process that the script left behind, as a stop does. Only then does it record `interrupted` and tell the session. It ends no process of anything else, also when such a process now has the number of an earlier one. It finds these processes by what it recorded before the first command of the script ran, and it opens no environment for this.
 
 #### Scenario: The host loses its power
 
