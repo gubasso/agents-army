@@ -855,3 +855,23 @@ fn an_answered_question_is_not_in_the_reminder() {
     one.start_turn("Go on.");
     assert_eq!(count(&one, "1 item waits"), 1);
 }
+
+// VERIFIES program:exit-code-says-what-happened
+#[test]
+fn a_name_that_no_session_can_have_is_a_wrong_use() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    for (wrong, code) in [("A_b", 2), ("../x", 2), ("", 2), ("two", 1)] {
+        let superior = ["open", "worker", "--superior", wrong];
+        for words in [
+            &["message", wrong, "info: hello."][..],
+            &["focus", wrong],
+            &["assign", &id, wrong],
+            &superior,
+        ] {
+            let _ = world.user(words).ends_with(code);
+        }
+    }
+}

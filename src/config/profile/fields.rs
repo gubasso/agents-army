@@ -112,6 +112,18 @@ pub struct Given<'a> {
     problems: Vec<Problem>,
 }
 
+/// The programs of one field at the top of a file, whatever else is wrong there.
+pub fn programs(bytes: &[u8], field: &str) -> Option<Vec<String>> {
+    let text = String::from_utf8_lossy(bytes);
+    let (document, _) = DeTable::parse_recoverable(&text);
+    let value = document.get_ref().get(field)?.get_ref();
+    let texts = value.as_array()?.iter();
+    let texts = texts.map(|one| one.get_ref().as_str().map(str::to_owned));
+    let texts: Vec<String> = texts.collect::<Option<_>>()?;
+    let is_right = Takes::Programs.takes(&Value::from(texts.clone()));
+    is_right.then_some(texts)
+}
+
 /// Read a profile, or name each mistake.
 pub fn read<T: Profile>(origin: &str, bytes: &[u8]) -> Result<T, Vec<Problem>> {
     let of_the_file = |problem: Problem| problem.of_the_users_of(origin);

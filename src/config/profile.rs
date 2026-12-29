@@ -74,6 +74,18 @@ pub fn load<T: Profile>(folders: &Folders, name: &str) -> Option<Loaded<T>> {
     })
 }
 
+/// The programs in a field of the file of the user, whatever else is wrong there.
+pub fn programs_in<T: Profile>(folders: &Folders, name: &str, field: &str) -> Option<Vec<String>> {
+    let text = files::read(&file_of::<T>(folders, name), files::BY_HAND);
+    fields::programs(&text.ok()??, field)
+}
+
+/// The programs in a field of the shipped profile.
+pub fn shipped_programs<T: Profile>(name: &str, field: &str) -> Option<Vec<String>> {
+    let shipped = T::SHIPPED.iter().find(|(own, _)| *own == name)?;
+    fields::programs(shipped.1.as_bytes(), field)
+}
+
 /// The names of all profiles, in the order of the alphabet.
 pub fn names<T: Profile>(folders: &Folders) -> Vec<String> {
     let shipped = T::SHIPPED.iter().map(|(name, _)| (*name).to_owned());

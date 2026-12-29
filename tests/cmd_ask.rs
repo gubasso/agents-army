@@ -332,6 +332,10 @@ fn an_authorization_names_the_action_and_the_reason() {
     let _ = authorize(&["move captain-shop genera"])
         .refused()
         .says("general");
+    // No session can have such a name.
+    for wrong in ["retire A_b", "move captain-shop A_b", "restart ../x"] {
+        let _ = authorize(&[wrong]).ends_with(2).error_says("`a-z`");
+    }
     assert_eq!(world.pending().len(), count);
 }
 

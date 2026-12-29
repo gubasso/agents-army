@@ -46,7 +46,7 @@ use crate::domain::check::Check;
 use crate::domain::question::Question;
 use crate::domain::session::SessionId;
 use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
-use by_hand::AllByHand;
+use by_hand::{AllByHand, LastPrograms, Profiles};
 use items::Items;
 use messages::{End, Handed, Messages};
 use open::{OpeningOfTheGeneral, Openings};
@@ -92,6 +92,7 @@ struct Service {
     folders: Folders,
     sessions: Sessions,
     by_hand: AllByHand,
+    programs: LastPrograms,
     messages: Messages,
     questions: Records<Question>,
     items: Items,
@@ -198,9 +199,12 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         items: Items::load(&sessions).map_err(not_read)?,
         sessions,
         by_hand: AllByHand::default(),
+        programs: LastPrograms::default(),
         openings: Openings::default(),
         general: OpeningOfTheGeneral::default(),
     });
+    // A mistake that comes later finds the programs of each profile.
+    let _ = Profiles::load(&service);
     service.sessions.listen_for_each();
     // It comes last, so who reaches it finds the socket of each session too.
     let listener = socket::listen(socket).map_err(no_socket)?;

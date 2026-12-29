@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::event::{SOCKET, conversation};
 use super::{Service, stuck};
-use crate::adapters::folders::{session_socket, session_sockets};
+use crate::adapters::folders::{Folders, session_socket, session_sockets};
 use crate::adapters::processes::{self, Process, Processes, folder, read_variable};
 use crate::adapters::project::checkout_of;
 use crate::adapters::{clock, files};
@@ -24,6 +24,9 @@ use crate::domain::process::{
 };
 use crate::domain::session::{Event, Session, State};
 use crate::domain::wait::{Draft, Wait};
+
+/// The field of a profile with the programs of a running agent.
+const PROCESS: &str = "process";
 
 /// An agent that belongs to no session.
 #[derive(Clone, Debug)]
@@ -74,6 +77,32 @@ struct Kept {
 #[derive(Debug, Default)]
 pub struct AllByHand(RefCell<BTreeMap<ProcessId, Kept>>);
 
+/// The last programs that each profile named, as long as the service runs.
+#[derive(Debug, Default)]
+pub struct LastPrograms(RefCell<BTreeMap<String, Vec<String>>>);
+
+impl LastPrograms {
+    /// The programs of a profile. A mistake in its file makes no running agent the
+    /// user, so without a readable `process` the last programs count, or else the
+    /// shipped ones, or else the name of the profile.
+    fn of_the_profile(
+        &self,
+        folders: &Folders,
+        name: &str,
+        right: Option<Vec<String>>,
+    ) -> Vec<String> {
+        let readable = right.or_else(|| profile::programs_in::<Agent>(folders, name, PROCESS));
+        let mut last = self.0.borrow_mut();
+        if let Some(programs) = readable {
+            last.insert(name.to_owned(), programs.clone());
+            return programs;
+        }
+        let last = last.get(name).cloned();
+        last.or_else(|| profile::shipped_programs::<Agent>(name, PROCESS))
+            .unwrap_or_else(|| vec![name.to_owned()])
+    }
+}
+
 /// The profiles as they are now.
 pub struct Profiles {
     all: BTreeMap<String, Agent>,
@@ -89,17 +118,21 @@ impl Profiles {
     pub fn load(service: &Service) -> Self {
         let folders = &service.folders;
         let names = profile::names::<Agent>(folders).into_iter();
-        // A profile with a mistake names no agent that runs.
-        let all: BTreeMap<String, Agent> = names
-            .filter_map(|name| {
-                let profile = profile::load::<Agent>(folders, &name)?.content.ok()?;
-                Some((name, profile))
-            })
-            .collect();
-        let known = all.iter().map(|(name, profile)| Known {
-            agent: name.clone(),
-            process: profile.process.clone(),
-        });
+        let mut all = BTreeMap::new();
+        let mut known = Vec::new();
+        for name in names {
+            let Some(loaded) = profile::load::<Agent>(folders, &name) else {
+                continue;
+            };
+            let right = loaded.content.ok();
+            let process = right.as_ref().map(|profile| profile.process.clone());
+            let process = service.programs.of_the_profile(folders, &name, process);
+            known.push(Known {
+                agent: name.clone(),
+                process,
+            });
+            all.extend(right.map(|profile| (name, profile)));
+        }
         let configuration = Configuration::load(folders, &Context::General).ok();
         let default = configuration.as_ref();
         let default = default.and_then(|all| all.text(&["agents", "default"]));
@@ -110,7 +143,7 @@ impl Profiles {
         first_ones.sort_by_key(|one| Some(&one.id) != default.as_ref());
         let order = first_ones.iter().map(|one| one.profile().to_owned());
         Self {
-            known: known.collect(),
+            known,
             home: folders.home.display().to_string(),
             order: order.collect(),
             first_ones,

@@ -17,6 +17,7 @@ use crate::adapters::folders::session_socket;
 use crate::adapters::state::{Change, State, StateError};
 use crate::adapters::{files, socket};
 use crate::config::nearest;
+use crate::domain::name::{NoName, SessionName};
 use crate::domain::session::{Session, SessionId};
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
@@ -216,6 +217,11 @@ pub fn failed(what: &str, error: &StateError) -> Failure {
 
 /// The failure of a name that no session has.
 pub fn unknown(name: &str, names: &[String], what: &str) -> Failure {
+    if let Err(error @ NoName::Form) = SessionName::parse(name) {
+        let why = format!("`{}` is no name of a session: {error}", visible(name));
+        return Failure::new(Exit::WrongUse, "sessions/name", what, why)
+            .next("Run `agents-army list`, which shows each session.");
+    }
     let why = format!("no session has the name `{}`", visible(name));
     let failure = Failure::new(Exit::Failed, "sessions/unknown", what, why);
     failure.next(nearest(names, name).map_or_else(

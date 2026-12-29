@@ -152,6 +152,89 @@ fn an_agent_with_no_entry_does_not_answer() {
 
 // VERIFIES chain:caller-is-session-or-user
 #[test]
+fn a_mistake_in_its_profile_makes_no_agent_the_user() {
+    let world = World::new();
+    let file = "~/.config/agents-army/agents/robin.toml";
+    // The program has another name than the profile.
+    world.install_agent_program("heron");
+    let right = AgentProfile::new("robin").process(&["heron"]).toml();
+    let own = "process = [\"heron\"]\n";
+    assert_eq!(right.matches(own).count(), 1, "{right}");
+    world.write(file, &right);
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    let heron = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let changed = |new: &str| right.replace(own, new);
+    let is_an_agent = |text: &str| {
+        world.write(file, text);
+        let _ = heron.run(&["answer", &id, "1"]).refused();
+        assert_eq!(world.session(&name)["agent"], "robin", "{text}");
+    };
+    // The names are lost, so the last ones count.
+    is_an_agent(&changed("process = 5\n"));
+    is_an_agent(&changed("bird = [\"heron\"]\n"));
+    is_an_agent(&changed("process = [\"heron\n"));
+    is_an_agent("");
+    // The names are there, so a new service knows them too.
+    world.service.stop();
+    world.write(file, &format!("{own}start = 5\nbird = \n"));
+    world.start_service();
+    let name = world.unknown_session(&shop.dir);
+    let _ = heron.run(&["answer", &id, "1"]).refused();
+    assert_eq!(world.session(&name)["agent"], "robin");
+    assert_eq!(box_of(&world, &id), "inbox");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_profile_that_breaks_before_the_first_call_names_its_program() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    world.service.stop();
+    let file = "~/.config/agents-army/agents/robin.toml";
+    let robin = AgentProfile::new("robin").process(&["heron"]);
+    world.install_agent_program("heron");
+    world.write(file, &robin.toml());
+    // The agent runs before the service, so none of its events reaches it.
+    let heron = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    world.start_service();
+    world.write(file, "process = 5\n");
+    let _ = heron.run(&["answer", &id, "1"]).refused();
+    assert_eq!(box_of(&world, &id), "inbox");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_profile_with_no_readable_process_has_the_shipped_one_or_its_name() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    // Both shipped profiles of Claude Code name this program.
+    let programs = ["robin", "claude.exe"];
+    for name in programs {
+        world.install_agent_program(name);
+    }
+    world.service.stop();
+    for name in ["robin", "claude", "claude-session"] {
+        let file = format!("~/.config/agents-army/agents/{name}.toml");
+        world.write(&file, "process = 5\n");
+    }
+    world.start_service();
+    for name in programs {
+        let agent = world.agent_on(world.in_lark(&shop.dir, &[name]).main());
+        let _ = agent.run(&["answer", &id, "1"]).refused();
+    }
+    assert_eq!(box_of(&world, &id), "inbox");
+    let _ = world.user(&["answer", &id, "1"]).ok();
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
 fn an_agent_of_another_service_does_not_answer() {
     let world = World::new();
     let shop = world.project("shop");
