@@ -97,7 +97,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::state_is_recorde
 
 When a handoff passes its check, the program MUST store each text that the user wrote in the conversation of this generation, and each answer and message of the user to this session, word for word with its time.
 
-The session writes nothing for this, and it can forget nothing. For a refresh, the program makes this file and the copy of the conversation again when the old conversation ended. Where the agent does not give its conversation, or its profile has no `conversation.author`, the file holds the answers and the messages, and its first line says so. The first message of the next session names the file.
+The session writes nothing for this, and it can forget nothing. For a refresh, the program makes this file and the copy of the conversation again when the old conversation ended. Where the agent does not give its conversation, or its profile has no `conversation.author`, the file holds the answers and the messages, and its first line is `The agent does not give its conversation, so this file holds only the answers and the messages of the user.` The first message of the next session names the file.
 
 #### Scenario: A wish that the story leaves out
 

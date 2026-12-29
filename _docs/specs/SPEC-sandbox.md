@@ -35,7 +35,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::commands_work_th
 
 When a caller asks for the needs, the program MUST print each folder, socket, and variable that a session needs, with its reason and whether it needs writing.
 
-A session needs the folder of its own socket, its own scratch folder, and the program itself. A session that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. The commands of the program need no `uv`, no network, and no other part of the state. What the agent itself needs, such as the network to its model, belongs to the agent.
+A session needs the folder of its own socket, its own scratch folder, and the program itself. A session that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. A session whose agent gets a plugin of the program also needs the folder of that plugin, for reading only, so that no session can change it. The commands of the program need no `uv`, no network, and no other part of the state. What the agent itself needs, such as the network to its model, belongs to the agent.
 
 #### Scenario: A user puts an agent into a tool
 

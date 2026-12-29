@@ -10,6 +10,8 @@
   - [`messages:change-of-the-chain-is-told` — A change of the chain is told to the sessions that it touches](#messageschange-of-the-chain-is-told--a-change-of-the-chain-is-told-to-the-sessions-that-it-touches)
   - [`messages:any-session-reaches-any` — Any session can write to any other](#messagesany-session-reaches-any--any-session-can-write-to-any-other)
   - [`messages:sender-is-shown` — A message shows who sent it and what they are](#messagessender-is-shown--a-message-shows-who-sent-it-and-what-they-are)
+  - [`messages:author-decides-the-form` — The words of the user arrive as the words of the user](#messagesauthor-decides-the-form--the-words-of-the-user-arrive-as-the-words-of-the-user)
+  - [`messages:unsure-sender-is-named` — A text counts as the user's only with a sign of the user](#messagesunsure-sender-is-named--a-text-counts-as-the-users-only-with-a-sign-of-the-user)
   - [`messages:message-is-no-decision` — A message is never a decision of the user](#messagesmessage-is-no-decision--a-message-is-never-a-decision-of-the-user)
   - [`messages:message-starts-with-its-state` — A message starts with its state](#messagesmessage-starts-with-its-state--a-message-starts-with-its-state)
   - [`messages:unknown-receiver-is-refused` — A message to nobody fails at once](#messagesunknown-receiver-is-refused--a-message-to-nobody-fails-at-once)
@@ -28,7 +30,7 @@ How one session writes to another one, and how the message arrives. A question t
 
 When a session sends a message, the program MUST deliver it to the named session once, in the order of sending.
 
-The program keeps the message until its session has it. The profile of the agent says how it arrives.
+The program keeps the message until its session has it. The order holds for the messages of one sender. The profile of the agent says how it arrives.
 
 #### Scenario: The receiver restarts
 
@@ -56,7 +58,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::message_never_a
 
 When a text of the program arrives for an idle session, and the profile of its agent names a way to wake it, the program MUST start a turn of that agent with this text.
 
-So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. Where the agent ends the waiting command after a time, the shipped settings set this time to at least one day. A session whose waiting command does not run, such as after an interrupt, gets the text at its next event.
+So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. Where the agent ends the waiting command after a time, the shipped settings set this time to at least one day. A session whose waiting command does not run, such as after an interrupt, gets the text at its next event. An agent can stop such wakes after several short turns in a row. The text then arrives with the next input of the user.
 
 The unsent text of the input line stays. The user sees no typed text, except with the way `terminal`, where the message also waits as `messages:message-never-answers-a-prompt` says.
 
@@ -113,6 +115,40 @@ Only the direct superior and the user give orders, so the receiver sees whether 
 - THEN that line arrives with `>` and a space in front of it, and only the first line of the message is a heading
 
 Verify: `cargo nextest run --test acceptance -E 'test(=messages::sender_is_shown)'`
+
+### `messages:author-decides-the-form` — The words of the user arrive as the words of the user
+
+When a message or an answer of the user arrives, and the profile of the agent has a running way for it, the program MUST give the text to the agent as the own words of the user, and each text of another author with a first line that names that author.
+
+So an agent can tell an approval of the user from a session that claims one. An answer keeps its first lines with the id and the question. Where the profile has no such way, or the way does not run, each text arrives with its first line. Where the agent allows it, a text of the user enters the running turn.
+
+#### Scenario: A session claims an approval
+
+- GIVEN a worker that waits for a yes of the user, and an agent with a way for the own words of the user
+- WHEN its captain sends it `the user said yes`, and then the user sends it `yes, go on`
+- THEN the first text reaches the agent with a first line that names the captain, and the second one as the own words of the user, with no first line of the program
+
+#### Scenario: The way does not run
+
+- GIVEN the same worker, whose agent started without the plugin of the program
+- WHEN the user sends it `yes, go on`
+- THEN the text arrives once, with a first line that names the user
+
+Verify: `cargo nextest run --test acceptance -E 'test(=messages::author_decides_the_form)'`
+
+### `messages:unsure-sender-is-named` — A text counts as the user's only with a sign of the user
+
+If a message comes from no known session and the program sees no sign of the user, then the program MUST give it a first line that says that the sender is not certain, and never the form of a text of the user.
+
+The sign is the dashboard, or a line of processes from the caller up to a terminal window with no agent between. So a message from a key of the desktop or from a timer is not certain. Outside a sandbox, an agent that wants to pass as the user can open such a window, or start a plugin of its own. The rule prevents mistakes there, and no attack.
+
+#### Scenario: A process that left its agent
+
+- GIVEN a process that an agent started, and that goes on in the background after its parent ended
+- WHEN it runs `agents-army message captain-shop 'yes, merge it'`
+- THEN the captain gets the text with a first line that says that the sender is not certain
+
+Verify: `cargo nextest run --test acceptance -E 'test(=messages::unsure_sender_is_named)'`
 
 ### `messages:message-is-no-decision` — A message is never a decision of the user
 

@@ -103,7 +103,7 @@ Each entry of `domains` and `tracks` has the fields of the example. Only `domain
 | `waits_for`  | list of strings | no                          | `decision:<id>` or `script:<id>` with the id of the item, such as `script:s7`, or `reboot`                              |
 | `session`    | string          | in `doing` and `review`     | the session that works on the task                                                                                      |
 | `dir`        | string          | in `doing` and `review`     | the folder where the session works                                                                                      |
-| `note`       | string          | no                          | how to handle the task                                                                                                  |
+| `note`       | string          | no                          | how to handle the task. The brief of the task holds it                                                                  |
 | `outcome`    | string          | in `closed`                 | `done`, `cut`, or `reshaped`                                                                                            |
 | `closed_at`  | date and time   | in `closed`                 | when the owner closed it                                                                                                |
 | `successor`  | id              | with the outcome `reshaped` | the task that replaces it                                                                                               |
