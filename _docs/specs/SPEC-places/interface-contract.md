@@ -93,7 +93,7 @@ While the terminal does not run, `list` ends with 0 and gives an empty list `win
 
 `open`, `place`, and `type` leave the focus of the user where it is, and each window that exists shows the same tab as before. An action that fails ends with another exit code than 0, and the program shows its stderr as the cause. A window whose `desktop_window` is null is not placed, and `agents-army doctor places` says so.
 
-The program ships the terminal profile `kitty` and the desktop profile `dwm`.
+The program ships the terminal profile `kitty` and the desktop profile `dwm`. With `kitty`, each window that the program opens is a program of its own, so the end of one ends no other window. Each of these programs has a control socket of its own in the folder `$XDG_RUNTIME_DIR/kitty/`. `list` asks each socket in this folder, and gives the windows of all of them in one list, from the oldest to the newest. So it also finds a window that the user opened, when its `kitty` listens there. A socket that does not answer, such as one that a crash left behind, adds no window and is no failure. Each `window` and each `tab` in the list has an id that no other program of `kitty` gives, and each other action reaches the right program by this id.
 
 Each advice of the program on the control socket of a terminal names a path in `$XDG_RUNTIME_DIR`, and never an abstract socket. The permissions of a file protect a path, and nothing protects an abstract socket from another process in the same network.
 

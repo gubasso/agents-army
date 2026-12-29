@@ -69,6 +69,6 @@ Only the program writes a heading, which is a line that starts with `[message` o
 
 | Field     | Type    | Always present | Meaning                                                                                                                               |
 | --------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`      | string  | yes            | the name of this text for `agents-army message taken`                                                                                 |
+| `id`      | string  | yes            | the name of this text for `agents-army message taken`. It never names another text later                                              |
 | `as_user` | boolean | yes            | true for a message or an answer of the user with a sign of the user. The plugin gives the text as the own words of the user only then |
 | `text`    | string  | yes            | the text for the agent. A message of the user has no first line of the program when `as_user` is true. Each other text has it         |

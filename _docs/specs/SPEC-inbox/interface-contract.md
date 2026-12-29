@@ -120,6 +120,8 @@ The urgency is critical, and `expire_timeout` is 0, so the notification does not
 | a session with work and no handoff after a restart of the host | `u<number>`                        | `<task>: <summary>`                  |
 | a message                                                      | `m<number>`                        | its first line                       |
 
+For each letter, a number is used once. An id never names another item later, also after its item ended or was deleted, and after a restart of the service or the host. The same holds for the `h<number>` of a handoff for a refresh. A new version of a script is the same item and keeps its id. A script with the same slug that is sent after `agents-army script done` is a new item, with a new id. A name that a person or a session chooses, such as a slug, the id of a task, or the name of a session, can come again.
+
 Where the task file has a problem, the title of an item `u<number>` is `<task>: <file>: <cause>`, with the task that the session worked on last.
 
 The kind and the text of a stuck session or a failure, by `program:failure-without-a-screen-is-seen`:
