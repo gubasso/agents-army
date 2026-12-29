@@ -23,7 +23,7 @@ The setup installs no agent and no settings of an agent. It names the commands t
 ## The run of the setup
 
 - The question is `Write these files and start the service? [y/N]`. Only `y` and `yes` go on. A no, and a run with no terminal and no `--yes`, write nothing and end with 1.
-- Before the question, the program shows each new file whole. Of the completion file, it shows the path and `agents-army completion <shell>`, and `--print` prints it whole.
+- Before the question, the program shows each new file whole, except the completion file, which shows as its path and `agents-army completion <shell>`. `--print` prints it whole.
 - In the starter `config.toml`, each key is one comment line `# <key> = <default>` in the form of TOML, below comment lines with its meaning. A key with no default stands as `# <key> =`. Where a part of the key varies or the default is no fixed value, the line holds the texts of `agents-army config options`, such as `# ranks.<rank>.agent = agents.default`.
 - It names `agents-army agent settings <agent>` for the settings of an agent, and `agents-army sandbox needs` for a sandbox.
 - If a check fails at the end, the files stay, and the exit code is the one of `agents-army doctor`.

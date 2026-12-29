@@ -23,6 +23,8 @@ How the program gets ready on a host, with no other tool that manages the config
 
 When the user runs the setup, the program MUST show each file and each command first, and ask once before it does them.
 
+The completion file shows as its path and the command that prints it, because the output of that command is the whole content.
+
 #### Scenario: The user says no
 
 - GIVEN a new host

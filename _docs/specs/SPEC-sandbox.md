@@ -69,7 +69,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::folders_exist_be
 
 When a session runs `agents-army doctor sandbox`, the program MUST try each need, and name each one that does not work.
 
-It also names each part of the state and each socket of the program that is open and that no session needs, and the configuration folder when it is open for writing. When the state, the socket of the user, and the configuration folder for writing are all open, nothing limits this session. The program then says so and names nothing. The check runs for a session when `AGENTS_ARMY_SOCKET` is set, also when that socket does not answer.
+It also names each part of the state and each socket of the program that is open and that no session needs, as a note and no failure. When the state is open for writing and the socket of the user is open too, the program says in one note that it found no limit for this session, and names these two open parts. It does not say that no sandbox exists, because it cannot know that. The check runs for a session when `AGENTS_ARMY_SOCKET` is set, also when that socket does not answer.
 
 #### Scenario: The socket is closed
 
@@ -79,8 +79,14 @@ It also names each part of the state and each socket of the program that is open
 
 #### Scenario: The sandbox opens too much
 
-- GIVEN a sandbox that opens the needs, and the configuration folder for writing
+- GIVEN a sandbox that opens the needs, and the socket of the user
 - WHEN the session inside runs the check
-- THEN the output names the configuration folder, and the check ends with 1
+- THEN a note names that socket, and the check ends with 0
+
+#### Scenario: Nothing is closed
+
+- GIVEN a session that can write the state and reach the socket of the user
+- WHEN it runs the check
+- THEN one note says that the check found no limit and names both, and the check ends with 0
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::sandbox_is_checked_from_inside)'`

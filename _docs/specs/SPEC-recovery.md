@@ -64,9 +64,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_comes_
 
 ### `recovery:owner-continues-from-the-handoff` — The owner continues from its handoff
 
-When the recovery brings back the owner of a ready handoff, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
+When the owner of a ready handoff comes back, by the recovery or by a resume, the program MUST give it the handoff, with what changed since then, by `handoff:first-read-is-short`, as its first message.
 
-The owner runs the check of the handoff. The program never runs it. An owner that the user resumes before the recovery gets its handoff only at the recovery, by `recovery:running-owner-gets-a-message`.
+The owner runs the check of the handoff. The program never runs it.
 
 #### Scenario: The check needs a graphics driver
 
@@ -90,13 +90,15 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::superior_learns
 
 ### `recovery:running-owner-gets-a-message` — An owner that runs already gets a message
 
-If the owner of a ready handoff runs at the recovery, then the program MUST send it the handoff as a message, and start nothing.
+If the owner of a ready handoff runs at the recovery, then the program MUST start nothing, and send it the handoff as a message when it did not get it yet.
+
+An owner that the user resumed has its handoff already, by `recovery:owner-continues-from-the-handoff`, and gets no second one.
 
 #### Scenario: The user resumed the captain by hand
 
 - GIVEN the user resumed `captain-shop` after the restart
 - WHEN the user starts the recovery
-- THEN `captain-shop` gets its handoff in the same conversation
+- THEN `captain-shop` runs on in the same conversation, which holds the handoff one time
 
 Verify: `cargo nextest run --test acceptance -E 'test(=recovery::running_owner_gets_a_message)'`
 

@@ -22,19 +22,23 @@ The public interface of `SPEC-doctor.md`. Each entry serves the rule that its `R
 
 These results are fixed:
 
-| What the check finds                                                                                                                                  | Result                                    |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `uv` is missing                                                                                                                                       | `failed`                                  |
-| the script environment is not built yet. The first check of a script in Python builds it                                                              | `note`                                    |
-| no service of the desktop notification runs                                                                                                           | `note`                                    |
-| an agent in use is older than `version.lowest`. The next step names the lowest version that works                                                     | `failed`                                  |
-| the `version.args` of an agent in use fails, or prints no number. The check shows its output                                                          | `failed`                                  |
-| inside a sandbox, a need of every session is closed                                                                                                   | `failed`                                  |
-| inside a sandbox, a need only for scripts in Python is closed                                                                                         | `note`                                    |
-| inside a sandbox, a part of the state or another socket of the program is open that no session needs, or the configuration folder is open for writing | `failed`                                  |
-| `agents-army doctor sandbox` runs outside a session, or in one with no sandbox                                                                        | `skipped`, for each check from the inside |
+| What the check finds                                                                                              | Result                                    |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `uv` is missing, and a script in Python waits                                                                     | `failed`                                  |
+| `uv` is missing, and no script in Python waits                                                                    | `note`                                    |
+| the script environment is not built yet. The first check of a script in Python builds it                          | `note`                                    |
+| the desktop has no service that shows a notification, and `inbox.notify` is `true`                                | `failed`                                  |
+| the desktop has no service that shows a notification, and `inbox.notify` is `false`                               | `note`                                    |
+| an agent in use is older than `version.lowest`. The next step names the lowest version that works                 | `failed`                                  |
+| the `version.args` of an agent in use fails, or prints no number. The check shows its output                      | `failed`                                  |
+| inside a sandbox, a need of every session is closed                                                               | `failed`                                  |
+| inside a sandbox, a need only for scripts in Python is closed                                                     | `note`                                    |
+| inside a sandbox, a need only for the plugin of an agent is closed, and the agent of this session has that plugin | `failed`                                  |
+| inside a sandbox, a need only for the plugin of an agent is closed, and the agent of this session has no plugin   | `note`                                    |
+| inside a sandbox, a part of the state or another socket of the program is open that no session needs              | `note`                                    |
+| `agents-army doctor sandbox` runs outside a session                                                               | `skipped`, for each check from the inside |
 
-The `version.args` of an agent can change files of that agent, as each of its starts does. The program itself changes none.
+The check of a version starts no session of an agent, by the field `version.args` of a profile.
 
 ## Machine output
 

@@ -27,6 +27,6 @@ The public interface of `SPEC-recovery.md`. Each entry serves the rule that its 
 | Word      | Meaning                                                 |
 | --------- | ------------------------------------------------------- |
 | `resumed` | the session runs again                                  |
-| `running` | it ran already, and got its handoff                     |
+| `running` | it ran already, and has its handoff                     |
 | `skipped` | its superior did not come back                          |
 | `failed`  | it did not start. The command ends with the exit code 1 |
