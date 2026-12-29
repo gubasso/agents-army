@@ -137,7 +137,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_valu
 
 If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
 
-The sessions of the agents run on in the meantime, and their commands wait up to ten seconds for the service.
+No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. The commands of the sessions wait up to ten seconds for the service.
+
+#### Scenario: An editor in a window of the program
+
+- GIVEN a window that the program opened, with a session and an editor with unsaved text
+- WHEN the service fails, and later an update restarts it
+- THEN both run on each time, and the editor still holds its text
 
 #### Scenario: The service is killed
 
