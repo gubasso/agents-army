@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::dashboard::{end, focus_the_output, last_line_names, open_behind_a_summary};
 use crate::support::{
-    Agent, CommandRun, Pty, Size, World, never_within, processes, wait_for, wait_up_to,
+    Agent, CommandRun, Pty, Size, World, family, never_within, processes, wait_for, wait_up_to,
 };
 
 const TOKEN: &str = "heron-7391-nest";
@@ -320,9 +320,27 @@ fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str) {
     });
     for process in processes() {
         assert!(!process.argv.join(" ").contains(TOKEN), "{process:?}");
+    }
+    // Only the world of the test started these, with an environment of its own.
+    // Each other process, such as the test itself, holds the one of a person.
+    let service = world.service.pid().unwrap();
+    let mut started = family(service);
+    started.extend(family(terminal.pid));
+    for tab in world.terminal.tabs() {
+        started.extend(tab.panes.iter().flat_map(|pane| family(pane.pid)));
+    }
+    for needed in [service, terminal.pid, gh.pid()] {
+        assert!(started.iter().any(|one| one.pid == needed), "{started:?}");
+    }
+    for process in started {
         let environment = fs::read(format!("/proc/{}/environ", process.pid));
         let environment = environment.unwrap_or_default();
-        assert!(!holds(&environment, TOKEN), "{process:?}");
+        assert!(
+            !holds(&environment, TOKEN),
+            "a token in the environment of {} `{}`",
+            process.pid,
+            process.argv.join(" ")
+        );
     }
     assert_eq!(gh.read_stdin(), TOKEN);
     gh.end(0);

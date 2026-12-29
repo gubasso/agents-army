@@ -33,6 +33,9 @@ impl Kitty {
         // It waits for its input, which ends with the test.
         let mut command = Command::new("bash");
         command.arg0("kitty").args(["-c", "read -r"]);
+        // It gets nothing else of the environment of the person who runs the test.
+        command.env_clear();
+        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
         command.env("DISPLAY", desktop).stdin(Stdio::piped());
         command.stdout(socket.map_or_else(Stdio::null, Stdio::from));
         let kitty = Self(command.spawn().unwrap());
