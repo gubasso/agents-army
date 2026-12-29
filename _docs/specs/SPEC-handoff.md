@@ -155,7 +155,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::secret_is_refuse
 
 ### `handoff:handoff-closes-with-a-result` — A handoff for a restart closes with a result
 
-When its session, a superior, or the user closes a handoff for a restart of the host, the program MUST require a result, and keep the handoff until then, also after more restarts.
+When its session, a superior, the general, or the user closes a handoff for a restart of the host, the program MUST require a result, and keep the handoff until then, also after more restarts.
 
 #### Scenario: The check fails after the first restart
 

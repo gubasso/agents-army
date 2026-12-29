@@ -56,7 +56,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::caller_gives_the_
 
 ### `places:tabs-follow-the-ranks` — The tabs stand in the order of the ranks
 
-Where the terminal can order its tabs, the program MUST place a new session by its rank: general, colonel, aide, captain, lieutenant, worker.
+Where the terminal can order its tabs, the program MUST place a new or a resumed session by its rank: general, colonel, aide, captain, lieutenant, worker.
+
+The new tab stands directly before the first tab of a session with a lower rank, and at the end where none exists. So it stands after the tabs of its own rank. Each tab with no session keeps its place, and does not count.
 
 A restart or a refresh keeps the place.
 
@@ -70,7 +72,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::tabs_follow_the_r
 
 ### `places:helper-stays-with-its-superior` — A helper opens beside its superior
 
-When an aide or a colonel opens in a tab, the program MUST put it in the window of its superior.
+When an aide or a colonel opens, resumes, joins the chain, or gets its rank by a promotion in a tab, the program MUST put it in the window of its superior.
 
 If the superior is the user, or no window shows the superior, the session opens as each other session does.
 
@@ -100,7 +102,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::first_tab_is_the_
 
 Where a desktop profile is set, the program MUST take the desktop of a session from the option, else from its name, else from its rank, else from its project, else from `places.default`.
 
-Of two projects that match, the longer path wins. Without a match, the window opens where the desktop puts it.
+For an aide and a colonel, `places.sessions` does not count. Of two projects that match, the longer path wins. Without a match, the window opens where the desktop puts it.
 
 #### Scenario: The rank wins over the project
 
@@ -113,6 +115,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::desktop_by_the_fi
 ### `places:unknown-desktop-opens-nothing` — An unknown desktop opens nothing
 
 If the desktop of a session does not exist, then the program MUST open nothing, and name the desktops that exist.
+
+Where the desktop profile gives no names, the program does not check the name, prints a warning, and goes on.
 
 #### Scenario: A typing error in the configuration
 

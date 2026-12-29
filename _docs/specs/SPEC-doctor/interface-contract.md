@@ -31,6 +31,11 @@ These results are fixed:
 | the desktop has no service that shows a notification, and `inbox.notify` is `false`                               | `note`                                    |
 | an agent in use is older than `version.lowest`. The next step names the lowest version that works                 | `failed`                                  |
 | the `version.args` of an agent in use fails, or prints no number. The check shows its output                      | `failed`                                  |
+| `places.terminal` or `places.desktop` names a profile whose action fails                                          | `failed`                                  |
+| no terminal profile fits, and `places.terminal` is not set                                                        | `note`                                    |
+| a key of `places` names a desktop that does not exist                                                             | `failed`                                  |
+| the desktop profile gives no names, so the check cannot compare the keys of `places`                              | `note`                                    |
+| the program cannot write a folder of its state                                                                    | `failed`                                  |
 | inside a sandbox, a need of every session is closed                                                               | `failed`                                  |
 | inside a sandbox, a need only for scripts in Python is closed                                                     | `note`                                    |
 | inside a sandbox, a need only for the plugin of an agent is closed, and the agent of this session has that plugin | `failed`                                  |

@@ -30,7 +30,7 @@ When a session asks for its own refresh, or the user asks for it, the program MU
 
 A superior can propose a refresh in a message. If the session does not run, the program refuses the request of the user, and names `agents-army resume`.
 
-A refresh is accepted when `agents-army refresh` of the session passed the check. A request of the user alone is no accepted refresh. From then on, and until the next generation starts, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the refresh is accepted changes nothing in it, and the count of the failed checks stays.
+A refresh is accepted when `agents-army refresh` of the session passed the check. A request of the user alone is no accepted refresh. From then on, and until the next generation starts, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the refresh is accepted changes only the next scope, when it names one, and the count of the failed checks stays.
 
 #### Scenario: A captain wants a fresh worker
 
@@ -43,6 +43,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::session_or_user_
 ### `refresh:work-is-never-cut` — A refresh never stops work in the middle
 
 When the user asks for a refresh, the program MUST tell the session once, and let the session choose the point where it writes its handoff.
+
+The user can name the next scope with the request, and the text to the session then shows it. When a second request names another scope, the session gets one more text, with the new scope.
 
 #### Scenario: The user asks during a hard problem
 

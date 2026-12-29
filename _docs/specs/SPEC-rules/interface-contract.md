@@ -34,4 +34,4 @@ text = "Push your own branch after its checks passed."
 | `projects` | no             | the projects where this table holds. Without it, all of them. A path can hold `*`                     |
 | `off`      | no             | `true` ends the rule                                                                                  |
 
-If two files change the same rule for the same project, the program names both as a mistake. A project counts when it exists and the paths of both files match it.
+If two files change the same rule for the same project, the program names both as a mistake. Each command looks only at its own project, so this mistake stops no work in another one. `agents-army doctor config` also looks at each project that exists and that a path names with no `*`. No command searches the disk for projects that match.

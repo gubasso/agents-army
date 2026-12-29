@@ -125,7 +125,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=questions::asker_closes_i
 
 When the user or a session gives a question to an aide, the program MUST send the aide the whole item, and still send the answer to the session that asked.
 
-A second aide gets it beside the first one.
+A second aide gets it beside the first one. If the program cannot deliver the item, `agents-army assign` says so as `messages:ended-receiver-is-reported` says, and the assignment stays recorded.
 
 #### Scenario: A long discussion about one decision
 

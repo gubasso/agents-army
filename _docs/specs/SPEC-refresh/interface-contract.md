@@ -4,10 +4,11 @@ The public interface of `SPEC-refresh.md`. Each entry serves the rule that its `
 
 ## Commands and flags
 
-| Command               | Flag or argument | Value          | Default    | Rule                                      |
-| --------------------- | ---------------- | -------------- | ---------- | ----------------------------------------- |
-| `agents-army refresh` | `<session>`      | a session name | the caller | `refresh:session-or-user-decides`         |
-| `agents-army whoami`  | `--words`        | none           | off        | `refresh:compaction-gives-the-story-back` |
+| Command                         | Flag or argument | Value                                                  | Default    | Rule                                      |
+| ------------------------------- | ---------------- | ------------------------------------------------------ | ---------- | ----------------------------------------- |
+| `agents-army refresh`           | `<session>`      | a session name                                         | the caller | `refresh:session-or-user-decides`         |
+| `agents-army refresh <session>` | `--next`         | the next scope in one line, only in a call of the user | none       | `refresh:work-is-never-cut`               |
+| `agents-army whoami`            | `--words`        | none                                                   | off        | `refresh:compaction-gives-the-story-back` |
 
 ## Configuration keys
 
