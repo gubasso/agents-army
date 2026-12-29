@@ -54,6 +54,8 @@ The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `co
 | `LC_ALL`, `LC_CTYPE`, `LANG`                         | a command prints to a terminal, or the dashboard starts                                                                                          | marks in ASCII                                      | `program:output-fits-its-reader`       |
 | `NO_COLOR`                                           | a command prints to a terminal                                                                                                                   | color is on                                         | `program:output-fits-its-reader`       |
 
+The program opens the environment of another process only when that process can be the wanted one, by its parents, its command, or its terminal. It never goes through the environments of all processes. It keeps only the variable that a rule names, such as `AGENTS_ARMY_SOCKET` for `messages:unsure-sender-is-named`. Each other value stands in no log, no error, no item, and no other output, because an environment can hold a secret.
+
 ### The shape of each other `--json` output
 
 - Stream: stdout
