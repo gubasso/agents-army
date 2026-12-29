@@ -223,7 +223,12 @@ impl Action {
         let rank = self.rank.map_or_default(Rank::name);
         let how = match self.verb {
             Verb::Retire | Verb::Restart => format!(", which stands under `{superior}`"),
-            Verb::Adopt => format!(" as `{rank}` under `{superior}`"),
+            Verb::Adopt => {
+                let agent = self.agent.as_ref();
+                let agent = agent.map(|agent| format!(" with the agent `{}`", agent.id));
+                let agent = agent.unwrap_or_default();
+                format!(" as `{rank}` under `{superior}`{agent}")
+            }
             Verb::Promote => format!(" to `{rank}` under `{superior}`"),
             Verb::Move => format!(" to the superior `{superior}`"),
         };
@@ -645,7 +650,11 @@ mod tests {
         for (verb, rank, words) in [
             (Verb::Retire, None, "retire `captain-shop`"),
             (Verb::Restart, None, "restart `captain-shop`"),
-            (Verb::Adopt, Some(Rank::Captain), "as `captain` under"),
+            (
+                Verb::Adopt,
+                Some(Rank::Captain),
+                "as `captain` under `colonel-move` with the agent `claude-safe`?",
+            ),
             (
                 Verb::Promote,
                 Some(Rank::Lieutenant),

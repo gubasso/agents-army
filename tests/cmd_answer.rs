@@ -246,8 +246,7 @@ fn an_agent_of_another_service_does_not_answer() {
     );
     let far = world.agent_on(world.in_lark(&shop.dir, &["env", &socket, "claude"]).main());
     let words = ["env", "-u", SOCKET, "agents-army", "answer", &id, "1"];
-    let refusal = far.run_program(&words).failed();
-    let _ = refusal.error_says("next: ").error_says("outside the agent");
+    let _ = far.run_program(&words).refused();
     assert_eq!(box_of(&world, &id), "inbox");
 }
 

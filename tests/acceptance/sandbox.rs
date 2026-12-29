@@ -153,6 +153,10 @@ fn needs_are_few_and_printed() {
     for need in needs {
         assert!(!need["why"].as_str().unwrap().is_empty(), "{need}");
         assert!(need["write"].is_boolean(), "{need}");
+        if need["only_for"] == "agent-plugin" {
+            is_a_plugin_to_read(&world, need);
+            continue;
+        }
         let for_python = need["only_for"] == "python-scripts";
         assert!(for_python || need["only_for"].is_null(), "{need}");
         // There is no other part of the state, no `uv`, and no network.
@@ -180,10 +184,10 @@ fn needs_are_few_and_printed() {
     assert_eq!(environment["write"], false);
     assert_eq!(environment["only_for"], "python-scripts");
     assert_eq!(of_kind(needs, "program").len(), 1);
+    // The other two variables serve the agent and the tool around it.
     let variables = of_kind(needs, "variable");
-    for name in ["AGENTS_ARMY_SOCKET", "AGENTS_ARMY_SCRATCH"] {
-        assert!(variables.iter().any(|need| need["value"] == name), "{name}");
-    }
+    let names: Vec<_> = variables.iter().map(|need| &need["value"]).collect();
+    assert_eq!(names, ["AGENTS_ARMY_SOCKET"]);
 
     // The same as text, also for a user who writes a profile.
     let output = worker.run(&["sandbox", "needs"]).ok();
@@ -193,7 +197,7 @@ fn needs_are_few_and_printed() {
                 && line.contains(need["why"].as_str().unwrap())
         });
         let line = line.unwrap_or_else(|| panic!("no line for {need} in {output}"));
-        let for_python = !need["only_for"].is_null();
+        let for_python = need["only_for"] == "python-scripts";
         assert_eq!(line.contains("for scripts in Python"), for_python);
         // The reason can hold the same word.
         let rest = line.replace(need["why"].as_str().unwrap(), "");
@@ -204,9 +208,29 @@ fn needs_are_few_and_printed() {
     let output = world.user(&["sandbox", "needs"]).ok();
     let _ = output
         .says("AGENTS_ARMY_SOCKET")
-        .says("AGENTS_ARMY_SCRATCH")
+        .never_says("AGENTS_ARMY_SCRATCH")
+        .never_says("AGENTS_ARMY_SOCKET_DIR")
         .says("for scripts in Python")
         .says(&python.display().to_string());
+
+    // The shipped profile of this agent has a plugin.
+    fs::remove_file(world.path("~/.config/agents-army/agents/claude.toml")).unwrap();
+    let needs = world.user(&["sandbox", "needs", "--json"]).ok().json();
+    let mut plugins = needs["needs"].as_array().unwrap().clone();
+    plugins.retain(|need| need["only_for"] == "agent-plugin");
+    assert!(!plugins.is_empty(), "{needs}");
+    for need in &plugins {
+        is_a_plugin_to_read(&world, need);
+    }
+}
+
+/// A session reads its plugin in the state of the program, and changes nothing.
+#[track_caller]
+fn is_a_plugin_to_read(world: &World, need: &Value) {
+    let path = Path::new(need["value"].as_str().unwrap());
+    assert_eq!(need["kind"], "folder", "{need}");
+    assert_eq!(need["write"], false, "{need}");
+    assert!(path.starts_with(world.state_dir()), "{need}");
 }
 
 // VERIFIES sandbox:folders-exist-before-the-start
@@ -294,26 +318,15 @@ fn sandbox_is_checked_from_inside() {
     let python = world.path(PYTHON_FOLDER).display().to_string();
     let state = world.state_dir().display().to_string();
     let sockets = world.runtime_dir().display().to_string();
-    let settings = world.path("~/.config/agents-army").display().to_string();
+    let user = world.runtime_dir().join("user.sock").display().to_string();
     let runtime = format!("--close={sockets}");
     let data = format!("--close={}", world.path("~/.local/share").display());
     let whole_state = format!("--close={state}");
-    let above_settings = format!("--close={}", world.path("~/.config").display());
     let socket = format!("--write={socket_dir}");
     let own = format!("--write={scratch}");
     let environment = format!("--open={python}");
-    let read_settings = format!("--open={settings}");
     // A sandbox that opens each need, and nothing else.
-    let right = [
-        &runtime,
-        &data,
-        &whole_state,
-        &above_settings,
-        &socket,
-        &own,
-        &environment,
-        &read_settings,
-    ];
+    let right = [&runtime, &data, &whole_state, &socket, &own, &environment];
     let without = |closed: &[&String]| -> Vec<&String> {
         let options = right.iter().copied();
         options.filter(|option| !closed.contains(option)).collect()
@@ -345,28 +358,34 @@ fn sandbox_is_checked_from_inside() {
     let options = [&without(&[&own])[..], &[&read_only]].concat();
     names(&check(&options, &[]).refused(), &scratch);
     names(&check(&without(&[&environment]), &[]).ok(), &python);
-    let variable = "AGENTS_ARMY_SCRATCH";
-    let output = check(&right, &["env", "-u", variable]).refused();
-    names(&output, variable);
+    // This variable is no need, so a session without it lacks nothing.
+    let words = ["env", "-u", "AGENTS_ARMY_SCRATCH"];
+    let _ = check(&right, &words).ok();
 
-    // What is open without a need: the state, one part of it, the other sockets,
-    // and the configuration for writing.
-    names(&check(&without(&[&whole_state]), &[]).refused(), &state);
+    // What is open without a need is a note and no failure: the state, one
+    // part of it, and the socket of the user.
+    names(&check(&without(&[&whole_state]), &[]).ok(), &state);
     world.write(&format!("{state}/log/mark"), "");
     let log = format!("--open={state}/log");
     let options = [&right[..], &[&log]].concat();
-    names(&check(&options, &[]).refused(), &format!("{state}/log"));
-    names(&check(&without(&[&runtime]), &[]).refused(), &sockets);
-    let options = without(&[&above_settings, &read_settings]);
-    names(&check(&options, &[]).refused(), &settings);
+    names(&check(&options, &[]).ok(), &format!("{state}/log"));
+    let output = check(&without(&[&runtime]), &[]).ok();
+    names(&output, &user);
 
-    // All three are open, so nothing limits this session.
-    let free = worker.run(&["doctor", "sandbox"]).ok();
-    for name in [&settings, &scratch, &format!("{state}/log")] {
-        assert!(!free.stdout.contains(name.as_str()), "{free}");
-    }
+    // Nothing is closed. The program cannot know that no sandbox exists.
     let free = worker.run(&["doctor", "sandbox", "--json"]).ok().json();
     let checks = free["checks"].as_array().unwrap();
-    let skipped = checks.iter().all(|check| check["result"] == "skipped");
-    assert!(skipped && !checks.is_empty(), "{free}");
+    let holds = |check: &&Value, name: &str| check["text"].as_str().unwrap().contains(name);
+    let open = checks.iter().filter(|check| holds(check, &user));
+    let open: Vec<_> = open.collect();
+    assert_eq!(open.len(), 1, "{free}");
+    assert_eq!(open[0]["result"], "note", "{free}");
+    assert!(holds(&open[0], &state), "{free}");
+    assert!(checks.iter().all(|check| check["result"] != "failed"));
+
+    // Outside a session, nothing can be tried from the inside.
+    let outside = world.user(&["doctor", "sandbox", "--json"]).ok().json();
+    let checks = outside["checks"].as_array().unwrap();
+    let skipped = checks.iter().any(|check| check["result"] == "skipped");
+    assert!(skipped, "{outside}");
 }

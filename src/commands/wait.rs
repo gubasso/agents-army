@@ -1,8 +1,11 @@
 //! `message wait`, which stays in the background until a text is there.
 
+use std::io::{Error, ErrorKind};
+use std::path::Path;
 use std::time::Duration;
 
 use super::client;
+use crate::adapters::folders;
 use crate::adapters::processes::{self, EndOf};
 use crate::adapters::socket::LongCall;
 use crate::protocol::{Answer, Exit, Failure, Receipt, Reply, Request, decode, encode};
@@ -33,11 +36,41 @@ pub fn run(code: u8) -> Result<Exit, Failure> {
                 }
                 _ => {}
             }
+        } else if knows_no_such_session(&agent, &socket)? {
+            return Ok(Exit::Done);
         }
         if agent.comes_within(PAUSE) {
             return Ok(Exit::Done);
         }
     }
+}
+
+/// Whether the service runs and has no socket for this session. An agent can outlive its
+/// session, and no text comes for it then.
+fn knows_no_such_session(agent: &EndOf, own: &Path) -> Result<bool, Failure> {
+    let Some(runtime) = folders::runtime() else {
+        return Ok(false);
+    };
+    // The service opens the socket of the user as the last one, so its answer there tells
+    // that the one of each session is open.
+    let Ok(mut call) = LongCall::start(&folders::user_socket(&runtime), &request()?) else {
+        return Ok(false);
+    };
+    let answers = !agent.comes_before(&call)
+        && call
+            .answer()
+            .is_ok_and(|line| decode::<Answer>(&line).is_ok());
+    // Each other error, such as a full queue, tells nothing about the session.
+    let has_no_listener = |error: &Error| {
+        matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused
+        )
+    };
+    Ok(answers
+        && LongCall::start(own, &request()?)
+            .err()
+            .is_some_and(|error| has_no_listener(&error)))
 }
 
 fn request() -> Result<Vec<u8>, Failure> {
@@ -64,7 +97,7 @@ fn print(call: &mut LongCall, agent: &EndOf, text: &str, code: u8) -> Result<Exi
     }
 }
 
-fn not_printed(error: &std::io::Error) -> Failure {
+fn not_printed(error: &Error) -> Failure {
     let what = "The text was not printed.";
     Failure::new(Exit::Failed, "program/output", what, error.to_string())
         .next("Read it with `agents-army message list`.")

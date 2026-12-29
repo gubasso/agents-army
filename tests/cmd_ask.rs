@@ -292,7 +292,8 @@ fn an_authorization_names_the_action_and_the_reason() {
         ),
         (
             "adopt captain-shop captain user",
-            "Can `captain-shop` adopt `captain-shop` as `captain` under `user`?",
+            "Can `captain-shop` adopt `captain-shop` as `captain` under `user` with the agent \
+             `claude`?",
         ),
         (
             "promote captain-shop colonel general",

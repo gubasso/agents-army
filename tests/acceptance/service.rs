@@ -456,28 +456,46 @@ fn values_stay_values() {
         options.any(|word| word == value)
     };
 
-    let name = "aide-captain-shop-one";
-    let words = [
-        "open",
-        "aide",
-        "--name",
-        name,
-        "--scope=--dangerous",
-        "--brief",
-        "-",
-    ];
-    let _ = captain.run_with_stdin(&words, BRIEF).ok();
-    let aide = world.agent(name);
-    assert!(!is_option(&aide, "--dangerous"), "{:?}", aide.argv());
-    assert_eq!(world.session(name)["scope"], "--dangerous");
-    assert!(aide.first_message().contains("--dangerous"));
+    // Four values never start with `-`, for a session and for the user.
+    let dir = shop.dir.display().to_string();
+    let names = world.session_names();
+    for words in [
+        &["open", "aide", "--scope=--dangerous"][..],
+        &["open", "worker", &dir, "--name=--dangerous"],
+        &["open", "worker", &dir, "--desktop=--dangerous"],
+        &["open", "--", "--dangerous"],
+    ] {
+        let brief = &["--brief", "-"];
+        let with_a_brief = [&words[..1], brief, &words[1..]].concat();
+        let of_the_captain = captain.run_with_stdin(&with_a_brief, BRIEF);
+        let of_the_user = world.user_in(&shop.dir, words);
+        for output in [of_the_captain, of_the_user] {
+            let output = output.ends_with(2).error_says("--dangerous");
+            assert_eq!(world.session_names(), names, "after {output}");
+        }
+    }
+    // A desktop of the configuration stops only a session that needs it.
+    world.configure("[places]\ndesktop = \"roost\"\n\n[places.ranks]\nworker = \"--dangerous\"\n");
+    let words = ["open", "worker", &dir, "--name", "worker-late"];
+    let of_the_user = world.user(&words);
+    let words = [&words[..], &["--brief", "-"]].concat();
+    for output in [of_the_user, captain.run_with_stdin(&words, BRIEF)] {
+        let output = output.ends_with(78).error_says("places.ranks.worker");
+        assert_eq!(world.session_names(), names, "after {output}");
+    }
+    assert_eq!(world.agents().len(), 1);
+    world.configure("");
 
-    let mut words = task("add-login", "").to_vec();
-    words.drain(5..7);
-    words.push("--order=--resume=old");
-    let _ = captain.run(&words).ok();
-    let _ = captain.run(&["task", "start", "add-login"]).ok();
-    let worker = world.agent("worker-add-login");
+    let words = ["message", "captain-shop", "--", "--dangerous"];
+    let _ = world.user(&words).ok();
+    let _ = captain.wait_for_message("--dangerous");
+    assert!(!is_option(&captain, "--dangerous"), "{:?}", captain.argv());
+
+    let words = ["open", "worker", &dir, "--name", "worker-shop"];
+    let words = [&words[..], &["--new", "--brief", "-"]].concat();
+    let brief = BRIEF.replace("Do the work.", "--resume=old");
+    let _ = captain.run_with_stdin(&words, &brief).ok();
+    let worker = world.agent("worker-shop");
     assert!(!is_option(&worker, "--resume=old"), "{:?}", worker.argv());
     assert!(worker.first_message().contains("--resume=old"));
     assert_ne!(worker.conversation(), "old");

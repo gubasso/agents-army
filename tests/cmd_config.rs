@@ -272,6 +272,7 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
     world.service.stop();
     let _ = run(&["whoami"])
         .ends_with(1)
+        .error_says("service/not-running")
         .error_says("sessions/one/sock")
         .error_says("the service does not run, or it knows no such session");
 }
@@ -452,13 +453,14 @@ fn the_root_of_a_hidden_git_folder_is_the_folder_that_names_it() {
         &hidden.display().to_string(),
     ]);
     fs::write(above.join(".git"), "gitdir: ./.bare\n").unwrap();
+    let _ = shop.git_in(&hidden, &["config", "core.bare", "false"]);
     let worktree = add_worktree(&shop, &above, "one");
     all_have_the_root(&world, &above, &[&above, &worktree, &hidden]);
 }
 
 // VERIFIES config:highest-level-wins
 #[test]
-fn the_root_of_a_bare_repository_is_its_git_folder() {
+fn a_bare_repository_is_no_project() {
     let world = World::new();
     let shop = world.project("shop");
     let bare = world.path("~/store/shop.git");
@@ -471,12 +473,27 @@ fn the_root_of_a_bare_repository_is_its_git_folder() {
         &bare.display().to_string(),
     ]);
     let worktree = add_worktree(&shop, &bare, "../one");
-    all_have_the_root(&world, &bare, &[&bare, &worktree]);
+    // Git can move the value to another file.
+    let _ = shop.git_in(&bare, &["config", "extensions.worktreeConfig", "true"]);
+    let none = |name: &str| {
+        for folder in [&bare, &worktree] {
+            let list = world.user_in(folder, &["config", "list", "--json"]).ok();
+            assert_eq!(list.json()["context"]["project"], Value::Null, "{name}");
+            let folder = folder.display().to_string();
+            let words = ["config", "list", "--project", &folder];
+            let _ = world.user(&words).refused().error_says("no main checkout");
+            let _ = world.user(&["list", "--dir", &folder]).refused();
+        }
+    };
+    none("config");
+    let _ = shop.git_in(&bare, &["config", "--unset", "core.bare"]);
+    fs::write(bare.join("config.worktree"), "[core]\n\tbare = true\n").unwrap();
+    none("config.worktree");
 }
 
 // VERIFIES config:highest-level-wins
 #[test]
-fn the_root_of_a_separate_git_folder_is_that_folder() {
+fn the_root_of_a_separate_git_folder_comes_from_the_folder_of_the_call() {
     let world = World::new();
     world.enable_agent("codex", &["codex"], "codex");
     let shop = world.project("shop");
@@ -488,16 +505,35 @@ fn the_root_of_a_separate_git_folder_is_that_folder() {
     let to = checkout.display().to_string();
     let _ = shop.git(&["clone", "--quiet", &option, &source, &to]);
     let worktree = add_worktree(&shop, &checkout, "../apart@one");
-    all_have_the_root(&world, &store, &[&checkout, &worktree, &store]);
+    let below = checkout.join("a/b");
+    fs::create_dir_all(&below).unwrap();
+    all_have_the_root(&world, &checkout, &[&checkout, &below]);
+    all_have_the_root(&world, &worktree, &[&worktree]);
+    let list = world.user_in(&store, &["config", "list", "--json"]).ok();
+    assert_eq!(list.json()["context"]["project"], Value::Null);
 
-    // A path stands for the repository with all of its worktrees.
-    for path in ["~/store/apart.git", "~/store/*", "~/apart", "~/apart@one"] {
-        world.configure(&format!("[projects.\"{path}\"]\nagent = \"codex\"\n"));
-        for folder in [&checkout, &worktree] {
-            let found = value_in(&world, folder, "agents.default");
-            assert_eq!(found, ("codex".into(), "project".into()), "{path}");
-        }
-    }
+    // A session tells the root of its repository, and of no other one.
+    let captain = world.open("captain-apart", "captain", &checkout);
+    let root_in = |folder: &Path| {
+        let line = format!(
+            "cd '{}' && agents-army config list --json",
+            folder.display()
+        );
+        let list = captain.run_program(&["bash", "-c", &line]).ok();
+        list.json()["context"]["project"].clone()
+    };
+    assert_eq!(root_in(&worktree), checkout.display().to_string());
+    let login = shop.worktree("login");
+    assert_eq!(root_in(&login), shop.dir.display().to_string());
+
+    world.configure("[projects.\"~/apart\"]\nagent = \"codex\"\n");
+    let agent = |folder: &Path| value_in(&world, folder, "agents.default").0;
+    assert_eq!(agent(&checkout), "codex");
+    assert_eq!(agent(&worktree), "claude");
+    // With the value of git, each worktree has the main checkout.
+    let _ = shop.git_in(&checkout, &["config", "core.worktree", &to]);
+    all_have_the_root(&world, &checkout, &[&checkout, &worktree, &store]);
+    assert_eq!(agent(&worktree), "codex");
 }
 
 // VERIFIES config:highest-level-wins
@@ -517,11 +553,10 @@ fn the_checkout_in_the_configuration_of_git_counts_first() {
         &hidden,
         &["worktree", "add", "--quiet", "../one", "-b", "one"],
     );
-    assert_eq!(project_in(&world, &one), above.display().to_string());
-
     let other = world.path("~/other");
     fs::create_dir(&other).unwrap();
     let _ = shop.git_in(&hidden, &["config", "core.bare", "false"]);
+    assert_eq!(project_in(&world, &one), above.display().to_string());
     // The value is relative to the git folder.
     let _ = shop.git_in(&hidden, &["config", "core.worktree", "../../other"]);
     // Nothing in that folder names this repository, so the value does not count.
@@ -675,7 +710,7 @@ fn a_value_for_one_rank_counts_before_the_common_value() {
 
 // VERIFIES config:highest-level-wins
 #[test]
-fn a_star_never_stands_for_a_slash() {
+fn a_star_stands_for_each_text() {
     let world = World::new();
     world.enable_agent("codex", &["codex"], "codex");
     let shop = world.project("shop");
@@ -685,26 +720,33 @@ fn a_star_never_stands_for_a_slash() {
     };
     assert_eq!(agent("~/Projects/*"), "codex");
     assert_eq!(agent("~/P*s/s*p"), "codex");
-    assert_eq!(agent("~/*"), "claude");
-    assert_eq!(agent("~/P*p"), "claude");
+    for path in ["~/*", "~/P*p", "*/shop", "*"] {
+        assert_eq!(agent(path), "codex", "{path}");
+    }
+    for path in ["~/Projects", "*/sho", "~/Projects/shop/*"] {
+        assert_eq!(agent(path), "claude", "{path}");
+    }
 }
 
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
 fn a_path_with_another_start_is_a_mistake_that_names_the_right_ones() {
     let world = World::new();
-    for text in [
-        "[projects.\"*\"]",
-        "[projects.\"*/shop\"]\nagent = \"codex\"",
-        "[projects.shop.ranks.worker]\nagent = \"codex\"",
-        "[projects.\"~\"]\nagent = \"codex\"",
-        "[places.projects]\nshop = \"three\"",
-        "[general]\nhome = \"x\"",
-        "[general]\nhome = \"~\"",
+    let (path, of_a_project) = ("`/` or `~/`", "`/`, `~/`, or `*`");
+    for (text, starts) in [
+        (
+            "[projects.shop.ranks.worker]\nagent = \"codex\"",
+            of_a_project,
+        ),
+        ("[projects.\"~\"]\nagent = \"codex\"", of_a_project),
+        ("[places.projects]\nshop = \"three\"", of_a_project),
+        ("[general]\nhome = \"x\"", path),
+        ("[general]\nhome = \"~\"", path),
+        ("[general]\nhome = \"*/x\"", path),
     ] {
         world.configure(text);
         let output = world.user(&["config", "list"]).ends_with(78);
-        let _ = output.error_says("starts with `/` or `~/`");
+        let _ = output.error_says(&format!("starts with {starts}"));
         let json = world.user(&["doctor", "config", "--json"]).ends_with(78);
         let problems = json.json()["problems"].take();
         assert_eq!(problems.as_array().unwrap().len(), 1, "{text}: {json}");

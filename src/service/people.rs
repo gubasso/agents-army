@@ -22,9 +22,10 @@ pub struct People {
 #[derive(Clone, Copy, Debug)]
 pub struct Receiver<'a> {
     pub target: Target<'a>,
-    /// The id of the agent in `agents.list`.
-    pub agent: &'a str,
-    pub profile: &'a str,
+    /// The id of the agent in `agents.list`, where one entry has its profile.
+    pub agent: Option<&'a str>,
+    /// The profile of the agent, where only one counts.
+    pub profile: Option<&'a str>,
     pub state: State,
     /// Whether an event of the agent arrived.
     pub has_events: bool,
@@ -44,15 +45,21 @@ impl People {
     /// the call, where one is. The result is `None` for an agent that this service
     /// does not know, because it is never the user.
     pub fn caller(&self, service: &Service, caller: &Caller, pid: Option<u32>) -> Option<Party> {
-        if let Caller::Session(id) = caller {
-            return self.present(&PartyId::Session(id.clone()));
-        }
+        let without_an_agent = if let Caller::Session(id) = caller {
+            if let Some(session) = self.present(&PartyId::Session(id.clone())) {
+                return Some(session);
+            }
+            // The session left the records, and its agent can still run.
+            None
+        } else {
+            Some(Party::user())
+        };
         let above = pid.map_or_else(Vec::new, processes::above);
         let profiles = Profiles::load(service);
         // A terminal can keep the variable of a session after its agent, so only an
         // agent and what stands above it tell something.
         let Some(agent) = above.iter().position(|one| profiles.is_an_agent(one)) else {
-            return Some(Party::user());
+            return without_an_agent;
         };
         for process in &above[agent..] {
             let mut by_hand = self.by_hand.iter();
@@ -142,8 +149,8 @@ impl People {
         if let Some(session) = self.session(id) {
             return Some(Receiver {
                 target: Target::Session(session),
-                agent: &session.agent,
-                profile: session.profile(),
+                agent: Some(&session.agent),
+                profile: Some(session.profile()),
                 state: session.state,
                 has_events: session.has_events,
                 conversation: session.conversation.as_deref(),
@@ -156,8 +163,8 @@ impl People {
         let agent = self.by_hand.iter().find(|one| one.id == *process)?;
         Some(Receiver {
             target: Target::ByHand(agent),
-            agent: &agent.agent,
-            profile: &agent.profile,
+            agent: agent.entry.as_deref(),
+            profile: agent.profile.as_deref(),
             state: agent.state,
             has_events: agent.has_events,
             conversation: agent.conversation.as_deref(),

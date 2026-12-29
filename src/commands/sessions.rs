@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 
 use super::{client, help};
 use crate::adapters::{files, process};
-use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, WhoamiArgs};
+use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, StartArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
+use crate::domain::session::SessionId;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Me, Opened, Order, Reply, Request, Start};
 use crate::ui;
 
 const NOT_OPENED: &str = "No session opened.";
+const NOT_STARTED: &str = "No agent started in this tab.";
 const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The sessions were not shown.";
 const NOT_KNOWN: &str = "The session was not shown.";
@@ -25,15 +27,8 @@ fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
     let from = current_folder(NOT_OPENED)?;
     let dir = args.dir.map(|dir| text_of(&from.join(dir), NOT_OPENED));
     let dir = dir.transpose()?;
-    let opens_beside = matches!(args.rank, Some(Rank::Aide | Rank::Colonel));
     let has_a_terminal = || io::stdin().is_terminal() && io::stdout().is_terminal();
-    let is_here = args.here
-        || (!args.tab && !opens_beside && client::own_socket().is_none() && has_a_terminal());
-    if is_here && args.desktop.is_some() {
-        let why = "the session would run in this terminal, which stays on its desktop";
-        let failure = Failure::new(Exit::WrongUse, "places/desktop", NOT_OPENED, why);
-        return Err(failure.next("Give `--tab` with `--desktop`."));
-    }
+    let is_here = args.here || (!args.tab && client::own_socket().is_none() && has_a_terminal());
     let order = Order {
         rank: args.rank,
         dir,
@@ -105,6 +100,22 @@ fn brief(file: &Path) -> Result<GivenBrief, Failure> {
     let text = String::from_utf8(text);
     let text = text.map_err(|_| failure("the brief is no UTF-8".to_owned()))?;
     Ok(GivenBrief { text, file: source })
+}
+
+/// Become the agent in a new tab, where the opening of its session still counts.
+pub fn start(args: StartArgs) -> Result<Exit, Failure> {
+    let socket = client::socket_of_the_caller(NOT_STARTED)?;
+    let id = SessionId(args.id);
+    match client::call_and_wait(&socket, &Request::Start { id }, NOT_STARTED)? {
+        Reply::Nothing => {
+            let (program, error) = process::become_in_place(&args.agent);
+            let program = visible(&program);
+            let why = format!("`{program}` does not start: {error}");
+            let failure = Failure::new(Exit::Failed, "sessions/not-started", NOT_STARTED, why);
+            Err(failure.next("Correct the program of the agent, and open the session again."))
+        }
+        _ => Err(client::wrong_answer(NOT_STARTED)),
+    }
 }
 
 /// Start the agent in the place of this process. It returns only after an error.

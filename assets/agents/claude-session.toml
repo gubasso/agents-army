@@ -15,13 +15,15 @@ cannot = [
 ]
 
 [version]
-# The first version with the event `Interrupt`.
-lowest = "2.1.335"
-args = ["--", "--version"]
+# The version of claude-session itself, which it prints first.
+lowest = "0.2.12"
+args = ["version"]
 
 [message]
 way = "event"
 when_idle = "wait"
+# Of a text above 10,000 characters, the agent sees only the first 2,000.
+longest = 9000
 
 # `Interrupt` and `StopFailure` ignore an answer, so the end of a turn gives none. The
 # text then comes with `message wait` or with the next event.
@@ -74,7 +76,7 @@ text = '''
             "type": "command",
             "command": "agents-army message wait --exit-code 2",
             "asyncRewake": true,
-            "timeout": 2000000
+            "timeout": 2147483
           }
         ]
       }
@@ -131,7 +133,7 @@ text = '''
             "type": "command",
             "command": "agents-army message wait --exit-code 2",
             "asyncRewake": true,
-            "timeout": 2000000
+            "timeout": 2147483
           }
         ]
       }

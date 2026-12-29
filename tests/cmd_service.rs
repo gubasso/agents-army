@@ -191,11 +191,11 @@ fn nobody_waits_for_a_listener_that_takes_no_caller() {
     let one = world.open("one", "worker", &shop.dir);
     world.service.stop();
     let _held = deaf_listener(&world.runtime_dir().join("user.sock"));
-    // A session with no socket looks whether a service runs.
+    // An agent whose socket is gone asks on the one of the user.
     let _ = one
         .run(&["whoami"])
         .ends_with(1)
-        .error_says("knows no session");
+        .error_says("it takes no caller");
     let second = world.user(&["service", "run"]).ends_with(1);
     let _ = second.error_says("Stop the other service first.");
 }

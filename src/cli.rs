@@ -36,6 +36,10 @@ pub struct Cli {
 pub enum Command {
     /// Open a session, or show the one that can take the order.
     Open(sessions::OpenArgs),
+    /// Become the agent of a session, where its opening still counts. A new tab of a
+    /// session runs it.
+    #[command(hide = true)]
+    Start(sessions::StartArgs),
     /// Bring the tab of a session to the front. For a session, only print its place.
     Focus(sessions::FocusArgs),
     /// Show the sessions.

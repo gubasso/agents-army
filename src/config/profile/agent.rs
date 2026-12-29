@@ -74,6 +74,7 @@ struct Message {
     way: Way,
     args: Option<Vec<String>>,
     when_idle: Option<Way>,
+    longest: Option<usize>,
     #[serde(default)]
     answers: BTreeMap<String, String>,
 }
@@ -137,6 +138,13 @@ impl Agent {
         self.reports(Event::Started) || self.reports(Event::Prompt)
     }
 
+    /// Whether a turn is over when the file of its conversation stays as it is. Where
+    /// the file tells its authors, an agent that reports only the end of a turn can
+    /// still work.
+    pub fn is_over_when_quiet(&self) -> bool {
+        self.conversation.author.is_none() || self.tells_its_start()
+    }
+
     /// The path of the field with the id of the conversation in an event.
     pub fn conversation_field(&self) -> Option<&str> {
         self.fields.conversation.as_deref()
@@ -189,6 +197,12 @@ impl Agent {
     pub fn answer(&self, event: Event, text: &str) -> Option<String> {
         let answer = self.message.answers.get(event.name())?;
         Some(fill_json(answer, ("message", text)))
+    }
+
+    /// How many characters the agent takes whole from the answer to an event, or
+    /// `None` where the profile knows no limit.
+    pub const fn longest_answer(&self) -> Option<usize> {
+        self.message.longest
     }
 
     /// The answer to an event that denies a tool.
@@ -305,6 +319,7 @@ impl Profile for Agent {
             "message.when_idle",
             Takes::OneOf(&["command", "terminal", "wait"]),
         ),
+        field("message.longest", Takes::Count),
         field("conversation.files", Takes::Path),
         field("conversation.context_tokens", Takes::TextOrList),
         field("conversation.author", Takes::Text),
@@ -419,6 +434,44 @@ mod tests {
         let found = problems("start = []\nmessage.way = \"terminal\"\n");
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].1.contains("`process`"), "{found:?}");
+    }
+
+    // VERIFIES agents:missing-events-are-found
+    #[test]
+    fn a_quiet_file_ends_a_turn_where_nothing_else_tells_it() {
+        let with = |event: &str, authors: &str| {
+            let files = "conversation.files = \"~/x/{conversation}\"\n";
+            let field = "fields.conversation = \"id\"\n";
+            let events = format!("[events]\n{event} = \"Now\"\n");
+            agent(&format!("{SMALL}{files}{authors}{field}{events}")).is_over_when_quiet()
+        };
+        let authors = "conversation.author = \"role\"\nconversation.user = [\"user\"]\n\
+                       conversation.agent = [\"agent\"]\nconversation.text = \"text\"\n";
+        assert!(!with("turn_ended", authors));
+        assert!(with("prompt", authors));
+        assert!(with("turn_ended", ""));
+    }
+
+    // VERIFIES agents:profile-adds-an-agent
+    #[test]
+    fn the_arguments_of_quiet_need_a_safe_place() {
+        let with = |start: &str| {
+            let rest = SMALL.replace("start = []", &format!("start = {start}"));
+            problems(&format!("quiet = [\"-q\"]\n{rest}"))
+        };
+        for right in [
+            "[]",
+            "[\"-m={message}\"]",
+            "[\"--\", \"{message}\"]",
+            "[\"--x=1\", \"{message}\"]",
+        ] {
+            assert_eq!(with(right), [], "{right}");
+        }
+        for wrong in ["[\"{message}\"]", "[\"-a\", \"{message}\"]"] {
+            let found = with(wrong);
+            assert_eq!(found.len(), 1, "{wrong}: {found:?}");
+            assert!(found[0].1.contains("`quiet`"), "{found:?}");
+        }
     }
 
     #[test]
@@ -582,6 +635,8 @@ mod tests {
             ("resume = [1]", "a list of texts"),
             ("message.when_idle = \"event\"", "command, terminal, wait"),
             ("tools.path = []", "a list of texts"),
+            ("message.longest = 0", "a whole number from 1"),
+            ("message.longest = \"9000\"", "a whole number from 1"),
             ("cannot = [\"fly\"]", "`fly`"),
             ("conversation = 1", "a table"),
             ("status.live = \"yes\"", "one field and its text"),

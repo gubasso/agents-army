@@ -20,7 +20,7 @@ use super::profile::is_name;
 use crate::domain::duration::Duration;
 use crate::domain::enabled::{Enabled, is_id};
 use crate::domain::keyboard::{self, Key, Prefix};
-use crate::domain::path_pattern::{PathPattern, is_full};
+use crate::domain::path_pattern::{ProjectPath, is_full};
 use crate::domain::rank::Rank;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -38,7 +38,7 @@ pub struct Config {
     run: Run,
     scripts: Scripts,
     #[cfg_attr(test, schemars(with = "BTreeMap<String, Project>", extend("x-word" = "<path>")))]
-    projects: BTreeMap<PathPattern, Project>,
+    projects: BTreeMap<ProjectPath, Project>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -152,7 +152,7 @@ struct Places {
         "x-word" = "<path>",
         "x-accepted" = "the name of a desktop",
     )))]
-    projects: BTreeMap<PathPattern, Desktop>,
+    projects: BTreeMap<ProjectPath, Desktop>,
 }
 
 #[derive(Serialize, Deserialize)]

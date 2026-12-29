@@ -185,20 +185,63 @@ fn the_conversation_tells_which_profile_an_agent_has() {
     let files = |name: &str| format!("~/.{name}/sessions/{{conversation}}.jsonl");
     let text = ibis.toml().replace(&files("ibis"), &files("heron"));
     assert_ne!(text, ibis.toml());
-    world.write("~/.config/agents-army/agents/ibis.toml", &text);
-    world.configure("[agents]\ndefault = \"finch\"\n");
 
     let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
     let name = world.unknown_session(&shop.dir);
     agent.start_turn("Hello.");
     agent.end_turn();
     world.wait_for_session(&name, "agent", "heron");
-    // Of the two that find it, the default one counts.
-    world.configure("[agents]\ndefault = \"ibis\"\n");
-    assert_eq!(world.session(&name)["agent"], "ibis");
-    fs::remove_dir_all(world.path("~/.heron/sessions")).unwrap();
+    // Two of them find it, and the default agent chooses none.
     world.configure("[agents]\ndefault = \"finch\"\n");
-    assert_eq!(world.session(&name)["agent"], "finch");
+    world.write("~/.config/agents-army/agents/ibis.toml", &text);
+    assert_eq!(world.session(&name)["agent"], "unknown");
+    world.install_agent(&ibis);
+    assert_eq!(world.session(&name)["agent"], "heron");
+    fs::remove_dir_all(world.path("~/.heron/sessions")).unwrap();
+    assert_eq!(world.session(&name)["agent"], "unknown");
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn an_agent_stays_known_until_its_process_ends() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("heron"));
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let agent_of = |name: &str| world.session(name)["agent"].clone();
+    assert_eq!(agent_of(&name), "heron");
+    fs::remove_file(world.path("~/.config/agents-army/agents/heron.toml")).unwrap();
+    assert_eq!(agent_of(&name), "heron");
+    world.service.crash();
+    let list = || world.user(&["list", "--json"]);
+    wait_for("the service", || (list().code == 0).then_some(()));
+    assert_eq!(agent_of(&name), "heron");
+    // Another one of the same program is nobody that the service saw.
+    let other = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    assert_eq!(world.session_names(), [name]);
+    other.end();
+    agent.end();
+    agent.wait_for_the_end();
+    assert_eq!(world.session_names(), [] as [String; 0]);
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_list_of_the_agents_stays_as_it_is() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("heron"));
+    let _agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let file = world.state_dir().join("agents.json");
+    let text = fs::read_to_string(&file).unwrap();
+    let damaged = &text[..text.len() / 2];
+    world.service.stop();
+    fs::write(&file, damaged).unwrap();
+    world.start_service();
+    assert_eq!(world.session(&name)["agent"], "heron");
+    assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
 }
 
 // VERIFIES service:file-is-read-as-the-caller
@@ -218,15 +261,15 @@ fn a_conversation_behind_a_link_does_not_count() {
     let (file, real) = (world.path(&file), world.path("~/real.jsonl"));
     fs::rename(&file, &real).unwrap();
     std::os::unix::fs::symlink(&real, &file).unwrap();
-    // Neither of the two finds it now, so the default one counts.
-    assert_eq!(world.session(&name)["agent"], "finch");
+    // Neither of the two finds it now.
+    assert_eq!(world.session(&name)["agent"], "unknown");
     fs::rename(&real, &file).unwrap();
     assert_eq!(world.session(&name)["agent"], "heron");
 }
 
 // VERIFIES agents:profile-adds-an-agent
 #[test]
-fn an_agent_of_the_user_has_the_id_of_an_entry_with_its_profile() {
+fn an_agent_of_the_user_has_the_id_of_the_one_entry_with_its_profile() {
     let world = World::new();
     let shop = world.project("shop");
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
@@ -243,9 +286,10 @@ fn an_agent_of_the_user_has_the_id_of_an_entry_with_its_profile() {
     };
     let pi = "[[agents.list]]\nid = \"pi\"\ncommand = [\"pi\"]\n";
     for (text, id) in [
-        (text(&["one", "two"], "two"), "two"),
-        // The default agent has another profile, so the first entry counts.
-        (text(&["one", "two"], "pi") + pi, "one"),
+        (text(&["one"], "one"), "one"),
+        (text(&["one"], "pi") + pi, "one"),
+        // Nothing tells which of the two started it, the default agent included.
+        (text(&["one", "two"], "two"), "claude"),
         // No entry has the profile.
         (text(&[], "pi") + pi, "claude"),
     ] {
@@ -275,14 +319,14 @@ fn each_command_names_a_missing_service() {
 
 // VERIFIES service:missing-service-is-named
 #[test]
-fn a_socket_of_no_session_is_no_missing_service() {
+fn a_call_with_the_socket_of_no_session_is_one_of_the_user() {
     let world = World::new();
     let gone = world.runtime_dir().join("gone.sock").display().to_string();
     let run = world
         .command(&["list"])
         .env("AGENTS_ARMY_SOCKET", &gone)
         .run();
-    let _ = run.failed().error_says("gone.sock").never_says("setup");
+    assert_eq!(run.ok().stdout, "");
 }
 
 /// The session leaves the records, and its agent runs on.
@@ -319,9 +363,16 @@ fn an_agent_that_outlives_its_session_stands_under_the_user() {
         assert_eq!(all[0]["superior"], "user", "{when}");
     };
     is_there("after the loss");
+    let own = agent.run(&["list", "--json"]).ok().json();
+    assert_eq!(own["sessions"][0]["name"], "agent-shop");
     world.service.crash();
     world.service.wait_until_ready();
     is_there("after a start of the service");
+    // It works on as each other agent with no rank.
+    agent.start_turn("Go on.");
+    world.wait_for_session("agent-shop", "state", "working");
+    let _ = agent.run(&["ask", "Which?", "--context", "Any.", "--open"]);
+    assert_eq!(world.pending()[0]["session"], "agent-shop");
     agent.end();
     agent.wait_for_the_end();
     assert_eq!(world.sessions(), [] as [serde_json::Value; 0]);
@@ -329,14 +380,20 @@ fn an_agent_that_outlives_its_session_stands_under_the_user() {
 
 // VERIFIES chain:unknown-session-stands-under-user
 #[test]
-fn an_agent_of_another_service_is_not_in_the_list() {
+fn an_agent_of_another_service_stands_under_the_user() {
     let world = World::new();
     let shop = world.project("shop");
     let other = world.path("~/other/sessions/far/sock");
     let socket = format!("AGENTS_ARMY_SOCKET={}", other.display());
     let tab = world.in_lark(&shop.dir, &["env", &socket, "claude"]);
-    let _agent = world.agent_on(tab.main());
-    assert_eq!(world.sessions(), [] as [serde_json::Value; 0]);
+    let agent = world.agent_on(tab.main());
+    let name = world.unknown_session(&shop.dir);
+    assert_eq!(world.session(&name)["superior"], "user");
+    // It works as each other agent with no rank.
+    let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army"];
+    let ask = ["ask", "Which?", "--context", "Any.", "--open"];
+    let _ = agent.run_program(&[&words[..], &ask].concat()).ok();
+    assert_eq!(world.pending()[0]["session"], name);
 }
 
 // VERIFIES chain:unknown-session-stands-under-user

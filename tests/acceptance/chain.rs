@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::support::{Agent, AgentProfile, BRIEF, Output, WIDE, World, wait_for};
 
 /// The superiors that the table of the ranks allows.
@@ -384,43 +386,52 @@ fn tree_stays_valid() {
         assert_eq!(world.agents().len(), 4, "after {output}");
     }
     assert!(general.runs());
-    ended_session_gets_no_subordinate(&world);
+    ended_session_is_a_superior(&world);
 }
 
-/// The world has `worker-shop`, which runs under another captain.
+/// The world has a general, and `worker-shop` runs under another captain. An
+/// ended session can come back, and a retired one cannot.
 #[track_caller]
-fn ended_session_gets_no_subordinate(world: &World) {
+fn ended_session_is_a_superior(world: &World) {
     let wiki = world.project("wiki");
     let captain = world.open("captain-wiki", "captain", &wiki.dir);
-    let _ = world.open_under(&captain, "worker-wiki", "worker", &wiki.dir);
-    let (_, by_hand) = by_hand(world, &wiki.dir);
     captain.kill();
     world.wait_for_session("captain-wiki", "state", "ended");
-    let before = world.sessions();
-    let agents = world.agents().len();
-
-    let under_it = ["--superior", "captain-wiki"];
-    let open = ["open", "worker", "--new", "--name", "worker-late"];
-    let adopt = ["adopt", &by_hand, "worker"];
-    let promote = ["promote", "worker-shop", "lieutenant"];
-    let move_it = ["move", "worker-shop", "captain-wiki"];
-    for words in [
-        &[&open[..], &under_it].concat()[..],
-        &[&adopt[..], &under_it].concat(),
-        &[&promote[..], &under_it].concat(),
-        &move_it,
-    ] {
-        let output = world.user_in(&wiki.dir, words).refused();
-        assert_eq!(world.sessions(), before, "after {output}");
-        assert_eq!(world.agents().len(), agents, "after {output}");
-    }
+    let open = |name: &str| {
+        let words = ["open", "worker", "--new", "--name", name];
+        let words = [&words[..], &["--superior", "captain-wiki"]].concat();
+        world.user_in(&wiki.dir, &words)
+    };
+    let _ = open("worker-wiki").ok();
+    world.wait_for_session("worker-wiki", "state", "idle");
     assert_eq!(superior(world, "worker-wiki"), "captain-wiki");
-
-    // Only its end stood in the way.
-    let _ = world.user(&["resume", "captain-wiki"]).ok();
-    world.wait_for_session("captain-wiki", "state", "idle");
+    let move_it = ["move", "worker-shop", "captain-wiki"];
     let _ = world.user(&move_it).ok();
     assert_eq!(superior(world, "worker-shop"), "captain-wiki");
+    assert_eq!(world.session("captain-wiki")["state"], "ended");
+
+    // The state of a session can change here, because the retirement is told.
+    let tree = || {
+        let mut sessions = world.sessions();
+        let parts = |one: &mut Value| ["name", "rank", "superior"].map(|part| one[part].take());
+        sessions.iter_mut().map(parts).collect::<Vec<_>>()
+    };
+    let stays = |refused: &dyn Fn() -> Output| {
+        let before = tree();
+        let agents = world.agents().len();
+        let output = refused().refused();
+        assert_eq!(tree(), before, "after {output}");
+        assert_eq!(world.agents().len(), agents, "after {output}");
+    };
+    let _ = world.user(&["retire", "captain-wiki", "--now"]).ok();
+    assert_ne!(superior(world, "worker-shop"), "captain-wiki");
+    stays(&|| open("worker-late"));
+    stays(&|| world.user(&move_it));
+
+    // A colonel needs a general that runs.
+    world.agent("general").kill();
+    world.wait_for_session("general", "state", "ended");
+    stays(&|| world.user(&["open", "colonel", "--new", "--scope", "news"]));
 }
 
 // VERIFIES chain:orphan-moves-to-allowed-superior
@@ -783,14 +794,27 @@ fn caller_is_session_or_user() {
         .refused();
     waits();
 
-    // This process leaves the agent first, so nothing shows who started it.
-    let text = "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
-                [ \"$parent\" = $$ ]; do :; done; exec \"$@\" ) \
-                < /dev/null > /dev/null 2>&1 &";
-    let hidden = [&without[..], &["bash", "-c", text, "bash"], &answer].concat();
-    let _ = worker.run_program(&hidden).ok();
-    let _ = worker.wait_for_message("the first way");
-    let _ = world.user(&["run", "--yes"]).ok();
+    // This process leaves the agent first, so nothing shows who started it. It
+    // gives no sign of the user, which an answer needs.
+    let end = world.path("~/end");
+    let hidden = |words: &[&str]| {
+        let _ = fs::remove_file(&end);
+        let text = format!(
+            "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
+             [ \"$parent\" = $$ ]; do :; done; \"$@\"; echo $? > {0}.new; \
+             mv {0}.new {0} ) < /dev/null > /dev/null 2>&1 &",
+            end.display()
+        );
+        let start = [&without[..], &["bash", "-c", &text, "bash"], words].concat();
+        let _ = worker.run_program(&start).ok();
+        wait_for("end of the hidden command", || {
+            fs::read_to_string(&end).ok()
+        })
+    };
+    assert_eq!(hidden(&answer), "1\n");
+    waits();
+    // Each other command of it still counts as one of the user.
+    assert_eq!(hidden(&["agents-army", "run", "--yes"]), "0\n");
     assert_eq!(world.command_starts("push").len(), 1);
 }
 

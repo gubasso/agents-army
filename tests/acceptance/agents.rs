@@ -34,12 +34,18 @@ fn open_with(world: &World, superior: &Agent, name: &str, dir: &Path, more: &[&s
     agent
 }
 
-/// The entries of `agent list --json` by name.
+/// The entry with this name in a list of `agent list --json`: `agents`, or
+/// `profiles`, which holds each profile with no entry.
+#[track_caller]
+fn in_list(world: &World, list: &str, name: &str) -> Option<Value> {
+    let output = world.user(&["agent", "list", "--json"]).ok().json();
+    let mut entries = output[list].as_array().unwrap().iter();
+    entries.find(|entry| entry["name"] == name).cloned()
+}
+
 #[track_caller]
 fn listed(world: &World, name: &str) -> Option<Value> {
-    let list = world.user(&["agent", "list", "--json"]).ok().json();
-    let mut agents = list["agents"].as_array().unwrap().iter();
-    agents.find(|agent| agent["name"] == name).cloned()
+    in_list(world, "agents", name)
 }
 
 // VERIFIES agents:profile-adds-an-agent
@@ -48,17 +54,19 @@ fn profile_adds_an_agent() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    // Each shipped profile shows, and only `claude` is enabled.
-    for shipped in ["claude", "claude-session", "codex", "codex-session", "pi"] {
-        let entry = listed(&world, shipped).unwrap_or_else(|| panic!("no `{shipped}`"));
-        let command = if shipped == "claude" {
-            json!(["claude"])
-        } else {
-            Value::Null
-        };
-        assert_eq!(entry["command"], command, "{entry}");
+    // Only `claude` has an entry. Each other shipped profile waits for one.
+    let entry = listed(&world, "claude").unwrap();
+    assert_eq!(entry["command"], json!(["claude"]), "{entry}");
+    assert_eq!(in_list(&world, "profiles", "claude"), None);
+    for shipped in ["claude-session", "codex", "codex-session", "pi"] {
+        assert_eq!(listed(&world, shipped), None);
+        let profile = in_list(&world, "profiles", shipped);
+        let profile = profile.unwrap_or_else(|| panic!("no `{shipped}`"));
+        assert_eq!(profile["file"], Value::Null, "{profile}");
     }
-    assert_eq!(listed(&world, "robin"), None);
+    for list in ["agents", "profiles"] {
+        assert_eq!(in_list(&world, list, "robin"), None);
+    }
     let dir = shop.dir.display().to_string();
     let words = open_words(&dir, "worker-late", &["--agent", "codex"]);
     let _ = captain
@@ -68,9 +76,14 @@ fn profile_adds_an_agent() {
 
     // The service already runs, and nothing else changes.
     let robin = AgentProfile::new("robin");
-    world.install_agent(&robin);
-    let entry = listed(&world, "robin").unwrap();
+    world.write(PROFILE, &robin.toml());
     let file = world.path(PROFILE).display().to_string();
+    let profile = in_list(&world, "profiles", "robin").unwrap();
+    assert_eq!(profile["file"], file, "{profile}");
+    assert_eq!(listed(&world, "robin"), None);
+    world.install_agent(&robin);
+    assert_eq!(in_list(&world, "profiles", "robin"), None);
+    let entry = listed(&world, "robin").unwrap();
     assert_eq!(entry["file"], file, "{entry}");
     assert_eq!(entry["command"], json!(["robin"]), "{entry}");
     assert_eq!(entry["profile"], "robin", "{entry}");

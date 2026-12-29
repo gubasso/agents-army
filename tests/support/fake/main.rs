@@ -97,6 +97,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
         Some("first-process") => isolate::first_process(rest),
         Some("after-boot") => isolate::after_boot(rest),
         Some("on-terminal") => isolate::on_terminal(rest),
+        Some("beside-terminal") => isolate::beside_terminal(rest),
         _ => Err(usage()),
     }
 }

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::dashboard;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Background, Doing, Output, Wait, Way, World, never_within,
+    Agent, AgentProfile, BRIEF, Background, Doing, Output, WIDE, Wait, Way, World, never_within,
     processes, signal, wait_for,
 };
 use crate::times;
@@ -787,6 +787,73 @@ fn sender_is_shown() {
         assert_eq!(entry.get("state"), Some(&state), "{entry}");
     }
     assert_eq!(count(&worker, "stop it"), 0);
+}
+
+/// The first line of a text whose sender nobody knows.
+fn is_not_certain(message: &str) -> bool {
+    let first = message.lines().next().unwrap_or_default();
+    first.starts_with("[message ") && first.ends_with(", sender not certain]")
+}
+
+// VERIFIES messages:unsure-sender-is-named
+#[test]
+fn unsure_sender_is_named() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let question = worker.ask("Which bird?");
+    let not_certain = |text: &str| {
+        let message = captain.wait_for_message(text);
+        assert!(is_not_certain(&message), "{message}");
+        assert_eq!(message.lines().nth(1), Some(text));
+        assert_eq!(entry_with(&captain, text)["from"], "unknown");
+        // No answer came the same way.
+        assert_eq!(world.pending().len(), 1);
+    };
+
+    // A process that goes on after its parent ended.
+    let text = "yes, merge it";
+    let line = format!(
+        "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
+         [ \"$parent\" = $$ ]; do :; done; agents-army answer {question} 1; \
+         agents-army message captain-shop '{text}' ) < /dev/null > /dev/null 2>&1 &"
+    );
+    let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "bash", "-c", &line];
+    let _ = worker.run_program(&words).ok();
+    not_certain(text);
+
+    // A timer or a key of the desktop has no terminal.
+    let text = "the build is green";
+    let refused = world.command(&["answer", &question, "1"]);
+    let _ = refused.with_no_terminal().run().refused();
+    let words = ["message", "captain-shop", text];
+    let _ = world.command(&words).with_no_terminal().run().ok();
+    not_certain(text);
+
+    // A shell that a session left behind still has the variable of the session.
+    let text = "go on with the cart";
+    let line = format!(
+        "env -u AGENTS_ARMY_SOCKET agents-army answer {question} 1; echo \"code $?\"; \
+         env -u AGENTS_ARMY_SOCKET agents-army message captain-shop '{text}'; echo sent"
+    );
+    let socket = worker.env("AGENTS_ARMY_SOCKET").unwrap();
+    let variables = [("AGENTS_ARMY_SOCKET", socket)];
+    let home = world.path("~/");
+    let shell = world.in_terminal_with(&["bash", "-c", &line], &home, WIDE, &variables);
+    shell.wait_for_the_end();
+    assert!(shell.screen().contains("code 1"), "{}", shell.screen());
+    not_certain(text);
+
+    // The same shell without the variable is one of the user.
+    let text = "look at the shelf";
+    let line = format!("agents-army message captain-shop '{text}'; echo sent");
+    let shell = world.in_terminal(&["bash", "-c", &line]);
+    shell.wait_for_the_end();
+    let message = captain.wait_for_message(text);
+    let first = message.lines().next().unwrap();
+    assert!(first.ends_with(" from user, your superior]"), "{first}");
+    let _ = world.user(&["answer", &question, "1"]).ok();
 }
 
 // VERIFIES messages:message-is-no-decision

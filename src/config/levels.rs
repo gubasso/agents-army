@@ -15,9 +15,9 @@ use super::rules::Rules;
 use super::types::Config;
 use crate::adapters::files;
 use crate::adapters::folders::Folders;
-use crate::adapters::project::{root_of, root_of_checkout};
+use crate::adapters::project::{checkout_of, root_of_checkout};
 use crate::domain::enabled::Enabled;
-use crate::domain::path_pattern::{PathPattern, fits};
+use crate::domain::path_pattern::{ProjectPath, fits_the_project};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
 use crate::domain::text::visible;
@@ -32,12 +32,16 @@ pub enum Context {
     Folder(String),
     /// The project that holds this folder, which must be one.
     Project(String),
+    /// The project with this root, which nobody looks for again.
+    Root(String),
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoProject {
     #[error("`{}` is in no git repository", visible(.0))]
     NoRepository(String),
+    #[error("`{}` belongs to a repository with no main checkout there", visible(.0))]
+    NoCheckout(String),
     #[error("`{}` cannot be read: {}", visible(.0), .1)]
     Unreadable(String, String),
 }
@@ -366,9 +370,13 @@ fn find_project(context: &Context) -> Result<Option<String>, NoProject> {
         Context::General => return Ok(None),
         Context::Folder(folder) => (folder, false),
         Context::Project(folder) => (folder, true),
+        Context::Root(root) => return Ok(Some(root.clone())),
     };
-    match root_of(Path::new(folder)) {
-        Ok(Some(root)) => Ok(Some(root.display().to_string())),
+    match checkout_of(Path::new(folder)) {
+        Ok(Some(checkout)) => match checkout.root(&[]) {
+            None if must_be_one => Err(NoProject::NoCheckout(folder.clone())),
+            root => Ok(root.map(|root| root.display().to_string())),
+        },
         Ok(None) if must_be_one => Err(NoProject::NoRepository(folder.clone())),
         Ok(None) => Ok(None),
         Err(error) => Err(NoProject::Unreadable(folder.clone(), error.to_string())),
@@ -378,21 +386,32 @@ fn find_project(context: &Context) -> Result<Option<String>, NoProject> {
 /// The section that fits the project. Of two that fit, the longer path counts.
 fn section<'a>(names: &'a [String], folders: &Folders, project: &str) -> Option<&'a String> {
     let fitting = names.iter().filter_map(|name| {
-        let forms = forms_of(folders, &PathPattern::parse(name).ok()?);
+        let forms = forms_of(folders, &ProjectPath::parse(name).ok()?);
         let length = forms[0].chars().count();
         forms
             .iter()
-            .any(|form| fits(form, project))
+            .any(|form| fits_the_project(form, project))
             .then_some((length, name))
     });
     fitting.max().map(|(_, name)| name)
 }
 
 /// The path of a pattern as it is written, and without links.
-pub(super) fn forms_of(folders: &Folders, pattern: &PathPattern) -> [String; 2] {
+pub(super) fn forms_of(folders: &Folders, pattern: &ProjectPath) -> [String; 2] {
     let path = pattern.expand(&folders.home.display().to_string());
     let real = real_path(&path);
     [path, real]
+}
+
+/// The project that a path names, where it holds no star and the project exists.
+pub(super) fn project_at(folders: &Folders, path: &ProjectPath) -> Option<String> {
+    let path = path.expand(&folders.home.display().to_string());
+    if path.contains('*') {
+        return None;
+    }
+    let real = Path::new(&path).canonicalize().ok()?;
+    let root = root_of_checkout(&real).ok()??;
+    Some(root.display().to_string())
 }
 
 /// The values of one section, with the names that the general part gives them.

@@ -171,8 +171,13 @@ fn setup_shows_before_it_writes() {
         });
         assert!(command.is_some(), "no {call:?} in {shown}");
     }
-    // Of the completion, it shows the command that prints it.
+    // Of the completion, it shows the command that prints it, and no content.
     assert!(shown.contains("agents-army completion bash"), "{shown}");
+    let own = [world.path(CONFIG), world.path(UNIT)];
+    let completion = files.iter().find(|file| !own.contains(file)).unwrap();
+    let completion = std::fs::read_to_string(completion).unwrap();
+    let mut lines = completion.lines().filter(|line| line.len() > 20);
+    assert!(lines.any(|line| !shown.contains(line)), "{shown}");
     // It writes no settings of an agent, and names the commands
     // that print what they need.
     let after = world.snapshot("~");

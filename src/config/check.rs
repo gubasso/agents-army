@@ -15,7 +15,7 @@ use super::options::{Setting, settings};
 use super::problem::Problem;
 use super::types::Config;
 use crate::domain::keyboard::{self, Conflict, Prefix};
-use crate::domain::path_pattern::NoPath;
+use crate::domain::path_pattern::NoProjectPath;
 use crate::domain::secret;
 
 /// The key with the agents that the user enabled.
@@ -178,7 +178,7 @@ impl Walk<'_> {
     ) {
         let key = Key(path);
         if let Some(wrong) = key.wrong_path() {
-            let message = format!("`{wrong}` is no path of a project, because {NoPath}");
+            let message = format!("`{wrong}` is no path of a project, because {NoProjectPath}");
             let fix = format!("correct `{wrong}`");
             self.add(line, message, &fix);
             return;
@@ -472,7 +472,7 @@ ranks.captain.edits = true
         has_one_problem("[ranks.captian]\nagent = \"pi\"", 1, "captain");
         has_one_problem("ranks.worker.edits = true", 1, "ranks.worker.edits");
         has_one_problem("inbox.keys.fly = \"f\"", 1, "edit");
-        has_one_problem("projects.shop.agent = \"pi\"", 1, "`/` or `~/`");
+        has_one_problem("projects.shop.agent = \"pi\"", 1, "`/`, `~/`, or `*`");
         has_one_problem("projects.\"~/shop\".run.jobs = 1", 1, "ranks");
     }
 

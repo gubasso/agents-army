@@ -162,56 +162,55 @@ fn caller_gives_the_place() {
     let _ = world.user(&["resume", "worker-here"]).ok();
     let _ = world.terminal.tab_of("worker-here");
 
-    // A helper opens in a tab also from a terminal.
+    // A helper follows the same rule.
     let _ = world.open("general", "general", &shop.dir);
     let window = window_of(&world, "general");
     for rank in ["aide", "colonel"] {
-        let session = format!("{rank}-tab");
-        let command = start(&name(&["open", rank, "--scope", "tab"], &session));
-        assert_eq!(command.wait_for_the_end(), 0);
-        assert_eq!(window_of(&world, &session), window);
         let session = format!("{rank}-here");
-        let words = name(&["open", rank, "--scope", "here", "--here"], &session);
+        let words = name(&["open", rank, "--scope", "here"], &session);
         let _ = runs_here(&start(&words), &session);
+        let session = format!("{rank}-tab");
+        let words = name(&["open", rank, "--scope", "tab", "--tab"], &session);
+        assert_eq!(start(&words).wait_for_the_end(), 0);
+        assert_eq!(window_of(&world, &session), window);
     }
-    desktop_needs_a_tab();
+    desktop_waits_for_a_tab();
 }
 
-/// The terminal of the user stays where it is, so `--desktop` cannot place it.
+/// The terminal of the user stays where it is, so `--desktop` counts only when
+/// the session starts in a tab.
 #[track_caller]
-fn desktop_needs_a_tab() {
+fn desktop_waits_for_a_tab() {
     let world = World::new();
     let shop = world.project("shop");
-    let ended = world.open("worker-back", "worker", &shop.dir);
-    ended.end();
-    world.wait_for_session("worker-back", "state", "ended");
-    let before = world.sessions();
-    let open = ["open", "worker", "--new", "--name", "worker-far"];
-    let resume = ["resume", "worker-back"];
-    for (configuration, words, here) in [
-        (ROOST, &open[..], &[][..]),
-        (ROOST, &open, &["--here"]),
-        (ROOST, &resume, &[]),
-        (ROOST, &resume, &["--here"]),
-        // With no desktop profile, the terminal still decides.
-        ("", &open, &[]),
-        ("", &resume, &[]),
-    ] {
-        world.configure(configuration);
-        let words = [words, here, &["--desktop", "3"]].concat();
-        let command = type_in(&world, &shop.dir, &words);
-        assert_eq!(command.wait_for_the_end(), 2, "{}", command.screen());
-        assert!(command.screen().contains("--tab"), "{}", command.screen());
-        assert_eq!(world.sessions(), before, "after {words:?}");
-        assert!(world.agents().is_empty(), "after {words:?}");
-    }
+    let ends = |terminal: &Pty, session: &str| {
+        let agent = world.agent_on(terminal);
+        assert_eq!(agent.session(), Some(session));
+        world.wait_for_session(session, "state", "idle");
+        assert!(!has_a_tab(&world, session), "a tab of {session}");
+        agent.end();
+        terminal.wait_for_the_end();
+        world.wait_for_session(session, "state", "ended");
+    };
+    let open = |session: &str, more: &[&str]| {
+        let words = ["open", "worker", "--new", "--name", session];
+        type_in(&world, &shop.dir, &[&words[..], more].concat())
+    };
+    // With no desktop profile, the terminal still takes the session.
+    ends(&open("worker-plain", &["--desktop", "3"]), "worker-plain");
+
     world.configure(ROOST);
-    for (words, session) in [(&open[..], "worker-far"), (&resume, "worker-back")] {
-        let words = [words, &["--tab", "--desktop", "3"]].concat();
-        let command = type_in(&world, &shop.dir, &words);
-        assert_eq!(command.wait_for_the_end(), 0, "{}", command.screen());
-        assert_eq!(desktop_of(&world, session).as_deref(), Some("3"));
+    ends(&open("worker-far", &["--desktop", "3"]), "worker-far");
+    let words = ["resume", "worker-plain", "--desktop", "4"];
+    ends(&type_in(&world, &shop.dir, &words), "worker-plain");
+    for (session, desktop) in [("worker-far", "3"), ("worker-plain", "4")] {
+        let _ = world.user(&["resume", session]).ok();
+        world.wait_for_session(session, "state", "idle");
+        assert_eq!(desktop_of(&world, session).as_deref(), Some(desktop));
     }
+    let command = open("worker-tab", &["--tab", "--desktop", "5"]);
+    assert_eq!(command.wait_for_the_end(), 0, "{}", command.screen());
+    assert_eq!(desktop_of(&world, "worker-tab").as_deref(), Some("5"));
 }
 
 // VERIFIES places:tabs-follow-the-ranks
@@ -310,6 +309,31 @@ fn helper_stays_with_its_superior() {
         let _ = world.user(&words).ends_with(2);
     }
     assert_eq!(world.session_names(), before);
+    helper_without_a_window_beside_it();
+}
+
+/// Its superior is the user, or runs in a terminal of the user. So the helper
+/// opens as each other session does.
+#[track_caller]
+fn helper_without_a_window_beside_it() {
+    let world = World::new();
+    world.configure(&format!(
+        "{ROOST}default = \"4\"\n\n[places.ranks]\naide = \"5\"\n"
+    ));
+    let shop = world.project("shop");
+    let words = ["--scope", "alone", "--superior", "user"];
+    let _ = open_with(&world, "aide", "aide-alone", &shop.dir, &words);
+    assert_eq!(desktop_of(&world, "aide-alone").as_deref(), Some("5"));
+
+    let words = ["open", "captain", "--name", "captain-shop", "--new"];
+    let terminal = type_in(&world, &shop.dir, &words);
+    let captain = world.agent_on(&terminal);
+    world.wait_for_session("captain-shop", "state", "idle");
+    let _ = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
+    assert_eq!(
+        desktop_of(&world, "aide-captain-shop-one").as_deref(),
+        Some("5")
+    );
 }
 
 /// The panes of the first tab, and the titles of the sessions after it.

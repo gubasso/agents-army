@@ -553,8 +553,7 @@ fn shipped_profile_knows_its_process(world: &World) {
     a_session_of_the_wrapper_has(world, "from-npm", &from_npm, "claude-session");
 
     // A profile of the user that finds the conversation too. Now two of the three
-    // count, and Claude Code alone is none of them, also as the default agent. An
-    // entry of the list comes before the alphabet.
+    // count, and the program chooses none, with an entry of the list and without.
     let own = AgentProfile::new("magpie").process(&[
         "claude",
         "claude.exe",
@@ -567,9 +566,9 @@ fn shipped_profile_knows_its_process(world: &World) {
     assert_ne!(same_files, text);
     world.write("~/.config/agents-army/agents/magpie.toml", &same_files);
     world.configure("[agents]\ndefault = \"claude\"\n");
-    a_session_of_the_wrapper_has(world, "no-entry", &from_npm, "claude-session");
+    a_session_of_the_wrapper_has(world, "no-entry", &from_npm, "unknown");
     world.enable_agent("magpie", &["magpie"], "magpie");
-    a_session_of_the_wrapper_has(world, "an-entry", &from_npm, "magpie");
+    a_session_of_the_wrapper_has(world, "an-entry", &from_npm, "unknown");
 }
 
 /// The user starts a session of claude-session by hand. When its conversation
@@ -661,19 +660,17 @@ fn process_tells_the_agent(world: &World) {
         assert!(lines.iter().any(|line| line.contains(name)), "{output}");
     }
 
-    // Three profiles fit one process, and no conversation tells them apart.
+    // Three profiles fit one process, and no conversation tells them apart. So
+    // the agent is unknown, also where one of them is the default.
     for name in ["swift", "finch", "tern"] {
         let profile = AgentProfile::new(name).without("conversation");
         world.install_agent(&profile.without_its_settings().process(&["swift"]));
     }
-    for (configuration, agent) in [
-        ("[agents]\ndefault = \"tern\"\n", "tern"),
-        ("[agents]\ndefault = \"claude\"\n", "swift"),
-    ] {
-        world.configure(configuration);
-        let dir = world.project(&format!("of-{agent}")).dir;
+    for default in ["tern", "claude"] {
+        world.configure(&format!("[agents]\ndefault = \"{default}\"\n"));
+        let dir = world.project(&format!("of-{default}")).dir;
         start("swift", &dir);
-        assert_eq!(unknown_agent(world, &dir), agent, "{configuration}");
+        assert_eq!(unknown_agent(world, &dir), "unknown", "with {default}");
         // The program takes none of the three by itself.
         let output = world.user_in(&dir, &["open"]).refused();
         for id in ["swift", "finch", "tern"] {
@@ -684,7 +681,7 @@ fn process_tells_the_agent(world: &World) {
         }
     }
 
-    // No entry has one of these two profiles, so the alphabet decides.
+    // No entry has one of these two profiles.
     for name in ["crane", "brant"] {
         let profile = AgentProfile::new(name).without("conversation");
         let profile = profile.without_its_settings().process(&["crane"]);
@@ -692,7 +689,7 @@ fn process_tells_the_agent(world: &World) {
     }
     let dir = world.project("of-brant").dir;
     start("crane", &dir);
-    assert_eq!(unknown_agent(world, &dir), "brant");
+    assert_eq!(unknown_agent(world, &dir), "unknown");
     let output = world.user_in(&dir, &["open"]).refused();
     let _ = output
         .error_says("brant")
@@ -850,10 +847,19 @@ fn session_works_at_its_home() {
 
     let outside = world.path("~/Downloads");
     fs::create_dir_all(&outside).unwrap();
+    // A bare repository has no main checkout, also for a worktree of it.
+    let bare = world.path("~/store/wiki.git");
+    let of_the_bare = world.path("~/Projects/wiki");
+    let git = bare.display().to_string();
+    shop.git(&["clone", "--quiet", "--bare", ".", &git]);
+    let dir = of_the_bare.display().to_string();
+    shop.git(&["-C", &git, "worktree", "add", "--quiet", "-b", "wiki", &dir]);
     let before = chain(&world);
-    for rank in ["captain", "lieutenant", "worker"] {
-        let _ = world.user_in(&outside, &["open", rank, "--new"]).refused();
-        assert_eq!(chain(&world), before, "after a {rank}");
+    for folder in [&outside, &bare, &of_the_bare] {
+        for rank in ["captain", "lieutenant", "worker"] {
+            let _ = world.user_in(folder, &["open", rank, "--new"]).refused();
+            assert_eq!(chain(&world), before, "after a {rank} in {folder:?}");
+        }
     }
 }
 
@@ -954,23 +960,15 @@ fn brief_is_only_text() {
     }
     assert!(!mark.exists());
 
-    // A session gives no other file, and the user gives each one.
-    let other = world.open_under(&captain, "worker-other", "worker", &shop.dir);
-    let of_the_other = scratch(&other).join("brief.md");
+    // No other file is a brief, for a session and for the user.
+    let folder_of_all = scratch(&captain).join("../brief.md");
     let of_the_project = shop.dir.join("brief.md");
-    let around = scratch(&captain).join("../worker-other/brief.md");
     let link = scratch(&captain).join("link.md");
-    symlink(&of_the_other, &link).unwrap();
+    symlink(&of_the_project, &link).unwrap();
     symlink(&shop.dir, scratch(&captain).join("linked")).unwrap();
     let below_a_link = scratch(&captain).join("linked/brief.md");
     let before = chain(&world);
-    for file in [
-        &of_the_other,
-        &of_the_project,
-        &around,
-        &link,
-        &below_a_link,
-    ] {
+    for file in [&folder_of_all, &of_the_project, &link, &below_a_link] {
         fs::write(file, BRIEF).unwrap();
         let file = file.display().to_string();
         let words = [
@@ -978,18 +976,15 @@ fn brief_is_only_text() {
         ];
         let _ = captain.run(&words).refused();
         assert_eq!(chain(&world), before, "after {file}");
+        let _ = world.user(&words).refused();
+        assert_eq!(chain(&world), before, "after {file} of the user");
     }
-    for (name, file) in [
-        ("first", &of_the_project),
-        ("second", &of_the_other),
-        ("third", &link),
-    ] {
-        let file = file.display().to_string();
-        let words = ["open", "worker", "--new", "--name", name, "--brief", &file];
-        let _ = world.user_in(&shop.dir, &words).ok();
-        let message = world.agent(name).first_message();
-        assert!(message.contains("Do the work."), "{message}");
-    }
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "late", "--brief", &file,
+    ];
+    let _ = world.user(&words).ok();
+    let message = world.agent("late").first_message();
+    assert!(message.contains("--resume old"), "{message}");
 }
 
 // VERIFIES sessions:start-is-confirmed

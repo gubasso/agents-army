@@ -71,6 +71,7 @@ impl<'a> Draft<'a> {
         caller: &Party,
         order: &'a Order,
     ) -> Result<Self, Failure> {
+        no_value_is_an_option(order)?;
         let is_user = caller.id == PartyId::User;
         let rank = order.rank.or_else(|| is_user.then_some(Rank::Captain));
         let rank = rank
@@ -128,7 +129,7 @@ impl<'a> Draft<'a> {
                 let failure = refused("sessions/no-brief", why);
                 return Err(failure.next("Give the order with `--brief <file>`, or `--brief -`."));
             }
-            (Some(given), caller) => Some(read(service, caller.as_ref(), given)?),
+            (Some(given), _) => Some(read(service, &people.sessions, given)?),
         };
         Ok(Self {
             order,
@@ -140,20 +141,43 @@ impl<'a> Draft<'a> {
     }
 }
 
-fn read(service: &Service, caller: Option<&Session>, given: &GivenBrief) -> Result<Brief, Failure> {
-    if let (Some(caller), Some(file)) = (caller, &given.file) {
-        let scratch = service.folders.scratch(caller.name.as_str());
-        let scratch = std::fs::canonicalize(&scratch).unwrap_or(scratch);
-        // A second name of a file can stand outside the folder.
-        if !file.path.starts_with(&scratch) || file.names > 1 {
+/// Another program can read a value that starts with `-` as an option.
+fn no_value_is_an_option(order: &Order) -> Result<(), Failure> {
+    for (option, value) in [
+        ("--name", &order.name),
+        ("--scope", &order.scope),
+        ("--desktop", &order.desktop),
+    ] {
+        if let Some(value) = value.as_deref().filter(|value| value.starts_with('-')) {
             let why = format!(
-                "`{}` is no file of your scratch folder",
-                file.path.display()
+                "the value of `{option}` starts with `-`: `{}`",
+                visible(value)
             );
-            return Err(refused("sessions/brief-file", why).next(format!(
-                "Write the brief in `{}`, or give it with `--brief -`.",
-                scratch.display()
-            )));
+            let failure = wrong_use("sessions/option", why);
+            return Err(failure.next("Give a value that starts with another character."));
+        }
+    }
+    Ok(())
+}
+
+/// Take a brief from stdin, or from the scratch folder of any session.
+fn read(service: &Service, sessions: &[Session], given: &GivenBrief) -> Result<Brief, Failure> {
+    if let Some(file) = &given.file {
+        let is_inside = |session: &Session| {
+            let scratch = service.folders.scratch(session.name.as_str());
+            let scratch = std::fs::canonicalize(&scratch).unwrap_or(scratch);
+            file.path.starts_with(scratch)
+        };
+        // A second name of a file can stand outside the folder.
+        if !sessions.iter().any(is_inside) || file.names > 1 {
+            let path = file.path.display().to_string();
+            let why = format!(
+                "`{}` is no file of the scratch folder of a session",
+                visible(&path)
+            );
+            let next = "Give the brief on stdin, with `--brief -`, or from the scratch folder of \
+                        a session.";
+            return Err(refused("sessions/brief-file", why).next(next));
         }
     }
     Brief::parse(&given.text).map_err(|error| {
@@ -165,13 +189,11 @@ fn read(service: &Service, caller: Option<&Session>, given: &GivenBrief) -> Resu
 /// Decide what to do with the sessions, the files, and the configuration as they
 /// are now. It changes nothing.
 pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
-    let general = load(service, &Context::General)?;
-    must_be_right(&general, NOT_OPENED)?;
+    let general = right_configuration(service, &Context::General)?;
     let sessions = service.sessions.all();
     let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
     let above = superior(draft, &sessions)?;
-    must_be_allowed(draft, above.as_ref())?;
-    let above_rank = above.as_ref().map(|session| session.rank);
+    must_be_allowed(draft, above.as_ref(), &sessions)?;
     let captain = above
         .as_ref()
         .filter(|session| session.rank == Rank::Captain)
@@ -184,14 +206,19 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         given: draft.order.dir.as_deref(),
         from: &draft.order.from,
     };
-    let is_beside = draft.rank == Rank::Aide;
     let home = home::find(
-        Home::of(draft.rank, above_rank),
+        Home::of(draft.rank, above.as_ref().map(|session| session.rank)),
         folders,
-        above.as_ref().or(draft.caller.as_ref()),
+        (above.as_ref(), draft.caller.as_ref()),
         home_of_the_general(service, &general)?,
-        is_beside,
+        draft.rank == Rank::Aide,
     )?;
+    let configuration = match &home.project {
+        Some(project) => {
+            right_configuration(service, &Context::Root(project.display().to_string()))?
+        }
+        None => general,
+    };
     let superior = above.as_ref().map_or(Superior::User, |session| {
         Superior::Session(session.id.clone())
     });
@@ -204,17 +231,15 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         by_the_user: draft.caller.is_none(),
         names_the_superior: draft.order.superior.is_some(),
     };
-    let configuration = if home.project.is_some() {
-        load(service, &Context::Folder(home.dir.display().to_string()))?
-    } else {
-        general
-    };
     // A mistake in what the order names counts also where a session fits and nothing
     // opens.
     let asked = draft.order.agent.as_deref();
     let folders = &service.folders;
     let agent = agents::choose(folders, &configuration, draft.rank, asked, NOT_OPENED)?;
-    places::must_exist(folders, &configuration, NOT_OPENED)?;
+    // A session in the terminal of the user needs no other terminal and no desktop.
+    if !draft.order.is_here {
+        places::must_exist(folders, &configuration, NOT_OPENED)?;
+    }
     // A second general is never an answer to `--new`.
     if (!draft.order.is_new || draft.rank == Rank::General)
         && let Some(session) = fitting(&sessions, &wanted)
@@ -356,10 +381,18 @@ fn other_captains(
 }
 
 /// Refuse a superior that the table of the ranks does not allow.
-fn must_be_allowed(draft: &Draft<'_>, superior: Option<&Session>) -> Result<(), Failure> {
+fn must_be_allowed(
+    draft: &Draft<'_>,
+    superior: Option<&Session>,
+    sessions: &[Session],
+) -> Result<(), Failure> {
     let rank = draft.rank;
     if rank.stands_under(superior.map(|session| session.rank)) {
-        return Ok(());
+        // A general that ended can come back, and a colonel does not wait for it.
+        return match rank {
+            Rank::Colonel => the_general_that_runs(draft, sessions).map(|_| ()),
+            _ => Ok(()),
+        };
     }
     let own = superior.map_or_else(
         || format!("the {USER}"),
@@ -415,9 +448,13 @@ fn must_not_wait_for_its_return(
     )))
 }
 
-fn load(service: &Service, context: &Context) -> Result<Configuration, Failure> {
-    Configuration::load(&service.folders, context)
-        .map_err(|error| refused("sessions/no-folder", error.to_string()))
+/// The configuration of one context. A mistake that stops everything can show only in
+/// the context of its project.
+fn right_configuration(service: &Service, context: &Context) -> Result<Configuration, Failure> {
+    let configuration = Configuration::load(&service.folders, context)
+        .map_err(|error| refused("sessions/no-folder", error.to_string()))?;
+    must_be_right(&configuration, NOT_OPENED)?;
+    Ok(configuration)
 }
 
 /// The session above the new one, or `None` for the user.
@@ -428,32 +465,37 @@ fn superior(draft: &Draft<'_>, sessions: &[Session]) -> Result<Option<Session>, 
     if draft.caller.is_some() || !draft.rank.needs_a_scope() {
         return Ok(draft.caller.clone());
     }
+    Ok(Some(the_general_that_runs(draft, sessions)?.clone()))
+}
+
+fn the_general_that_runs<'a>(
+    draft: &Draft<'_>,
+    sessions: &'a [Session],
+) -> Result<&'a Session, Failure> {
     let mut live = sessions.iter().filter(|session| session.is_live());
     let general = live.find(|session| session.rank == Rank::General);
-    let general = general.ok_or_else(|| {
+    general.ok_or_else(|| {
         let why = format!(
             "the rank `{}` stands under the general, and no general runs",
             draft.rank.name()
         );
         refused("chain/no-general", why).next("Open one with `agents-army open general`.")
-    })?;
-    Ok(Some(general.clone()))
+    })
 }
 
-/// The superior that the user names.
+/// The superior that the user names. One that ended counts too, because it can come
+/// back.
 fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, Failure> {
     if name == USER {
         return Ok(None);
     }
-    let Some(superior) = sessions.iter().find(|one| one.name.as_str() == name) else {
-        let live = sessions.iter().filter(|session| session.is_live());
+    // A session that never ran leads nothing, and it leaves the list soon.
+    let mut there = sessions.iter().filter(|session| !session.is_given_up);
+    let Some(superior) = there.clone().find(|one| one.name.as_str() == name) else {
+        let live = there.by_ref().filter(|session| session.is_live());
         let names: Vec<String> = live.map(|session| session.name.to_string()).collect();
         return Err(unknown(name, &names, NOT_OPENED));
     };
-    if !superior.is_live() {
-        let why = format!("`{name}` ended, so it can lead no session");
-        return Err(refused("chain/ended", why).next("Name a session that runs."));
-    }
     Ok(Some(superior.clone()))
 }
 

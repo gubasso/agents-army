@@ -100,6 +100,17 @@ pub fn on_terminal(argv: &[OsString]) -> io::Result<i32> {
     Err(Command::new(&argv[0]).args(&argv[1..]).exec())
 }
 
+/// `beside-terminal <path> <program>...`: as [`on_terminal`], but the program
+/// keeps its three streams, as in a pipe of a shell. The test holds the terminal
+/// open until the program ended.
+pub fn beside_terminal(argv: &[OsString]) -> io::Result<i32> {
+    rustix::process::setsid()?;
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let terminal = rustix::fs::open(&argv[0], flags, Mode::empty())?;
+    rustix::process::ioctl_tiocsctty(&terminal)?;
+    Err(Command::new(&argv[1]).args(&argv[2..]).exec())
+}
+
 /// The sandbox `cage`. It closes each folder of `--close`, except the parts
 /// that `--open` and `--write` name, and it closes the network with
 /// `--no-network`.

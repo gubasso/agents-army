@@ -130,9 +130,8 @@ const GAPS: &[Gap] = &[
         "fields.wait",
         "a wait at a menu shows as `unknown`, or does not show",
     ),
-    part(
+    gap(
         "status",
-        "needs_user",
         "an item about a wait stays until the next event of its session",
     ),
     gap(
@@ -161,6 +160,8 @@ mod tests {
         let nothing = names(&[]);
         assert!(nothing.contains(&"tool"));
         assert!(!nothing.contains(&"tools.edit"));
+        // A menu of a tool is a wait too, so each agent can have one.
+        assert!(nothing.contains(&"status"));
         let with_the_tool = names(&["tool", "tools.menu"]);
         assert!(!with_the_tool.contains(&"tool"));
         assert!(with_the_tool.contains(&"tools.edit"));

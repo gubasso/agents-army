@@ -20,6 +20,7 @@ mod places;
 mod questions;
 mod records;
 mod rules;
+mod seen;
 mod sessions;
 mod stuck;
 
@@ -40,6 +41,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::patience::Patience;
+use crate::adapters::project::checkout_of;
 use crate::adapters::state::{State, StateError};
 use crate::adapters::{files, log, socket};
 use crate::config::Context;
@@ -52,6 +54,7 @@ use items::Items;
 use messages::{End, Handed, Messages};
 use open::{OpeningOfTheGeneral, Openings};
 use records::Records;
+use seen::SeenAgents;
 use sessions::Sessions;
 
 /// How long an answer can take to reach its caller after a stop.
@@ -94,6 +97,7 @@ struct Service {
     sessions: Sessions,
     by_hand: AllByHand,
     programs: LastPrograms,
+    seen: SeenAgents,
     messages: Messages,
     questions: Records<Question>,
     items: Items,
@@ -200,6 +204,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         messages: Messages::load(&sessions).map_err(not_read)?,
         questions: Records::load(&sessions, "questions").map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,
+        seen: SeenAgents::load(&sessions).map_err(not_read)?,
         sessions,
         by_hand: AllByHand::default(),
         programs: LastPrograms::default(),
@@ -215,6 +220,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let listener = listener.map_err(no_socket)?;
     spawn_local(stuck::watch_the_ends(service.clone()));
     spawn_local(stuck::watch_the_silent(service.clone()));
+    spawn_local(open::watch_the_failed(service.clone()));
     spawn_local(messages::watch(service.clone()));
     spawn_local(items::keep_the_history(service.clone()));
     tracing::info!("the service listens on {}", socket.display());
@@ -319,20 +325,28 @@ async fn handle(
 async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Request) -> Answer {
     let folders = &service.folders;
     match request {
-        Request::Config { context, ask } => match ask {
-            Ask::List => config::list(folders, &context).await,
-            Ask::Get { key, all_levels } => config::get(folders, &context, &key, all_levels).await,
-            Ask::Check => config::check(folders, &context).await,
-        },
+        Request::Config { context, ask } => {
+            let context = context_of(service, caller, context);
+            match ask {
+                Ask::List => config::list(folders, &context).await,
+                Ask::Get { key, all_levels } => {
+                    config::get(folders, &context, &key, all_levels).await
+                }
+                Ask::Check => config::check(folders, &context).await,
+            }
+        }
         Request::Open(order) => open::open(service, caller, pid, &order).await,
         Request::Focus { name } => focus::focus(service, caller, pid, &name).await,
         Request::NotStarted { id } => open::not_started(service, caller, pid, &id),
-        Request::List { live, dir } => list::list(service, live, dir.as_deref()),
+        Request::Start { id } => open::still_counts(service, pid, &id),
+        Request::List { live, dir } => list::list(service, caller, live, dir.as_deref()),
         Request::Agents => agents::list(service),
         Request::Settings { agent } => agents::settings(folders, &agent),
         Request::Me => list::me(service, caller, pid),
         Request::Pending => pending::list(service),
-        Request::Rules { rank, context } => rules::show(folders, rank, &context),
+        Request::Rules { rank, context } => {
+            rules::show(folders, rank, &context_of(service, caller, context))
+        }
         Request::Question(asked) => questions::ask(service, caller, pid, asked),
         Request::Answer { id, text } => questions::answer(service, caller, pid, &id, &text).await,
         Request::Assign { id, aide } => questions::assign(service, caller, pid, &id, &aide).await,
@@ -343,4 +357,18 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         | Request::ShowMessage { .. }
         | Request::Wait => Ok(Reply::Nothing),
     }
+}
+
+/// The context of a call. A session tells the root of a linked worktree where its
+/// repository does not.
+fn context_of(service: &Service, caller: &Caller, context: Context) -> Context {
+    let root = || {
+        let (Context::Folder(folder) | Context::Project(folder)) = &context else {
+            return None;
+        };
+        let sessions = service.sessions.all().ok()?;
+        let known = list::root_of_the_caller(&sessions, caller)?;
+        checkout_of(Path::new(folder)).ok()??.root(&[known])
+    };
+    root().map_or(context, |root| Context::Root(root.display().to_string()))
 }

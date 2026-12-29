@@ -30,6 +30,9 @@ pub enum Request {
     /// The caller could not become the agent of a session that opened with
     /// `--here`.
     NotStarted { id: SessionId },
+    /// The process of a new tab becomes the agent of this session only where its
+    /// opening still counts.
+    Start { id: SessionId },
     /// The sessions, or the ones of the project that holds this folder.
     List { live: bool, dir: Option<String> },
     /// The agent profiles.

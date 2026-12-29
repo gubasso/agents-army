@@ -13,9 +13,11 @@ use support::{AgentProfile, World};
 
 const SHIPPED: [&str; 5] = ["claude", "claude-session", "codex", "codex-session", "pi"];
 
-fn entries(world: &World) -> Vec<Value> {
-    let list = world.user(&["agent", "list", "--json"]).ok().json();
-    list["agents"].as_array().unwrap().clone()
+/// The objects of one list: `agents`, or `profiles` with each profile that no entry
+/// has.
+fn all_of(world: &World, list: &str) -> Vec<Value> {
+    let output = world.user(&["agent", "list", "--json"]).ok().json();
+    output[list].as_array().unwrap().clone()
 }
 
 // VERIFIES agents:profile-adds-an-agent
@@ -35,12 +37,24 @@ fn each_profile_has_one_line() {
     assert_eq!(names, expected);
     assert!(!list.stdout.contains('\u{1b}'));
 
-    let all = entries(&world);
-    let one = |name: &str| all.iter().find(|one| one["name"] == name).unwrap();
-    assert!(one("pi")["file"].is_null());
+    let of = |list: &str, name: &str| {
+        let mut all = all_of(&world, list).into_iter();
+        all.find(|one| one["name"] == name)
+    };
+    let robin = of("agents", "robin").unwrap();
     let file = world.path("~/.config/agents-army/agents/robin.toml");
-    assert_eq!(one("robin")["file"], file.display().to_string());
-    assert_eq!(one("robin")["cannot"], serde_json::json!(["resume"]));
+    let file = file.display().to_string();
+    assert_eq!(robin["file"], file);
+    assert_eq!(robin["cannot"], json!(["resume"]));
+    let pi = of("profiles", "pi").unwrap();
+    assert!(pi["file"].is_null());
+    assert_eq!((of("agents", "pi"), of("profiles", "robin")), (None, None));
+
+    world.install_disabled_agent(&AgentProfile::new("wren").without("resume"));
+    let wren = of("profiles", "wren").unwrap();
+    let file = file.replace("robin", "wren");
+    let expected = json!({"name": "wren", "file": file, "cannot": ["resume"]});
+    assert_eq!(wren, expected);
 }
 
 // VERIFIES agents:broken-profile-stops-only-itself
@@ -160,10 +174,9 @@ fn the_settings_come_from_the_profile() {
 fn the_list_shows_the_command_and_the_profile_of_each_entry() {
     let world = World::new();
     world.enable_agent("safe", &["env", "SAFE=a b", "codex"], "codex");
-    let all = entries(&world);
+    let all = all_of(&world, "agents");
     let of = |one: &Value| ["name", "command", "profile"].map(|field| one[field].clone());
     let shown: Vec<[Value; 3]> = all.iter().map(of).collect();
-    let none = Value::Null;
     let expected = [
         ["claude".into(), json!(["claude"]), "claude".into()],
         [
@@ -171,16 +184,11 @@ fn the_list_shows_the_command_and_the_profile_of_each_entry() {
             json!(["env", "SAFE=a b", "codex"]),
             "codex".into(),
         ],
-        // A profile with no entry comes after the entries.
-        [
-            "claude-session".into(),
-            none.clone(),
-            "claude-session".into(),
-        ],
-        ["codex-session".into(), none.clone(), "codex-session".into()],
-        ["pi".into(), none, "pi".into()],
     ];
     assert_eq!(shown, expected);
+    let unused = all_of(&world, "profiles");
+    let unused: Vec<&Value> = unused.iter().map(|one| &one["name"]).collect();
+    assert_eq!(unused, ["claude-session", "codex-session", "pi"]);
     let list = world.user(&["agent", "list"]).ok();
     let line = |name: &str| {
         let mut rows = list.stdout.lines().map(|line| line.split('\t').collect());
@@ -219,9 +227,10 @@ fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
     let worker = world.agent("worker-shop");
     let _ = worker.wait_until_idle();
     let is_in_use = |name: &str| {
-        let all = entries(&world);
-        let one = all.iter().find(|one| one["name"] == name).unwrap();
-        one["in_use"].as_bool().unwrap()
+        let list = world.user(&["agent", "list"]).ok();
+        let mut rows = list.stdout.lines().map(|line| line.split('\t'));
+        let mut row = rows.find(|row| row.clone().next() == Some(name)).unwrap();
+        row.nth(4) == Some("in use")
     };
     let has_a_note = || {
         let doctor = world.user(&["doctor", "agents"]);

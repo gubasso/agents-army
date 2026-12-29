@@ -42,6 +42,9 @@ pub struct Session {
     /// The process of the agent that sent its last event.
     #[serde(default)]
     pub process: Option<ProcessId>,
+    /// The process of its tab, which asked the service before it became the agent.
+    #[serde(default)]
+    pub first: Option<ProcessId>,
     /// Why it waits for the user, in the state `stuck`.
     #[serde(default)]
     pub wait: Option<Wait>,
@@ -51,6 +54,12 @@ pub struct Session {
     /// What its agent got last. An older version of the program kept none.
     #[serde(default)]
     pub instructions: Option<Instructions>,
+    /// The desktop that the user asked for. A later start in a tab takes it.
+    #[serde(default)]
+    pub desktop: Option<String>,
+    /// Whether its opening failed, and only its process still has to end.
+    #[serde(default)]
+    pub is_given_up: bool,
 }
 
 /// What an agent got last. Whoever gives it a new brief or new rules changes them
@@ -226,7 +235,7 @@ impl Session {
     }
 
     fn fits(&self, wanted: &Wanted<'_>) -> bool {
-        if !self.is_live() || self.rank != wanted.rank {
+        if !self.is_live() || self.is_given_up || self.rank != wanted.rank {
             return false;
         }
         let has_the_superior = self.superior == *wanted.superior;
@@ -330,6 +339,9 @@ mod tests {
             wait: None,
             draft: None,
             instructions: None,
+            desktop: None,
+            first: None,
+            is_given_up: false,
         }
     }
 

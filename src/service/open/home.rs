@@ -15,7 +15,7 @@ pub struct HomeFolder {
     pub dir: PathBuf,
     /// The root of the project.
     pub project: Option<PathBuf>,
-    /// The name of the project and its main checkout.
+    /// The name of the project and its root.
     pub project_folder: Option<(String, PathBuf)>,
     /// The folder that the caller gave, where it is not the home.
     pub instead_of: Option<String>,
@@ -30,11 +30,12 @@ pub struct Folders<'a> {
     pub from: &'a str,
 }
 
-/// Find the home. `superior` is the session above the new one.
+/// Find the home. `superior` is the session above the new one, and `caller` the one
+/// that opens it.
 pub fn find(
     home: Home,
     folders: Folders<'_>,
-    superior: Option<&Session>,
+    (superior, caller): (Option<&Session>, Option<&Session>),
     of_the_general: PathBuf,
     is_beside: bool,
 ) -> Result<HomeFolder, Failure> {
@@ -49,10 +50,16 @@ pub fn find(
     // An aide of a captain works in the project of the captain.
     let beside = superior
         .filter(|_| is_beside)
-        .map(|session| session.dir.display().to_string());
+        .map(|session| session.project.as_deref().unwrap_or(&session.dir));
+    let beside = beside.map(|folder| folder.display().to_string());
     let asked = folders.given.or(beside.as_deref()).unwrap_or(folders.from);
     let checkout = checkout_that_holds(asked)?;
-    if is_beside && superior.is_some_and(|one| one.project.as_ref() != Some(&checkout.root)) {
+    let known = [caller, superior].into_iter().flatten();
+    let known: Vec<&Path> = known.filter_map(|one| one.project.as_deref()).collect();
+    let root = checkout
+        .root(&known)
+        .ok_or_else(|| no_project(asked, &checkout))?;
+    if is_beside && superior.is_some_and(|one| one.project.as_ref() != Some(&root)) {
         let why = format!(
             "`{}` is in another project than the superior",
             visible(asked)
@@ -60,37 +67,46 @@ pub fn find(
         return Err(refused("sessions/other-project", why)
             .next("Give a folder of the project of the superior, or none."));
     }
-    let unreadable = |error: std::io::Error| {
-        let why = format!(
-            "the repository of `{}` cannot be read: {error}",
-            visible(asked)
-        );
-        refused("sessions/no-folder", why).next("Make sure that this user can read it.")
-    };
-    // The order of the contract, for a repository that names no main checkout.
-    let mut others: Vec<PathBuf> = folders.given.into_iter().map(PathBuf::from).collect();
-    others.extend(superior.map(|session| session.dir.clone()));
-    others.push(folders.from.into());
-    let main = checkout.main(&others).map_err(unreadable)?;
-    let own = (!checkout.has_no_files).then(|| checkout.top.clone());
     let dir = match home {
-        Home::Given => own,
-        Home::WorktreeOrMain if checkout.is_linked_worktree => own,
-        _ => main.clone(),
+        _ if home != Home::Given && !checkout.is_linked_worktree => Some(root.clone()),
+        Home::Given | Home::WorktreeOrMain => (!checkout.has_no_files).then_some(checkout.top),
+        _ if checkout.has_as_main(&root) => Some(root.clone()),
+        _ => return Err(no_main_checkout(asked)),
     };
     let dir = dir.filter(|dir| dir.is_dir()).ok_or_else(|| {
         let why = format!("`{}` leads to no checkout of the project", visible(asked));
         refused("sessions/no-checkout", why).next("Give the folder of a checkout or a worktree.")
     })?;
-    let main = main.unwrap_or_else(|| dir.clone());
-    let name = main.file_name().unwrap_or(main.as_os_str());
+    let name = root.file_name().unwrap_or(root.as_os_str());
     let name = name.to_string_lossy().into_owned();
     Ok(HomeFolder {
         instead_of: other_than(Some(folders.given.unwrap_or(folders.from)), &dir),
         dir,
-        project: Some(checkout.root),
-        project_folder: Some((name, main)),
+        project_folder: Some((name, root.clone())),
+        project: Some(root),
     })
+}
+
+/// The refusal of a folder that stands for no project.
+fn no_project(folder: &str, checkout: &Checkout) -> Failure {
+    let folder = visible(folder);
+    if checkout.is_bare() {
+        let why = format!("`{folder}` belongs to a bare repository, which has no main checkout");
+        return refused("sessions/bare-repository", why)
+            .next("Give a folder of a clone with a main checkout.");
+    }
+    let why = format!("`{folder}` is a git folder and no checkout");
+    refused("sessions/no-checkout", why).next("Give the folder of a checkout or a worktree.")
+}
+
+fn no_main_checkout(folder: &str) -> Failure {
+    let why = format!(
+        "the repository of `{}` does not say where its main checkout is",
+        visible(folder)
+    );
+    refused("sessions/no-main-checkout", why).next(
+        "Give the folder of the main checkout, or set `core.worktree` of the repository to it.",
+    )
 }
 
 fn checkout_that_holds(folder: &str) -> Result<Checkout, Failure> {

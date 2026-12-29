@@ -1,23 +1,22 @@
 //! What the agent of a session reports.
 
-use std::path::Path;
-
 use serde_json::Value;
 
-use super::by_hand::Profiles;
+use super::by_hand::{Profiles, leads_to};
 use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Given, Service, messages, pending, stuck};
 use crate::adapters::clock;
-use crate::adapters::processes::{self, Process, variable};
+use crate::adapters::processes::{self, Process};
 use crate::config::profile::{
     self,
     agent::{Agent, Way},
 };
 use crate::domain::conversation::field as field_of;
+use crate::domain::message::BETWEEN;
 use crate::domain::party::PartyId;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
-use crate::domain::session::{Event, Session, SessionId, State};
+use crate::domain::session::{Event, Session, State};
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Failure, Reply};
 
@@ -43,11 +42,15 @@ pub fn take(
     let not_kept = |error| failed("The event was not kept.", &error);
     let sessions = service.sessions.all().map_err(not_kept)?;
     let report: Value = serde_json::from_str(text).unwrap_or_default();
-    let taken = match (caller, pid) {
-        (Caller::Session(id), pid) => {
-            take_of_a_session(service, &sessions, id, pid, event, &report)?
+    let session = match caller {
+        Caller::Session(id) => sessions.iter().find(|session| session.id == *id),
+        Caller::User => None,
+    };
+    let taken = match (session, pid) {
+        (Some(session), pid) => {
+            take_of_a_session(service, &sessions, session, pid, event, &report)?
         }
-        (Caller::User, Some(pid)) => {
+        (None, Some(pid)) => {
             let by_hand = &service.by_hand;
             let agent = by_hand.take(service, &sessions, pid, event, &report);
             agent.map(|id| Taken {
@@ -55,7 +58,7 @@ pub fn take(
                 denial: None,
             })
         }
-        (Caller::User, None) => None,
+        (None, None) => None,
     };
     let Some(taken) = taken else {
         return Ok(Reply::Nothing.into());
@@ -84,23 +87,32 @@ struct Taken {
 /// Each text that waits for an agent at its event, as one text.
 fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report: &Value) -> Given {
     let profile = people.receiver(to).and_then(|receiver| {
-        let loaded = profile::load::<Agent>(&service.folders, receiver.profile)?;
+        let loaded = profile::load::<Agent>(&service.folders, receiver.profile?)?;
         loaded.content.ok()
     });
     let Some(profile) = profile else {
         return Reply::Nothing.into();
     };
-    let (mut texts, handed) = messages::for_an_event(service, people, to, &profile, event);
     let is_with_the_user = people
         .session(to)
         .is_none_or(|session| session.is_with_the_user(&people.sessions));
     // The turn of a message of the program is no text of the user.
-    if event == Event::Prompt
+    let shows_the_reminder = event == Event::Prompt
         && is_with_the_user
-        && !service.messages.is_a_text_of_the_program(to, report)
-    {
-        texts.extend(reminder(pending::count(service, people)));
-    }
+        && !service.messages.is_a_text_of_the_program(to, report);
+    let reminder = shows_the_reminder.then(|| reminder(pending::count(service, people)));
+    let reminder = reminder.flatten();
+    let length = |text: &String| text.chars().count();
+    let more = reminder.as_ref().map_or(0, length);
+    let (mut texts, handed) = messages::for_an_event(service, people, to, &profile, event, more);
+    let whole: usize = texts.iter().map(|text| length(text) + BETWEEN.len()).sum();
+    // The next input of the user shows it again.
+    let has_place = |_: &String| {
+        let longest = profile.longest_answer();
+        texts.is_empty() || longest.is_none_or(|longest| whole + more <= longest)
+    };
+    let reminder = reminder.filter(has_place);
+    texts.extend(reminder);
     if texts.is_empty() {
         return Reply::Nothing.into();
     }
@@ -112,7 +124,7 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
         // The agent goes on with the text, so a waiting command gives it no other one.
         messages::set_the_turn(service, id, true);
     }
-    let answer = profile.answer(event, &texts.join("\n\n"));
+    let answer = profile.answer(event, &texts.join(BETWEEN));
     Given {
         reply: answer.map_or(Reply::Nothing, Reply::ForTheAgent),
         handed,
@@ -143,16 +155,11 @@ pub enum FromInside {
 pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> FromInside {
     let socket = service.sessions.socket_of(session);
     let profiles = Profiles::load(service);
-    let is_of_the_session = |process: &Process| {
-        variable(process.pid, SOCKET).is_some_and(|own| Path::new(&own) == socket)
-    };
     let senders = caller.map_or_else(Vec::new, |caller| {
-        profiles.senders_above(caller, is_of_the_session)
+        profiles.senders_above(caller, |process| leads_to(process, &socket))
     });
     // Before the first event, the session has its oldest agent.
-    let known = session
-        .process
-        .or_else(|| profiles.oldest(is_of_the_session));
+    let known = session.process.or_else(|| profiles.oldest_of(&socket));
     let line = known.map_or_else(Vec::new, processes::line_of);
     if is_inside_another(&senders, session.process, &line) {
         return FromInside::AnotherAgent;
@@ -171,14 +178,16 @@ pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> F
 fn take_of_a_session(
     service: &Service,
     sessions: &[Session],
-    id: &SessionId,
+    session: &Session,
     caller: Option<u32>,
     event: Event,
     report: &Value,
 ) -> Result<Option<Taken>, Failure> {
-    let Some(session) = sessions.iter().find(|session| session.id == *id) else {
+    let id = &session.id;
+    // Its agent has to end, so it does no work that counts.
+    if session.is_given_up {
         return Ok(None);
-    };
+    }
     let FromInside::ItsAgent(sender) = who_calls(service, session, caller) else {
         return Ok(None);
     };
@@ -211,7 +220,7 @@ fn take_of_a_session(
             since: clock::now(),
             process: session
                 .process
-                .or_else(|| processes::first_with(SOCKET, &socket)),
+                .or_else(|| Profiles::load(service).oldest_of(&socket)),
         });
         session.state = if session.wait.is_some() {
             State::Stuck

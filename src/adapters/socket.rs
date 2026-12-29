@@ -7,7 +7,8 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::net::UnixListener;
@@ -16,6 +17,12 @@ use super::files;
 
 /// The most bytes that the address of a socket can have.
 const LONGEST: usize = 107;
+
+/// How long a call with no limit of its own tries to connect.
+const TO_CONNECT: Duration = Duration::from_secs(5);
+
+/// The pause between two tries to connect to a listener with a full queue.
+const FULL_QUEUE: Duration = Duration::from_millis(10);
 
 /// A path to a socket that fits into an address.
 struct Short {
@@ -46,29 +53,45 @@ impl Short {
     }
 }
 
-fn connect(socket: &Path) -> io::Result<UnixStream> {
+/// Connect with no wait. The queue of a listener that takes no caller can be full, and
+/// the error is then of the kind `WouldBlock`.
+fn connect_now(socket: &Path) -> io::Result<UnixStream> {
     let short = Short::of(socket)?;
-    UnixStream::connect(&short.path)
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let own = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    net::connect(&own, &SocketAddrUnix::new(&short.path)?)?;
+    let stream = UnixStream::from(own);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
-/// Whether somebody listens there. It never waits: a listener that takes no caller
-/// has a full queue, and it is a listener too.
+fn connect_until(socket: &Path, end: Instant) -> io::Result<UnixStream> {
+    loop {
+        match connect_now(socket) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= end {
+                    let why = "it takes no caller";
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+                }
+                sleep(FULL_QUEUE);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether somebody listens there. It never waits: a listener with a full queue is a
+/// listener too.
 pub fn has_a_listener(socket: &Path) -> bool {
-    let look = || -> io::Result<()> {
-        let short = Short::of(socket)?;
-        let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-        let own = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-        net::connect(&own, &SocketAddrUnix::new(&short.path)?)?;
-        Ok(())
-    };
-    look().map_or_else(|error| error.kind() == io::ErrorKind::WouldBlock, |()| true)
+    connect_now(socket).map_or_else(|error| error.kind() == io::ErrorKind::WouldBlock, |_| true)
 }
 
 /// Send one request, and read the answer to its end. An error of the kind
 /// `NotFound` or `ConnectionRefused` says that nobody listens. With a limit, a
-/// listener that is silent for so long is an error.
+/// listener that takes no caller or is silent for so long is an error. Without one, only
+/// the answer can take for ever.
 pub fn ask(socket: &Path, request: &[u8], limit: Option<Duration>) -> io::Result<Vec<u8>> {
-    let mut stream = connect(socket)?;
+    let mut stream = connect_until(socket, Instant::now() + limit.unwrap_or(TO_CONNECT))?;
     stream.set_read_timeout(limit)?;
     stream.set_write_timeout(limit)?;
     stream.write_all(request)?;
@@ -82,8 +105,10 @@ pub fn ask(socket: &Path, request: &[u8], limit: Option<Duration>) -> io::Result
 pub struct LongCall(BufReader<UnixStream>);
 
 impl LongCall {
+    /// Connect with no wait, so that the caller can look at something else between two
+    /// tries.
     pub fn start(socket: &Path, request: &[u8]) -> io::Result<Self> {
-        let mut stream = connect(socket)?;
+        let mut stream = connect_now(socket)?;
         stream.write_all(request)?;
         Ok(Self(BufReader::new(stream)))
     }
@@ -131,6 +156,30 @@ pub fn listen(socket: &Path) -> io::Result<UnixListener> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_listener_that_takes_no_caller_ends_no_limit() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("sock");
+        let own = net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        net::bind(&own, &SocketAddrUnix::new(&socket).unwrap()).unwrap();
+        net::listen(&own, 0).unwrap();
+        // Nobody takes these callers, so the queue is full after them.
+        let mut waiting = Vec::new();
+        while let Ok(stream) = connect_now(&socket) {
+            waiting.push(stream);
+        }
+        assert!(!waiting.is_empty());
+        assert!(has_a_listener(&socket));
+        let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(LongCall::start(&socket, b"").is_err());
+        // The queue has a place again, and only the answer is missing.
+        drop(net::accept(&own).unwrap());
+        let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(connect_now(&socket).is_err());
+    }
+
     #[tokio::test]
     async fn a_long_path_works_too() {
         let home = tempfile::tempdir().unwrap();
@@ -139,7 +188,7 @@ mod tests {
         let error = ask(&socket, b"", None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         let _listener = listen(&socket).unwrap();
-        assert!(connect(&socket).is_ok());
+        assert!(connect_now(&socket).is_ok());
         let error = listen(&socket).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     }

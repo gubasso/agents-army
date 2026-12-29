@@ -43,8 +43,8 @@ fn a_missing_profile_stops_what_needs_it() {
         for (text, stops) in [
             ("[agents]\ndefault = \"robin\"\n", "agents.default"),
             ("[ranks.worker]\nagent = \"robin\"\n", "ranks.worker.agent"),
-            ("[places]\nterminal = \"robin\"\n", "everything"),
-            ("[places]\ndesktop = \"robin\"\n", "everything"),
+            ("[places]\nterminal = \"robin\"\n", "places.terminal"),
+            ("[places]\ndesktop = \"robin\"\n", "places.desktop"),
         ] {
             world.configure(text);
             let json = world.user(&["doctor", "config", "--json"]);
@@ -55,8 +55,7 @@ fn a_missing_profile_stops_what_needs_it() {
             assert_eq!(problems[0]["stops"], stops, "{text}");
 
             let shown = world.user(&["doctor", "config"]).ends_with(78);
-            let says_it = shown.stdout.lines().any(|line| line == NOTHING_NEW);
-            assert_eq!(says_it, stops == "everything", "{text}{shown}");
+            let _ = shown.never_says(NOTHING_NEW);
         }
     }
 }
@@ -307,7 +306,10 @@ fn the_check_of_a_version_shows_what_its_command_printed() {
     assert!(with("exit 3", "failed").contains("It printed nothing"));
     // A number in an error does not make a version of a command that failed.
     assert!(with("echo 9.9; exit 1", "failed").contains("9.9"));
-    let _ = with("test ! -t 0 && echo robin 1.0.0-rc1", "ok");
+    let _ = with("test ! -t 0 && echo robin 1.0.0", "ok");
+    // A version before a release is lower than the release.
+    let early = with("echo robin 1.0.0-rc1", "failed");
+    assert!(early.contains("its version is 1.0.0-rc1"), "{early}");
     let old = with("echo robin 0.9.9-rc1", "failed");
     assert!(old.contains("its version is 0.9.9"), "{old}");
 

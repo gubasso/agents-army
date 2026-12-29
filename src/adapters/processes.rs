@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 use crate::domain::process::ProcessId;
 
@@ -33,6 +33,12 @@ impl Process {
             started: self.started,
         }
     }
+}
+
+/// The id that the kernel gives to this start of the computer.
+pub fn id_of_the_boot() -> Option<String> {
+    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_owned())
 }
 
 /// Each process of this user that has a command line, by its id.
@@ -102,6 +108,23 @@ impl Processes {
     }
 }
 
+/// Ask a process to end.
+pub fn end(id: ProcessId) {
+    send(id, Signal::TERM);
+}
+
+/// End a process at once.
+pub fn kill(id: ProcessId) {
+    send(id, Signal::KILL);
+}
+
+fn send(id: ProcessId, signal: Signal) {
+    if let Some(process) = EndOf::process(id) {
+        // It can end before the signal arrives.
+        let _ = pidfd_send_signal(&process.0, signal);
+    }
+}
+
 /// Whether a process still runs.
 pub fn runs(id: ProcessId) -> bool {
     read(id.pid).is_some_and(|process| process.id() == id)
@@ -132,7 +155,8 @@ pub fn above(pid: u32) -> Vec<Process> {
     found
 }
 
-fn read(pid: u32) -> Option<Process> {
+/// One process that runs.
+pub fn read(pid: u32) -> Option<Process> {
     let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let command = command.strip_suffix(b"\0").unwrap_or(&command);
     if command.is_empty() {
@@ -175,7 +199,9 @@ pub fn folder(pid: u32) -> Option<PathBuf> {
     Some(gone.unwrap_or(folder))
 }
 
-/// One variable of the environment that a process started with.
+/// One variable of the environment that a process started with. The caller asks only
+/// about a process that can be the wanted one, by its command or its place, because the
+/// environment of each other one can hold a secret.
 pub fn variable(pid: u32, name: &str) -> Option<String> {
     read_variable(pid, name).ok().flatten()
 }
@@ -230,15 +256,6 @@ impl EndOf {
         while poll(&mut all, time) == Err(Errno::INTR) {}
         !all[0].revents().is_empty()
     }
-}
-
-/// The oldest process whose variable names this path.
-pub fn first_with(name: &str, path: &Path) -> Option<ProcessId> {
-    let all = Processes::look();
-    let own = all.all().filter(|process| {
-        variable(process.pid, name).is_some_and(|value| Path::new(&value) == path)
-    });
-    own.min_by_key(|process| process.started).map(Process::id)
 }
 
 /// The addresses of the Unix sockets where a process waits for a caller. One in
@@ -347,8 +364,18 @@ mod tests {
         let own = std::process::id();
         let mut child = std::process::Command::new("sleep")
             .arg("600")
+            .env("OF_THE_TEST", "a value")
             .spawn()
             .unwrap();
+        // The child shows the variable once it is the program.
+        let limit = std::time::Instant::now() + Duration::from_secs(10);
+        let value = loop {
+            let value = variable(child.id(), "OF_THE_TEST");
+            if value.is_some() || std::time::Instant::now() > limit {
+                break value;
+            }
+            std::thread::yield_now();
+        };
         let processes = Processes::look();
         let below: Vec<u32> = processes.below(own).iter().map(|one| one.pid).collect();
         child.kill().unwrap();
@@ -357,6 +384,6 @@ mod tests {
         assert!(below.contains(&child.id()));
         assert_eq!(processes.above(child.id())[0].pid, own);
         assert_eq!(folder(own), std::env::current_dir().ok());
-        assert_eq!(variable(own, "PATH"), std::env::var("PATH").ok());
+        assert_eq!(value.as_deref(), Some("a value"));
     }
 }

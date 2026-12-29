@@ -1116,14 +1116,22 @@ fn one_notification_for_all() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let id = captain.ask("Which roof?");
     assert_eq!(box_of(&world, &id), "inbox");
-    let _ = world.user(&["doctor", "service"]).ok().says("note");
-    let report = world.user(&["doctor", "service", "--json"]).ok().json();
-    let mut checks = report["checks"].as_array().unwrap().iter();
-    let note = checks.find(|check| {
-        let text = check["text"].as_str().unwrap_or_default();
-        check["result"] == "note" && text.to_lowercase().contains("notification")
-    });
-    assert!(note.is_some(), "{report:#}");
+    // It is a problem only for a user who wants them.
+    for (configuration, code, result) in
+        [("", 1, "failed"), ("[inbox]\nnotify = false\n", 0, "note")]
+    {
+        world.configure(configuration);
+        let words = ["doctor", "service"];
+        let _ = world.user(&words).ends_with(code).says(result);
+        let output = world.user(&["doctor", "service", "--json"]);
+        let report = output.ends_with(code).json();
+        let mut checks = report["checks"].as_array().unwrap().iter();
+        let found = checks.find(|check| {
+            let text = check["text"].as_str().unwrap_or_default();
+            check["result"] == result && text.to_lowercase().contains("notification")
+        });
+        assert!(found.is_some(), "{report:#}");
+    }
 }
 
 // VERIFIES inbox:focus-stays-with-the-user

@@ -72,6 +72,9 @@ mod tests {
             wait: None,
             draft: None,
             instructions: None,
+            desktop: None,
+            first: None,
+            is_given_up: false,
         }
     }
 

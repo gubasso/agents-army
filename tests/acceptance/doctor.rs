@@ -85,8 +85,8 @@ fn shows(output: &Output, check: &Value) {
     }
 }
 
-/// The profile of `claude` needs 1.4.0. A word after the numbers of a version
-/// does not count.
+/// The profile of `claude` needs 1.4.0. A pre-release is older than its release,
+/// and each other word after the numbers of a version does not count.
 #[track_caller]
 fn version_of_an_agent_fits(world: &World) {
     let file = "~/.config/agents-army/agents/claude.toml";
@@ -101,12 +101,19 @@ fn version_of_an_agent_fits(world: &World) {
         checks(world)
     };
     // The first number with a dot counts, else the first number.
-    for fits in ["1.4.0", "1.4.0-rc1", "1.10.0", "1 of 1.4.0", "2 or 1"] {
+    for fits in [
+        "1.4.0",
+        "1.4.0 stable",
+        "1.4.1-rc1",
+        "1.10.0",
+        "1 of 1.4.0",
+        "2 or 1",
+    ] {
         let checks = with(&format!("echo claude {fits}"));
         let failed = with_result(&checks, "agents", "failed");
         assert!(failed.is_empty(), "{fits}: {failed:?}");
     }
-    for old in ["1.3.9", "1.3.9-rc1", "9 of 1.3.9", "1 or 2"] {
+    for old in ["1.3.9", "1.4.0-rc1", "1.3.9-rc1", "9 of 1.3.9", "1 or 2"] {
         let checks = with(&format!("echo claude {old}"));
         let check = failure(&checks, "agents", &["claude"]);
         let next = check["next"].as_str().unwrap();
@@ -141,6 +148,15 @@ fn version_of_an_agent_fits(world: &World) {
     }
     world.write(file, &profile);
     world.enable_agent("claude", &["claude"], "claude");
+}
+
+/// Whether a note says that `uv` is not there.
+fn misses_uv(checks: &[Value]) -> bool {
+    let notes = with_result(checks, "scripts", "note");
+    notes.iter().any(|check| {
+        let text = check["text"].as_str().unwrap();
+        text.contains("uv") && MISSING.iter().any(|word| text.contains(word))
+    })
 }
 
 // VERIFIES doctor:each-problem-has-a-next-step
@@ -179,20 +195,22 @@ fn each_problem_has_a_next_step() {
     problem("service", &["service"]);
     world.start_service();
 
+    // No script in Python waits here, so this is only a note.
     world.uninstall("uv");
-    problem("scripts", &["uv", "Python"]);
-    let output = world.user(&["doctor", "scripts"]).refused();
     let checks = checks(&world);
-    let next = failure(&checks, "scripts", &["uv"])["next"]
-        .as_str()
-        .unwrap();
-    let line = output.stdout.lines().find(|line| {
-        ["Python", "uv", next]
-            .iter()
-            .all(|word| line.contains(word))
-            && MISSING.iter().any(|word| line.contains(word))
-    });
-    assert!(line.is_some(), "no line with `{next}` in {output}");
+    let note = with_result(&checks, "scripts", "note");
+    let mut nexts = note.iter().filter_map(|check| check["next"].as_str());
+    let output = world.user(&["doctor", "scripts"]).ok();
+    let named = nexts.any(|next| names_uv(&output, next));
+    assert!(named, "no line about `uv` with a next step in {output}");
+}
+
+/// Whether one line says that `uv` is missing, for what, and how to get it.
+fn names_uv(output: &Output, next: &str) -> bool {
+    output.stdout.lines().any(|line| {
+        let mut words = ["Python", "uv", next].into_iter();
+        words.all(|word| line.contains(word)) && MISSING.iter().any(|word| line.contains(word))
+    })
 }
 
 // VERIFIES doctor:category-runs-alone
@@ -362,9 +380,10 @@ fn doctor_runs_on_a_broken_host() {
     world.uninstall("claude");
     let broken = checks(&world);
     same(&broken, &["service", "config", "sandbox"]);
-    for (category, tool) in [("places", "lark"), ("scripts", "uv"), ("agents", "claude")] {
+    for (category, tool) in [("places", "lark"), ("agents", "claude")] {
         let _ = failure(&broken, category, &[tool]);
     }
+    assert!(misses_uv(&broken), "{broken:#?}");
     // The desktop does not need the terminal.
     let desktop = |checks: &[Value]| {
         let mut places = checks.iter().filter(|check| check["category"] == "places");
@@ -429,9 +448,11 @@ fn failure_shows_in_the_exit_code() {
     world.start_service();
     let _ = world.user(&["doctor"]).ok();
 
-    // A desktop with no notifications is a note too.
+    // A desktop with no notifications is a problem only for a user who wants them.
     let silent = World::new();
-    let note = checks(&silent);
-    assert!(!with_result(&note, "service", "note").is_empty());
+    assert!(!with_result(&checks(&silent), "service", "failed").is_empty());
+    let _ = silent.user(&["doctor", "service"]).ends_with(1);
+    silent.configure("[inbox]\nnotify = false\n");
+    assert!(!with_result(&checks(&silent), "service", "note").is_empty());
     let _ = silent.user(&["doctor", "service"]).ok();
 }

@@ -153,6 +153,7 @@ mod tests {
         let no_ability = [
             "version.lowest",
             "version.args",
+            "message.longest",
             "process",
             "cannot",
             "message.answers.needs_user",
@@ -235,7 +236,6 @@ mod tests {
     // VERIFIES messages:idle-session-wakes-up
     #[test]
     fn the_settings_of_claude_code_start_the_waiting_command() {
-        const A_DAY: u64 = 24 * 60 * 60;
         for name in ["claude", "claude-session"] {
             let profile = shipped(name);
             assert_eq!(profile["message"]["when_idle"].as_str(), Some("wait"));
@@ -250,8 +250,8 @@ mod tests {
                 let Some(wait) = wait else { continue };
                 assert_eq!(wait["asyncRewake"], true, "{name}: {event}");
                 let timeout = wait["timeout"].as_u64().unwrap();
-                // A timer of Claude Code takes at most 2^31 - 1 milliseconds.
-                assert!((A_DAY..2_147_483).contains(&timeout), "{name}: {event}");
+                // Claude Code shortens a longer time to this one.
+                assert_eq!(timeout, 2_147_483, "{name}: {event}");
             }
         }
     }

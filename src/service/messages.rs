@@ -23,7 +23,9 @@ use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::config::profile::agent::Agent;
 use crate::config::{Configuration, Key};
-use crate::domain::message::{Delivery, Form, Message, NoMessage, Status, text_of};
+use crate::domain::message::{
+    BETWEEN, Delivery, Form, Message, NoMessage, Status, text_of, that_fit,
+};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::session::Event;
 use crate::domain::text::visible;
@@ -226,24 +228,36 @@ fn holds_a_text(value: &Value, is_one: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
-/// The texts of the waiting messages that the answer to an event can carry.
+/// The texts of the waiting messages that the answer to an event can carry. `more` is
+/// the length of a text that follows them.
 pub fn for_an_event(
     service: &Service,
     people: &People,
     to: &PartyId,
     profile: &Agent,
     event: Event,
+    more: usize,
 ) -> (Vec<String>, Handed) {
     let messages = &service.messages;
     let is_busy = messages.busy.borrow().contains(to);
     if is_busy || messages.stops.get() || profile.answer(event, "").is_none() {
         return Default::default();
     }
-    let numbers = messages.waiting(to);
+    let mut numbers = messages.waiting(to);
     if numbers.is_empty() {
         return Default::default();
     }
-    let texts = texts(service, people, to, &numbers);
+    let mut texts = texts(service, people, to, &numbers);
+    if let Some(longest) = profile.longest_answer() {
+        let lengths: Vec<usize> = texts.iter().map(|text| text.chars().count()).collect();
+        let whole = that_fit(&lengths, more, longest);
+        texts.truncate(whole);
+        // The rest waits for the next event.
+        numbers.truncate(whole.max(1));
+        if whole == 0 {
+            texts.extend(start_of(service, people, to, numbers[0], (more, longest)));
+        }
+    }
     let handed = messages.start(&service.sessions, &numbers);
     handed.map_or_else(Default::default, |handed| (texts, handed))
 }
@@ -262,6 +276,23 @@ fn texts(service: &Service, people: &People, to: &PartyId, numbers: &[u64]) -> V
         message.as_it_arrives(&from, is_the_superior, inline)
     };
     messages.map(text).collect()
+}
+
+/// The start of a message that is too long for one answer.
+fn start_of(
+    service: &Service,
+    people: &People,
+    to: &PartyId,
+    number: u64,
+    (more, longest): (usize, usize),
+) -> Option<String> {
+    let all = service.messages.records.all();
+    let message = all.get(&number)?;
+    let from = people.now(&message.from);
+    let is_the_superior = people.is_the_superior(&from.id, to);
+    let more = if more == 0 { 0 } else { more + BETWEEN.len() };
+    let longest = longest.saturating_sub(more);
+    Some(message.start_of_it(&from, is_the_superior, longest))
 }
 
 fn inline_of(configuration: &Configuration) -> Option<usize> {

@@ -65,7 +65,8 @@ async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
     if receiver.state == State::Ended || is_gone {
         return Next::AStart;
     }
-    let loaded = profile::load::<Agent>(&service.folders, receiver.profile);
+    let own = receiver.profile;
+    let loaded = own.and_then(|own| profile::load::<Agent>(&service.folders, own));
     let Some(profile) = loaded.and_then(|loaded| loaded.content.ok()) else {
         return Next::AnEvent;
     };
@@ -112,9 +113,9 @@ fn command_of(
         ("dir", &dir.display().to_string()),
     ])?;
     let configuration = focus::configuration_of(service, receiver.target).ok()?;
-    let enabled = agents::with_the_id(&configuration, receiver.agent, NOT_GIVEN).ok()?;
+    let enabled = agents::with_the_id(&configuration, receiver.agent?, NOT_GIVEN).ok()?;
     // Under another profile, the entry starts another agent now.
-    if enabled.profile() != receiver.profile {
+    if Some(enabled.profile()) != receiver.profile {
         return None;
     }
     let mut command = agents::command_of(service, &enabled, session, NOT_GIVEN).ok()?;
@@ -294,7 +295,7 @@ fn start_of(
     mut env: Variables,
 ) -> Option<Command> {
     environment::remove_the_marks_of_a_wrapper(&mut env);
-    let agent = people.receiver(to)?.agent;
+    let agent = people.receiver(to)?.agent?;
     let program = agents::find_program(agent, &command[0], &env, NOT_GIVEN);
     let program = program.map_err(|failure| tracing::warn!("{NOT_GIVEN} {}", failure.why));
     // With a socket, the process is no agent that the user started by hand.

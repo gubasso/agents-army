@@ -11,8 +11,7 @@ use super::files;
 pub struct Checkout {
     /// The folder with the file or the folder `.git`, or the git folder itself.
     pub top: PathBuf,
-    /// The root of the project, which each worktree has too.
-    pub root: PathBuf,
+    main: Main,
     /// The git folder that all worktrees share.
     shared: PathBuf,
     pub is_linked_worktree: bool,
@@ -21,9 +20,14 @@ pub struct Checkout {
     pub has_no_files: bool,
 }
 
-/// The project that holds a folder. A folder in no repository has none.
-pub fn root_of(folder: &Path) -> io::Result<Option<PathBuf>> {
-    Ok(checkout_of(folder)?.map(|checkout| checkout.root))
+/// Where the main checkout of a repository is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Main {
+    At(PathBuf),
+    /// A bare repository has none.
+    Nowhere,
+    /// The files of git do not say it, as where the git folder stands apart.
+    Unknown,
 }
 
 /// The checkout that holds a folder, or `None` for a folder in no repository.
@@ -37,10 +41,9 @@ pub fn checkout_of(folder: &Path) -> io::Result<Option<Checkout>> {
     Ok(None)
 }
 
-/// The project whose files stand directly in a folder. Each worktree of a
-/// repository has the same one.
+/// The root of the project whose files stand directly in a folder.
 pub fn root_of_checkout(top: &Path) -> io::Result<Option<PathBuf>> {
-    Ok(checkout_at(top)?.map(|checkout| checkout.root))
+    Ok(checkout_at(top)?.and_then(|checkout| checkout.root(&[])))
 }
 
 fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
@@ -62,10 +65,11 @@ fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
         return Ok(None);
     }
     let (shared, is_linked_worktree) = shared_by(&own)?;
-    let has_no_files = is_git_folder || (!is_linked_worktree && is_bare(&shared)?);
+    let main = main_of(&shared)?;
+    let has_no_files = is_git_folder || (!is_linked_worktree && main == Main::Nowhere);
     Ok(Some(Checkout {
         top: top.to_owned(),
-        root: checkout_that_owns(&shared)?,
+        main,
         shared,
         is_linked_worktree,
         has_no_files,
@@ -104,62 +108,75 @@ fn leads_to(top: &Path, shared: &Path) -> bool {
 }
 
 impl Checkout {
-    /// The main checkout of the project. Where the repository names none, it is
-    /// the checkout or worktree that holds the first fitting folder, and `None`
-    /// where no folder fits.
-    pub fn main(&self, folders: &[PathBuf]) -> io::Result<Option<PathBuf>> {
-        if self.root != self.shared {
-            return Ok(Some(self.root.clone()));
-        }
-        if is_bare(&self.shared)? {
-            return Ok(Some(self.root.clone()));
-        }
-        for folder in folders {
-            // A folder that is gone fits nowhere.
-            if let Ok(Some(own)) = checkout_of(folder)
-                && own.shared == self.shared
-                && !own.has_no_files
-            {
-                return Ok(Some(own.top));
+    /// The root of the project, which each worktree has too, or `None` where this is
+    /// no project. `known` holds the roots of the sessions that can tell the one of a
+    /// linked worktree, where the repository does not.
+    pub fn root(&self, known: &[&Path]) -> Option<PathBuf> {
+        match &self.main {
+            Main::At(main) => Some(main.clone()),
+            Main::Nowhere => None,
+            Main::Unknown if self.has_no_files => None,
+            Main::Unknown => {
+                let is_own = |root: &&&Path| {
+                    let other = checkout_of(root).ok().flatten();
+                    other.is_some_and(|other| other.shared == self.shared)
+                };
+                let mut known = known.iter().filter(|_| self.is_linked_worktree);
+                let root = known.find(is_own).map_or(&*self.top, |root| *root);
+                Some(root.to_owned())
             }
         }
-        Ok(None)
+    }
+
+    /// Whether this root of the project is its main checkout. It can be a linked
+    /// worktree where nothing tells the main checkout.
+    pub fn has_as_main(&self, root: &Path) -> bool {
+        matches!(self.main, Main::At(_)) || {
+            let own = checkout_of(root).ok().flatten();
+            own.is_some_and(|own| !own.is_linked_worktree)
+        }
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.main == Main::Nowhere
     }
 }
 
-fn is_bare(shared: &Path) -> io::Result<bool> {
-    let config = read(&shared.join("config"))?.unwrap_or_default();
-    Ok(value_in(&config, "[core]", "bare").is_some_and(|value| is_true(&value)))
-}
-
-/// The root of a repository, from the folder that its worktrees share. The
+/// The main checkout of a repository, from the folder that its worktrees share. The
 /// answer depends on nothing else, so it is the same in each worktree.
-fn checkout_that_owns(shared: &Path) -> io::Result<PathBuf> {
-    // The folder of a submodule names its checkout, in one of two files.
+fn main_of(shared: &Path) -> io::Result<Main> {
     let config = read(&shared.join("config"))?.unwrap_or_default();
-    let mut named = value_in(&config, "[core]", "worktree");
+    // Git can keep the values of the main checkout in a second file.
     let has_two = value_in(&config, "[extensions]", "worktreeConfig");
-    if has_two.is_some_and(|value| is_true(&value)) {
-        let second = read(&shared.join("config.worktree"))?.unwrap_or_default();
-        named = value_in(&second, "[core]", "worktree").or(named);
+    let second = if has_two.is_some_and(|value| is_true(&value)) {
+        read(&shared.join("config.worktree"))?.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let value =
+        |name| value_in(&second, "[core]", name).or_else(|| value_in(&config, "[core]", name));
+    if value("bare").is_some_and(|value| is_true(&value)) {
+        return Ok(Main::Nowhere);
     }
+    let named = value("worktree");
     let checkout = named.and_then(|path| fs::canonicalize(shared.join(path)).ok());
     // A repository can name each folder, also the one of another project.
     if let Some(checkout) = checkout.filter(|checkout| leads_to(checkout, shared)) {
-        return Ok(checkout);
+        return Ok(Main::At(checkout));
     }
-    if let Some(above) = shared.parent() {
-        let is_inside = shared.file_name().is_some_and(|name| name == ".git");
-        let is_named = || -> io::Result<bool> {
-            let named = named_folder(above)?;
-            Ok(named.is_some_and(|named| fs::canonicalize(named).is_ok_and(|one| one == shared)))
-        };
-        if is_inside || is_named()? {
-            return Ok(above.to_owned());
-        }
-    }
-    // A repository that names no checkout stands for itself.
-    Ok(shared.to_owned())
+    let Some(above) = shared.parent() else {
+        return Ok(Main::Unknown);
+    };
+    let is_inside = shared.file_name().is_some_and(|name| name == ".git");
+    let is_named = || -> io::Result<bool> {
+        let named = named_folder(above)?;
+        Ok(named.is_some_and(|named| fs::canonicalize(named).is_ok_and(|one| one == shared)))
+    };
+    Ok(if is_inside || is_named()? {
+        Main::At(above.to_owned())
+    } else {
+        Main::Unknown
+    })
 }
 
 /// The folder that the file `.git` of a checkout names.

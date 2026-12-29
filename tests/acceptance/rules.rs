@@ -150,35 +150,63 @@ fn user_changes_any_rule() {
     overlapping_projects_conflict(&world, &blog.dir);
 }
 
-/// Two files change one rule, each for the projects of a pattern.
+/// Two files change one rule, each for the projects of a pattern. Only a project
+/// that exists makes a conflict.
 #[track_caller]
 fn overlapping_projects_conflict(world: &World, dir: &Path) {
     let change = |file: &str, projects: &str| {
         let text = format!("[name-stays]\ntext = \"From {file}.\"\nprojects = [\"{projects}\"]\n");
         world.write(&format!("~/.config/agents-army/rules/{file}.toml"), &text);
     };
-    let words = |name| ["open", "worker", "--new", "--name", name];
-    let before = world.session_names();
-    // No project has a path that both match, but one can.
-    for (one, other) in [
+    let open = |dir: &Path, name| {
+        let words = ["open", "worker", "--new", "--name", name];
+        world.user_in(dir, &words)
+    };
+    let pairs = [
         ("~/Projects/c*", "~/Projects/*t"),
         ("~/Projects/c*", "~/Projects/cart"),
         ("~/Projects/cart", "~/Projects/cart"),
-    ] {
+    ];
+    // A path can match both, but no project stands there.
+    for (name, (one, other)) in ["no-cart", "still-none", "none-again"]
+        .into_iter()
+        .zip(pairs)
+    {
         change("words", one);
         change("more", other);
-        let _ = world
-            .user_in(dir, &words("late"))
+        let _ = open(dir, name).ok();
+    }
+
+    // Now the project stands there. A session opens in none, and each other
+    // project goes on. The doctor looks at a project that a path names.
+    let cart = world.project("cart").dir;
+    let others = ["beside-one", "beside-two", "beside-three"];
+    for (name, (one, other)) in others.into_iter().zip(pairs) {
+        change("words", one);
+        change("more", other);
+        let before = world.session_names();
+        let _ = open(&cart, "late")
             .ends_with(78)
             .says("rules/words.toml")
             .says("rules/more.toml");
         assert_eq!(world.session_names(), before, "{one} and {other}");
+        let _ = open(dir, name).ok();
+
+        let doctor = world.user_in(dir, &["doctor", "config"]);
+        if [one, other].contains(&"~/Projects/cart") {
+            let doctor = doctor.ends_with(78);
+            let _ = doctor.says("rules/words.toml").says("rules/more.toml");
+        } else {
+            let _ = doctor.ok();
+        }
     }
 
-    // No path matches both of these.
+    // Each of these matches a project, and no project matches both.
+    let door = world.project("door").dir;
     change("words", "~/Projects/c*");
     change("more", "~/Projects/d*");
-    let _ = world.user_in(dir, &words("late")).ok();
+    let _ = open(&cart, "in-the-cart").ok();
+    let _ = open(&door, "at-the-door").ok();
 }
 
 // VERIFIES rules:mistyped-rule-is-an-error

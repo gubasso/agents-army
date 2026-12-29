@@ -1,5 +1,5 @@
 //! The agents that the user started by hand. They stand under the user with no
-//! rank, and the program keeps nothing about them after its end.
+//! rank, and the program keeps nothing about them after their end.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::event::{SOCKET, conversation};
+use super::seen::Seen;
 use super::{Service, stuck};
-use crate::adapters::folders::{Folders, session_socket, session_sockets};
-use crate::adapters::processes::{self, Process, Processes, folder, read_variable};
+use crate::adapters::folders::{Folders, session_socket};
+use crate::adapters::processes::{self, Process, Processes, folder, read_variable, variable};
 use crate::adapters::project::checkout_of;
 use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
@@ -20,10 +21,13 @@ use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
 use crate::domain::origin::{Lead, Origin, origin_of};
 use crate::domain::path_pattern::Below;
 use crate::domain::process::{
-    Known, ProcessId, Program, Sender, agents_with, choice, counting, is_inside_another,
+    Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
 };
 use crate::domain::session::{Event, Session, State};
 use crate::domain::wait::{Draft, Wait};
+
+/// The name of an agent that several profiles fit.
+const UNKNOWN: &str = "unknown";
 
 /// The field of a profile with the programs of a running agent.
 const PROCESS: &str = "process";
@@ -33,11 +37,12 @@ const PROCESS: &str = "process";
 pub struct ByHand {
     pub name: SessionName,
     pub id: ProcessId,
-    /// The id of the entry of `agents.list` with its profile, or the name of the
-    /// profile where no entry has it.
+    /// The name of the agent, as the list of the sessions shows it.
     pub agent: String,
-    /// The profile that says how to talk to it.
-    pub profile: String,
+    /// The id of the one entry of `agents.list` with its profile.
+    pub entry: Option<String>,
+    /// The profile that says how to talk to it, or `None` where several ones count.
+    pub profile: Option<String>,
     /// The profiles that count for its process.
     pub profiles: Vec<String>,
     pub state: State,
@@ -108,10 +113,10 @@ pub struct Profiles {
     all: BTreeMap<String, Agent>,
     known: Vec<Known>,
     home: String,
-    /// The agents that the user enabled, with the one of `agents.default` first.
-    first_ones: Vec<Enabled>,
-    /// The profile that counts first where several fit, and then each next one.
-    order: Vec<String>,
+    /// The profile of each entry of `agents.list`, behind its id.
+    entries: Vec<(String, String)>,
+    /// The agents that the service saw before.
+    seen: Seen,
 }
 
 impl Profiles {
@@ -134,19 +139,16 @@ impl Profiles {
             all.extend(right.map(|profile| (name, profile)));
         }
         let configuration = Configuration::load(folders, &Context::General).ok();
-        let default = configuration.as_ref();
-        let default = default.and_then(|all| all.text(&["agents", "default"]));
-        let enabled = configuration.and_then(|all| all.agents());
-        let enabled = enabled.unwrap_or_default();
-        // The entry of `agents.default` goes before each other one.
-        let mut first_ones = enabled;
-        first_ones.sort_by_key(|one| Some(&one.id) != default.as_ref());
-        let order = first_ones.iter().map(|one| one.profile().to_owned());
+        let enabled = configuration.and_then(|all| all.agents()).into_iter();
+        let entries = enabled.flatten().map(|one| {
+            let profile = one.profile().to_owned();
+            (one.id, profile)
+        });
         Self {
             known,
             home: folders.home.display().to_string(),
-            order: order.collect(),
-            first_ones,
+            entries: entries.collect(),
+            seen: service.seen.all(),
             all,
         }
     }
@@ -161,48 +163,85 @@ impl Profiles {
                 id: process.id(),
                 parent: process.parent,
                 program: Program::of(&process.command),
-                profiles: agents_with(&process.command, &self.known, &self.home)
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
+                profiles: self.profiles_of(&process),
             })
             .collect()
     }
 
-    /// The oldest running agent that `counts` accepts.
-    pub fn oldest(&self, counts: impl Fn(&Process) -> bool) -> Option<ProcessId> {
-        let all = Processes::look();
-        let own = all.all().filter(|one| self.is_an_agent(one) && counts(one));
+    /// The agents among these processes that belong to the session with this socket.
+    pub fn agents_of<'a>(
+        &'a self,
+        processes: &'a Processes,
+        socket: &'a Path,
+    ) -> impl Iterator<Item = &'a Process> {
+        processes.all().filter(|one| self.is_one_of(one, socket))
+    }
+
+    /// The oldest running agent of the session with this socket.
+    pub fn oldest_of(&self, socket: &Path) -> Option<ProcessId> {
+        let processes = Processes::look();
+        let own = self.agents_of(&processes, socket);
         own.min_by_key(|process| process.started).map(Process::id)
     }
 
-    pub fn is_an_agent(&self, process: &Process) -> bool {
-        self.agent_of(process, None).is_some()
+    /// Whether a process is an agent of the session with this socket. Its command comes
+    /// first, so the program opens the environment of no other process.
+    pub fn is_one_of(&self, process: &Process, socket: &Path) -> bool {
+        self.is_an_agent(process) && leads_to(process, socket)
     }
 
-    /// The profile of the agent that a process is.
-    fn agent_of(&self, process: &Process, kept: Option<&Kept>) -> Option<&str> {
-        choice(&self.counting(process, kept), &self.order)
+    pub fn is_an_agent(&self, process: &Process) -> bool {
+        !self.profiles_of(process).is_empty()
+    }
+
+    /// Each profile that names the program of a process. An agent whose profile is
+    /// gone keeps the last ones.
+    fn profiles_of(&self, process: &Process) -> Vec<String> {
+        let own = agents_with(&process.command, &self.known, &self.home);
+        let own: Vec<String> = own.into_iter().map(str::to_owned).collect();
+        if own.is_empty() {
+            return self.seen.get(&process.id()).cloned().unwrap_or_default();
+        }
+        own
     }
 
     /// The profiles that count for a process.
-    fn counting(&self, process: &Process, kept: Option<&Kept>) -> Vec<&str> {
-        let finds = |agent: &str| {
+    fn counting(&self, process: &Process, kept: Option<&Kept>) -> Vec<String> {
+        counting(self.profiles_of(process), |agent| {
             let files = self.all.get(agent).and_then(Agent::conversation_files);
             let id = kept.and_then(|kept| kept.conversations.get(agent));
             let (Some(files), Some(id)) = (files, id) else {
                 return false;
             };
             Below::of(files, id, &self.home).is_some_and(|place| files::is_there(&place))
-        };
-        counting(&process.command, &self.known, &self.home, finds)
+        })
     }
 
-    /// The name of an agent with this profile, as the user knows it.
-    fn name_of<'a>(&'a self, profile: &'a str) -> &'a str {
-        let mut enabled = self.first_ones.iter();
-        let own = enabled.find(|one| one.profile() == profile);
-        own.map_or(profile, |one| &one.id)
+    /// The one entry of `agents.list` with a profile.
+    fn entry_of(&self, profile: &str) -> Option<&str> {
+        let mut own = self.entries.iter().filter(|(_, own)| own == profile);
+        let (id, _) = own.next()?;
+        own.next().is_none().then_some(id)
+    }
+
+    /// Each agent among these processes, with its profiles.
+    fn agents_among(&self, processes: &Processes) -> Seen {
+        let all = processes.all();
+        let all = all.map(|process| (process.id(), self.profiles_of(process)));
+        all.filter(|(_, profiles)| !profiles.is_empty()).collect()
+    }
+}
+
+/// Whether the variable of a process names this socket.
+pub fn leads_to(process: &Process, socket: &Path) -> bool {
+    variable(process.pid, SOCKET).is_some_and(|own| Path::new(&own) == socket)
+}
+
+/// The one profile that counts, or `None` where the program cannot choose.
+const fn only(counting: &[String]) -> Option<&String> {
+    match counting {
+        [profile] => Some(profile),
+        _ => None,
     }
 }
 
@@ -223,15 +262,26 @@ fn origin<'a>(
         let mut all = sessions.iter();
         all.find(|one| session_socket(runtime, one.name.as_str()) == socket)
     };
-    origin_of(leads, session_with, &session_sockets(runtime))
+    origin_of(leads, session_with)
 }
 
 impl AllByHand {
     /// Look for the agents that run now. `sessions` holds the names in use.
     pub fn look(&self, service: &Service, sessions: &[Session]) -> Vec<ByHand> {
         let processes = Processes::look();
-        let runtime = service.sessions.runtime();
-        self.among(&processes, &Profiles::load(service), sessions, runtime)
+        self.look_among(&processes, &Profiles::load(service), service, sessions)
+    }
+
+    fn look_among(
+        &self,
+        processes: &Processes,
+        profiles: &Profiles,
+        service: &Service,
+        sessions: &[Session],
+    ) -> Vec<ByHand> {
+        let agents = profiles.agents_among(processes);
+        service.seen.take(&service.sessions, processes, agents);
+        self.among(processes, profiles, sessions, service.sessions.runtime())
     }
 
     fn among(
@@ -246,11 +296,7 @@ impl AllByHand {
             let process = processes.get(id.pid);
             process.is_some_and(|process| process.id() == *id)
         });
-        let is_an_agent = |process: &Process| {
-            profiles
-                .agent_of(process, kept.get(&process.id()))
-                .is_some()
-        };
+        let is_an_agent = |process: &Process| profiles.is_an_agent(process);
         let outer: Vec<&Process> = processes
             .all()
             .filter(|process| is_an_agent(process))
@@ -266,24 +312,22 @@ impl AllByHand {
             let Some(dir) = folder(process.pid) else {
                 continue;
             };
-            let Some(agent) = profiles.agent_of(process, kept.get(&process.id())) else {
-                continue;
-            };
             let counting = profiles.counting(process, kept.get(&process.id()));
-            let counting = counting.into_iter().map(str::to_owned).collect();
+            let profile = only(&counting).cloned();
+            let entry = profile.as_ref().and_then(|own| profiles.entry_of(own));
+            let entry = entry.map(str::to_owned);
+            let agent = entry.as_ref().or(profile.as_ref());
+            let agent = agent.map_or_else(|| UNKNOWN.to_owned(), String::clone);
             let checkout = checkout_of(&dir).ok().flatten();
+            // Each worktree has the name of the main checkout.
+            let project = checkout.and_then(|own| own.root(&[]));
             let is_in_use = |name: &str| {
                 sessions.iter().any(|one| one.name.as_str() == name)
                     || kept.values().any(|one| one.name.as_str() == name)
             };
             let name = kept.get(&process.id()).map(|one| one.name.clone());
             let name = name.unwrap_or_else(|| {
-                // Each worktree has the name of the main checkout.
-                let main = checkout.as_ref().map(|own| {
-                    let main = own.main(std::slice::from_ref(&dir)).ok().flatten();
-                    main.unwrap_or_else(|| own.root.clone())
-                });
-                let place = main.as_deref().unwrap_or(&dir);
+                let place = project.as_deref().unwrap_or(&dir);
                 let place = place.file_name().map(|name| name.to_string_lossy());
                 of_an_agent_started_by_hand(place.as_deref(), is_in_use)
             });
@@ -298,16 +342,20 @@ impl AllByHand {
             found.push(ByHand {
                 name: own.name.clone(),
                 id: process.id(),
-                conversation: own.conversations.get(agent).cloned(),
-                agent: profiles.name_of(agent).to_owned(),
-                profile: agent.to_owned(),
+                conversation: profile
+                    .as_ref()
+                    .and_then(|profile| own.conversations.get(profile))
+                    .cloned(),
+                agent,
+                entry,
+                profile,
                 profiles: counting,
                 state: own.state,
                 wait: own.wait.clone(),
                 draft: own.draft.clone(),
                 has_events: own.sender.is_some(),
                 dir,
-                project: checkout.map(|own| own.root),
+                project,
             });
         }
         found
@@ -339,7 +387,7 @@ impl AllByHand {
     ) -> Option<ProcessId> {
         let processes = Processes::look();
         let profiles = Profiles::load(service);
-        let found = self.among(&processes, &profiles, sessions, service.sessions.runtime());
+        let found = self.look_among(&processes, &profiles, service, sessions);
         let above = processes.above(caller);
         let agent = found
             .iter()
@@ -362,7 +410,8 @@ impl AllByHand {
         }
         // The id can tell another agent.
         let process = processes.get(agent.id.pid);
-        let now = process.and_then(|process| profiles.agent_of(process, Some(own)));
+        let now = process.map(|process| profiles.counting(process, Some(own)));
+        let now = now.as_deref().and_then(only);
         let now = now.and_then(|agent| profiles.all.get(agent));
         let told = now.and_then(|agent| agent.wait_in(event, report));
         own.wait = Wait::after(own.wait.as_ref(), event, told, |kind| Wait {
@@ -416,8 +465,8 @@ mod tests {
                 process: vec!["heron".to_owned()],
             }],
             home: String::new(),
-            first_ones: Vec::new(),
-            order: Vec::new(),
+            entries: Vec::new(),
+            seen: Seen::new(),
         };
         let all = AllByHand::default();
         let look = |started: u64| {
@@ -443,5 +492,32 @@ mod tests {
         assert_eq!(first, (name.clone(), State::Unknown));
         assert_eq!(again, (name.clone(), State::Working));
         assert_eq!(other, (name, State::Unknown));
+    }
+
+    // VERIFIES agents:profile-adds-an-agent
+    #[test]
+    fn an_agent_that_was_seen_needs_no_profile() {
+        let process = |started| Process {
+            pid: 7,
+            parent: 0,
+            started,
+            command: vec!["heron".to_owned()],
+        };
+        let mut profiles = Profiles {
+            all: BTreeMap::new(),
+            known: Vec::new(),
+            home: String::new(),
+            entries: Vec::new(),
+            seen: Seen::from([(process(1).id(), vec!["heron".to_owned()])]),
+        };
+        assert!(profiles.is_an_agent(&process(1)));
+        // The id belongs to another process now.
+        assert!(!profiles.is_an_agent(&process(2)));
+        // A present profile goes before the last ones.
+        profiles.known.push(Known {
+            agent: "ibis".to_owned(),
+            process: vec!["heron".to_owned()],
+        });
+        assert_eq!(profiles.profiles_of(&process(1)), ["ibis"]);
     }
 }

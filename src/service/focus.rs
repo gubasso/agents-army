@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use super::by_hand::ByHand;
+use super::by_hand::{ByHand, Profiles};
 use super::messages::caller_of;
 use super::people::People;
 use super::places::{self, Named, failed};
 use super::sessions::{failed as not_read, unknown};
 use super::{Caller, Service};
-use crate::adapters::processes::variable;
+use crate::adapters::processes;
 use crate::adapters::terminal::{self, Place, Tab, Windows};
 use crate::config::profile::{desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Problem};
@@ -108,7 +108,7 @@ pub fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configu
     // The values of a project that is gone count no more.
     let project = project.filter(|project| project.is_dir());
     let context = project.map_or(Context::General, |project| {
-        Context::Folder(project.display().to_string())
+        Context::Root(project.display().to_string())
     });
     Configuration::load(&service.folders, &context).map_err(|error| {
         Failure::new(
@@ -167,9 +167,11 @@ fn in_the_windows(
     target: Target<'_>,
     windows: &Windows,
 ) -> Option<(Place, Option<String>)> {
+    let profiles = Profiles::load(service);
     let holds = |tab: &Tab| match target {
         Target::Session(session) => {
-            holds_the_session(tab, session, &service.sessions.socket_of(session))
+            let socket = service.sessions.socket_of(session);
+            holds_the_session(tab, session, &socket, &profiles)
         }
         Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.id.pid),
     };
@@ -185,14 +187,15 @@ fn in_the_windows(
 
 /// Whether a session runs in a tab: one that opened for it, or one where the user
 /// started it.
-pub fn holds_the_session(tab: &Tab, session: &Session, socket: &Path) -> bool {
+pub fn holds_the_session(tab: &Tab, session: &Session, socket: &Path, profiles: &Profiles) -> bool {
     if let Some(name) = &tab.session {
         return name == session.name.as_str();
     }
     // The process of an ended session can be another program now.
     session.is_live()
         && tab.processes.iter().any(|process| {
-            variable(process.pid, "AGENTS_ARMY_SOCKET").is_some_and(|own| Path::new(&own) == socket)
+            let process = processes::read(process.pid);
+            process.is_some_and(|process| profiles.is_one_of(&process, socket))
         })
 }
 

@@ -5,6 +5,8 @@
 #[path = "support/support.rs"]
 mod support;
 
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 use rustix::process::Signal;
@@ -387,6 +389,26 @@ fn a_session_whose_agent_nobody_can_tell_still_gets_its_texts() {
 
 // VERIFIES messages:idle-session-wakes-up
 #[test]
+fn a_command_that_cannot_reach_its_session_tries_again() {
+    let (world, agent) = world_with_one();
+    let socket = world.runtime_dir().join("sessions/one/sock");
+    let access = |mode| fs::set_permissions(&socket, Permissions::from_mode(mode)).unwrap();
+    access(0o000);
+    let wait = agent.start(&["message", "wait", "--exit-code", "2"], "");
+    let pid = wait_for("the start of the command", || {
+        waits(&agent).first().copied()
+    });
+    never_within(A_MOMENT, "the end of the command", || {
+        (!support::is_running(pid)).then_some(())
+    });
+    access(0o600);
+    wait_for("the next try", || is_asleep(pid).then_some(()));
+    let _ = world.user(&["message", "one", "The part is there."]).ok();
+    let _ = wait.wait().ends_with(2).says("The part is there.");
+}
+
+// VERIFIES messages:idle-session-wakes-up
+#[test]
 fn a_command_that_outlived_its_agent_does_not_wait_for_a_service() {
     let (world, agent) = world_with_one();
     world.service.stop();
@@ -595,4 +617,19 @@ fn the_exit_code_is_one_of_a_process() {
     let _ = agent
         .run(&["message", "wait", "--exit-code=255"])
         .ends_with(255);
+}
+
+// VERIFIES messages:idle-session-wakes-up
+#[test]
+fn the_command_ends_where_its_agent_is_no_session() {
+    let (world, agent) = world_with_one();
+    let wait = start(&agent);
+    world.service.stop();
+    std::fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    world.start_service();
+    assert!(!world.session_names().contains(&"one".to_owned()));
+    // The one that waited for the service, and a new one.
+    assert_eq!(wait.wait().ok().text(), "");
+    let ended = agent.run(&["message", "wait", "--exit-code=2"]).ok();
+    assert_eq!(ended.text(), "");
 }

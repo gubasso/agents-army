@@ -78,7 +78,8 @@ fn submodule(project: &Project, of: &Project) -> PathBuf {
 }
 
 /// The path of a section of a project stands for its repository with all of
-/// its worktrees. A `*` stands for text inside one folder name.
+/// its worktrees. A `*` stands for any text, a `/` included. A bare repository is
+/// no project, so no path stands for a worktree of it.
 #[track_caller]
 fn a_path_stands_for_its_repository(world: &World, shop: &Project, login: &Path) {
     let deep = world.project_at("~/Projects/deep/shop");
@@ -94,6 +95,7 @@ fn a_path_stands_for_its_repository(world: &World, shop: &Project, login: &Path)
         ("shop/lib", &lib),
         ("proj/login", &of_proj),
     ];
+    let all = ["shop", "shop@login", "deep/shop", "seal", "shop/lib"];
     let one = |path: &str| format!("[projects.\"{path}\"]\nagent = \"codex\"\n");
     let longer = "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n";
     let shorter = one("~/Projects/s*");
@@ -101,16 +103,18 @@ fn a_path_stands_for_its_repository(world: &World, shop: &Project, login: &Path)
     // the default.
     for (sections, holds) in [
         (one("~/Projects/shop"), &["shop", "shop@login"][..]),
-        (one("~/Projects/s*"), &["shop", "shop@login", "seal"]),
-        (one("~/Projects/*op"), &["shop", "shop@login"]),
         (
-            one("~/Projects/*"),
-            &["shop", "shop@login", "seal", "proj/login"],
+            one("~/Projects/s*"),
+            &["shop", "shop@login", "seal", "shop/lib"],
         ),
+        (one("~/Projects/*op"), &["shop", "shop@login", "deep/shop"]),
+        (one("~/Projects/*"), &all),
+        (one("*"), &all),
+        (one("*/shop"), &["shop", "shop@login", "deep/shop"]),
         (one("~/Projects/*/shop"), &["deep/shop"]),
-        (one("~/Pro*op"), &[]),
+        (one("~/Pro*op"), &["shop", "shop@login", "deep/shop"]),
         (one("~/Projects/shop/lib"), &["shop/lib"]),
-        (one("~/Projects/proj"), &["proj/login"]),
+        (one("~/Projects/proj"), &[]),
     ] {
         world.configure(&sections);
         for (name, folder) in &folders {
@@ -242,7 +246,8 @@ fn project_changes_nothing() {
     assert_eq!(lines_of(&list, "run.jobs"), ["default\t-\trun.jobs=4"]);
 }
 
-/// Each path of the file starts with `/` or `~/`. A pattern of `run.watch` is
+/// Each path of the file starts with `/` or `~/`, and the one of a project also
+/// with `*`. A pattern of `run.watch` is
 /// no path.
 #[track_caller]
 fn each_path_starts_at_a_root(world: &World, nothing_starts: &dyn Fn(u32, &str, &str)) {
@@ -250,7 +255,6 @@ fn each_path_starts_at_a_root(world: &World, nothing_starts: &dyn Fn(u32, &str, 
     let above = "\n".repeat(36);
     for (table, line) in [
         ("[projects]", "\"Projects/shop\" = { agent = \"claude\" }"),
-        ("[projects]", "\"*/shop\" = { agent = \"claude\" }"),
         ("[projects]", "\"~shop/Projects\" = { agent = \"claude\" }"),
         ("[places.projects]", "\"Projects/shop\" = \"2\""),
         ("[general]", "home = \"agents-army/home\""),
@@ -260,7 +264,7 @@ fn each_path_starts_at_a_root(world: &World, nothing_starts: &dyn Fn(u32, &str, 
         nothing_starts(38, CONFIG, "~/");
     }
     world.configure(
-        "[general]\nhome = \"~/agents\"\n[places.projects]\n\"/srv/*\" = \"2\"\n\
+        "[general]\nhome = \"~/agents\"\n[places.projects]\n\"/srv/*\" = \"2\"\n\"*/shop\" = \"3\"\n\
          [run]\nwatch = [\"src/\", \"*.nix\", \"!flake.nix\"]\n",
     );
     let _ = world.user(&["doctor", "config"]).ok();
@@ -382,8 +386,8 @@ fn mistake_is_found_before_the_start() {
     listing_refuses_each_mistake();
     missing_agent_stops_only_its_own_openings();
     missing_default_agent_has_no_stand_in();
-    missing_place_stops_each_opening();
-    missing_profile_stops_no_script_without_need();
+    missing_place_stops_each_opening_in_a_tab();
+    missing_profile_stops_no_script();
 }
 
 /// A mistake in an entry stops everything, as each one in `config.toml`.
@@ -475,20 +479,18 @@ fn listing_refuses_each_mistake() {
         let name = format!("{section}.{key}");
         listing_refuses(&name);
         let doctor = world.user(&["doctor", "config", "--json"]).ends_with(78);
-        // Without a terminal or a desktop, no session and no script starts.
-        let stops_all = section == "places";
-        let stopped = if stops_all { "everything" } else { &name };
         let report = doctor.json();
         let problems = report["problems"].as_array().unwrap();
         assert!(!problems.is_empty(), "{name}: {doctor}");
         for problem in problems {
             assert_eq!(problem["origin"], origin, "{name}: {doctor}");
             assert_eq!(problem["line"], 38, "{name}: {doctor}");
-            assert_eq!(problem["stops"], stopped, "{name}: {doctor}");
+            assert_eq!(problem["stops"], *name, "{name}: {doctor}");
         }
-        let doctor = world.user(&["doctor", "config"]).ends_with(78);
-        let warned = doctor.stdout.lines().any(|line| line == NOTHING_NEW);
-        assert_eq!(warned, stops_all, "{name}: {doctor}");
+        let _ = world
+            .user(&["doctor", "config"])
+            .ends_with(78)
+            .never_says(NOTHING_NEW);
     }
 }
 
@@ -571,18 +573,18 @@ fn missing_default_agent_has_no_stand_in() {
     }
 }
 
-/// A script needs no agent.
+/// A script needs no agent, no terminal, and no desktop.
 #[track_caller]
-fn missing_profile_stops_no_script_without_need() {
+fn missing_profile_stops_no_script() {
     let world = World::new();
     world.install_command_that_ends("serve", 0);
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
-    for (number, (section, key, runs)) in [
-        ("agents", "default", true),
-        ("ranks.worker", "agent", true),
-        ("places", "terminal", false),
-        ("places", "desktop", false),
+    for (number, (section, key)) in [
+        ("agents", "default"),
+        ("ranks.worker", "agent"),
+        ("places", "terminal"),
+        ("places", "desktop"),
     ]
     .into_iter()
     .enumerate()
@@ -592,43 +594,43 @@ fn missing_profile_stops_no_script_without_need() {
         world.configure(&format!("[{section}]\n{key} = \"nowhere\"\n"));
         let name = format!("{section}.{key}");
         let before = world.command_starts("serve").len();
-        let output = world.user(&["run", "--yes"]);
-        if runs {
-            let _ = output.ok();
-            assert_eq!(world.command_starts("serve").len(), before + 1, "{name}");
-        } else {
-            let _ = output.ends_with(78).says(&name);
-            assert_eq!(world.command_starts("serve").len(), before, "{name}");
-        }
+        let _ = world.user(&["run", "--yes"]).ok();
+        assert_eq!(world.command_starts("serve").len(), before + 1, "{name}");
     }
 }
 
-/// Each opening depends on the terminal and the desktop, also one that stays in
-/// the terminal of the user.
+/// An opening in the terminal of the user needs neither of the two profiles.
 #[track_caller]
-fn missing_place_stops_each_opening() {
+fn missing_place_stops_each_opening_in_a_tab() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let before = world.session_names();
-    let new = ["open", "worker", "--new", "--name", "late"];
-    for key in ["terminal", "desktop"] {
+    for (key, here) in [("terminal", &["--here"][..]), ("desktop", &[])] {
+        let before = world.session_names();
+        let late = format!("late-{key}");
+        let new = ["open", "worker", "--new", "--name", &late];
         world.configure(&format!(
             "{}[places]\n{key} = \"nowhere\"\n",
             "\n".repeat(36)
         ));
         let name = format!("places.{key}");
-        for place in [&["--tab"][..], &["--here"], &[]] {
+        let in_a_terminal = |place: &[&str]| {
             let words = [&["agents-army"], &new[..], place].concat();
-            let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
-            let code = terminal.wait_for_the_end();
-            assert_eq!(code, 78, "{words:?}: {}", terminal.screen());
-        }
+            world.in_terminal_with(&words, &shop.dir, WIDE, &[])
+        };
+        let terminal = in_a_terminal(&["--tab"]);
+        let code = terminal.wait_for_the_end();
+        assert_eq!(code, 78, "{name}: {}", terminal.screen());
         stops(&world, world.user_in(&shop.dir, &new), 38, &name);
         let words = [&new[..], &["--brief", "-"]].concat();
         stops(&world, captain.run_with_stdin(&words, BRIEF), 38, &name);
         assert_eq!(world.session_names(), before, "with {name}");
         assert_eq!(world.agents().len(), 1, "with {name}");
+        let terminal = in_a_terminal(here);
+        let agent = world.agent_on(&terminal);
+        world.wait_for_session(&late, "state", "idle");
+        agent.end();
+        terminal.wait_for_the_end();
     }
 }
 
@@ -818,7 +820,7 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
     let seal = world.project("seal");
     let lib = submodule(shop, &seal);
     let proj = bare_with_worktrees(world, &seal, "proj");
-    // No `.git` file names this git folder.
+    // A bare repository has no main checkout, so it is no project.
     let plain = world.path("~/Projects/plain.git");
     let folder = plain.display().to_string();
     seal.git(&["clone", "--quiet", "--bare", ".", &folder]);
@@ -826,7 +828,8 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
     let folder = of_plain.display().to_string();
     let words = ["worktree", "add", "--quiet", "-b", "login", &folder];
     seal.git_in(&plain, &words);
-    // `core.worktree` names a folder of another repository.
+    // `core.worktree` names a folder of another repository, so it does not count,
+    // and git does not record where the main checkout is.
     let far = world.path("~/Projects/far.git");
     let of_far = world.path("~/Projects/far");
     let git_folder = format!("--separate-git-dir={}", far.display());
@@ -834,20 +837,30 @@ fn context_names_the_root(world: &World, shop: &Project, login: &Path) {
     seal.git(&["clone", "--quiet", &git_folder, ".", &folder]);
     let other = shop.dir.display().to_string();
     seal.git_in(&far, &["config", "core.worktree", &other]);
+    let linked = world.path("~/Projects/far-login");
+    let folder = linked.display().to_string();
+    let words = ["worktree", "add", "--quiet", "-b", "login", &folder];
+    seal.git_in(&of_far, &words);
     for (folder, root) in [
         (deep.as_path(), &shop.dir),
         (login, &shop.dir),
         (&lib, &lib),
-        (&proj, &proj),
-        (&proj.join(".bare"), &proj),
-        (&proj.join("login"), &proj),
-        (&of_plain, &plain),
-        (&of_far, &far),
+        (&of_far, &of_far),
+        (&linked, &linked),
     ] {
         let root = root.display().to_string();
         assert_eq!(context(folder), root, "in {}", folder.display());
     }
-    assert_eq!(context(&world.path("~")), Value::Null);
+    let login = proj.join("login");
+    for folder in [
+        &world.path("~"),
+        &proj,
+        &proj.join(".bare"),
+        &login,
+        &of_plain,
+    ] {
+        assert_eq!(context(folder), Value::Null, "in {}", folder.display());
+    }
 }
 
 // VERIFIES config:list-shows-the-values-in-use
@@ -952,8 +965,15 @@ fn one_key_shows_every_level() {
     // The values of a section show as the keys that they replace, also in a
     // file with a mistake.
     let shop = world.project("shop");
-    let section = format!("projects.\"{}\"", shop.dir.display());
+    let folder = shop.dir.display().to_string();
+    let section = format!("projects.\"{folder}\"");
     let right = format!("[{section}]\nagent = \"claude\"\n");
+    world.configure(&right);
+    let words = ["config", "get", "agents.default", "--project", &folder];
+    let words = [&words[..], &["--all-levels", "--json"]].concat();
+    let levels = settings(&world.user(&words).ok());
+    let levels: Vec<&Value> = levels.iter().map(|setting| &setting["level"]).collect();
+    assert_eq!(levels, ["project", "default"]);
     for file in [right.clone(), format!("{right}[run]\njob = 8\n")] {
         world.configure(&file);
         for key in [

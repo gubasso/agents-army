@@ -60,6 +60,7 @@ fn help() -> Result<Exit, Failure> {
 fn dispatch(command: Command) -> Result<Exit, Failure> {
     match command {
         Command::Open(args) => sessions::open(args),
+        Command::Start(args) => sessions::start(args),
         Command::Focus(args) => sessions::focus(args),
         Command::List(args) => sessions::list(args),
         Command::Whoami(args) => sessions::whoami(&args),

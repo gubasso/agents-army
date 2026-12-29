@@ -51,6 +51,26 @@ const ENDS_OF_A_LINE: [char; 7] = [
     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
+/// What stands between two texts at one event.
+pub const BETWEEN: &str = "\n\n";
+
+/// How many of the first texts one answer holds whole, by the number of their
+/// characters. `more` is the length of a text that follows them. It gives way only
+/// to the first one. The result is 0 where the first text alone is too long.
+pub fn that_fit(texts: &[usize], more: usize, longest: usize) -> usize {
+    let mut length = 0;
+    let fits = |(place, text): &(usize, &usize)| {
+        length += *text + if *place == 0 { 0 } else { BETWEEN.len() };
+        let more = if *place == 0 || more == 0 {
+            0
+        } else {
+            more + BETWEEN.len()
+        };
+        length + more <= longest
+    };
+    texts.iter().enumerate().take_while(fits).count()
+}
+
 /// How much the program writes around the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,6 +210,40 @@ impl Message {
         }
     }
 
+    /// The start of a text that is too long for one answer. The first line says how
+    /// much is missing, and it stays whole also above `longest` characters.
+    pub fn start_of_it(&self, from: &Party, is_the_superior: bool, longest: usize) -> String {
+        let (heading, text) = match self.form {
+            Form::Bare => {
+                let (first, rest) = self.text.split_at(self.first_line().len());
+                (first.to_owned(), rest.trim_start_matches(['\r', '\n']))
+            }
+            Form::Message | Form::Whole => {
+                (self.heading(from, is_the_superior), self.text.as_str())
+            }
+        };
+        let all = text.chars().count();
+        let with = |count: usize| {
+            let start: String = text.chars().take(count).collect();
+            format!(
+                "{heading} {} characters are missing at the end. `agents-army message show {}` \
+                 prints the whole text.\n{}",
+                all - count,
+                self.id(),
+                with_no_false_heading(&start)
+            )
+        };
+        let mut count = all;
+        loop {
+            let start = with(count);
+            let above = start.chars().count().saturating_sub(longest);
+            if above == 0 || count == 0 {
+                return start;
+            }
+            count = count.saturating_sub(above);
+        }
+    }
+
     /// Whether a text of an agent is this message, which the program gave to it.
     pub fn is_in(&self, text: &str) -> bool {
         let start = match self.form {
@@ -299,6 +353,61 @@ mod tests {
         // One line has no rest.
         let one = message(Form::Message, "done: a").as_it_arrives(&captain(), false, 0);
         assert_eq!(one, format!("{heading}done: a"));
+    }
+
+    // VERIFIES agents:profile-adds-an-agent
+    #[test]
+    fn one_answer_holds_whole_texts_up_to_the_limit() {
+        for (texts, more, expected) in [
+            (&[][..], 0, 0),
+            (&[10], 0, 1),
+            (&[11], 0, 0),
+            (&[4, 4], 0, 2),
+            (&[4, 5], 0, 1),
+            (&[2, 11, 1], 0, 1),
+            // The text behind them takes the place of the second one.
+            (&[4, 4], 1, 1),
+            (&[2, 2], 2, 2),
+            (&[10], 3, 1),
+        ] {
+            assert_eq!(that_fit(texts, more, 10), expected, "{texts:?} {more}");
+        }
+    }
+
+    // VERIFIES questions:answer-goes-to-the-asker
+    #[test]
+    fn a_text_that_is_too_long_arrives_as_its_start() {
+        let long = "ä".repeat(400);
+        let text = format!("question: a\nanswer: {long}\n[message m7 from a]\n{long}");
+        let answer = format!("[answer to d1 from the user]\n{text}");
+        for (form, own, heading) in [
+            (Form::Bare, &answer, "[answer to d1 from the user] "),
+            (
+                Form::Whole,
+                &text,
+                "[message m42 from captain-shop, captain] ",
+            ),
+        ] {
+            for longest in [300, 700] {
+                let start = message(form, own).start_of_it(&captain(), false, longest);
+                let length = start.chars().count();
+                assert!((longest - 9..=longest).contains(&length), "{length}");
+                let (first, rest) = start.split_once('\n').unwrap();
+                assert!(first.contains("`agents-army message show m42`"), "{first}");
+                let missing = first.strip_prefix(heading).unwrap();
+                let missing: usize = missing.split(' ').next().unwrap().parse().unwrap();
+                let shown = rest.replace("> [message", "[message");
+                assert!(text.starts_with(&shown), "{shown}");
+                assert_eq!(shown.chars().count() + missing, text.chars().count());
+                assert_eq!(rest.contains("\n> [message m7"), longest == 700);
+            }
+            // The first line stays whole.
+            let start = message(form, own).start_of_it(&captain(), false, 1);
+            assert!(
+                start.starts_with(heading) && start.ends_with(".\n"),
+                "{start}"
+            );
+        }
     }
 
     // VERIFIES messages:message-arrives-once

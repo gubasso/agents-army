@@ -204,6 +204,32 @@ fn the_end_of_a_silent_agent_ends_its_item() {
     assert_eq!(world.session("one")["state"], "ended");
 }
 
+// VERIFIES agents:missing-events-are-found
+#[test]
+fn the_end_of_another_program_ends_no_item() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    let shop = world.project("shop");
+    // It is older than the agent, and holds the variable of the same session.
+    let socket = world.runtime_dir().join("sessions/one/sock");
+    let mut other = std::process::Command::new("sleep")
+        .arg("600")
+        .env("AGENTS_ARMY_SOCKET", socket)
+        .spawn()
+        .unwrap();
+    let agent = open(&world, &shop.dir, "one", "robin");
+    agent.start_turn("Go on.");
+    agent.end_turn();
+    let _ = world.wait_for_item("stuck", Some("one"));
+    other.kill().unwrap();
+    other.wait().unwrap();
+    never_within(Duration::from_millis(1500), "the end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    agent.kill();
+    wait_for_no_item(&world);
+}
+
 // VERIFIES agents:stuck-session-is-noticed
 #[test]
 fn a_damaged_number_stops_no_item() {

@@ -1,5 +1,6 @@
 //! The rules of the program, and the rule files of the user, which change them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
@@ -10,11 +11,11 @@ use toml::de::DeValue;
 
 use super::check::{holds_a_secret, line_at, read};
 use super::key::{most_similar, nearest};
-use super::levels::forms_of;
+use super::levels::{forms_of, project_at};
 use super::problem::{Problem, place};
 use crate::adapters::files;
 use crate::adapters::folders::Folders;
-use crate::domain::path_pattern::{PathPattern, fits, share_a_path};
+use crate::domain::path_pattern::{ProjectPath, fits_the_project};
 use crate::domain::rank::Rank;
 use crate::domain::rule::{Change, Rule, SHIPPED, with_changes};
 
@@ -115,45 +116,25 @@ struct Table {
     change: Change,
     line: usize,
     /// The paths of the projects, or `None` for each project.
-    projects: Option<Vec<PathPattern>>,
+    projects: Option<Vec<ProjectPath>>,
 }
 
 impl Rules {
     /// Read the files now, so that each change counts for the next action. A table
     /// with a mistake changes nothing.
     pub fn load(folders: &Folders, project: Option<&str>) -> Self {
-        let mut problems = Vec::new();
-        let mut all = Vec::new();
-        for file in files_of_the_user(folders, &mut problems) {
-            let origin = file.display().to_string();
-            match files::read(&file, files::BY_HAND) {
-                Ok(text) => all.extend(tables(&origin, &text.unwrap_or_default(), &mut problems)),
-                Err(error) => problems.push(unreadable(&origin, &error)),
-            }
-        }
-        let mut known: Vec<String> = FILES.iter().map(|(name, _)| (*name).to_owned()).collect();
-        let is_new = |table: &&Table| table.change.text.is_some();
-        known.extend(
-            all.iter()
-                .filter(is_new)
-                .map(|table| table.change.name.clone()),
+        let (all, mut problems) = right_tables(folders);
+        let pairs = conflicts(folders, project, &all);
+        problems.extend(
+            pairs
+                .iter()
+                .map(|(earlier, later)| all[*later].against(&all[*earlier])),
         );
-        all.retain(|table| {
-            let problem = table.names_no_rule(&known);
-            let is_right = problem.is_none();
-            problems.extend(problem);
-            is_right
+        let wrong: BTreeSet<usize> = pairs.into_iter().flat_map(<[usize; 2]>::from).collect();
+        let own = all.into_iter().enumerate().filter(|(number, table)| {
+            !wrong.contains(number) && table.changes_this(folders, project)
         });
-        without_conflicts(folders, &mut all, &mut problems);
-        let holds = |table: &Table| match (&table.projects, project) {
-            (None, _) => true,
-            (Some(_), None) => false,
-            (Some(paths), Some(project)) => {
-                let mut forms = paths.iter().flat_map(|path| forms_of(folders, path));
-                forms.any(|form| fits(&form, project))
-            }
-        };
-        let changes = all.into_iter().filter(holds).map(|table| table.change);
+        let changes = own.map(|(_, table)| table.change);
         Self {
             rules: with_changes(ALL_SHIPPED.clone(), changes),
             problems,
@@ -165,6 +146,48 @@ impl Rules {
         let own = self.rules.iter().filter(|rule| rule.ranks.contains(&rank));
         own.cloned().collect()
     }
+}
+
+/// Each conflict in a project that exists and that a path of a rule file names without
+/// a star. No search of the disk finds the other projects.
+pub fn conflicts_in_named_projects(folders: &Folders) -> Vec<Problem> {
+    let (all, _) = right_tables(folders);
+    let paths = all.iter().filter_map(|table| table.projects.as_ref());
+    let named = paths.flatten().filter_map(|path| project_at(folders, path));
+    let projects: BTreeSet<String> = named.collect();
+    let of_one = |project: &String| conflicts(folders, Some(project), &all);
+    let pairs: BTreeSet<(usize, usize)> = projects.iter().flat_map(of_one).collect();
+    let pairs = pairs.into_iter();
+    pairs
+        .map(|(earlier, later)| all[later].against(&all[earlier]))
+        .collect()
+}
+
+/// The tables of every file that have no mistake of their own, and each mistake.
+fn right_tables(folders: &Folders) -> (Vec<Table>, Vec<Problem>) {
+    let mut problems = Vec::new();
+    let mut all = Vec::new();
+    for file in files_of_the_user(folders, &mut problems) {
+        let origin = file.display().to_string();
+        match files::read(&file, files::BY_HAND) {
+            Ok(text) => all.extend(tables(&origin, &text.unwrap_or_default(), &mut problems)),
+            Err(error) => problems.push(unreadable(&origin, &error)),
+        }
+    }
+    let mut known: Vec<String> = FILES.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let is_new = |table: &&Table| table.change.text.is_some();
+    known.extend(
+        all.iter()
+            .filter(is_new)
+            .map(|table| table.change.name.clone()),
+    );
+    all.retain(|table| {
+        let problem = table.names_no_rule(&known);
+        let is_right = problem.is_none();
+        problems.extend(problem);
+        is_right
+    });
+    (all, problems)
 }
 
 /// The rule files in the order of their names. A missing folder holds none.
@@ -296,7 +319,7 @@ impl Form<'_> {
                 change.ranks.is_some()
             }
             "projects" => {
-                table.projects = list(value, |path| PathPattern::parse(path).ok());
+                table.projects = list(value, |path| ProjectPath::parse(path).ok());
                 table.projects.is_some()
             }
             "off" => {
@@ -346,7 +369,7 @@ fn accepted(field: &str) -> String {
             Rank::ALL.map(Rank::name).join(", ")
         ),
         "projects" => {
-            "a list of paths, and each one starts with `/` or `~/`, such as `~/Projects/shop`"
+            "a list of paths, and each one starts with `/`, `~/`, or `*`, such as `~/Projects/shop`"
                 .to_owned()
         }
         _ => "one of true, false".to_owned(),
@@ -361,6 +384,26 @@ fn list<T>(value: &toml::Value, parse: impl Fn(&str) -> Option<T>) -> Option<Vec
 }
 
 impl Table {
+    /// Whether the table holds for this project, or for each one where the context names
+    /// none.
+    fn changes_this(&self, folders: &Folders, project: Option<&str>) -> bool {
+        let Some(paths) = &self.projects else {
+            return true;
+        };
+        // A path counts as it is written and without links.
+        let mut forms = paths.iter().flat_map(|path| forms_of(folders, path));
+        project.is_some_and(|project| forms.any(|path| fits_the_project(&path, project)))
+    }
+
+    /// The mistake of a table that changes a rule for the same project as an earlier one.
+    fn against(&self, earlier: &Self) -> Problem {
+        let name = &self.change.name;
+        let other = place(&earlier.change.source, Some(earlier.line));
+        let message = format!("`{other}` changes the rule `{name}` for the same project");
+        let fix = format!("remove `{name}`, or give both tables other `projects`");
+        Problem::of_everything(&self.change.source, Some(self.line), message, &fix)
+    }
+
     /// The mistake of a table that changes a rule which does not exist.
     fn names_no_rule(&self, known: &[String]) -> Option<Problem> {
         let name = &self.change.name;
@@ -385,49 +428,20 @@ impl Table {
     }
 }
 
-/// Take out the tables of two files that change one rule for the same project.
-fn without_conflicts(folders: &Folders, all: &mut Vec<Table>, problems: &mut Vec<Problem>) {
-    let forms: Vec<Option<Vec<String>>> = all
-        .iter()
-        .map(|table| {
-            let paths = table.projects.as_ref()?.iter();
-            Some(paths.flat_map(|path| forms_of(folders, path)).collect())
-        })
-        .collect();
-    let mut is_right = vec![true; all.len()];
-    for (later, table) in all.iter().enumerate() {
-        let conflict = (0..later).find(|earlier| {
-            all[*earlier].change.name == table.change.name
-                && meet(forms[*earlier].as_deref(), forms[later].as_deref())
-        });
-        let Some(earlier) = conflict else {
-            continue;
-        };
-        is_right[earlier] = false;
-        is_right[later] = false;
-        let (name, other) = (&table.change.name, &all[earlier]);
-        let other = place(&other.change.source, Some(other.line));
-        let message = format!("`{other}` changes the rule `{name}` for the same project");
-        let fix = format!("remove `{name}`, or give both tables other `projects`");
-        let source = &table.change.source;
-        problems.push(Problem::of_everything(
-            source,
-            Some(table.line),
-            message,
-            &fix,
-        ));
+/// The tables that change one rule for this project, or for each project where the
+/// context names none. Each later one stands with the first one before it.
+fn conflicts(folders: &Folders, project: Option<&str>, all: &[Table]) -> Vec<(usize, usize)> {
+    let mut first = BTreeMap::new();
+    let mut found = Vec::new();
+    for (number, table) in all.iter().enumerate() {
+        if table.changes_this(folders, project) {
+            let earlier = *first.entry(&table.change.name).or_insert(number);
+            if earlier != number {
+                found.push((earlier, number));
+            }
+        }
     }
-    let mut is_right = is_right.into_iter();
-    all.retain(|_| is_right.next().unwrap_or(true));
-}
-
-/// Whether two tables can hold for one project.
-fn meet(one: Option<&[String]>, other: Option<&[String]>) -> bool {
-    let (Some(one), Some(other)) = (one, other) else {
-        return true;
-    };
-    one.iter()
-        .any(|path| other.iter().any(|other| share_a_path(path, other)))
+    found
 }
 
 #[cfg(test)]
@@ -543,11 +557,11 @@ mod tests {
     // VERIFIES rules:user-changes-any-rule
     #[test]
     fn a_project_is_a_full_path() {
-        for path in ["shop", "./shop", "../shop", "*/shop", "~shop", ""] {
+        for path in ["shop", "./shop", "../shop", "~shop", ""] {
             let text = format!("[a]\ntext = \"x\"\nprojects = [\"~/one\", \"{path}\"]");
-            has_one_problem(&text, 3, "`/` or `~/`");
+            has_one_problem(&text, 3, "`/`, `~/`, or `*`");
         }
-        for path in ["/srv/shop", "~/shop", "/srv/*"] {
+        for path in ["/srv/shop", "~/shop", "/srv/*", "*/shop"] {
             let text = format!("[a]\ntext = \"x\"\nprojects = [\"{path}\"]");
             assert_eq!(problems(&[("mine.toml", &text)]), []);
         }
@@ -589,36 +603,89 @@ mod tests {
     #[test]
     fn two_files_share_no_rule_of_one_project() {
         let table = |projects: &str| format!("[name-stays]\ntext = \"x\"\n{projects}");
-        let conflicts = |one: &str, other: &str| {
-            let files = [table(one), table(other)];
-            problems(&[("a.toml", &files[0]), ("b.toml", &files[1])])
+        let files = |one: &str, other: &str| {
+            let (one, other) = (table(one), table(other));
+            home(&[("a.toml", &one), ("b.toml", &other)])
         };
-        for (one, other) in [
-            ("", ""),
-            ("", "projects = [\"~/shop\"]"),
+        let in_the_home = |home: &TempDir, name: &str| home.path().join(name).display().to_string();
+        let make = |home: &TempDir, name: &str| {
+            let git = home.path().join(name).join(".git");
+            fs::create_dir_all(&git).unwrap();
+            fs::write(git.join("HEAD"), "").unwrap();
+        };
+        // The two files, the projects that exist, the one of the caller, and whether
+        // the files are a mistake.
+        for (one, other, there, own, is_wrong) in [
+            ("", "", &[][..], None, true),
+            ("", "\"~/shop\"", &["shop"], None, false),
+            ("", "\"~/shop\"", &["shop"], Some("shop"), true),
+            ("", "\"~/shop\"", &[], None, false),
+            ("", "\"~/s*\"", &["shop"], None, false),
+            ("", "\"~/s*\"", &["shop"], Some("shop"), true),
             (
-                "projects = [\"~/shop\"]",
-                "projects = [\"~/blog\", \"~/s*\"]",
+                "\"~/shop\"",
+                "\"~/blog\", \"~/s*\"",
+                &["shop"],
+                Some("shop"),
+                true,
+            ),
+            (
+                "\"~/shop\"",
+                "\"~/blog\", \"~/s*\"",
+                &["shop", "blog"],
+                Some("blog"),
+                false,
+            ),
+            (
+                "\"~/*/a\"",
+                "\"~/shop/*\"",
+                &["shop/a"],
+                Some("shop/a"),
+                true,
+            ),
+            (
+                "\"~/*/a\"",
+                "\"~/shop/*\"",
+                &["shop/b"],
+                Some("shop/b"),
+                false,
+            ),
+            (
+                "\"~/shop\"",
+                "\"~/blog\"",
+                &["shop", "blog"],
+                Some("shop"),
+                false,
             ),
         ] {
-            let all = conflicts(one, other);
-            assert_eq!(all.len(), 1, "{all:?}");
-            assert_eq!((all[0].0.as_str(), all[0].1), ("b.toml", 1));
-            assert!(all[0].2.contains("a.toml:1"), "{all:?}");
+            let paths = |text: &str| {
+                let projects = format!("projects = [{text}]");
+                if text.is_empty() {
+                    String::new()
+                } else {
+                    projects
+                }
+            };
+            let (home, folders) = files(&paths(one), &paths(other));
+            for name in there {
+                make(&home, name);
+            }
+            let own = own.map(|name| in_the_home(&home, name));
+            let all = Rules::load(&folders, own.as_deref()).problems;
+            assert_eq!(all.len(), usize::from(is_wrong), "{one} {other}: {all:?}");
+            if let Some(problem) = all.first() {
+                assert!(problem.origin.ends_with("b.toml"), "{problem:?}");
+                assert_eq!(problem.line, Some(1));
+                assert!(problem.message.contains("a.toml:1"), "{problem:?}");
+            }
         }
-        assert_eq!(
-            conflicts("projects = [\"~/shop\"]", "projects = [\"~/blog\"]"),
-            []
-        );
         // A link is the same project as its target.
-        let (one, other) = (
-            table("projects = [\"~/shop\"]"),
-            table("projects = [\"~/link\"]"),
-        );
-        let (home, folders) = home(&[("a.toml", &one), ("b.toml", &other)]);
-        fs::create_dir(home.path().join("shop")).unwrap();
+        let (home, folders) = files("projects = [\"~/shop\"]", "projects = [\"~/link\"]");
+        make(&home, "shop");
         std::os::unix::fs::symlink(home.path().join("shop"), home.path().join("link")).unwrap();
-        assert_eq!(Rules::load(&folders, None).problems.len(), 1);
+        let shop = in_the_home(&home, "shop");
+        assert_eq!(Rules::load(&folders, Some(&shop)).problems.len(), 1);
+        assert_eq!(conflicts_in_named_projects(&folders).len(), 1);
     }
 
     // VERIFIES rules:user-changes-any-rule
@@ -629,6 +696,7 @@ mod tests {
         assert_eq!(new_ones(&folders, None), ["b"]);
         assert_eq!(new_ones(&folders, Some("/one")), ["a", "b"]);
         assert_eq!(new_ones(&folders, Some("/two")), ["a", "b"]);
+        assert_eq!(new_ones(&folders, Some("/two/three")), ["a", "b"]);
         assert_eq!(new_ones(&folders, Some("/one/two")), ["b"]);
     }
 

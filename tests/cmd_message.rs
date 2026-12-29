@@ -61,6 +61,18 @@ fn is_delivered(world: &World, line: &str) -> bool {
     one["delivered"].as_bool().unwrap()
 }
 
+/// Install the agent `robin`, which takes `longest` characters of an event.
+fn install_robin_with_a_limit(world: &World, longest: usize) {
+    let robin = AgentProfile::new("robin").way(Way::Event);
+    world.install_agent(&robin);
+    let own = "way = \"event\"\n";
+    let profile = robin.toml();
+    assert!(profile.contains(own), "{profile}");
+    let place = "~/.config/agents-army/agents/robin.toml";
+    let other = format!("{own}longest = {longest}\n");
+    world.write(place, &profile.replace(own, &other));
+}
+
 /// Install the agent `robin`, which gets its messages through the command `giver`.
 fn install_robin_with_a_giver(world: &World) {
     let robin = AgentProfile::new("robin").way(Way::Command);
@@ -353,6 +365,31 @@ fn an_agent_of_the_user_needs_a_command_with_no_folder_of_a_session() {
     });
     robin.start_turn("Go on.");
     arrives_once(&robin, "The second text.");
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn an_agent_that_two_profiles_fit_gets_its_texts_later() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("robin").way(Way::Event));
+    let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
+    let name = world.unknown_session(&shop.dir);
+    // Both profiles find the conversation of the next event.
+    let text = world.read("~/.config/agents-army/agents/robin.toml");
+    let other = "~/.config/agents-army/agents/wren.toml";
+    world.write(other, &text);
+    robin.start_turn("Hello.");
+    robin.end_turn();
+    assert_eq!(world.session(&name)["agent"], "unknown");
+    let output = world.user(&["message", &name, "The first text."]).ok();
+    let _ = output.says("next event");
+    robin.start_turn("Go on.");
+    robin.end_turn();
+    assert_eq!(count(&robin, "The first text."), 0);
+    std::fs::remove_file(world.path(other)).unwrap();
+    robin.start_turn("Go on.");
+    arrives_once(&robin, "The first text.");
 }
 
 // VERIFIES messages:message-starts-with-its-state
@@ -874,4 +911,92 @@ fn a_name_that_no_session_can_have_is_a_wrong_use() {
             let _ = world.user(words).ends_with(code);
         }
     }
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn one_event_carries_whole_texts_up_to_the_limit() {
+    let world = World::new();
+    install_robin_with_a_limit(&world, 300);
+    let shop = world.project("shop");
+    let robin = open(&world, &shop.dir, "robin", "robin");
+    robin.wait_until_idle();
+    let texts = ["first", "second", "third"].map(|word| format!("{word} {}", "x".repeat(100)));
+    for text in &texts {
+        send(&world, "robin", text);
+    }
+    robin.start_turn("Go on.");
+    let seen = |robin: &Agent| texts.each_ref().map(|text| count(robin, text));
+    assert_eq!(seen(&robin), [1, 1, 0]);
+    assert!(!is_delivered(&world, &texts[2]));
+    robin.end_turn();
+    let _ = robin.wait_for_message("third");
+    assert_eq!(seen(&robin), [1, 1, 1]);
+}
+
+// VERIFIES questions:answer-goes-to-the-asker
+// VERIFIES questions:helper-takes-a-question
+#[test]
+fn a_text_above_the_limit_arrives_as_its_start() {
+    let world = World::new();
+    install_robin_with_a_limit(&world, 400);
+    let shop = world.project("shop");
+    let words = ["open", "captain", "--name", "robin", "--agent", "robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("robin", "state", "idle");
+    let robin = world.agent("robin");
+    let words = [
+        "open",
+        "aide",
+        "--superior",
+        "robin",
+        "--name",
+        "aide-robin-a",
+        "--scope",
+        "way",
+        "--agent",
+        "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("aide-robin-a", "state", "idle");
+    let aide = world.agent("aide-robin-a");
+    robin.wait_until_idle();
+    let context = format!("{} the end of the context", "y".repeat(500));
+    let ask = ["ask", "Which way?", "--context", &context, "--open"];
+    let id = robin.run(&ask).ok().stdout.trim().replace("id=", "");
+    let _ = world.user(&["assign", &id, "aide-robin-a"]).ok();
+    let long = format!("{} the end of the answer", "z".repeat(500));
+    let _ = world.user(&["answer", &id, &long]).ok();
+    for (agent, start, end) in [
+        (&aide, "[message m", "the end of the context"),
+        (&robin, "[answer to d", "the end of the answer"),
+    ] {
+        agent.start_turn("Go on.");
+        let text = agent.wait_for_message("characters are missing");
+        assert!(text.starts_with(start) && !text.contains(end), "{text}");
+        assert!(text.chars().count() <= 400, "{text}");
+        let (first, _) = text.split_once('\n').unwrap();
+        let command = first.split("agents-army message show ").nth(1).unwrap();
+        let number = command.split('`').next().unwrap();
+        // The command that the first line names prints the rest.
+        let _ = agent.run(&["message", "show", number]).ok().says(end);
+    }
+}
+
+// VERIFIES questions:reminder-is-short
+#[test]
+fn the_start_of_a_text_leaves_a_place_for_the_reminder() {
+    let world = World::new();
+    install_robin_with_a_limit(&world, 400);
+    let shop = world.project("shop");
+    let words = ["open", "captain", "--name", "robin", "--agent", "robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("robin", "state", "idle");
+    let robin = world.agent("robin");
+    let _ = robin.ask("Which way?");
+    send(&world, "robin", &"z".repeat(1000));
+    robin.start_turn("Go on.");
+    let text = robin.wait_for_message("characters are missing");
+    assert!(text.contains("1 item waits"), "{text}");
+    assert!(text.chars().count() <= 400, "{text}");
 }

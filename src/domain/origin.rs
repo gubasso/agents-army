@@ -16,20 +16,19 @@ pub enum Lead {
 pub enum Origin<T> {
     /// A session in the records.
     Session(T),
-    /// The user started it by hand, or its session left the records.
+    /// The user started it by hand, or this service has no session of it.
     NoSession,
-    /// Another service has its session, or nobody can tell.
+    /// Nobody can tell.
     Unknown,
 }
 
 /// The origin of an agent. `leads` start with the agent, and go on with each process
 /// above it. The nearest socket counts, because a program can start the agent of a
 /// session without the variable, and keep it itself. Where no process keeps it, nothing
-/// here leads to the session. `folder` holds the socket of each session of this service.
+/// here leads to the session.
 pub fn origin_of<T>(
     leads: impl IntoIterator<Item = Lead>,
     session_with: impl Fn(&Path) -> Option<T>,
-    folder: &Path,
 ) -> Origin<T> {
     let mut leads = leads.into_iter().peekable();
     // A process above it can belong to the system, and then says nothing.
@@ -39,10 +38,9 @@ pub fn origin_of<T>(
         Lead::Missing | Lead::Unreadable => None,
     });
     let session = nearest.as_deref().and_then(session_with);
-    let is_of_this_service = nearest.is_none_or(|socket| socket.starts_with(folder));
     match session {
         Some(session) => Origin::Session(session),
-        None if is_hidden || !is_of_this_service => Origin::Unknown,
+        None if is_hidden => Origin::Unknown,
         None => Origin::NoSession,
     }
 }
@@ -53,7 +51,7 @@ mod tests {
 
     fn origin(leads: &[Lead]) -> Origin<&'static str> {
         let known = |socket: &Path| (socket == Path::new("/run/own/one/sock")).then_some("one");
-        origin_of(leads.iter().cloned(), known, Path::new("/run/own"))
+        origin_of(leads.iter().cloned(), known)
     }
 
     fn socket(path: &str) -> Lead {
@@ -84,6 +82,8 @@ mod tests {
             vec![Lead::Missing, Lead::Unreadable],
             vec![socket("/run/own/gone/sock")],
             vec![socket("/run/own/gone/sock"), socket("/run/own/one/sock")],
+            // Another service has this session.
+            vec![Lead::Missing, socket("/run/other/one/sock")],
         ] {
             assert_eq!(origin(&leads), Origin::NoSession, "{leads:?}");
         }
@@ -95,9 +95,6 @@ mod tests {
         for leads in [
             vec![Lead::Unreadable],
             vec![Lead::Unreadable, socket("/run/own/gone/sock")],
-            vec![socket("/run/other/one/sock")],
-            vec![socket("/run/own-2/one/sock")],
-            vec![Lead::Missing, socket("/run/other/one/sock")],
         ] {
             assert_eq!(origin(&leads), Origin::Unknown, "{leads:?}");
         }

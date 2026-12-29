@@ -1,5 +1,6 @@
 //! The version of an outside program.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::sync::LazyLock;
 
@@ -30,40 +31,88 @@ fn expression(text: &str) -> Regex {
     Regex::new(text).expect("the text is a regular expression")
 }
 
-/// The numbers of a version, such as 2.1.335. A word after them, such as `-rc1`,
-/// does not count.
+/// The words of a text that can be a version.
+static WORDS: LazyLock<Regex> = LazyLock::new(|| expression("[0-9A-Za-z.]+"));
+
+/// The mark of a pre-release directly behind the numbers, such as `-rc.1`.
+static MARK: LazyLock<Regex> = LazyLock::new(|| expression("^-([0-9A-Za-z.-]+)"));
+
+/// A version, such as 2.1.335 or 1.2.3-rc.1. Each other word after the numbers does
+/// not count.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub struct Version(Vec<u64>);
+pub struct Version {
+    numbers: Vec<u64>,
+    /// The parts of the mark of a pre-release, or none for a release.
+    mark: Vec<Part>,
+}
+
+/// One part of a mark, in the order of semantic versions: a number goes before a word.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Number(u64),
+    Word(String),
+}
+
+impl Part {
+    fn of(text: &str) -> Self {
+        let is_a_number = text.bytes().all(|sign| sign.is_ascii_digit());
+        let number = is_a_number.then(|| text.parse().ok()).flatten();
+        number.map_or_else(|| Self::Word(text.to_owned()), Self::Number)
+    }
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => number.fmt(out),
+            Self::Word(word) => word.fmt(out),
+        }
+    }
+}
 
 impl Version {
     /// The first version in a text, such as the output of `robin --version`. A
     /// number with a dot goes before one without.
     pub fn find(text: &str) -> Option<Self> {
         let text = CODE.replace_all(text, "");
-        let words = text.split(|one: char| !one.is_ascii_alphanumeric() && one != '.');
-        let all: Vec<Self> = words.filter_map(Self::of_a_word).collect();
-        let with_a_dot = all.iter().find(|version| version.0.len() > 1);
+        let words = WORDS.find_iter(&text);
+        let all: Vec<Self> = words
+            .filter_map(|word| Self::of_a_word(word.as_str(), &text[word.end()..]))
+            .collect();
+        let with_a_dot = all.iter().find(|version| version.numbers.len() > 1);
         with_a_dot.or_else(|| all.first()).cloned()
     }
 
-    fn of_a_word(word: &str) -> Option<Self> {
+    /// The version in a word. `rest` is the text behind the word.
+    fn of_a_word(word: &str, rest: &str) -> Option<Self> {
         let parts = WORD.captures(word)?;
-        let numbers = parts.iter().skip(1).flatten().next()?;
-        let numbers: Result<Vec<u64>, _> = numbers.as_str().split('.').map(str::parse).collect();
-        numbers.ok().map(Self)
+        let found = parts.iter().skip(1).flatten().next()?;
+        let numbers: Result<Vec<u64>, _> = found.as_str().split('.').map(str::parse).collect();
+        let mark = MARK.captures(rest).filter(|_| found.end() == word.len());
+        let mark = mark.and_then(|mark| mark.get(1));
+        let mark = mark.map_or("", |mark| mark.as_str()).split('.');
+        Some(Self {
+            numbers: numbers.ok()?,
+            mark: mark.filter(|part| !part.is_empty()).map(Part::of).collect(),
+        })
     }
 
     /// Whether this version is the lowest one that works, or a later one. A
-    /// missing number is 0.
+    /// missing number is 0, and a pre-release is older than its release.
     pub fn is_at_least(&self, lowest: &Self) -> bool {
-        let length = self.0.len().max(lowest.0.len());
+        let length = self.numbers.len().max(lowest.numbers.len());
         let whole = |version: &Self| {
-            let mut numbers = version.0.clone();
+            let mut numbers = version.numbers.clone();
             numbers.resize(length, 0);
             numbers
         };
-        whole(self) >= whole(lowest)
+        let of_the_marks = || match (self.mark.is_empty(), lowest.mark.is_empty()) {
+            (false, false) => self.mark.cmp(&lowest.mark),
+            (own, other) => own.cmp(&other),
+        };
+        let order = whole(self).cmp(&whole(lowest)).then_with(of_the_marks);
+        order != Ordering::Less
     }
 }
 
@@ -77,8 +126,13 @@ impl TryFrom<String> for Version {
 
 impl fmt::Display for Version {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let numbers: Vec<String> = self.0.iter().map(u64::to_string).collect();
-        out.write_str(&numbers.join("."))
+        let numbers: Vec<String> = self.numbers.iter().map(u64::to_string).collect();
+        out.write_str(&numbers.join("."))?;
+        if self.mark.is_empty() {
+            return Ok(());
+        }
+        let mark: Vec<String> = self.mark.iter().map(Part::to_string).collect();
+        write!(out, "-{}", mark.join("."))
     }
 }
 
@@ -91,7 +145,11 @@ mod tests {
         for (text, expected) in [
             ("2.1.335 (Robin Code)\n", Some("2.1.335")),
             ("robin-cli 0.133.0", Some("0.133.0")),
-            ("robin v1.2.3-rc1", Some("1.2.3")),
+            ("robin v1.2.3-rc1", Some("1.2.3-rc1")),
+            ("robin (1.2.3-rc.1).", Some("1.2.3-rc.1")),
+            ("robin 1.2.3 - new", Some("1.2.3")),
+            ("robin 1.2.3-, new", Some("1.2.3")),
+            ("robin 1.2.3+build.7", Some("1.2.3")),
             ("robin 1.2.3rc1", Some("1.2.3")),
             ("Robin 2, build 4.0.1.", Some("4.0.1")),
             ("robin 7", Some("7")),
@@ -138,5 +196,32 @@ mod tests {
         assert!(is_enough("3", "2.1.335"));
         assert!(!is_enough("2.1.99", "2.1.335"));
         assert!(!is_enough("2.1", "2.1.1"));
+    }
+
+    // VERIFIES agents:profile-adds-an-agent
+    #[test]
+    fn a_pre_release_is_older_than_its_release() {
+        let in_order = [
+            "1.2.2",
+            "1.2.3-1",
+            "1.2.3-9",
+            "1.2.3-10",
+            "1.2.3-alpha",
+            "1.2.3-alpha.1",
+            "1.2.3-beta",
+            "1.2.3-rc.9",
+            "1.2.3-rc.10",
+            "1.2.3",
+            "1.2.4-rc1",
+        ];
+        let all = in_order.map(|text| Version::find(text).unwrap());
+        for (place, own) in all.iter().enumerate() {
+            for (other, lowest) in all.iter().enumerate() {
+                assert_eq!(own.is_at_least(lowest), place >= other, "{own} {lowest}");
+            }
+        }
+        // Each other word behind the numbers does not count.
+        let [own, lowest] = ["1.2.3rc1", "1.2.3"].map(|text| Version::find(text).unwrap());
+        assert!(own.is_at_least(&lowest));
     }
 }

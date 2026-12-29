@@ -7,7 +7,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::Service;
-use super::event::SOCKET;
+use super::by_hand::Profiles;
 use crate::adapters::{clock, files, processes};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::{Form, Progress, progress};
@@ -84,7 +84,8 @@ pub async fn watch_the_silent(service: Rc<Service>) {
             if !is_over.unwrap_or(false) {
                 continue;
             }
-            let process = processes::first_with(SOCKET, &service.sessions.socket_of(session));
+            let socket = service.sessions.socket_of(session);
+            let process = Profiles::load(&service).oldest_of(&socket);
             change(&service, &session.id, |session| {
                 // An event can arrive during the search.
                 if is_silent(session) {
@@ -103,7 +104,7 @@ pub async fn watch_the_silent(service: Rc<Service>) {
 
 const fn is_silent(session: &Session) -> bool {
     let is_open = matches!(session.state, State::Starting | State::Unknown);
-    !session.has_events && is_open && session.wait.is_none()
+    !session.has_events && is_open && session.wait.is_none() && !session.is_given_up
 }
 
 fn all(service: &Service) -> Vec<Session> {
@@ -125,8 +126,8 @@ struct Search {
     mark: String,
     /// No file of this conversation is older.
     since: SystemTime,
-    /// Whether an event comes before the first answer of the agent.
-    starts_with_an_event: bool,
+    /// Whether a turn is over when the file stays as it is.
+    quiet_is_enough: bool,
 }
 
 impl Search {
@@ -137,12 +138,12 @@ impl Search {
         let home = service.folders.home.display().to_string();
         let scratch = service.folders.scratch(session.name.as_str());
         Some(Self {
+            quiet_is_enough: profile.is_over_when_quiet(),
             files: Below::of(profile.conversation_files()?, "*", &home)?,
             form: profile.conversation_form(),
             // Without the marks, the folder of `one` stands in the one of `one-more`.
             mark: format!("`{}`", scratch.display()),
             since: UNIX_EPOCH + Duration::from_millis(session.id.time()),
-            starts_with_an_event: profile.tells_its_start(),
         })
     }
 
@@ -164,7 +165,7 @@ impl Search {
             Progress::IsOver => true,
             Progress::Answers => {
                 let is_quiet = changed.elapsed().is_ok_and(|time| time >= QUIET);
-                self.starts_with_an_event && is_quiet
+                self.quiet_is_enough && is_quiet
             }
             Progress::NotHere | Progress::Waits => false,
         })
@@ -192,7 +193,7 @@ mod tests {
             file.set_modified(now - Duration::from_secs(seconds))
                 .unwrap();
         };
-        let search = |mark: &str, opened: u64, starts_with_an_event: bool| {
+        let search = |mark: &str, opened: u64, quiet_is_enough: bool| {
             let search = Search {
                 files: Below {
                     folder: folder.display().to_string(),
@@ -201,7 +202,7 @@ mod tests {
                 form: None,
                 mark: format!("`{mark}`"),
                 since: now - Duration::from_secs(opened),
-                starts_with_an_event,
+                quiet_is_enough,
             };
             search.finds_the_end_of_a_turn()
         };

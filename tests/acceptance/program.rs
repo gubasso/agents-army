@@ -514,7 +514,12 @@ fn machine_output_is_clean() {
             "handoffs",
             "id session generation for state at",
         ),
-        ("agent list", "agents", "name file in_use cannot"),
+        (
+            "agent list",
+            "agents",
+            "name command profile file in_use cannot",
+        ),
+        ("agent list", "profiles", "name file cannot"),
         ("rules show worker", "rules", "name text source"),
         ("skill list", "skills", "name summary"),
         ("doctor", "checks", of_check),
@@ -566,7 +571,13 @@ fn machine_output_is_clean() {
         assert!(task[list].is_array(), "{task}");
     }
 
-    // A warning goes to stderr.
+    a_warning_goes_to_stderr(&world);
+    errors_are_objects(&world);
+}
+
+/// The world has the captain of `shop`.
+#[track_caller]
+fn a_warning_goes_to_stderr(world: &World) {
     world.write(
         "~/.config/agents-army/rules/mine.toml",
         "[drink-water]\ntext = \"Drink some water.\"\n",
@@ -574,8 +585,6 @@ fn machine_output_is_clean() {
     let list = world.user(&["list", "--json"]).ok();
     assert_eq!(object(&list)["sessions"][0]["older_rules"], true);
     assert!(list.stderr.contains("captain-shop"), "{list}");
-
-    errors_are_objects(&world);
 }
 
 #[track_caller]

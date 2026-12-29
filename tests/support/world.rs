@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -664,7 +665,7 @@ impl World {
         &self.env
     }
 
-    /// The user runs `agents-army` in the home folder, with no terminal.
+    /// The user runs `agents-army` in the home folder, as [`World::command`].
     #[track_caller]
     #[must_use]
     pub fn user(&self, args: &[&str]) -> Output {
@@ -677,7 +678,9 @@ impl World {
         self.command(args).dir(dir).run()
     }
 
-    /// A command of the user with more than words, such as a stdin.
+    /// A command of the user with more than words, such as a stdin. No stream of
+    /// it is a terminal. A message and an answer run beside one, as in a pipe of a
+    /// shell, because they count as the user's own only with it.
     #[must_use]
     pub fn command(&self, args: &[&str]) -> UserCommand {
         let mut argv = self.boot_words();
@@ -690,6 +693,7 @@ impl World {
             dir: self.path("~/"),
             env: self.env.clone(),
             stdin: String::new(),
+            beside_a_terminal: matches!(args.first(), Some(&"message" | &"answer")),
         }
     }
 
@@ -1136,9 +1140,17 @@ pub struct UserCommand {
     dir: PathBuf,
     env: BTreeMap<String, String>,
     stdin: String,
+    beside_a_terminal: bool,
 }
 
 impl UserCommand {
+    /// The command runs far from each terminal, as from a timer.
+    #[must_use]
+    pub const fn with_no_terminal(mut self) -> Self {
+        self.beside_a_terminal = false;
+        self
+    }
+
     #[must_use]
     pub fn dir(mut self, dir: &Path) -> Self {
         dir.clone_into(&mut self.dir);
@@ -1174,8 +1186,16 @@ impl UserCommand {
     #[must_use]
     pub fn start(self) -> UserRun {
         let argv = self.argv[self.own..].to_vec();
-        let mut child = Command::new(&self.argv[0])
-            .args(&self.argv[1..])
+        let mut words = self.argv;
+        let terminal = self.beside_a_terminal.then(|| {
+            let (terminal, place) = super::pty::new_terminal().unwrap();
+            let before = [fake_program(), "beside-terminal".into(), place];
+            let before = before.map(|word| word.to_string_lossy().into_owned());
+            words.splice(self.own..self.own, before);
+            terminal
+        });
+        let mut child = Command::new(&words[0])
+            .args(&words[1..])
             .current_dir(&self.dir)
             .env_clear()
             .envs(&self.env)
@@ -1188,7 +1208,11 @@ impl UserCommand {
             // A command that reads no stdin closes it early.
             let _ = pipe.write_all(self.stdin.as_bytes());
         }
-        UserRun { argv, child }
+        UserRun {
+            argv,
+            child,
+            terminal,
+        }
     }
 }
 
@@ -1196,6 +1220,7 @@ impl UserCommand {
 pub struct UserRun {
     argv: Vec<String>,
     child: Child,
+    terminal: Option<OwnedFd>,
 }
 
 impl UserRun {
@@ -1226,6 +1251,7 @@ impl UserRun {
                 COMMAND_LIMIT.as_secs()
             )
         });
+        drop(self.terminal);
         let output = output.unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")));
         Output::new(
             &argv,

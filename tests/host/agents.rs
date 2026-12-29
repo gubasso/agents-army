@@ -156,7 +156,7 @@ fn environment(stage: &Stage) -> BTreeMap<String, String> {
     let done = done.output().unwrap();
     let text = String::from_utf8_lossy(&done.stdout);
     let found = text.split_once(&format!("{MARK}\n"));
-    let (_, all) = found.unwrap_or_else(|| panic!("{shell} gives no environment: {done:?}"));
+    let (_, all) = found.unwrap_or_else(|| panic!("{shell} gives no environment, {}", done.status));
     let own = all.split('\0').filter_map(|one| one.split_once('='));
     let own = own.filter(|(name, _)| !["PWD", "OLDPWD", "SHLVL", "_"].contains(name));
     let mut own: BTreeMap<String, String> = own

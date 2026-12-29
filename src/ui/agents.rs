@@ -10,15 +10,24 @@ use crate::protocol::{Failure, ListedAgent};
 #[derive(Serialize)]
 struct List<'a> {
     agents: Vec<Entry<'a>>,
+    profiles: Vec<Unused<'a>>,
 }
 
 #[derive(Serialize)]
 struct Entry<'a> {
     name: &'a str,
-    command: Option<&'a [String]>,
+    command: &'a [String],
     profile: &'a str,
     file: Option<&'a str>,
     in_use: bool,
+    cannot: &'a [String],
+}
+
+/// A profile that no entry has. No session can use it.
+#[derive(Serialize)]
+struct Unused<'a> {
+    name: &'a str,
+    file: Option<&'a str>,
     cannot: &'a [String],
 }
 
@@ -34,16 +43,25 @@ pub fn list(agents: &[ListedAgent], as_json: bool) -> Result<(), Failure> {
         ));
     }
     if as_json {
-        let entries = agents.iter().map(|agent| Entry {
+        let entries = agents.iter().filter_map(|agent| {
+            Some(Entry {
+                name: &agent.name,
+                command: agent.command.as_deref()?,
+                profile: &agent.profile,
+                file: agent.file.as_deref(),
+                in_use: agent.in_use,
+                cannot: &agent.cannot,
+            })
+        });
+        let unused = agents.iter().filter(|agent| agent.command.is_none());
+        let unused = unused.map(|agent| Unused {
             name: &agent.name,
-            command: agent.command.as_deref(),
-            profile: &agent.profile,
             file: agent.file.as_deref(),
-            in_use: agent.in_use,
             cannot: &agent.cannot,
         });
         return super::json(&List {
             agents: entries.collect(),
+            profiles: unused.collect(),
         });
     }
     let rows = agents.iter().map(|agent| {

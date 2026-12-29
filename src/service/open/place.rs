@@ -10,6 +10,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::plan::{Draft, New};
 use super::{NOT_OPENED, first_tab, refused};
+use crate::adapters::action::own_file;
 use crate::adapters::desktop::Desktops;
 use crate::adapters::environment::Variables;
 use crate::adapters::state::StateError;
@@ -21,6 +22,7 @@ use crate::domain::tabs::position;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, Start};
 use crate::service::Service;
+use crate::service::by_hand::Profiles;
 use crate::service::focus::holds_the_session;
 use crate::service::places::{self, Named, failed};
 
@@ -135,9 +137,12 @@ impl Screen {
         new: &New,
     ) -> Result<Target, Failure> {
         let windows = self.windows.as_ref().map_or(&[][..], |all| &all.windows);
+        let profiles = Profiles::load(service);
         let session_in = |tab: &Tab| {
-            let mut sessions = new.sessions.iter();
-            sessions.find(|one| holds_the_session(tab, one, &service.sessions.socket_of(one)))
+            new.sessions.iter().find(|one| {
+                let socket = service.sessions.socket_of(one);
+                holds_the_session(tab, one, &socket, &profiles)
+            })
         };
         let sessions: Vec<Vec<Option<&Session>>> = windows
             .iter()
@@ -168,6 +173,7 @@ impl Screen {
             .desktop
             .as_ref()
             .and_then(|_| wanted(service, draft, new));
+        wanted.as_ref().map_or(Ok(()), must_be_a_value)?;
         if let (Some(wanted), Some(desktops)) = (&wanted, &self.desktops) {
             must_exist(wanted, &desktops.desktops)?;
         }
@@ -224,7 +230,7 @@ impl Screen {
         service: &Service,
         new: &New,
         session: &Session,
-        start: &Start,
+        start: Start,
         target: &Target,
         env: &Variables,
     ) -> Result<(Opened, Vec<String>), Failure> {
@@ -236,8 +242,8 @@ impl Screen {
             title: name.to_owned(),
             session: Some(name.to_owned()),
             dir: session.dir.display().to_string(),
-            commands: vec![start.command.clone()],
-            env: start.env.clone(),
+            commands: vec![in_a_tab(session, start.command)?],
+            env: start.env,
         };
         if let Some((window, position)) = &target.window {
             tab.window = Some(window.clone());
@@ -335,6 +341,19 @@ impl Screen {
     }
 }
 
+/// The command of a tab that starts an agent. The tab can start long after its opening
+/// failed, so the program asks there first, and then becomes the agent.
+fn in_a_tab(session: &Session, agent: Vec<String>) -> Result<Vec<String>, Failure> {
+    let own = own_file().map_err(|error| {
+        let why = format!("the file of this program is not known: {error}");
+        refused("sessions/own-file", why).next("Restart the service.")
+    })?;
+    let own = own.display().to_string();
+    let first = [own.as_str(), "start", &session.id.0, "--"];
+    let first = first.map(str::to_owned).into_iter();
+    Ok(first.chain(agent).collect())
+}
+
 /// The windows of each project. After an error, each window counts only through
 /// its sessions.
 fn remembered(service: &Service) -> Vec<Remembered> {
@@ -376,6 +395,20 @@ fn wanted(service: &Service, draft: &Draft<'_>, new: &New) -> Option<Wanted> {
 
 fn of_the_project(service: &Service, configuration: &Configuration, project: &Path) -> Option<Key> {
     configuration.key_for_the_project(&service.folders, &["places", "projects"], project)
+}
+
+/// A program of the desktop can read such a name as an option. The order itself holds
+/// none.
+fn must_be_a_value(wanted: &Wanted) -> Result<(), Failure> {
+    let Some(key) = wanted.key.as_ref().filter(|_| wanted.name.starts_with('-')) else {
+        return Ok(());
+    };
+    let why = format!(
+        "`{key}` names the desktop `{}`, and no desktop can start with `-`",
+        visible(&wanted.name)
+    );
+    let failure = Failure::new(Exit::Configuration, "places/option", NOT_OPENED, why);
+    Err(failure.next(format!("Give `{key}` the name of a desktop.")))
 }
 
 fn must_exist(wanted: &Wanted, desktops: &[String]) -> Result<(), Failure> {

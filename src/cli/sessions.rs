@@ -1,5 +1,6 @@
 //! The command lines of `open`, `focus`, and `list`.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -42,8 +43,9 @@ pub struct OpenArgs {
     /// The id of an agent in `agents.list`. By default, it is the one of the rank.
     #[arg(long)]
     pub agent: Option<String>,
-    /// The desktop of the window. An aide and a colonel take none, because they open
-    /// beside their superior.
+    /// The desktop of the window. A session in this terminal keeps it for a later start
+    /// in a tab. An aide and a colonel take none, because they open beside their
+    /// superior.
     #[arg(long)]
     pub desktop: Option<String>,
     /// Open a session also where another one can take the order.
@@ -55,6 +57,15 @@ pub struct OpenArgs {
     /// Run the session in a tab.
     #[arg(long)]
     pub tab: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StartArgs {
+    /// The id of the session.
+    pub id: String,
+    /// The program of the agent and its arguments.
+    #[arg(last = true, required = true)]
+    pub agent: Vec<OsString>,
 }
 
 #[derive(Debug, Args)]

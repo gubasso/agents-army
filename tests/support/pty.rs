@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
+use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -74,6 +75,17 @@ struct Shown {
     end: Option<i32>,
 }
 
+/// A new terminal: the end that the test holds, and the path of the other one.
+pub(super) fn new_terminal() -> std::io::Result<(OwnedFd, PathBuf)> {
+    let open = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
+    let master = rustix::pty::openpt(open)?;
+    rustix::pty::grantpt(&master)?;
+    rustix::pty::unlockpt(&master)?;
+    let name = rustix::pty::ptsname(&master, Vec::new())?;
+    let place = PathBuf::from(name.to_string_lossy().into_owned());
+    Ok((master, place))
+}
+
 /// A program on a terminal of its own.
 #[derive(Clone)]
 pub struct Pty {
@@ -100,10 +112,7 @@ impl Pty {
         let none = || std::io::Error::other("a terminal has rows and columns");
         let rows = NonZeroU16::new(size.0).ok_or_else(none)?;
         let columns = NonZeroU16::new(size.1).ok_or_else(none)?;
-        let open = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
-        let master = rustix::pty::openpt(open)?;
-        rustix::pty::grantpt(&master)?;
-        rustix::pty::unlockpt(&master)?;
+        let (master, place) = new_terminal()?;
         rustix::termios::tcsetwinsize(
             &master,
             Winsize {
@@ -113,8 +122,6 @@ impl Pty {
                 ws_ypixel: 0,
             },
         )?;
-        let name = rustix::pty::ptsname(&master, Vec::new())?;
-        let place = PathBuf::from(name.to_string_lossy().into_owned());
         let mut words = start.to_vec();
         let on_terminal = super::world::fake_program().to_string_lossy().into_owned();
         words.extend([on_terminal.clone(), "on-terminal".to_owned()]);

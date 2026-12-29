@@ -1,13 +1,13 @@
 //! The sessions as they are now.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::by_hand::ByHand;
 use super::messages::caller_of;
 use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Service};
-use crate::adapters::project::root_of;
+use crate::adapters::project::checkout_of;
 use crate::domain::name::USER;
 use crate::domain::party::PartyId;
 use crate::domain::session::{Session, Superior, top_of_the_chain};
@@ -18,10 +18,11 @@ const NOT_SHOWN: &str = "The sessions were not shown.";
 const NOT_KNOWN: &str = "The session was not shown.";
 
 /// Every session, or the live ones, or the ones of one project.
-pub fn list(service: &Service, live: bool, dir: Option<&str>) -> Answer {
-    let project = dir.map(root_for_the_filter).transpose()?;
+pub fn list(service: &Service, caller: &Caller, live: bool, dir: Option<&str>) -> Answer {
     let sessions = service.sessions.all();
     let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
+    let known = root_of_the_caller(&sessions, caller);
+    let project = dir.map(|dir| root_for_the_filter(dir, known)).transpose()?;
     let shown = sessions.iter().filter(|session| {
         (!live || session.is_live()) && (project.is_none() || session.project == project)
     });
@@ -35,14 +36,30 @@ pub fn list(service: &Service, live: bool, dir: Option<&str>) -> Answer {
     ))
 }
 
-fn root_for_the_filter(dir: &str) -> Result<std::path::PathBuf, Failure> {
+/// The root that a calling session opened with.
+pub fn root_of_the_caller<'a>(sessions: &'a [Session], caller: &Caller) -> Option<&'a Path> {
+    let Caller::Session(id) = caller else {
+        return None;
+    };
+    let own = sessions.iter().find(|session| session.id == *id)?;
+    own.project.as_deref()
+}
+
+fn root_for_the_filter(dir: &str, known: Option<&Path>) -> Result<PathBuf, Failure> {
     let failure = |why: String| {
         Failure::new(Exit::Failed, "sessions/no-project", NOT_SHOWN, why)
-            .next("Give `--dir` a folder of a git repository.")
+            .next("Give `--dir` a folder of a git repository with a main checkout.")
     };
-    root_of(Path::new(dir))
+    let checkout = checkout_of(Path::new(dir))
         .map_err(|error| failure(format!("`{}` cannot be read: {error}", visible(dir))))?
-        .ok_or_else(|| failure(format!("`{}` is in no git repository", visible(dir))))
+        .ok_or_else(|| failure(format!("`{}` is in no git repository", visible(dir))))?;
+    checkout.root(known.as_slice()).ok_or_else(|| {
+        let why = format!(
+            "`{}` belongs to a repository with no main checkout there",
+            visible(dir)
+        );
+        failure(why)
+    })
 }
 
 /// The session that calls, with the order and the rules that it got last. The program

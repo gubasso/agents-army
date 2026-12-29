@@ -3,7 +3,9 @@
 use super::{agents, places};
 use crate::adapters::folders::Folders;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
-use crate::config::{Configuration, Context, Key, Problem, Reading, unknown_key};
+use crate::config::{
+    Configuration, Context, Key, Problem, Reading, conflicts_in_named_projects, unknown_key,
+};
 use crate::protocol::{Answer, Configured, Exit, Failure, Reply};
 
 const NOT_SHOWN: &str = "The configuration was not shown.";
@@ -33,11 +35,12 @@ pub async fn get(folders: &Folders, context: &Context, key: &str, all_levels: bo
     Ok(reply(configuration, values))
 }
 
-/// Each value that can be read, with each mistake, the ones of the profiles
-/// included.
+/// Each value that can be read, with each mistake, the ones of the profiles and of the
+/// projects that a rule file names included.
 pub async fn check(folders: &Folders, context: &Context) -> Answer {
     let mut configuration = load(folders, context)?;
-    let mut problems = of_the_profiles::<Agent>(folders);
+    let mut problems = conflicts_in_named_projects(folders);
+    problems.extend(of_the_profiles::<Agent>(folders));
     problems.extend(of_the_profiles::<Terminal>(folders));
     problems.extend(of_the_profiles::<Desktop>(folders));
     problems.extend(missing(folders, &configuration));
@@ -88,7 +91,9 @@ pub fn unknown_profile<T: Profile>(
     );
     let fix = format!("name another profile, or write `{file}`");
     let origin = reading.origin.as_deref().unwrap_or(&file);
-    Some(Problem::of_everything(origin, reading.line, message, &fix))
+    let problem = Problem::of_everything(origin, reading.line, message, &fix);
+    // An opening in the terminal of the user needs neither of the two.
+    Some(problem.of_the_users_of(&key.to_string()))
 }
 
 fn load(folders: &Folders, context: &Context) -> Result<Configuration, Failure> {

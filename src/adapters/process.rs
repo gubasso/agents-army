@@ -1,5 +1,6 @@
 //! Runs a program to its end, with a limit for its time and its output.
 
+use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -124,6 +125,16 @@ pub fn become_program(command: &[String], env: &Variables, dir: &Path) -> io::Er
         }
     }
     start.exec()
+}
+
+/// Become another program, with all that this process has. It returns only after an
+/// error, with the name of the program.
+pub fn become_in_place(command: &[OsString]) -> (String, io::Error) {
+    let Some((program, arguments)) = command.split_first() else {
+        return (String::new(), io::ErrorKind::InvalidInput.into());
+    };
+    let error = std::process::Command::new(program).args(arguments).exec();
+    (program.to_string_lossy().into_owned(), error)
 }
 
 /// The file of a program that a name or a full path names, as a shell with this

@@ -88,6 +88,22 @@ fn no_agent_on_the_socket_of_the_user_moves_the_focus() {
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
+fn only_an_agent_shows_the_tab_of_its_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // Another program holds the variable of the session, in an earlier tab.
+    let socket = world.runtime_dir().join("sessions/here/sock");
+    let socket = format!("AGENTS_ARMY_SOCKET={}", socket.display());
+    let _other = world.in_lark(&shop.dir, &["env", &socket, "sleep", "600"]);
+    let words = ["agents-army", "open", "worker", "--name=here"];
+    let here = world.in_lark(&shop.dir, &words);
+    world.agent_on(here.main()).wait_until_idle();
+    let _ = world.user(&["focus", "here"]).ok();
+    assert_eq!(world.terminal.front().unwrap().id, here.id);
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
 fn a_process_of_an_ended_session_is_no_place_of_it() {
     let world = World::new();
     let shop = world.project("shop");

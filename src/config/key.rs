@@ -5,7 +5,7 @@ use std::fmt;
 use toml::de::DeTable;
 
 use super::options::{Part, Setting, settings};
-use crate::domain::path_pattern::PathPattern;
+use crate::domain::path_pattern::ProjectPath;
 use crate::domain::text::quoted;
 
 /// A key with a name in each part, such as `ranks.worker.agent`.
@@ -42,7 +42,7 @@ impl Key {
         let names: Vec<&str> = self.0.iter().map(String::as_str).collect();
         match names[..] {
             ["projects", path] | ["places", "projects", path] => {
-                PathPattern::parse(path).is_err().then_some(self)
+                ProjectPath::parse(path).is_err().then_some(self)
             }
             _ => None,
         }

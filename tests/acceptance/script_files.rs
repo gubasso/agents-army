@@ -894,6 +894,23 @@ fn environment_comes_from_the_program() {
     assert_eq!(record(&world, "tell-version")["state"], "ok");
     let _ = send(&worker, "list-files", &steps(&[&["ls"]])).ok();
     let _ = run(&world, "list-files").ok();
+    rules("");
+    waiting_script_needs_uv(&world, &worker);
+}
+
+/// Without `uv`, a script in Python that waits cannot run.
+#[track_caller]
+fn waiting_script_needs_uv(world: &World, worker: &Agent) {
+    let words = ["script", "new", "tell-later", "tell_version.py"];
+    let _ = worker.run(&words).ok();
+    world.uninstall("uv");
+    let _ = world.user(&["doctor", "scripts"]).refused().says("uv");
+    let output = world.user(&["doctor", "scripts", "--json"]).refused();
+    let report = output.json();
+    let mut checks = report["checks"].as_array().unwrap().iter();
+    let failed = checks
+        .any(|check| check["result"] == "failed" && check["text"].as_str().unwrap().contains("uv"));
+    assert!(failed, "{output}");
 }
 
 // VERIFIES script-files:lock-file-is-enforced

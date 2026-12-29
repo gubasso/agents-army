@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde_json::Value;
 
 use crate::domain::keyboard;
-use crate::domain::path_pattern::PathPattern;
+use crate::domain::path_pattern::ProjectPath;
 use crate::domain::rank::Rank;
 
 /// A test in `types.rs` generates this file.
@@ -56,7 +56,7 @@ impl Word {
 
     pub fn takes(self, name: &str) -> bool {
         self.names().map_or_else(
-            || self != Self::Path || PathPattern::parse(name).is_ok(),
+            || self != Self::Path || ProjectPath::parse(name).is_ok(),
             |names| names.contains(&name),
         )
     }

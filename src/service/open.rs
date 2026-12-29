@@ -1,5 +1,6 @@
 //! The start of a session.
 
+mod failed;
 mod first_tab;
 mod home;
 mod place;
@@ -19,7 +20,7 @@ use super::sessions::{Sessions, failed};
 use super::{Caller, Service, agents, messages, questions};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
-use crate::adapters::processes::is_running;
+use crate::adapters::processes::{self, Process, is_running};
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::message::{Delivery, Form, with_no_false_heading};
@@ -33,9 +34,11 @@ use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
 use plan::{Draft, New, Plan};
 
+pub use failed::watch as watch_the_failed;
 pub use place::Openings;
 
 const NOT_OPENED: &str = "No session opened.";
+const NOT_STARTED: &str = "No agent started in this tab.";
 
 /// The most bytes of one argument that Linux gives to a program.
 pub const LONGEST_ARGUMENT: usize = 131_071;
@@ -213,7 +216,7 @@ async fn open_in_a_tab(
     let target = screen.target(service, draft, &new)?;
     give_the_desktop(&mut variables, &new);
     let (session, start) = create(service, draft, &new, variables.clone())?;
-    let shown = screen.open(service, &new, &session, &start, &target, &variables);
+    let shown = screen.open(service, &new, &session, start, &target, &variables);
     let kept = shown.await.and_then(|(tab, warnings)| {
         service.sessions.change(&session.id, |session| {
             session.tab = Some(Tab {
@@ -232,7 +235,7 @@ async fn open_in_a_tab(
             Ok(Ended::Opened(opened))
         }
         Err(failure) => {
-            forget(service, &session);
+            failed::give_up(service, &session).await;
             Err(failure)
         }
     }
@@ -317,6 +320,9 @@ fn create(
         wait: None,
         draft: None,
         instructions: Some(instructions),
+        desktop: draft.order.desktop.clone(),
+        first: None,
+        is_given_up: false,
     };
     let scratch = service.folders.scratch(session.name.as_str());
     let mut command = agents::command_of(service, &new.agent, Some(&session), NOT_OPENED)?;
@@ -443,6 +449,24 @@ fn arguments_of(
         return Err(refused("sessions/too-long", why).next(next));
     }
     Ok(arguments)
+}
+
+/// Whether the process of a new tab can become the agent of this session. A tab can
+/// start after its opening failed, and another session can have the name then. The record
+/// keeps this process, so that a later failure of the opening ends it.
+pub fn still_counts(service: &Service, pid: Option<u32>, id: &SessionId) -> Answer {
+    let session = service.sessions.one(id);
+    let session = session.map_err(|error| failed(NOT_STARTED, &error))?;
+    let counts = |session: &Session| !session.is_given_up && session.state != State::Ended;
+    if session.as_ref().is_some_and(counts) {
+        let process = pid.and_then(processes::read);
+        let first = process.as_ref().map(Process::id);
+        let kept = service.sessions.change(id, |session| session.first = first);
+        return kept.map(|()| Reply::Nothing);
+    }
+    let why = "the opening of this tab failed before the tab started";
+    let failure = Failure::new(Exit::Failed, "sessions/opening-is-over", NOT_STARTED, why);
+    Err(failure.next("Open the session again with `agents-army open`."))
 }
 
 /// The caller did not become the agent, so the session never ran.
