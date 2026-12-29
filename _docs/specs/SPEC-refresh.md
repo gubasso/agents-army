@@ -88,7 +88,7 @@ If the profile maps the end of a turn, and neither the event `started` nor `turn
 
 A restart and a resume start a new process, and an event of an earlier one does not count.
 
-If the agent reports a value of `status.idle` while an accepted refresh waits, the turn counts as ended, and the refresh goes on. If the profile maps the end of a turn and has no `status`, only an event ends the turn.
+If the agent reports a value of `status.idle` while an accepted refresh waits, the turn counts as ended, and the refresh goes on. If the profile maps the end of a turn and has no `status`, only an event ends the turn. The event `interrupted` ends a turn too.
 
 For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the session stops its work after it.
 
@@ -173,7 +173,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_
 
 When the agent shortens its own context, the program MUST give the session its name, its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
 
-The texts of the user stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers and the messages of the user. A session with no handoff gets the texts since its start, and no story.
+The texts of the user are those of `handoff:words-of-the-user-are-kept`, and they stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers, the messages, and the brief of the user. A session with no handoff gets the texts since its start, and no story. Where the agent got its rules from a hook, the text starts with the request to read them again with `agents-army whoami --rules`, before it goes on with its work.
 
 Where the agent does not report a compaction, `agents-army whoami` gives the same text.
 
@@ -182,6 +182,12 @@ Where the agent does not report a compaction, `agents-army whoami` gives the sam
 - GIVEN a worker of the second generation
 - WHEN its agent compacts the conversation
 - THEN its next turn starts with its name, its rank, its task, and the story
+
+#### Scenario: An agent with its rules in the conversation
+
+- GIVEN a worker whose agent got its rules from a hook at the start
+- WHEN its agent compacts the conversation
+- THEN its next turn starts with the request to run `agents-army whoami --rules`, and the story follows
 
 #### Scenario: The user changed the plan after the last handoff
 

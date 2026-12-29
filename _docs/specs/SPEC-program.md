@@ -178,6 +178,8 @@ An agent that runs a command reads its error, so that failure goes only to the l
 - a command of the user with no terminal on its stderr, such as from a menu or a key of the desktop
 - `agents-army event` and `agents-army message wait`, which the settings of an agent run. An error of `agents-army event` counts here, although it ends with 0
 
+While the service runs, an event counts as failed when the service refuses it or cannot read it, such as one with an unknown kind or a broken text on stdin. The state of the session on the dashboard can then be wrong. An event that the program leaves out on purpose is no failure, such as one of an agent inside the session, by `agents:event-counts-for-its-own-session`, or one that comes after the session ended. One with the id of another conversation is none either, by `service:file-is-read-as-the-caller`. `agents-army message wait` counts only when it ends with an error. It does not count while it tries again to reach the service, or when it ends with the code of `--exit-code`, because it then printed a text.
+
 The item counts in the one notification. While the item is open, the same command with the same error text adds no second item, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For the two other cases, no new notification shows. After the user ended the item, the same failure makes a new item with a notification. An error text that differs only in a time or a number can make a second item. When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself.
 
 When no service runs, `agents-army event` writes the line into the log itself and shows no notification. When the service starts again, it makes one item for each such failure since it last ran, as for each other failure of a hook.
@@ -201,6 +203,12 @@ Where a sandbox closes the log, the command writes the line into the scratch fol
 - GIVEN the item of that failure, whose notification the user closed
 - WHEN the user chooses the entry of the menu again
 - THEN the notification shows again, and there is still one item
+
+#### Scenario: An event that the service cannot read
+
+- GIVEN a worker whose hook sends the end of a turn with a broken text on stdin, two times
+- WHEN `agents-army event` ends with 0 each time
+- THEN one item names the worker and the cause, and shows the first and the last time
 
 #### Scenario: A worker uses a wrong name
 

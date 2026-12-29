@@ -153,7 +153,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::history_is_kept)'`
 
 When the user presses the go key on a stuck session, the program MUST show the terminal of that session.
 
-A session is stuck in the cases of the table in the contract. An unsent draft makes an item only when it stops a close, a refresh, or a message. This item goes away when the input line is empty.
+A session is stuck in the cases of the table in the contract. An unsent draft makes an item only when it stops a close or a refresh. This item goes away when the input line is empty.
 
 #### Scenario: A worker waits for a permission
 
@@ -222,6 +222,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::focus_stays_with_t
 ### `inbox:text-is-shown-safely` — Text of a session cannot disturb the screen
 
 When the program shows text that a session wrote, it MUST print each control character other than a line end or a tab in a visible form.
+
+The contract of `SPEC-messages.md` names the characters that count, and the marks of the lines.
 
 #### Scenario: A reason with an escape code
 

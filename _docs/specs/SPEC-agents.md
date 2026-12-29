@@ -8,6 +8,7 @@
   - [`agents:command-comes-only-from-the-list` — Only the list says what starts](#agentscommand-comes-only-from-the-list--only-the-list-says-what-starts)
   - [`agents:agents-mix-in-one-chain` — One chain can hold several agents](#agentsagents-mix-in-one-chain--one-chain-can-hold-several-agents)
   - [`agents:session-gets-the-rules-of-its-rank` — Each agent gets the rules of the rank](#agentssession-gets-the-rules-of-its-rank--each-agent-gets-the-rules-of-the-rank)
+  - [`agents:own-sandbox-is-tested` — An agent starts only when its commands reach the service](#agentsown-sandbox-is-tested--an-agent-starts-only-when-its-commands-reach-the-service)
   - [`agents:command-works-without-an-event` — Every feature has a command](#agentscommand-works-without-an-event--every-feature-has-a-command)
   - [`agents:gap-is-stated` — A missing ability is stated](#agentsgap-is-stated--a-missing-ability-is-stated)
   - [`agents:event-counts-for-its-own-session` — An event counts only for its own session](#agentsevent-counts-for-its-own-session--an-event-counts-only-for-its-own-session)
@@ -44,9 +45,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::profile_adds_an_a
 
 When the program starts an agent, it MUST take the command from the entry of that agent in `agents.list`, and from nowhere else.
 
-The command can start any tool around the agent, such as a container or a sandbox, and the program does not need to know it. A profile adds only arguments. A key, an option, and a task name only the id of an entry, and the program refuses each other id and names the enabled ones. The program finds the command in the environment of `sessions:environment-is-clean`, never with a value of the caller.
+The command can start any tool around the agent, such as a container or a sandbox, and the program does not need to know it. A profile adds only arguments, and the `args` of the entry are the arguments of the user for this agent. A key, an option, and a task name only the id of an entry, and the program refuses each other id and names the enabled ones. The program finds the command in the environment of `sessions:environment-is-clean`, never with a value of the caller.
 
-Each session can use each entry of the list. A user who wants no agent outside a tool leaves that entry out.
+Each session that can open another one can use each entry of the list, in each repository of the user. So a session in a sandbox can give work to an agent that reaches more than itself, and only the commands in the list limit that. A user who wants no agent outside a tool leaves that entry out.
 
 A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. The keys that name an agent count only for a new session: `agents.default`, `ranks.<rank>.agent`, and `agent` of a project. Each other key counts for each new process. If the entry is gone, the program starts nothing, ends no process, and names the id and `agents.list`.
 
@@ -86,7 +87,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agents_mix_in_one
 
 When a session starts, resumes, or gets a new rank, the program MUST give its agent the common rules and the rules of its rank, in the way that the profile states, before its first turn.
 
-`agents-army whoami --rules` prints the rules that the session got last, also after the user changed one.
+No text of a rule stands in the command that starts the agent, as for the first message by `sessions:brief-is-the-first-message`. The agent takes them from a file by an option, or a hook gives them at the start. Only the user can read this file. Where an answer of the hook cannot take the whole rules, their start arrives, and the session reads all of them with `agents-army whoami --rules` before it gets its first message. For a shipped profile whose hook gives the rules, the shipped rules of each rank always fit whole into one answer, with the two lines in front of them. A profile whose agent takes the rules from a file, such as the one of Claude Code or pi, has no such limit for them. The same way and the check of `sessions:start-is-confirmed` hold after a resume, a restart, and a refresh. Each agent that got its rules from a hook has them in its conversation. So after a promotion, or after the user changed a rule or turned one off, the earlier rules stand there too. The first line in front of the present ones says that only these rules of the program count now, and no earlier one, also not one that is missing. A compaction can drop the rules. After each compaction, the program tells such an agent to read them again, by `refresh:compaction-gives-the-story-back`. `agents-army whoami --rules` prints the rules that the session got last, also after the user changed one.
 
 #### Scenario: Two agents, one rank
 
@@ -94,7 +95,97 @@ When a session starts, resumes, or gets a new rank, the program MUST give its ag
 - WHEN both run `agents-army whoami --rules`
 - THEN both print the same rules, and each agent had them before its first message
 
+#### Scenario: A new rank in the same conversation
+
+- GIVEN a worker in Codex
+- WHEN the user promotes it to a captain
+- THEN the text with the rules of a captain starts with the line that says that its earlier rules no longer count
+
+#### Scenario: A rule that the user turned off
+
+- GIVEN a session in Codex, and a rule that the user turned off after its start
+- WHEN the user restarts the session
+- THEN the text of its rules does not hold this rule, and its first line says that a missing rule no longer counts
+
+#### Scenario: Rules that are too long for a hook
+
+- GIVEN an agent whose hook gives the rules, with a `message.longest` that is shorter than the rules of a captain
+- WHEN the user opens a captain with that agent
+- THEN the first line of the rules says how much is missing and names `agents-army whoami --rules`, and `agents-army message show` gives the first message only after that command
+
+#### Scenario: An agent that reports only with a turn
+
+- GIVEN a worker in Codex that ended in the middle of its work
+- WHEN the user resumes it, and types nothing
+- THEN the command succeeds, the worker has its rules, and it does not go on with its work until a message arrives
+
+#### Scenario: The shipped rules grow
+
+- GIVEN a change that makes the shipped rules of a captain longer than `message.longest` of the shipped profile `codex`
+- WHEN the checks of the project run
+- THEN a test fails, and names the rank, the profile, and both lengths
+
+#### Scenario: Long rules and a plugin
+
+- GIVEN an agent whose hook gives the start of rules that are too long, and whose plugin gives the first message
+- WHEN a captain opens a worker with that agent, and nobody types anything
+- THEN the plugin first gives a notice that names `agents-army whoami --rules`, and the first message comes after the worker ran it
+
+#### Scenario: The plugin did not load
+
+- GIVEN an agent that gets its first message through a plugin, and a plugin that does not load
+- WHEN a captain opens a worker with that agent
+- THEN the command ends with 1 and names the plugin, the tab stays open, and the worker has no first message
+
 Verify: `cargo nextest run --test acceptance -E 'test(=agents::session_gets_the_rules_of_its_rank)'`
+
+### `agents:own-sandbox-is-tested` — An agent starts only when its commands reach the service
+
+Where a profile can run one command in the own sandbox of its agent, the program MUST test, before each start of that agent, that such a command reaches the service, and start nothing without a yes.
+
+Each command of a session needs the service, so a session whose sandbox closes it can do no work. The test never looks at the name of a mode or at a file. A report of a hook is no proof, because a hook can run outside the sandbox. An opening without a yes ends with 1, opens no tab, and its task stays `todo`. The error keeps a no apart from a test with no answer, by the interface contract.
+
+The test can say yes for a sandbox that a turn does not have. So where the agent gets only a notice of its first message, and the turn that began with this notice, or a later one, ends before the session read that message, the program lists the session as stuck, with the cause `this session did not read its brief: possibly its commands do not reach the service`. A turn that the user interrupted, or one that still waits for the user, does not count as ended. The item goes when the session reads the message, and when its process ends.
+
+The same test runs before a resume, a restart, a refresh, an adoption, and a promotion, and before the old process ends. So a changed entry never costs a running session. Without a yes, the command is refused and the session runs on, and an accepted refresh waits as `refresh:stopped-refresh-waits` says. Until the next restart, each message reaches the session as usual, also one that the refresh kept until then. If a text of the user, a message, or an answer reaches the session in this time, the program asks it for its story again, as `refresh:stopped-refresh-waits` does after a sent text, before the refresh goes on.
+
+#### Scenario: A Codex with its default sandbox
+
+- GIVEN an entry `codex` with no `args`, and a Codex with its default sandbox
+- WHEN a captain starts a worker with it from a task
+- THEN no session opens, the task is `todo`, and the error names the setting that stands only in a file of Codex, and then the two forms with their work and their price
+
+#### Scenario: A brief that nobody read
+
+- GIVEN a Codex whose test said yes, and whose wrapper closes the service for each command of a turn
+- WHEN a worker in it ends its first turn, and `agents-army message show` failed in that turn
+- THEN the stuck item of the worker says that it did not read its brief, and it goes when the worker reads the brief later
+
+#### Scenario: An adopted Codex reads its brief in its second turn
+
+- GIVEN a Codex that the user started by hand
+- WHEN the user adopts it, its first turn ends, and it reads its brief in the turn that began with the notice
+- THEN no stuck item shows
+
+#### Scenario: A changed entry does not cost a running session
+
+- GIVEN an idle worker in Codex, and an entry that the user changed so that its sandbox closes the service
+- WHEN the user restarts the worker
+- THEN the command is refused with the same error, and the same process of the worker runs on
+
+#### Scenario: A message while a refresh waits for the entry
+
+- GIVEN a captain whose accepted refresh waits, because the test of its entry says no
+- WHEN the user sends it `use the blue design`, corrects the entry, and restarts the captain
+- THEN the captain gets the text at once and writes its story again, and the next generation starts from the new story
+
+#### Scenario: A wrapper that does not know the word
+
+- GIVEN an entry whose command is a wrapper that refuses the word `sandbox` with the exit code 2
+- WHEN the user opens a captain with it
+- THEN no session opens, and the error says that the command of the entry possibly does not pass `sandbox` on, with 2 and the last line of the wrapper
+
+Verify: `cargo nextest run --test acceptance -E 'test(=agents::own_sandbox_is_tested)'`
 
 ### `agents:command-works-without-an-event` — Every feature has a command
 
@@ -134,6 +225,12 @@ Some programs start the agent as their child. Where `process` of the profile nam
 - WHEN that inner agent ends its turn
 - THEN the worker is still `working`
 
+#### Scenario: A session sends the start again
+
+- GIVEN a worker whose profile holds `message.args` and a name in `message.variables`, and whose agent sent the event `started`
+- WHEN the worker runs `agents-army event started` with another value of that variable, ends its turn, and then gets a message
+- THEN the command of `message.args` runs with the first value
+
 Verify: `cargo nextest run --test acceptance -E 'test(=agents::event_counts_for_its_own_session)'`
 
 ### `agents:missing-events-are-found` — A session without its events is found
@@ -166,7 +263,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::settings_are_only
 
 When the user or a session tests an agent, the program MUST open a trial session, try each ability that the profile states, print the result of each one, and close the session.
 
-The trial session works in a new empty folder of the program.
+The trial session works in a new empty folder of the program. It opens in a tab, as each other session does, so the user can answer a dialog of the agent, such as a login. The tab closes at the end. The check of `sessions:start-is-confirmed` holds for this session too, and a part with no report has the result `failed`.
 
 #### Scenario: A new version changed an option
 
@@ -180,7 +277,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agent_is_tested)'
 
 When an agent waits at a permission prompt, a dialog, or a menu, the program MUST list its session as stuck with the kind of wait, and remove the item when the agent goes on.
 
-The next event of the session that is not `needs_user`, or the end of its agent, shows that it goes on. Some agents send no event when the user leaves a prompt, such as with Esc. So where the profile has `status`, the program also asks the agent, and removes the item within 20 seconds after the agent no longer waits. If the agent reports a value of `status.idle`, its turn counts as ended, and its messages arrive as `messages:idle-session-wakes-up` says. With another value, the turn runs on. The program asks in the same way while an accepted refresh, a restart, a retirement, an adoption, or a promotion waits for the end of a turn, and before it refuses a promotion because a turn runs. Without a clear answer of the agent, the item stays, and only an event ends the turn.
+The next event of the session that is not `needs_user`, or the end of its agent, shows that it goes on. Some agents send no event when the user leaves a prompt, such as with Esc. So where the profile has `status`, the program also asks the agent, and removes the item within 20 seconds after the agent no longer waits. If the agent reports a value of `status.idle`, its turn counts as ended, and its messages arrive as `messages:idle-session-wakes-up` says. With another value, the turn runs on. The program asks in the same way while an accepted refresh, a restart, a retirement, an adoption, or a promotion waits for the end of a turn, and before it refuses a promotion because a turn runs. It also asks in the same way while a report of `sessions:start-is-confirmed` is missing, and there an idle agent still gets no message. Without a clear answer of the agent, the item stays, and only an event ends the turn.
 
 #### Scenario: A permission in a hidden tab
 
@@ -211,6 +308,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agents_stay_quiet
 ### `agents:broken-profile-stops-only-itself` — A broken profile stops only its own agent
 
 If a profile is not valid or its agent is missing on the host, then the program MUST refuse to open a session with it, name the field or the program, and keep every other agent usable.
+
+For a value that a field does not allow, such as another one than `wait` in `message.after_stop`, the error names the file, the line, the field, and the allowed values.
 
 #### Scenario: A field with a wrong name
 

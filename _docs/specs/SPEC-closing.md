@@ -41,7 +41,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::retirement_waits
 
 When a session sends its final report, the program MUST add each worktree that the session works in, with its branch, its commits since the default branch, and its uncommitted changes.
 
-The request for the report names the parts of the contract, and says that the scratch folder goes with the session. The program refuses no report for a missing part. The command that sends the report reads the worktrees, as `handoff:state-is-recorded` says. Uncommitted changes stop no retirement, because the superior sees them.
+The request for the report names the parts of the contract. It says that the scratch folder goes with the session, and that each command that the session still runs in the background ends with it, possibly half done. So it tells the session to wait for such a command first, or to stop it at a safe point, and then to send the report. The program refuses no report for a missing part. The command that sends the report reads the worktrees, as `handoff:state-is-recorded` says. Uncommitted changes stop no retirement, because the superior sees them.
 
 #### Scenario: A worker forgets a file
 
@@ -85,7 +85,7 @@ If the input line of a session holds text that nobody sent, then the program MUS
 
 No option closes over it. Where the agent cannot show its input line, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
 
-The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the session as usual. If a text of the user, a message, or an answer reaches the session in this time, it writes its story again before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
+The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the session as usual. If a text of the user, a message, or an answer reaches the session in this time, the program asks it for its story again, as `refresh:stopped-refresh-waits` does after a sent text, before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
 
 #### Scenario: A half-written message
 
@@ -99,7 +99,15 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stop
 
 While a session works, the program MUST wait with a restart or a retirement until its turn ends, up to the time in `--wait`, and then refuse, except for a retirement with `--now`.
 
-An interrupt, such as with Esc, can end a turn with no event. The state that the agent reports then shows the end, by `agents:stuck-session-is-noticed`.
+The event `interrupted` ends a turn too. Where the agent sends no event after an interrupt, such as with Esc, the state that it reports shows the end, by `agents:stuck-session-is-noticed`.
+
+The program waits for the turn, and not for a command that the agent still runs in the background. Such a command ends with the agent, possibly half done. The help of `agents-army restart` and `agents-army retire` says so. A refresh, an adoption, and a promotion end such a command in the same way.
+
+#### Scenario: A command in the background
+
+- GIVEN an idle worker whose agent still runs a command in the background
+- WHEN its captain restarts it
+- THEN the restart does not wait for this command, and `agents-army restart --help` says that it ends with the agent
 
 #### Scenario: A restart during a long turn
 
@@ -112,6 +120,47 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::close_waits_for_
 ### `closing:restart-keeps-the-place` — A restart keeps the conversation and the place
 
 When a session restarts, the program MUST continue the same conversation in the same place, with the current rules and configuration.
+
+A conversation that never had a turn cannot go on. The restart then starts a new one in the same place, with the first message that did not arrive, and the log keeps the id of the earlier one. This counts for the present conversation and not for the session, so it also holds for a new generation. A conversation never had a turn only when all of these hold:
+
+- The program started it, and did not adopt or resume it.
+- Its first message did not arrive.
+- No event but `started`, `needs_user`, and `ended` came from it.
+- The program can read the folder of `conversation.files`, and finds no text of the conversation there.
+
+When the program cannot see one of them, it continues the conversation. If that fails, the error says that possibly no turn took place. It names `agents-army message show` with the id of the first message, and the command that gives the work again:
+
+| The session                     | The command                                                                |
+| ------------------------------- | -------------------------------------------------------------------------- |
+| has a task                      | `agents-army task return <id>`, and then `agents-army task start <id>`     |
+| is another worker or lieutenant | `agents-army open` with a brief                                            |
+| has another rank                | `agents-army open` with `--new`, and with a brief where the caller has one |
+
+Where no event and no start gave the program the id of the conversation, it has nothing to continue. The same holds where the profile has no `resume`. If the program never gave the text of the first message away, and no event showed a turn, the restart starts a new conversation with that message, and the output says that the earlier one does not go on. A notice gives no text away. In each other case, the program refuses the restart before it ends the agent, and the error names the same commands. Two sessions with nothing to continue still start a new conversation, because they go on from a handoff, which is then the first message: one whose refresh waits, and one with a ready handoff for a restart of the host that it did not get yet.
+
+#### Scenario: The user trusts the hook too late
+
+- GIVEN a worker in Codex whose user went on with no trust in the hook
+- WHEN the user trusts the hook and restarts the worker
+- THEN a new conversation starts in the same tab, and the worker gets its rules and then its brief
+
+#### Scenario: Nobody knows the conversation of a worker
+
+- GIVEN a worker whose agent gives no id of its conversation, and to which the program gave its brief
+- WHEN the user restarts it
+- THEN the command is refused, the agent runs on, and the error names the commands that give the work again
+
+#### Scenario: A session that never got its brief
+
+- GIVEN a worker whose plugin did not report, and that never had a turn
+- WHEN the user corrects the cause and restarts the worker
+- THEN a new conversation starts in the same tab, and the worker gets its brief
+
+#### Scenario: Nothing shows whether a turn took place
+
+- GIVEN a worker whose profile has no `conversation.files`, and whose agent ended in the middle of its first turn
+- WHEN the user restarts it
+- THEN the program continues the same conversation, and starts no new one
 
 #### Scenario: The rules of a rank changed
 

@@ -144,7 +144,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::list_shows_by_stat
 
 When the owner starts a ready task, the program MUST write the brief from the task, open the session or tell the worker of the track, set the status to `doing`, and record the session as one step.
 
-If the session does not open, the program undoes the whole step. The task is `todo` as before only when the process of that session is gone.
+If the session does not open, the program undoes the whole step. A session that waits for a report of `sessions:start-is-confirmed` keeps the task in `doing`, and `agents-army task start` ends with 1. The task is `todo` as before only when the process of that session is gone.
 
 #### Scenario: Two starts at the same moment
 
@@ -194,17 +194,17 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::only_the_owner_clo
 
 If a command asks for a status change that the table does not hold, then the program MUST refuse, write nothing, and name the current status.
 
-| From     | To       | Command                 | Meaning                                                                                                               |
-| -------- | -------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `todo`   | `doing`  | `task start`            | a worker takes the task                                                                                               |
-| `doing`  | `review` | `task report`           | the worker delivers its result                                                                                        |
-| `review` | `doing`  | `task return`           | the owner sends the work back, with a reason                                                                          |
-| `doing`  | `todo`   | `task return`           | the worker ended, and the task is free again                                                                          |
-| `doing`  | `todo`   | `retire --now`, `prune` | the program archives the worker                                                                                       |
-| `todo`   | `doing`  | `resume`, `recover`     | the session comes back that had the task before a prune or `retire --now`, by `sessions:session-comes-back-as-it-was` |
-| `review` | `closed` | `task close`            | the owner accepts the result, or ends the task                                                                        |
-| `todo`   | `closed` | `task close`            | the owner cuts or reshapes the task                                                                                   |
-| `closed` | `todo`   | `task reopen`           | the work was not complete                                                                                             |
+| From     | To       | Command                               | Meaning                                                                                                               |
+| -------- | -------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `todo`   | `doing`  | `task start`                          | a worker takes the task                                                                                               |
+| `doing`  | `review` | `task report`                         | the worker delivers its result                                                                                        |
+| `review` | `doing`  | `task return`                         | the owner sends the work back, with a reason                                                                          |
+| `doing`  | `todo`   | `task return`                         | the worker ended, and the task is free again                                                                          |
+| `doing`  | `todo`   | `retire --now`, `prune`, `open --new` | the program archives the worker                                                                                       |
+| `todo`   | `doing`  | `resume`, `recover`                   | the session comes back that had the task before a prune or `retire --now`, by `sessions:session-comes-back-as-it-was` |
+| `review` | `closed` | `task close`                          | the owner accepts the result, or ends the task                                                                        |
+| `todo`   | `closed` | `task close`                          | the owner cuts or reshapes the task                                                                                   |
+| `closed` | `todo`   | `task reopen`                         | the work was not complete                                                                                             |
 
 A return from `review` sends the reason to the worker. A return from `doing` is refused while the worker runs. `task remove` works only for a task in `todo` that no other task depends on.
 
@@ -293,7 +293,7 @@ If the history of an owner cannot be read and its task file is right, then only 
 | `task validate`                               | it prints each problem that it finds, names the damaged file, and ends with 1                                                                                 |
 | each command of `task` that changes a status  | it is refused with 1, writes nothing, and names the damaged file                                                                                              |
 | each other command that changes the task file | it works. Only where the history decides whether the result is allowed, it is refused with 1 and names the damaged file                                       |
-| `retire --now`, `prune`                       | the session closes. Its task stays in `doing`, and the output names the damaged file and `agents-army task return`                                            |
+| `retire --now`, `prune`, `open --new`         | the session closes. Its task stays in `doing`, and the output names the damaged file and `agents-army task return`                                            |
 
 #### Scenario: The user asks how long a task took
 

@@ -31,7 +31,7 @@ A restart of a session that ended is refused with 1, and the error names `agents
 | `## Findings`    | what the superior or a later session needs to know, with each failed way |
 | `## Where it is` | the branches, commits, pull requests, and files that hold the result     |
 
-The program writes `## Worktrees` below these parts. The report stays readable with `agents-army message show`, also after the session retired.
+The program writes `## Worktrees` below these parts, with no mark in front, so no session can write this part itself. The report stays readable with `agents-army message show`, also after the session retired.
 
 ## Error codes
 

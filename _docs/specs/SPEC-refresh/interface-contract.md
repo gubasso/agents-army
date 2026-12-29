@@ -19,5 +19,5 @@ The public interface of `SPEC-refresh.md`. Each entry serves the rule that its `
 ### `agents-army whoami --words`
 
 - Stream: stdout
-- Format: each text of the user to this session since the start of its generation, oldest first, each one below a line with its time
+- Format: each text of the user to this session, by `handoff:words-of-the-user-are-kept`, since the start of its generation, oldest first, each one below a line with its time
 - Rule: `refresh:compaction-gives-the-story-back`

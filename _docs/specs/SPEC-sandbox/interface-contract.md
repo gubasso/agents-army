@@ -29,10 +29,10 @@ The commands of the program need only `AGENTS_ARMY_SOCKET`, so it is the only on
 - Format: one JSON object with `schema_version` and `needs`
 - Rule: `sandbox:needs-are-few-and-printed`
 
-| Field      | Type           | Always present | Meaning                                                               |
-| ---------- | -------------- | -------------- | --------------------------------------------------------------------- |
-| `kind`     | string         | yes            | `folder`, `socket`, `program`, or `variable`                          |
-| `value`    | string         | yes            | the path, or the name of the variable                                 |
-| `write`    | boolean        | yes            | whether the session writes there                                      |
-| `why`      | string         | yes            | the reason in one line                                                |
-| `only_for` | string or null | yes            | `python-scripts`, `agent-plugin`, or null for a need of every session |
+| Field      | Type           | Always present | Meaning                                                                              |
+| ---------- | -------------- | -------------- | ------------------------------------------------------------------------------------ |
+| `kind`     | string         | yes            | `folder`, `socket`, `program`, or `variable`                                         |
+| `value`    | string         | yes            | the path, or the name of the variable                                                |
+| `write`    | boolean        | yes            | whether the session writes there                                                     |
+| `why`      | string         | yes            | the reason in one line                                                               |
+| `only_for` | string or null | yes            | `python-scripts`, `agent-plugin`, `agent-rules`, or null for a need of every session |

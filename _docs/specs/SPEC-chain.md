@@ -63,7 +63,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::rank_has_allowed_s
 
 If a command would create a cycle, a second general, or a session under a superior that does not exist, then the program MUST refuse and change nothing.
 
-A session that ended still counts as a superior, because it can come back. A retired one does not. A colonel opens only while a general runs.
+A session that ended still counts as a superior, because it can come back. One in the archive does not. A colonel opens only while a general runs.
 
 #### Scenario: An earlier general comes back
 

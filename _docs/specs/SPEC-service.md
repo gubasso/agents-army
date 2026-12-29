@@ -41,11 +41,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::changes_at_one_m
 
 When a request arrives on the socket of a session, the program MUST treat it as a request of that session, whatever else the request says.
 
-Each session has its own socket, which `AGENTS_ARMY_SOCKET` names, and a sandbox opens only that one. The socket is the only identity of a session.
+Each session has its own socket, which `AGENTS_ARMY_SOCKET` names. A sandbox must open only that one. The socket is the only identity of a session.
+
+An agent that can open each socket of the user can act as each session, because a session that names the socket of another one is that session. This holds with no sandbox, and also in a sandbox that closes files and leaves the sockets open. `agents-army doctor sandbox` names each open socket. An agent can also set `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `PATH`, and the variables of git and of the loader for a command that it runs. The command then still has only the access of that agent. So where the sockets are open, the ranks guide agents that work together, and they are no wall between them.
 
 #### Scenario: A worker claims to be the general
 
-- GIVEN a worker inside a sandbox
+- GIVEN a worker inside a sandbox that opens only its own socket
 - WHEN it sets `AGENTS_ARMY_SOCKET` to the path of the general and runs `agents-army retire captain-shop`
 - THEN the command fails, because that socket is not open to the worker
 
@@ -55,9 +57,17 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::session_is_known
 
 When a command takes a file, the program MUST read it with the access of the caller, and refuse a file that the caller cannot read.
 
-The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. The command also writes each file that the program makes in a folder of the caller, with the access of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
+The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. The files of a handoff are the second exception. The command also writes each file that the program makes in a folder of the caller, with the access of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
 
 The file of a conversation counts only when it is a plain file below the folder that `conversation.files` names before its first `*` or `{conversation}`, with no link on the way from there. An id of a conversation with a `/` or a `*` is refused.
+
+An event changes the conversation of its session only when the new one is its own. It is its own in two cases: the session was the last one that had it, or no other session of the list or the archive has it or had it, in any generation, and its file was made after the start of the present process of the agent. The time of the last change does not count, because an old conversation can go on in another terminal. A file that does not exist yet counts as made after the start. Where the program cannot tell when the file was made, the conversation is not its own, except at the first event of a process that started a new conversation, such as after a refresh or an opening. The program keeps the id of each conversation that a session had. At a resume, a restart, a promotion, and an adoption, it records the id of the conversation that goes on before the first event of the new process, so an old file counts there. After an adoption, only the adopted session has the conversation. A refresh and an opening start a new conversation, whose file is new. So the first event of each process that starts a new conversation gives it, also where the program cannot tell when the file was made, unless another session of the list or the archive has it or had it. For an agent that the user started by hand, each event gives its conversation as it is until an adoption, also an old one and one that another session has or had. Without that, the adoption has no conversation to continue. Such an agent has no rank and holds no handoff, so the program shows it nothing of that conversation. An adoption then follows `sessions:adoption-keeps-the-conversation`, and a session needs an authorization of the user for it.
+
+With another id, everything else in the event still counts, such as the start and the end of a turn. Only a text that the user typed there is not kept as words of the user for this session. Its answer has one line with the reason, where the agent shows the output of its hook, and `agents-army doctor service` names it in each case. The next step is `agents-army resume` for a conversation of another session, and `agents-army adopt --conversation` for one that no session had.
+
+Where a request names a file of the state, in each command, the service compares the text with the names that it holds for that item, such as the files of a handoff. It makes no path from such a name. It refuses each value that is no such name, such as one with `..`, an absolute path, or a link. A name for a new file, such as with `agents-army handoff add`, is the last part of its path. The service refuses a name that holds `/` or is `.` or `..`. It opens only a plain file, and follows no link.
+
+In the scratch folder and in the folder of the socket of a session, the service follows no link, also not for a folder on the way below them. It writes each file there as a new one and puts it in the place of the old one in one step, so a link there is replaced and its target stays. When it deletes a scratch folder, it deletes a link and never its target. This limit covers these two folders only, also where a session can write in more folders. So a configuration that the user keeps as links counts, and so does a worktree with a git file that is a link.
 
 #### Scenario: A brief with a private key
 
@@ -65,11 +75,83 @@ The file of a conversation counts only when it is a plain file below the folder 
 - WHEN it adds `~/.ssh/id_ed25519` to a handoff
 - THEN the command fails, and no copy exists
 
+#### Scenario: A name that leaves the handoff
+
+- GIVEN a session in a sandbox that closes `~/.ssh`
+- WHEN it runs `agents-army handoff show --file ../../../../../.ssh/id_ed25519`
+- THEN the command fails and shows nothing of the file
+
 #### Scenario: A tool around the agent closes the file
 
 - GIVEN a session whose agent runs inside a tool that closes `~/.ssh`
 - WHEN it runs `agents-army handoff add ~/.ssh/id_ed25519 --shows key`
 - THEN the command fails, and no copy of the file exists
+
+#### Scenario: A link in place of a file of the program
+
+- GIVEN a worker whose `failures.log` in its scratch folder is a link to a file of the user
+- WHEN the service starts
+- THEN the file of the user has its old text, and no line of it stands in the log of the service
+
+#### Scenario: The conversation of the general
+
+- GIVEN a worker in a sandbox that closes the conversations of other sessions
+- WHEN it runs `agents-army event started` with the id of the conversation of the general, and refreshes
+- THEN its handoff holds its own conversation, and nothing of the one of the general
+
+#### Scenario: An earlier generation of the general
+
+- GIVEN a worker, and the conversation of the general before its last refresh
+- WHEN the worker runs `agents-army event started` with the id of that conversation, and refreshes
+- THEN its handoff holds nothing of that conversation
+
+#### Scenario: A conversation from last week
+
+- GIVEN a conversation that the user began last week in an agent outside the program, and whose file changed after the start of a worker
+- WHEN the worker runs `agents-army event started` with its id
+- THEN the worker keeps its own conversation, and the answer names `agents-army adopt --conversation`
+
+#### Scenario: An old conversation in an agent of the user
+
+- GIVEN an agent that the user started by hand to continue a conversation from last week
+- WHEN its agent sends the event `started`, a turn ends, and the user adopts it as a worker
+- THEN the worker goes on with that conversation
+
+#### Scenario: An agent of the user in the conversation of a running session
+
+- GIVEN `captain-shop` runs, and the user continued its conversation by hand in a second terminal
+- WHEN the user adopts that agent
+- THEN the adoption is refused and names `captain-shop`, and both agents run on
+
+#### Scenario: An agent of the user in an earlier conversation
+
+- GIVEN a retired captain that refreshed once, and an agent in which the user continued its first conversation by hand
+- WHEN the user adopts that agent, and then resumes the retired captain
+- THEN the adopted session has the first conversation, and the captain comes back with its second one
+
+#### Scenario: An earlier conversation that went to another session
+
+- GIVEN `captain-shop` in its second generation, and a worker that the user adopted with its first conversation
+- WHEN the user opens the first conversation inside the agent of `captain-shop`, and does it again after the worker refreshed
+- THEN the program keeps the second conversation for `captain-shop` each time, and the worker keeps its own
+
+#### Scenario: A resume while the conversation runs in another agent
+
+- GIVEN an ended `captain-shop`, and an agent that the user started by hand with its conversation
+- WHEN the user runs `agents-army resume captain-shop`
+- THEN no process starts, the error names that agent, and the agent runs on
+
+#### Scenario: A resume after a week
+
+- GIVEN an ended captain whose conversation has its last text from last week
+- WHEN the user resumes it, and its agent sends the event `started`
+- THEN the captain has the same conversation as before
+
+#### Scenario: A turn in the conversation of another session
+
+- GIVEN `captain-shop`, in whose agent the user continued the conversation of `captain-blog`
+- WHEN the turn there ends
+- THEN `captain-shop` is `idle`, and it still has its own conversation
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_the_caller)'`
 
@@ -77,9 +159,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_
 
 The service MUST start no code that a session gives, and no program that a folder of a project or of a session names, except a script that the user started.
 
-The command that a session calls runs such code itself, or reads such a folder, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user.
+The command that a session calls runs such code itself, or reads the changes of its worktrees, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user.
 
 For the root of a project, the default branch, the changes of the watched files, and the changes since a handoff, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
+
+The service looks at such a folder with the access of the user, and it follows the git files there to the folders that they name. So a session can open an agent in a folder that its own sandbox closes, with each entry of `agents:command-comes-only-from-the-list`. It can also learn if such a folder exists, if it is a repository, and where its root is, and it can read the values and the rules that the user wrote for that project. For a repository that it puts into its task file, it learns the commits and the paths of the changes too. No command shows the content of a file there. This is a known risk, because the program is no jail.
 
 #### Scenario: A repository that names a program
 
@@ -137,7 +221,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_valu
 
 If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
 
-No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the windows end with it. The commands of the sessions wait up to ten seconds for the service.
+No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the windows end with it. If that systemd does not answer, an opening in a tab opens nothing, ends with 1, and names it as the cause, also when the user started the service by hand. The commands of the sessions wait up to ten seconds for the service.
 
 #### Scenario: An editor in a window of the program
 

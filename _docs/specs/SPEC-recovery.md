@@ -74,6 +74,12 @@ After a refresh, the ready handoff stands after the one of the refresh, also whe
 - WHEN its owner comes back
 - THEN the owner reads the story, runs the check, and adds the result to the log
 
+#### Scenario: Nobody knows the conversation of the owner
+
+- GIVEN a worker whose agent gives no id of its conversation, with a ready handoff after a restart of the host
+- WHEN the user starts the recovery
+- THEN the worker runs in a new conversation, and its first message is the handoff
+
 #### Scenario: The owner refreshes before it closed the work
 
 - GIVEN an owner that got its ready handoff after the restart and did not close it

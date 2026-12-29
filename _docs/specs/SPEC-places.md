@@ -158,6 +158,12 @@ A terminal that does not run yet still fits. The program then starts it with the
 - WHEN a captain starts a worker from a task
 - THEN the worker waits as `starting`, and a stuck item of the kind `terminal` names `agents-army resume` with its name
 
+#### Scenario: A container with no systemd of the user
+
+- GIVEN a container with `kitty`, where no systemd of the user answers, and a service that the user started with `agents-army service run`
+- WHEN the user opens `captain-shop` in a tab, and then with `--here`
+- THEN the first command opens nothing, ends with 1, and names the systemd of the user and `--here`, not the terminal profile. The second one opens the captain in this terminal
+
 Verify: `cargo nextest run --test acceptance -E 'test(=places::any_terminal_works)'`
 
 ### `places:profile-adds-a-terminal` — A file adds a terminal or a desktop

@@ -148,7 +148,7 @@ If a value holds a token, a key, or a password, then the program MUST treat it a
 
 #### Scenario: A token in the arguments of an agent
 
-- GIVEN `ranks.worker.args` holds an access token
+- GIVEN the `args` of an entry in `agents.list` hold an access token
 - WHEN the user runs `agents-army doctor config`
 - THEN the line shows `<set>`, and the mistake names the file and the line
 
