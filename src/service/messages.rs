@@ -299,9 +299,15 @@ pub fn caller_of(
     pid: Option<u32>,
     what: &str,
 ) -> Result<Party, Failure> {
-    people.caller(service, caller, pid).ok_or_else(|| {
-        let why = "the service knows no session with this socket";
+    known(people.caller(service, caller, pid), what)
+}
+
+/// The one who calls, where this service knows them.
+pub fn known(caller: Option<Party>, what: &str) -> Result<Party, Failure> {
+    caller.ok_or_else(|| {
+        let why = "the service knows no session of the calling agent";
         Failure::new(Exit::Failed, "service/unknown-session", what, why)
+            .next("Ask the user to run the command in a terminal outside the agent.")
     })
 }
 

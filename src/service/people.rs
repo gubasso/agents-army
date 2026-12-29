@@ -1,6 +1,8 @@
 //! Everybody who can send and get a message, as they are now.
 
-use super::by_hand::ByHand;
+use std::path::Path;
+
+use super::by_hand::{ByHand, Profiles};
 use super::event::SOCKET;
 use super::focus::Target;
 use super::{Caller, Service};
@@ -38,27 +40,34 @@ impl People {
     }
 
     /// Who calls. On the socket of the user, it is the agent around the process of
-    /// the call, where one is.
+    /// the call, where one is. The result is `None` for an agent that this service
+    /// does not know, because it is never the user.
     pub fn caller(&self, service: &Service, caller: &Caller, pid: Option<u32>) -> Option<Party> {
         if let Caller::Session(id) = caller {
             return self.present(&PartyId::Session(id.clone()));
         }
-        for process in pid.map_or_else(Vec::new, processes::above) {
+        let above = pid.map_or_else(Vec::new, processes::above);
+        let profiles = Profiles::load(service);
+        // A terminal can keep the variable of a session after its agent, so only an
+        // agent and what stands above it tell something.
+        let Some(agent) = above.iter().position(|one| profiles.is_an_agent(one)) else {
+            return Some(Party::user());
+        };
+        for process in &above[agent..] {
             let mut by_hand = self.by_hand.iter();
             if let Some(agent) = by_hand.find(|agent| agent.id == process.id()) {
                 return Some(of_an_agent(agent));
             }
-            let socket = variable(process.pid, SOCKET).filter(|socket| !socket.is_empty());
-            let Some(socket) = socket else {
-                continue;
-            };
-            let mut sessions = self.sessions.iter();
-            let own = sessions.find(|one| service.sessions.socket_of(one).as_os_str() == &*socket);
-            if let Some(session) = own {
-                return Some(of_a_session(session));
+            if let Some(socket) = variable(process.pid, SOCKET) {
+                let mut sessions = self.sessions.iter();
+                let own =
+                    sessions.find(|one| service.sessions.socket_of(one) == Path::new(&socket));
+                if let Some(session) = own {
+                    return Some(of_a_session(session));
+                }
             }
         }
-        Some(Party::user())
+        None
     }
 
     /// The session or the agent with a name.

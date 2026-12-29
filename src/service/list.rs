@@ -3,10 +3,13 @@
 use std::path::Path;
 
 use super::by_hand::ByHand;
+use super::messages::caller_of;
+use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Service};
 use crate::adapters::project::root_of;
 use crate::domain::name::USER;
+use crate::domain::party::PartyId;
 use crate::domain::session::{Session, Superior, top_of_the_chain};
 use crate::domain::text::visible;
 use crate::protocol::{Answer, Exit, Failure, Listed, Me, Reply};
@@ -42,23 +45,27 @@ fn root_for_the_filter(dir: &str) -> Result<std::path::PathBuf, Failure> {
         .ok_or_else(|| failure(format!("`{}` is in no git repository", visible(dir))))
 }
 
-/// The session that calls, with the order and the rules that it got last.
-pub fn me(service: &Service, caller: &Caller) -> Answer {
-    let Caller::Session(id) = caller else {
+/// The session that calls, with the order and the rules that it got last. The program
+/// knows neither for an agent with no rank.
+pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
+    let people = People::look(service).map_err(|error| failed(NOT_KNOWN, &error))?;
+    let caller = caller_of(service, &people, caller, pid, NOT_KNOWN)?;
+    if let Some(session) = people.session(&caller.id) {
+        return Ok(Reply::Me(Me {
+            session: listed(&people.sessions, session),
+            instructions: session.instructions.clone(),
+        }));
+    }
+    let mut by_hand = people.by_hand.iter();
+    let agent = by_hand.find(|agent| caller.id == PartyId::ByHand(agent.id));
+    let agent = agent.ok_or_else(|| {
         let why = "the user is no session";
         let failure = Failure::new(Exit::Failed, "service/only-a-session", NOT_KNOWN, why);
-        return Err(failure.next("Run `agents-army list`, which shows each session."));
-    };
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed(NOT_KNOWN, &error))?;
-    let session = sessions.iter().find(|session| session.id == *id);
-    let session = session.ok_or_else(|| {
-        let why = "the calling session has no record";
-        Failure::new(Exit::Failed, "sessions/unknown", NOT_KNOWN, why)
+        failure.next("Run `agents-army list`, which shows each session.")
     })?;
     Ok(Reply::Me(Me {
-        session: listed(&sessions, session),
-        instructions: session.instructions.clone(),
+        session: by_the_user(agent),
+        instructions: None,
     }))
 }
 

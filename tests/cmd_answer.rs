@@ -5,17 +5,34 @@
 #[path = "support/support.rs"]
 mod support;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
 use support::{Agent, AgentProfile, Way, World, never_within};
 
+const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 const A_MOMENT: Duration = Duration::from_millis(500);
 
 /// Each text of the program that holds this one.
 fn with(agent: &Agent, text: &str) -> Vec<String> {
     let all = agent.messages().into_iter();
     all.filter(|message| message.contains(text)).collect()
+}
+
+/// The session leaves the records, and its agent runs on.
+fn drop_the_saved_session(world: &World, name: &str) {
+    let folder = world.state_dir().join("sessions");
+    let is_it = |record: &Path| {
+        let text = fs::read_to_string(record.join("session.json")).unwrap();
+        let session: Value = serde_json::from_str(&text).unwrap();
+        session["name"] == name
+    };
+    let mut all = fs::read_dir(folder).unwrap().map(|one| one.unwrap().path());
+    let record = all.find(|record| is_it(record)).unwrap();
+    fs::remove_dir_all(record).unwrap();
 }
 
 fn box_of(world: &World, id: &str) -> Value {
@@ -96,6 +113,63 @@ fn no_agent_answers() {
     assert_eq!(with(&one, "[answer to"), [""; 0]);
     let _ = world.user(&["answer", &id, "1"]).ok();
     let _ = one.wait_for_message("answer: 1, the first way");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_that_outlives_its_session_does_not_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let lost = world.open("lost", "worker", &shop.dir);
+    let id = one.ask("Which way?");
+    drop_the_saved_session(&world, "lost");
+    let _ = lost.run(&["answer", &id, "1"]).failed();
+    let words = ["env", "-u", SOCKET, "agents-army", "answer", &id, "1"];
+    let _ = lost.run_program(&words).refused();
+    assert_eq!(box_of(&world, &id), "inbox");
+    assert_eq!(with(&one, "[answer to"), [""; 0]);
+    let _ = world.user(&["answer", &id, "1"]).ok();
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_of_another_service_does_not_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    let socket = format!(
+        "{SOCKET}={}",
+        world.path("~/other/sessions/far/sock").display()
+    );
+    let far = world.agent_on(world.in_lark(&shop.dir, &["env", &socket, "claude"]).main());
+    let words = ["env", "-u", SOCKET, "agents-army", "answer", &id, "1"];
+    let refusal = far.run_program(&words).failed();
+    let _ = refusal.error_says("next: ").error_says("outside the agent");
+    assert_eq!(box_of(&world, &id), "inbox");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_whose_variables_nobody_can_read_does_not_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    // The kernel closes the environment of a program that its user cannot read.
+    let place = world.install_agent_at("claude", "~/closed/claude");
+    let text = fs::read(&place).unwrap();
+    fs::remove_file(&place).unwrap();
+    fs::write(&place, text).unwrap();
+    fs::set_permissions(&place, fs::Permissions::from_mode(0o111)).unwrap();
+    let program = place.display().to_string();
+    let closed = world.agent_on(world.in_lark(&shop.dir, &[&program]).main());
+    let environment = fs::read(format!("/proc/{}/environ", closed.pid()));
+    assert!(environment.is_err(), "the test can read the environment");
+    let refusal = closed.run(&["answer", &id, "1"]).failed();
+    let _ = refusal.error_says("next: ").error_says("outside the agent");
+    assert_eq!(box_of(&world, &id), "inbox");
 }
 
 // VERIFIES questions:only-the-user-answers

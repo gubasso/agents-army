@@ -72,7 +72,12 @@ pub fn user_socket(runtime: &Path) -> PathBuf {
     runtime.join("user.sock")
 }
 
+/// The folder with one folder for the socket of each session.
+pub fn session_sockets(runtime: &Path) -> PathBuf {
+    runtime.join("sessions")
+}
+
 /// The socket of a session below the folder of the sockets.
 pub fn session_socket(runtime: &Path, session: &str) -> PathBuf {
-    runtime.join("sessions").join(session).join("sock")
+    session_sockets(runtime).join(session).join("sock")
 }

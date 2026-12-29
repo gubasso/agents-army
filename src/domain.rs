@@ -10,6 +10,7 @@ pub mod item;
 pub mod keyboard;
 pub mod message;
 pub mod name;
+pub mod origin;
 pub mod party;
 pub mod path_pattern;
 pub mod process;

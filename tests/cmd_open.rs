@@ -7,10 +7,11 @@ mod support;
 
 use std::fs;
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
-use support::{Agent, AgentProfile, BROWSER, Project, UserRun, WIDE, World, wait_for};
+use support::{Agent, AgentProfile, BROWSER, Output, Project, UserRun, WIDE, World, wait_for};
 
 const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
 
@@ -1498,6 +1499,113 @@ fn a_session_opens_only_under_an_allowed_superior() {
         world.session("aide-captain-shop-news")["superior"],
         "captain-shop"
     );
+}
+
+/// Run the program in an agent, on the socket of the user.
+fn without_its_variable(agent: &Agent, args: &[&str]) -> Output {
+    let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army"];
+    agent.run_program(&[&words[..], args].concat())
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_with_no_rank_opens_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let lost = world.open("lost", "worker", &shop.dir);
+    // The session leaves the records, and its agent runs on.
+    fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let brief = shop.dir.join("brief.md");
+    fs::write(&brief, BRIEF).unwrap();
+    let brief = text(&brief);
+    let before = world.session_names();
+    assert_eq!(before.len(), 2, "{before:?}");
+    for agent in [&lost, &by_hand] {
+        for (rank, allowed) in [
+            ("general", &["the user"][..]),
+            ("lieutenant", &["a captain", "the user"]),
+            (
+                "worker",
+                &["a captain", "a lieutenant", "a general", "the user"],
+            ),
+        ] {
+            let words = ["open", rank, "--new", "--brief", &brief];
+            let mut refusal = without_its_variable(agent, &words).refused();
+            for name in allowed {
+                refusal = refusal.error_says(name);
+            }
+        }
+        let _ = without_its_variable(agent, &["open", "--new"]).ends_with(2);
+        let _ = without_its_variable(agent, &[]).ok().says("Usage:");
+        assert_eq!(world.session_names(), before);
+    }
+    // The user in a terminal is no agent.
+    let words = ["agents-army", "open", "worker", "--new", "--name=mine"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    world.agent_on(&terminal).wait_until_idle();
+    assert_eq!(world.session("mine")["superior"], "user");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_session_without_its_variable_opens_as_itself() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let brief = scratch(&captain).join("brief.md");
+    fs::write(&brief, BRIEF).unwrap();
+    let brief = text(&brief);
+    let open = |more: &[&str]| {
+        let words = [&["open", "worker", "--new", "--name=low"], more].concat();
+        without_its_variable(&captain, &words)
+    };
+    let _ = open(&[]).refused();
+    let _ = open(&["--brief", &brief, "--superior=user"]).refused();
+    let _ = open(&["--brief", &brief, "--here"]).refused();
+    let _ = without_its_variable(&captain, &[]).ok().says("Usage:");
+    assert_eq!(world.session_names(), ["captain-shop"]);
+    let _ = open(&["--brief", &brief]).ok();
+    assert_eq!(world.session("low")["superior"], "captain-shop");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn no_agent_takes_a_start_back() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let gate = world.path("~/gate");
+    pipe(&gate);
+    let login = world.read("~/.bash_profile");
+    let wait = format!(
+        "{login}touch \"$HOME/waits\"\nread -r _ < '{}'\n",
+        gate.display()
+    );
+    world.write("~/.bash_profile", &wait);
+    let program = world.path("~/broken-agent");
+    fs::write(&program, "#!/missing/interpreter\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let profile = AgentProfile::new("robin").toml();
+    let start = format!("start = [\"{}\"", program.display());
+    world.write(
+        "~/.config/agents-army/agents/robin.toml",
+        &profile.replacen("start = [\"robin\"", &start, 1),
+    );
+    // The shell of the user becomes an agent while its command still opens.
+    let line = "agents-army open worker --here --new --name=one --agent=robin 2> \"$HOME/end\" &\n\
+                until [ -e \"$HOME/waits\" ]; do sleep 0.02; done\n\
+                exec claude";
+    let terminal = world.in_terminal_with(&["bash", "-c", line], &shop.dir, WIDE, &[]);
+    let mut held = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+    let _agent = world.agent_on(&terminal);
+    held.write_all(b"go\n").unwrap();
+    drop(held);
+    let end = wait_for("the end of the command", || {
+        let end = fs::read_to_string(world.path("~/end")).ok()?;
+        end.contains("next: ").then_some(end)
+    });
+    assert!(end.contains("`one` stays in the list"), "{end}");
+    assert!(world.session_names().contains(&"one".to_owned()));
 }
 
 // VERIFIES chain:one-captain-per-project

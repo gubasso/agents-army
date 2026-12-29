@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 
-use super::{client, runtime_folder};
+use super::{client, help, runtime_folder};
 use crate::adapters::{files, process};
 use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
@@ -56,6 +56,7 @@ fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
                 become_the_agent(&runtime, &opened, start)
             })
         }
+        Reply::Help => help(),
         _ => Err(client::wrong_answer(NOT_OPENED)),
     }
 }
@@ -154,7 +155,18 @@ pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
 
 fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
     let (session, kept) = (&me.session, me.instructions.as_ref());
-    if kept.is_none() {
+    if session.rank.is_none() {
+        if args.rules {
+            let why = format!(
+                "`{}` has no rank, and the program knows no rules that it got",
+                session.name
+            );
+            return Err(
+                Failure::new(Exit::Failed, "sessions/no-rank", NOT_KNOWN, why)
+                    .next("Run `agents-army whoami` with no `--rules`."),
+            );
+        }
+    } else if kept.is_none() {
         let why = format!(
             "an older version of the program opened `{}`, and kept neither its order nor its rules",
             session.name

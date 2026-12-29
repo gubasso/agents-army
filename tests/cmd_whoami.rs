@@ -3,12 +3,13 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
+use std::path::Path;
 
 #[path = "support/support.rs"]
 mod support;
 
 use serde_json::{Value, json};
-use support::{BRIEF, World};
+use support::{BRIEF, Pty, WIDE, World};
 
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
@@ -35,6 +36,93 @@ fn a_session_sees_its_own_entry() {
         .user(&["whoami"])
         .refused()
         .error_says("agents-army list");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_on_the_socket_of_the_user_sees_its_own_entry() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let lost = world.open("lost", "worker", &blog.dir);
+    // The session leaves the records, and its agent runs on.
+    fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    let without = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army", "whoami"];
+    let json = [&without[..], &["--json"]].concat();
+
+    let me = worker.run_program(&json).ok().json();
+    assert_eq!(me["session"], world.session("worker-login"));
+    assert_eq!(me["order"], BRIEF);
+    for (agent, dir) in [(&by_hand, &shop.dir), (&lost, &blog.dir)] {
+        let name = world.unknown_session(dir);
+        let output = agent.run_program(&json).ok();
+        assert_eq!(output.stderr, "");
+        let me = output.json();
+        assert_eq!(me["session"], world.session(&name));
+        assert_eq!(me["session"]["rank"], Value::Null);
+        assert_eq!(me.get("order"), Some(&Value::Null));
+        let text = agent.run_program(&without).ok().stdout;
+        let start = format!("name\t{name}\nrank\t-\nsuperior\tuser\n");
+        assert!(text.starts_with(&start), "{text}");
+        assert!(text.ends_with("\norder\t-\n"), "{text}");
+        // Nobody knows which rules it got.
+        let rules = [&without[..], &["--rules"]].concat();
+        let _ = agent.run_program(&rules).refused().error_says(&name);
+    }
+    // The user in a terminal is no agent.
+    let terminal = world.in_terminal(&["agents-army", "whoami"]);
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    let _ = terminal.shows("the user is no session");
+}
+
+/// The user removes the variable in a shell that started with it, and runs the program
+/// there.
+fn in_a_shell_that_had(world: &World, dir: &Path, socket: &str, args: &[&str], code: i32) -> Pty {
+    // The shell stays above the program.
+    let line = "unset AGENTS_ARMY_SOCKET\nagents-army \"$@\"\ncode=$?\nexit $code";
+    let words = [&["bash", "-c", line, "bash"], args].concat();
+    let variable = [("AGENTS_ARMY_SOCKET", socket)];
+    let terminal = world.in_terminal_with(&words, dir, WIDE, &variable);
+    assert_eq!(terminal.wait_for_the_end(), code, "{args:?}");
+    terminal
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn the_user_in_a_shell_of_a_session_is_the_user() {
+    let world = World::new();
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "captain", &shop.dir);
+    let socket = one.env("AGENTS_ARMY_SOCKET").unwrap();
+    for state in ["idle", "ended"] {
+        if state == "ended" {
+            one.end();
+        }
+        world.wait_for_session("one", "state", state);
+        let run = |args: &[&str], code| in_a_shell_that_had(&world, &shop.dir, socket, args, code);
+
+        world.desktop.focus_the_browser();
+        let _ = run(&["focus", "two"], 0);
+        let window = world.terminal.tab_of("two").desktop_window;
+        assert_eq!(world.desktop.focus(), window, "{state}");
+
+        let name = format!("low-{state}");
+        let _ = run(&["open", "worker", "--new", "--tab", "--name", &name], 0);
+        assert_eq!(world.session(&name)["superior"], "user", "{state}");
+
+        let id = two.ask("Which way?");
+        let _ = run(&["answer", &id, "1"], 0);
+        let answer = format!("[answer to {id} from the user]");
+        let _ = two.wait_for_message(&answer);
+
+        let _ = run(&["whoami"], 1).shows("the user is no session");
+    }
 }
 
 // VERIFIES agents:session-gets-the-rules-of-its-rank

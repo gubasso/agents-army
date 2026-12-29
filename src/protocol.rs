@@ -121,6 +121,8 @@ pub type Answer = Result<Reply, Failure>;
 pub enum Reply {
     Config(Configured),
     Opened(Opened),
+    /// A session gave no command, and gets the help.
+    Help,
     Place(ShownPlace),
     Sessions(Vec<Listed>),
     Agents(Vec<ListedAgent>),

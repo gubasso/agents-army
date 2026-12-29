@@ -9,15 +9,17 @@ use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::Brief;
 use crate::domain::home::Home;
 use crate::domain::name::{NoName, SessionName, USER, of_a_session};
+use crate::domain::party::{Party, PartyId};
 use crate::domain::path_pattern::PathPattern;
 use crate::domain::rank::Rank;
 use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_of_the_chain};
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
+use crate::service::Service;
 use crate::service::by_hand::{ByHand, of_the_project};
 use crate::service::config::{must_be_right, unknown_profile};
+use crate::service::people::People;
 use crate::service::places;
 use crate::service::sessions::{failed, unknown};
-use crate::service::{Caller, Service};
 
 /// The only sandbox that this version can use.
 const NO_SANDBOX: &str = "none";
@@ -63,8 +65,13 @@ fn wrong_name(error: &NoName) -> Failure {
 
 impl<'a> Draft<'a> {
     /// Check all that depends on the caller and its order alone.
-    pub fn check(service: &Service, caller: &Caller, order: &'a Order) -> Result<Self, Failure> {
-        let is_user = *caller == Caller::User;
+    pub fn check(
+        service: &Service,
+        people: &People,
+        caller: &Party,
+        order: &'a Order,
+    ) -> Result<Self, Failure> {
+        let is_user = caller.id == PartyId::User;
         let rank = order.rank.or_else(|| is_user.then_some(Rank::Captain));
         let rank = rank
             .ok_or_else(|| wrong_use("sessions/rank", "a session names the rank that it opens"))?;
@@ -84,16 +91,12 @@ impl<'a> Draft<'a> {
             }
             _ => {}
         }
-        let caller = match caller {
-            Caller::User => None,
-            Caller::Session(id) => {
-                let sessions = service.sessions.all();
-                let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
-                let own = sessions.into_iter().find(|session| session.id == *id);
-                let why = "the calling session has no record";
-                Some(own.ok_or_else(|| refused("sessions/unknown", why))?)
-            }
-        };
+        let session = people.session(&caller.id).cloned();
+        if session.is_none() && !is_user {
+            let own = format!("`{}`, an agent with no rank", caller.name);
+            return Err(not_under(rank, &own).next("Ask the user to open the session."));
+        }
+        let caller = session;
         if caller.is_some() && order.is_here {
             let why = "only the user can use `--here`";
             return Err(refused("service/only-the-user", why).next("Leave `--here` out."));
@@ -333,29 +336,31 @@ fn must_be_allowed(draft: &Draft<'_>, superior: Option<&Session>) -> Result<(), 
     if rank.stands_under(superior.map(|session| session.rank)) {
         return Ok(());
     }
-    let mut allowed: Vec<String> = rank
-        .superiors()
-        .iter()
-        .map(|rank| format!("a {}", rank.name()))
-        .collect();
-    if rank.stands_under(None) {
-        allowed.push(format!("the {USER}"));
-    }
     let own = superior.map_or_else(
         || format!("the {USER}"),
         |session| format!("`{}`, a {}", session.name, session.rank.name()),
-    );
-    let why = format!(
-        "the rank `{}` cannot stand under {own}. It stands under {}",
-        rank.name(),
-        allowed.join(" or ")
     );
     let next = if draft.caller.is_some() {
         "Open a session of another rank, or ask your superior."
     } else {
         "Name another session with `--superior`."
     };
-    Err(refused("chain/superior", why).next(next))
+    Err(not_under(rank, &own).next(next))
+}
+
+/// The refusal of `superior`, with each superior that the rank can have.
+fn not_under(rank: Rank, superior: &str) -> Failure {
+    let superiors = rank.superiors().iter();
+    let mut allowed: Vec<String> = superiors.map(|rank| format!("a {}", rank.name())).collect();
+    if rank.stands_under(None) {
+        allowed.push(format!("the {USER}"));
+    }
+    let why = format!(
+        "the rank `{}` cannot stand under {superior}. It stands under {}",
+        rank.name(),
+        allowed.join(" or ")
+    );
+    refused("chain/superior", why)
 }
 
 /// A general that ended keeps its work, so another one takes its place only with

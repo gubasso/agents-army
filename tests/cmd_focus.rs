@@ -57,6 +57,35 @@ fn the_desktop_shows_the_window_of_the_tab() {
     assert_eq!(actions[0].1["window"], window);
 }
 
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn no_agent_on_the_socket_of_the_user_moves_the_focus() {
+    let world = World::new();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let lost = world.open("lost", "worker", &shop.dir);
+    // The session leaves the records, and its agent runs on.
+    std::fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let window = world.terminal.tab_of("captain-shop").window;
+    let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army"];
+    let words = [&words[..], &["focus", "captain-shop"]].concat();
+    for (who, agent) in [
+        ("lost", &lost),
+        ("session", &captain),
+        ("by hand", &by_hand),
+    ] {
+        world.desktop.focus_the_browser();
+        let _ = agent.run_program(&words).ok().says(&window);
+        assert_eq!(world.desktop.focus(), BROWSER, "for {who}");
+    }
+    // The user in a terminal is no agent.
+    let terminal = world.in_terminal(&["agents-army", "focus", "captain-shop"]);
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    assert_ne!(world.desktop.focus(), BROWSER);
+}
+
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
 fn a_process_of_an_ended_session_is_no_place_of_it() {

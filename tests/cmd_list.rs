@@ -6,6 +6,7 @@
 mod support;
 
 use std::fs;
+use std::path::Path;
 
 use support::{AgentProfile, WIDE, World, wait_for};
 
@@ -229,4 +230,99 @@ fn a_socket_of_no_session_is_no_missing_service() {
         .env("AGENTS_ARMY_SOCKET", &gone)
         .run();
     let _ = run.failed().error_says("gone.sock").never_says("setup");
+}
+
+/// The session leaves the records, and its agent runs on.
+fn lose_the_only_record(world: &World) {
+    let folder = world.state_dir().join("sessions");
+    let all: Vec<_> = fs::read_dir(folder).unwrap().collect();
+    let [Ok(record)] = &all[..] else {
+        panic!("not one record: {all:?}");
+    };
+    fs::remove_dir_all(record.path()).unwrap();
+}
+
+fn has_an_unknown_session(world: &World, dir: &Path) -> bool {
+    let all = world.sessions();
+    let mut own = all
+        .iter()
+        .filter(|one| one["dir"] == *dir.to_string_lossy());
+    own.any(|one| one["rank"].is_null())
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn an_agent_that_outlives_its_session_stands_under_the_user() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    assert!(!has_an_unknown_session(&world, &shop.dir));
+    lose_the_only_record(&world);
+    let is_there = |when: &str| {
+        let all = world.sessions();
+        assert_eq!(all.len(), 1, "{when}: {all:?}");
+        assert_eq!(all[0]["name"], "agent-shop", "{when}");
+        assert_eq!(all[0]["rank"], serde_json::Value::Null, "{when}");
+        assert_eq!(all[0]["superior"], "user", "{when}");
+    };
+    is_there("after the loss");
+    world.service.crash();
+    world.service.wait_until_ready();
+    is_there("after a start of the service");
+    agent.end();
+    agent.wait_for_the_end();
+    assert_eq!(world.sessions(), [] as [serde_json::Value; 0]);
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn an_agent_of_another_service_is_not_in_the_list() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let other = world.path("~/other/sessions/far/sock");
+    let socket = format!("AGENTS_ARMY_SOCKET={}", other.display());
+    let tab = world.in_lark(&shop.dir, &["env", &socket, "claude"]);
+    let _agent = world.agent_on(tab.main());
+    assert_eq!(world.sessions(), [] as [serde_json::Value; 0]);
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn a_session_that_opens_is_never_an_unknown_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--new", "--name", "late"];
+    let mut call = world.command(&words).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    assert!(!has_an_unknown_session(&world, &shop.dir));
+    opening.go_on();
+    while call.runs() {
+        assert!(!has_an_unknown_session(&world, &shop.dir));
+    }
+    let _ = call.wait().ok();
+    assert!(!has_an_unknown_session(&world, &shop.dir));
+}
+
+// VERIFIES chain:unknown-session-stands-under-user
+#[test]
+fn a_session_whose_agent_lost_its_variable_stays_the_session() {
+    let world = World::new();
+    // The program that starts the agent takes the variable away from it.
+    world.install_shell_program("bare", "env -u AGENTS_ARMY_SOCKET claude \"$@\"\n");
+    let profile = world.read("~/.config/agents-army/agents/claude.toml");
+    let start = profile.replacen("start = [\"claude\"", "start = [\"bare\"", 1);
+    let start = start.replacen('\n', "\nprocess = [\"claude\"]\n", 1);
+    world.write("~/.config/agents-army/agents/claude.toml", &start);
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--new", "--name", "one"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let agent = wait_for("the agent", || world.agents().pop());
+    assert_eq!(agent.env("AGENTS_ARMY_SOCKET"), None);
+    assert_eq!(world.session_names(), ["one"]);
+    let id = agent.run(&["ask", "Which?", "--context", "Any.", "--open"]);
+    let _ = id.ok();
+    let all = world.pending();
+    let item = all.iter().find(|item| item["kind"] == "decision").unwrap();
+    assert_eq!(item["session"], "one");
 }

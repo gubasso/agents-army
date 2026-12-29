@@ -138,6 +138,11 @@ impl Sessions {
         session_socket(&self.runtime, session.name.as_str())
     }
 
+    /// The folder of the sockets.
+    pub fn runtime(&self) -> &Path {
+        &self.runtime
+    }
+
     /// Open the socket of a session. Who connects there is that session.
     pub fn listen(&self, session: &Session) -> std::io::Result<()> {
         let listener = socket::listen(&self.socket_of(session))?;

@@ -13,7 +13,8 @@ use tokio::time::sleep;
 
 use super::config::missing_profiles;
 use super::focus;
-use super::people::of_a_session as party_of;
+use super::messages::{caller_of, known};
+use super::people::{People, of_a_session as party_of};
 use super::sessions::{Sessions, failed};
 use super::{Caller, Service, agents, messages, questions};
 use crate::adapters::environment::{self, Variables};
@@ -60,8 +61,15 @@ pub async fn open(
     caller_pid: Option<u32>,
     order: &Order,
 ) -> Answer {
-    let draft = Draft::check(service, caller, order)?;
-    if *caller != Caller::User || order.rank != Some(Rank::General) {
+    let people = People::look(service).map_err(|error| failed(NOT_OPENED, &error))?;
+    let caller = people.caller(service, caller, caller_pid);
+    let is_the_user = caller == Some(Party::user());
+    if order.is_bare && !is_the_user {
+        return Ok(Reply::Help);
+    }
+    let caller = known(caller, NOT_OPENED)?;
+    let draft = Draft::check(service, &people, &caller, order)?;
+    if !is_the_user || order.rank != Some(Rank::General) {
         let ended = open_one(service, &draft).await?;
         return answer(service, &draft, ended).await;
     }
@@ -442,19 +450,18 @@ fn command_of(
 }
 
 /// The caller did not become the agent, so the session never ran.
-pub fn not_started(service: &Service, caller: &Caller, id: &SessionId) -> Answer {
-    if *caller != Caller::User {
+pub fn not_started(service: &Service, caller: &Caller, pid: Option<u32>, id: &SessionId) -> Answer {
+    let people = People::look(service).map_err(|error| failed("The session stays.", &error))?;
+    if caller_of(service, &people, caller, pid, NOT_OPENED)? != Party::user() {
         return Err(refused(
             "service/only-the-user",
             "only the user can do this",
         ));
     }
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed("The session stays.", &error))?;
     let never_ran = |session: &&Session| {
         session.id == *id && session.tab.is_none() && session.conversation.is_none()
     };
-    if let Some(session) = sessions.iter().find(never_ran) {
+    if let Some(session) = people.sessions.iter().find(never_ran) {
         forget(service, session);
     }
     Ok(Reply::Nothing)

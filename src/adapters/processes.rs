@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -170,10 +171,15 @@ pub fn folder(pid: u32) -> Option<PathBuf> {
 
 /// One variable of the environment that a process started with.
 pub fn variable(pid: u32, name: &str) -> Option<String> {
-    let all = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    read_variable(pid, name).ok().flatten()
+}
+
+/// As `variable`, with an error where this user cannot read the environment.
+pub fn read_variable(pid: u32, name: &str) -> io::Result<Option<String>> {
+    let all = fs::read(format!("/proc/{pid}/environ"))?;
     let mut all = all.split(|byte| *byte == 0);
-    let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
-    Some(String::from_utf8_lossy(value).into_owned())
+    let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
+    Ok(value.map(|value| String::from_utf8_lossy(value).into_owned()))
 }
 
 /// The oldest process whose variable names this path.

@@ -47,7 +47,11 @@ fn alone() -> Result<Exit, Failure> {
     if client::own_socket().is_none() {
         return sessions::show_the_general();
     }
-    // A session finds here what it can do.
+    help()
+}
+
+/// A session finds here what it can do.
+fn help() -> Result<Exit, Failure> {
     ui::text(&Cli::command().render_help().to_string())?;
     Ok(Exit::Done)
 }

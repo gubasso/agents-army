@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use super::by_hand::ByHand;
+use super::messages::caller_of;
+use super::people::People;
 use super::places::{self, Named, failed};
 use super::sessions::{failed as not_read, unknown};
 use super::{Caller, Service};
@@ -10,6 +12,7 @@ use crate::adapters::processes::variable;
 use crate::adapters::terminal::{self, Place, Tab, Windows};
 use crate::config::profile::{desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Problem};
+use crate::domain::party::PartyId;
 use crate::domain::session::Session;
 use crate::protocol::{Answer, Exit, Failure, Reply, ShownPlace};
 
@@ -30,12 +33,12 @@ pub struct Found {
 }
 
 /// Bring the tab to the front for the user. A session reads only its place.
-pub async fn focus(service: &Service, caller: &Caller, name: &str) -> Answer {
+pub async fn focus(service: &Service, caller: &Caller, pid: Option<u32>, name: &str) -> Answer {
     // The mistakes show also with a failure.
     let general = Configuration::load(&service.folders, &Context::General);
     let problems = general.map_or_else(|_| Vec::new(), |all| all.problems);
     let warnings = problems.iter().map(Problem::text);
-    match place_of(service, caller, name).await {
+    match place_of(service, caller, pid, name).await {
         Ok(place) => Ok(Reply::Place(ShownPlace {
             warnings: warnings.collect(),
             ..place
@@ -47,10 +50,15 @@ pub async fn focus(service: &Service, caller: &Caller, name: &str) -> Answer {
     }
 }
 
-async fn place_of(service: &Service, caller: &Caller, name: &str) -> Result<ShownPlace, Failure> {
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| not_read(NOT_SHOWN, &error))?;
-    let by_hand = service.by_hand.look(service, &sessions);
+async fn place_of(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    name: &str,
+) -> Result<ShownPlace, Failure> {
+    let people = People::look(service).map_err(|error| not_read(NOT_SHOWN, &error))?;
+    let is_the_user = caller_of(service, &people, caller, pid, NOT_SHOWN)?.id == PartyId::User;
+    let People { sessions, by_hand } = &people;
     let session = sessions.iter().find(|one| one.name.as_str() == name);
     let session = session.map(Target::Session);
     let target = session.or_else(|| {
@@ -67,7 +75,7 @@ async fn place_of(service: &Service, caller: &Caller, name: &str) -> Result<Show
     let configuration = configuration_of(service, target)?;
     places::must_exist(&service.folders, &configuration, NOT_SHOWN)?;
     let found = find(service, target, &configuration).await?;
-    if *caller == Caller::User {
+    if is_the_user {
         let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN)?;
         bring_to_the_front(desktop.as_ref(), &found).await?;
     }
@@ -76,7 +84,7 @@ async fn place_of(service: &Service, caller: &Caller, name: &str) -> Result<Show
         terminal: found.terminal.name,
         window: found.place.window,
         tab: found.place.tab,
-        in_front: *caller == Caller::User,
+        in_front: is_the_user,
         warnings: Vec::new(),
     })
 }
