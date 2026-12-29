@@ -80,7 +80,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_a_
 
 ### `refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn
 
-If the profile maps the end of a turn and that event never arrived in this session, then the program MUST refuse its refresh and name `agents-army agent settings`.
+If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the session, then the program MUST refuse its refresh and name `agents-army agent settings`.
+
+A restart and a resume start a new process, and an event of an earlier one does not count.
 
 For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the session stops its work after it.
 
@@ -88,6 +90,12 @@ For an agent that cannot report the end, the command `agents-army refresh` itsel
 
 - GIVEN a session whose agent never sent an event
 - WHEN it asks for its refresh after a passed handoff
+- THEN the same conversation goes on, and the error names the settings
+
+#### Scenario: The settings go away before a restart
+
+- GIVEN a session whose earlier process sent its events, and whose settings no longer call the program
+- WHEN it restarts, and then asks for its refresh after a passed handoff
 - THEN the same conversation goes on, and the error names the settings
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_the_end_of_a_turn)'`

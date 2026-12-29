@@ -138,7 +138,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::event_counts_for_
 
 ### `agents:missing-events-are-found` — A session without its events is found
 
-When a session runs for one turn and none of the events in its profile arrived, the program MUST list it as stuck, and name `agents-army agent settings`.
+When a process of a session runs for one turn and none of the events in its profile arrived from it, the program MUST list the session as stuck, and name `agents-army agent settings`.
+
+An event of an earlier process of the session does not count.
 
 #### Scenario: The settings are not installed
 
