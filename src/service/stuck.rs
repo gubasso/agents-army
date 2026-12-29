@@ -16,7 +16,7 @@ use crate::domain::session::{Session, SessionId, State};
 use crate::domain::wait::{Wait, WaitKind};
 
 /// The file of the state with the number of the last wait.
-const NUMBERS: &str = "waits.json";
+pub const NUMBERS: &str = "waits.json";
 
 /// How often the service looks whether the agent of a waiting session ended.
 const LOOK_AT_THE_ENDS: Duration = Duration::from_millis(500);

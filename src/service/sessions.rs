@@ -24,7 +24,7 @@ use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
 
 /// The folder of the state with one folder for each session.
-const FOLDER: &str = "sessions";
+pub const FOLDER: &str = "sessions";
 
 /// The pause after a caller that could not connect.
 const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
@@ -58,12 +58,15 @@ impl Sessions {
         let mut all = Vec::new();
         for id in state.names_in(Path::new(FOLDER))? {
             let file = file_of(&SessionId(id));
-            let Some(text) = state.read(&file)? else {
-                continue;
-            };
-            match serde_json::from_slice(&text) {
-                Ok(session) => all.push(session),
-                Err(error) => tracing::error!("`{}` is damaged: {error}", file.display()),
+            // The names came from a state that works, so an error belongs to the file.
+            let session = state.read(&file).map_err(|error| error.to_string());
+            let session = session.and_then(|text| {
+                let session = text.map(|text| serde_json::from_slice(&text)).transpose();
+                session.map_err(|error| format!("`{}` is damaged: {error}", file.display()))
+            });
+            match session {
+                Ok(session) => all.extend(session),
+                Err(why) => tracing::error!("{why}"),
             }
         }
         Ok(all)
@@ -75,6 +78,21 @@ impl Sessions {
         let text = self.state.borrow_mut().read(file)?;
         let value = text.map(|text| serde_json::from_slice(&text)).transpose();
         value.map_err(|error| StateError::Damaged(file.to_owned(), error))
+    }
+
+    /// The text of a file of the state, with the time of its last change.
+    pub fn text(
+        &self,
+        file: &str,
+        limit: u64,
+    ) -> Result<Option<(Vec<u8>, SystemTime)>, StateError> {
+        let mut state = self.state.borrow_mut();
+        state.read_with_its_time(Path::new(file), limit)
+    }
+
+    /// Whether the socket of a session is open.
+    pub fn is_open(&self, session: &Session) -> bool {
+        self.listeners.borrow().contains_key(&session.id)
     }
 
     pub fn write(&self, file: &str, value: &impl Serialize) -> Result<(), StateError> {
@@ -207,7 +225,12 @@ impl Sessions {
 }
 
 fn file_of(id: &SessionId) -> PathBuf {
-    Path::new(FOLDER).join(&id.0).join("session.json")
+    folder_of(id).join("session.json")
+}
+
+/// The folder of the state with the files of one session.
+pub fn folder_of(id: &SessionId) -> PathBuf {
+    Path::new(FOLDER).join(&id.0)
 }
 
 /// The failure of an action that the state did not take.

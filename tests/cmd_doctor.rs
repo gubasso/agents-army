@@ -1,4 +1,5 @@
-//! The commands `doctor config` and `doctor agents` of the real binary.
+//! The commands `doctor config`, `doctor agents`, and `doctor service` of the real
+//! binary.
 
 #![allow(clippy::unwrap_used)]
 
@@ -8,6 +9,7 @@ mod support;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixListener;
+use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
@@ -506,4 +508,347 @@ fn an_unknown_agent_of_a_project_has_the_place_of_its_key() {
     assert_eq!(next(), "Run `agents-army doctor config`.");
     let shown = world.user(&["doctor", "config"]).ends_with(78);
     let _ = shown.says("config.toml:8");
+}
+
+/// The name and the result of each check of the service.
+fn results(json: &Value) -> Vec<(&str, &str)> {
+    let checks = json["checks"].as_array().unwrap().iter();
+    let checks = checks.map(|check| {
+        assert_eq!(check["category"], "service");
+        let is_well = matches!(check["result"].as_str(), Some("ok" | "note"));
+        assert!(is_well || check["next"].is_string(), "{check}");
+        (
+            check["check"].as_str().unwrap(),
+            check["result"].as_str().unwrap(),
+        )
+    });
+    checks.collect()
+}
+
+const DOCTOR: [&str; 3] = ["doctor", "service", "--json"];
+
+// VERIFIES doctor:category-runs-alone
+// VERIFIES doctor:doctor-changes-nothing
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn each_part_of_the_service_has_a_check() {
+    let world = World::new();
+    world.configure("[inbox]\nnotify = false\n");
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let _ = robin.ask("Which way?");
+    // git works after the answer, and then no version waits.
+    let version = world.state_dir().join("item-versions/1.json");
+    support::wait_for("history", || (!version.exists()).then_some(()));
+    let state = || {
+        let mut files = world.snapshot("~/.local/state/agents-army");
+        files.retain(|path, _| !path.ends_with("service.log"));
+        files
+    };
+    let before = state();
+    let well = [
+        ("unit", "ok"),
+        ("sockets", "ok"),
+        ("version", "ok"),
+        ("files", "ok"),
+        ("notifications", "note"),
+    ];
+    let shown = world.user(&DOCTOR).ok().json();
+    assert_eq!(results(&shown), well);
+    assert_eq!(results(&robin.run(&DOCTOR).ok().json()), well);
+    let text = world.user(&["doctor", "service"]).ok();
+    assert_eq!(text.stdout.lines().count(), 5, "{text}");
+    assert_eq!(state(), before);
+
+    world.service.stop();
+    let shown = world.user(&DOCTOR).ends_with(1).json();
+    let stopped = [
+        ("unit", "ok"),
+        ("sockets", "failed"),
+        ("version", "skipped"),
+        ("files", "ok"),
+        ("notifications", "note"),
+    ];
+    assert_eq!(results(&shown), stopped);
+    let next = shown["checks"][1]["next"].as_str().unwrap();
+    assert!(next.contains("agents-army setup"), "{next}");
+    // A session gets the files only from the service, and does not wait for it.
+    let start = Instant::now();
+    let shown = robin.run(&DOCTOR).ends_with(1).json();
+    assert_eq!(results(&shown)[3], ("files", "skipped"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!world.runtime_dir().join("user.sock").exists());
+    assert_eq!(state(), before);
+
+    let none = World::before_setup();
+    let shown = none.user(&DOCTOR).ends_with(1).json();
+    assert_eq!(results(&shown)[0], ("unit", "failed"));
+    assert!(!none.state_dir().exists());
+    let without = none.command(&DOCTOR).without_env("XDG_RUNTIME_DIR");
+    let shown = without.run().ends_with(1).json();
+    assert_eq!(results(&shown)[1], ("sockets", "failed"));
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_file_is_named_with_and_without_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let question = captain.ask("Which way?");
+    let _ = captain.run(&["message", "user", "info: it works"]);
+    // The history of the items is there once git worked.
+    let head = world.state_dir().join("items/.git/refs/heads/items");
+    support::wait_for("history", || head.is_file().then_some(()));
+    let sessions = world.state_dir().join("sessions");
+    let folder = fs::read_dir(sessions)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let damaged = [
+        world.state_dir().join("windows.json"),
+        world.state_dir().join("waits.json"),
+        folder.join("tasks.yaml"),
+        folder.join("task-history.json"),
+        folder.join("task-restarts.json"),
+        head,
+    ];
+    for file in &damaged {
+        fs::write(file, "version: [\n").unwrap();
+    }
+    let look = || {
+        let shown = world.user(&DOCTOR).ends_with(1).json();
+        let checks = shown["checks"].as_array().unwrap().clone();
+        let files: Vec<Value> = checks
+            .into_iter()
+            .filter(|one| one["check"] == "files")
+            .collect();
+        assert_eq!(files.len(), damaged.len(), "{shown:#}");
+        let has = |path: &str, word: &str| {
+            let has =
+                |one: &Value, field: &str, word: &str| one[field].as_str().unwrap().contains(word);
+            let found = files
+                .iter()
+                .any(|one| has(one, "text", path) && has(one, "next", word));
+            assert!(found, "{path}: {shown:#}");
+        };
+        for file in &damaged[..2] {
+            has(&file.display().to_string(), "backup");
+        }
+        has("tasks.yaml:", "task validate --owner captain-shop");
+        has("task-history.json:1`", "backup");
+        has("task-restarts.json:1`", "backup");
+        has("items/.git`", "backup");
+        // The text of a file is private.
+        assert!(!shown.to_string().contains("version: ["), "{shown:#}");
+    };
+    look();
+    world.service.stop();
+    look();
+    world.start_service();
+    for file in &damaged {
+        assert_eq!(fs::read_to_string(file).unwrap(), "version: [\n");
+    }
+    let _ = world.user(&["answer", &question, "1"]).ok();
+}
+
+/// What `doctor service` says about one part of the service: the result, the text, and
+/// the next step of each check.
+#[track_caller]
+fn part(shown: &Value, name: &str) -> Vec<(String, String, String)> {
+    let checks = shown["checks"].as_array().unwrap().iter();
+    let word = |check: &Value, field: &str| check[field].as_str().unwrap_or_default().to_owned();
+    let own = checks.filter(|check| check["check"] == name);
+    own.map(|check| {
+        (
+            word(check, "result"),
+            word(check, "text"),
+            word(check, "next"),
+        )
+    })
+    .collect()
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_long_check_of_the_history_is_no_broken_service() {
+    let world = World::new();
+    world.configure("[inbox]\nnotify = false\n");
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let _ = robin.ask("Which way?");
+    let version = world.state_dir().join("item-versions/1.json");
+    support::wait_for("history", || (!version.exists()).then_some(()));
+    let git = fs::canonicalize(world.path("~").with_file_name("bin").join("git")).unwrap();
+    let gate = world.path("~/gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *fsck*) read -r word < '{}' ;; esac\nexec '{}' \"$@\"\n",
+        gate.display(),
+        git.display()
+    );
+    world.install_shell_program("git", &script);
+    let hold = |runs: &mut dyn FnMut() -> bool| {
+        support::never_within(Duration::from_secs(3), "the end of the check", || {
+            (!runs()).then_some(())
+        });
+        // The service answers everybody else in this time.
+        let _ = world.user(&["list"]).ok();
+        fs::write(&gate, "go\n").unwrap();
+    };
+    let mut doctor = world.command(&DOCTOR).start();
+    hold(&mut || doctor.runs());
+    // The command of a session has only the look of the service.
+    let of_a_session = robin.start(&DOCTOR, "");
+    hold(&mut || !of_a_session.ended());
+    for shown in [doctor.wait(), of_a_session.wait()] {
+        let shown = shown.ok().error_says("minutes");
+        assert_eq!(part(&shown.json(), "files")[0].0, "ok");
+    }
+}
+
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_host_with_no_git_has_no_damaged_history() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let _ = robin.ask("Which way?");
+    let version = world.state_dir().join("item-versions/1.json");
+    support::wait_for("history", || (!version.exists()).then_some(()));
+    world.uninstall("git");
+    for runs in [true, false] {
+        if !runs {
+            world.service.stop();
+        }
+        let shown = world.user(&DOCTOR).ends_with(1).json();
+        let files = part(&shown, "files");
+        let [(result, text, next)] = &files[..] else {
+            panic!("{shown:#}");
+        };
+        assert_eq!(result, "skipped");
+        assert!(text.contains("`git` is missing"), "{text}");
+        assert!(next.starts_with("Install `git`"), "{next}");
+    }
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_file_in_the_place_of_a_folder_is_named() {
+    for name in ["log", "items", "messages", "scratch", "sessions/robin"] {
+        let world = World::new();
+        world.service.stop();
+        let place = world.state_dir().join(name);
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+        fs::rename(&place, world.path("~/old")).unwrap_or_default();
+        fs::write(&place, "").unwrap();
+        let named = || {
+            let shown = world.user(&DOCTOR).ends_with(1).json();
+            let files = part(&shown, "files");
+            assert_eq!(files.len(), 1, "{shown:#}");
+            assert_eq!(files[0].0, "failed");
+            let path = place.display().to_string();
+            assert!(files[0].1.contains(&path), "{shown:#}");
+        };
+        named();
+        world.start_service();
+        named();
+    }
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_session_with_no_open_socket_is_named() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("robin", "worker", &shop.dir);
+    let _ = world.open("wren", "worker", &shop.dir);
+    world.service.stop();
+    let folder = world.runtime_dir().join("sessions/robin");
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&folder, "").unwrap();
+    world.start_service();
+    let shown = world.user(&DOCTOR).ends_with(1).json();
+    let sockets = part(&shown, "sockets");
+    assert_eq!(sockets.len(), 1, "{shown:#}");
+    assert_eq!(sockets[0].0, "failed");
+    assert!(sockets[0].1.contains("`robin`"), "{shown:#}");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_running_service_of_notifications_is_found() {
+    let world = World::without_service();
+    let _desktop = world.notifications();
+    world.start_service();
+    let shown = world.user(&DOCTOR).ok().json();
+    assert_eq!(part(&shown, "notifications")[0].0, "ok", "{shown:#}");
+}
+
+// VERIFIES doctor:category-runs-alone
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_desktop_with_no_notifications_is_a_problem_where_the_user_wants_them() {
+    let world = World::new();
+    let look = || {
+        let shown = world.user(&DOCTOR).json();
+        part(&shown, "notifications")[0].clone()
+    };
+    for runs in [true, false] {
+        if !runs {
+            world.service.stop();
+        }
+        for (text, result) in [
+            ("", "failed"),
+            ("[inbox]\nnotify = true\n", "failed"),
+            ("[inbox]\nnotify = false\n", "note"),
+        ] {
+            world.configure(text);
+            let (shown, _, next) = look();
+            assert_eq!(shown, result, "{runs} {text}");
+            assert_eq!(next.contains("inbox.notify"), result == "failed", "{next}");
+        }
+    }
+}
+
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn a_mistake_that_hides_the_wish_for_notifications_skips_their_check() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    for runs in [true, false] {
+        if !runs {
+            world.service.stop();
+        }
+        for (text, result) in [
+            ("[inbox\n", "skipped"),
+            ("[inbox]\nnotify = \"no\"\n", "skipped"),
+            ("inbox = 3\n", "skipped"),
+            ("[inbox]\nprefix = 3\n", "failed"),
+            ("[run]\njobs = \"many\"\n[inbox]\nnotify = false\n", "note"),
+        ] {
+            world.configure(text);
+            let config = world.path("~/.config/agents-army/config.toml");
+            for shown in [world.user(&DOCTOR), robin.run(&DOCTOR)] {
+                let own = part(&shown.json(), "notifications")[0].clone();
+                assert_eq!(own.0, result, "{runs} {text}: {own:?}");
+                let code = match result {
+                    _ if !runs => 1,
+                    "skipped" => 78,
+                    "failed" => 1,
+                    _ => 0,
+                };
+                let _ = shown.ends_with(code);
+                if result == "skipped" {
+                    let place = format!("{}:", config.display());
+                    assert!(own.1.contains(&place), "{own:?}");
+                    assert!(own.2.contains("doctor config"), "{own:?}");
+                }
+            }
+        }
+    }
 }

@@ -16,6 +16,7 @@ use crate::domain::question::{Content, Decision, WantedAction};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
 use crate::domain::session::{Event, Instructions, SessionId, State};
+use crate::domain::task::ready::{Filter, ListedDomain, ListedTask, ReadyTasks};
 
 /// What a command asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,46 @@ pub enum Request {
     Wait,
     /// The agent of the session reports something, in its own words.
     Event { kind: Event, text: String },
+    /// The task file of the caller, or of the session with this name.
+    Tasks {
+        owner: Option<String>,
+        view: TaskView,
+    },
+    /// What only the service knows about itself.
+    Health,
+    /// The files of the state that nobody can read. The look can take minutes.
+    Files,
+}
+
+impl Request {
+    /// Whether a second try after a lost answer does no work twice.
+    pub const fn can_run_twice(&self) -> bool {
+        matches!(
+            self,
+            Self::Config { .. }
+                | Self::List { .. }
+                | Self::Agents
+                | Self::Settings { .. }
+                | Self::Me
+                | Self::Start { .. }
+                | Self::Pending
+                | Self::Rules { .. }
+                | Self::Tasks { .. }
+                | Self::Health
+                | Self::Files
+        )
+    }
+}
+
+/// What a caller wants to see of a task file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskView {
+    /// The domains, and the tasks that fit.
+    List(Filter),
+    Ready,
+    /// Each problem.
+    Problems,
 }
 
 /// The session that a caller wants.
@@ -147,7 +188,70 @@ pub enum Reply {
     Assigned(Sent),
     /// The answer to an event, for the agent.
     ForTheAgent(String),
+    Tasks(ListedTasks),
+    Ready(ShownReady),
+    /// The problems of a task file, also where the caller wants its tasks.
+    TaskProblems(Vec<FileProblem>),
+    Health(Health),
+    Files(StateFiles),
     Nothing,
+}
+
+/// The tasks of one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedTasks {
+    pub domains: Vec<ListedDomain>,
+    pub tasks: Vec<ListedTask>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownReady {
+    pub tasks: ReadyTasks,
+    pub warnings: Vec<String>,
+}
+
+/// A problem of a file that a person can edit, with its fields in their order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileProblem {
+    pub file: String,
+    pub line: usize,
+    pub text: String,
+}
+
+/// What the service tells `doctor`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub version: String,
+    /// The names of the sessions whose socket is not open.
+    pub closed: Vec<String>,
+    /// Whether the user wants notifications, or the mistake that hides it.
+    pub notifies: Result<bool, String>,
+}
+
+/// What a look at each file of the state found.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateFiles {
+    pub damaged: Vec<Damaged>,
+    /// What the look could not reach.
+    pub unknown: Option<Unknown>,
+}
+
+/// A part of the state with a cause outside of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unknown {
+    pub place: String,
+    pub why: String,
+    pub next: String,
+}
+
+/// A file of the state that stops its own part.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Damaged {
+    /// The path, with the line where one is known.
+    pub place: String,
+    /// The owner, where it is a task file that a person can repair.
+    pub owner: Option<String>,
 }
 
 /// What is on its way to a session.

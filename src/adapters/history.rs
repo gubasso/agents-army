@@ -9,9 +9,13 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use super::process::Finished;
 use super::{files, process};
 
 const LIMIT: Duration = Duration::from_secs(20);
+
+/// How long a check of each version can take. A history of years has many files.
+pub const LIMIT_OF_A_CHECK: Duration = Duration::from_secs(120);
 
 /// They win over the file `.git/config`.
 const CONFIGURATION: [&str; 7] = [
@@ -84,6 +88,27 @@ impl History {
         kept
     }
 
+    /// Whether git can read each version. A folder with no repository has none. An
+    /// error says that git did not run to its end, so nobody knows it.
+    pub async fn is_readable(folder: PathBuf) -> io::Result<bool> {
+        if !folder.join(".git").exists() {
+            return Ok(true);
+        }
+        // `new` removes the locks, and a check changes nothing.
+        let own = Self {
+            folder,
+            is_whole: Cell::new(false),
+        };
+        let words = [
+            "fsck",
+            "--connectivity-only",
+            "--no-dangling",
+            "--no-progress",
+        ];
+        let done = own.run(&words, "", None, LIMIT_OF_A_CHECK).await?;
+        Ok(done.is_ok)
+    }
+
     /// Make the repository. A crash can leave a part of one, and no file says that
     /// it is whole. In a whole one, git changes no version here.
     async fn make(&self) -> io::Result<()> {
@@ -129,6 +154,25 @@ impl History {
         stdin: &str,
         author: Option<&Version<'_>>,
     ) -> io::Result<String> {
+        let done = self.run(words, stdin, author, LIMIT).await?;
+        if done.is_ok {
+            return Ok(String::from_utf8_lossy(&done.stdout).into_owned());
+        }
+        let cause = String::from_utf8_lossy(&done.stderr);
+        let cause = cause.trim();
+        Err(io::Error::other(format!(
+            "`git {}` failed: {cause}",
+            words[0]
+        )))
+    }
+
+    async fn run(
+        &self,
+        words: &[&str],
+        stdin: &str,
+        author: Option<&Version<'_>>,
+        limit: Duration,
+    ) -> io::Result<Finished> {
         let missing = || io::Error::new(io::ErrorKind::NotFound, "the program `git` is missing");
         let mut command = Command::new(git().ok_or_else(missing)?);
         command.env_clear().current_dir(&self.folder);
@@ -160,16 +204,7 @@ impl History {
             command.args(["-c", value]);
         }
         command.args(words);
-        let done = process::run(command, stdin.as_bytes(), LIMIT).await?;
-        if done.is_ok {
-            return Ok(String::from_utf8_lossy(&done.stdout).into_owned());
-        }
-        let cause = String::from_utf8_lossy(&done.stderr);
-        let cause = cause.trim();
-        Err(io::Error::other(format!(
-            "`git {}` failed: {cause}",
-            words[0]
-        )))
+        process::run(command, stdin.as_bytes(), limit).await
     }
 }
 

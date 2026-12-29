@@ -6,16 +6,20 @@
 mod support;
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
+use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
-use support::{UserCommand, World, wait_for, wait_up_to};
+use serde_json::Value;
+use support::{UserCommand, World, never_within, wait_for, wait_up_to};
 
 /// Each file and folder that another user of the host can open.
 fn open_to_others(top: &Path) -> Vec<PathBuf> {
@@ -151,13 +155,16 @@ fn a_service_starts_while_a_child_of_the_killed_one_ends() {
         listener.set_nonblocking(true).unwrap();
         listener
     });
-    // Each try to lock makes this folder, so the second time tells a second try.
-    let journal = world.state_dir().join("journal");
-    fs::remove_dir_all(&journal).unwrap();
+    // Each try to lock first closes the state to others, so the second time tells a
+    // second try.
+    let state = world.state_dir();
+    let open_it = || fs::set_permissions(&state, fs::Permissions::from_mode(0o750)).unwrap();
+    let is_closed = || (state.metadata().unwrap().mode() & 0o777 == 0o700).then_some(());
+    open_it();
     let service = world.command(&["service", "run"]).start();
-    wait_for("try to lock", || journal.is_dir().then_some(()));
-    fs::remove_dir_all(&journal).unwrap();
-    wait_for("another try to lock", || journal.is_dir().then_some(()));
+    wait_for("try to lock", is_closed);
+    open_it();
+    wait_for("another try to lock", is_closed);
     lock.unlock().unwrap();
     for socket in sockets {
         // A try to listen first looks for a listener.
@@ -259,15 +266,187 @@ fn each_cause_that_stops_the_start_has_a_next_step() {
     fs::create_dir(&socket).unwrap();
     start("user.sock");
 
-    let journal = world.state_dir().join("journal/changes.json");
-    fs::write(&journal, "[{").unwrap();
-    start("changes.json");
-    fs::remove_file(&journal).unwrap();
-    let log = world.state_dir().join("log/service.log");
-    fs::remove_file(&log).unwrap();
-    fs::create_dir(&log).unwrap();
-    start("service.log");
     fs::remove_dir_all(world.state_dir()).unwrap();
     fs::write(world.state_dir(), "a file").unwrap();
     start("agents-army");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn no_damaged_file_stops_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let wren = world.open("wren", "worker", &shop.dir);
+    let first = robin.ask("Which way?");
+    let second = robin.ask("Which color?");
+    world.service.stop();
+
+    let state = world.state_dir();
+    let sessions = fs::read_dir(state.join("sessions")).unwrap();
+    let mut records = sessions.map(|one| one.unwrap().path().join("session.json"));
+    let is_of_wren = |file: &PathBuf| fs::read_to_string(file).unwrap().contains("\"wren\"");
+    let of_wren = records.find(is_of_wren).unwrap();
+    let texts = [
+        state.join("journal/changes.json"),
+        state.join("questions/1.json"),
+        state.join("questions/last-number"),
+        state.join("messages/last-number"),
+        state.join("item-versions/last-number"),
+    ];
+    for file in &texts {
+        fs::write(file, "[{").unwrap();
+    }
+    // Nobody can read a folder as a file.
+    let folders = [
+        of_wren,
+        state.join("log/service.log"),
+        state.join("waits.json"),
+        state.join("agents.json"),
+    ];
+    for file in &folders {
+        let _ = fs::remove_file(file);
+        fs::create_dir(file).unwrap();
+    }
+
+    world.start_service();
+    let has = |name: &str| world.session_names().iter().any(|one| one == name);
+    assert!(has("robin") && !has("wren"));
+    let shown = world.user(&["doctor", "service"]).ends_with(1);
+    for file in texts.iter().chain(&folders) {
+        let _ = shown.clone().says(&file.display().to_string());
+    }
+    let _ = world.user(&["answer", &first, "1"]).ends_with(1);
+    let _ = world.user(&["answer", &second, "1"]).ok();
+    let _ = world.open("lark", "worker", &shop.dir);
+    let third = robin.ask("Which size?");
+    assert!(first != third && second != third, "{third}");
+    world.service.stop();
+    world.start_service();
+    assert!(has("robin") && has("lark") && !has("wren"));
+    for file in &texts {
+        assert_eq!(fs::read_to_string(file).unwrap(), "[{");
+    }
+    assert!(folders.iter().all(|file| file.is_dir()));
+    drop(wren);
+}
+
+// VERIFIES service:failure-loses-nothing
+// VERIFIES program:wait-says-what-it-waits-for
+#[test]
+fn the_command_of_a_session_waits_for_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let socket = world.runtime_dir().join("sessions/robin/sock");
+    let socket = socket.display().to_string();
+    let whoami = || {
+        let command = world.command(&["whoami"]);
+        command.env("AGENTS_ARMY_SOCKET", &socket)
+    };
+    world.service.stop();
+    // The user waits for nothing.
+    let start = Instant::now();
+    let _ = world
+        .user(&["list"])
+        .ends_with(1)
+        .error_says("agents-army setup");
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    let mut waiting = whoami().start();
+    never_within(Duration::from_secs(2), "the end of the command", || {
+        (!waiting.runs()).then_some(())
+    });
+    world.start_service();
+    let shown = waiting.wait().ok().says("robin");
+    let _ = shown.error_says("waits up to 10 seconds");
+    // A service that runs without this socket is no reason to wait. The command then
+    // goes the way of a call outside each session.
+    let start = Instant::now();
+    let other = world.command(&["whoami"]);
+    let other = other.env("AGENTS_ARMY_SOCKET", &socket.replace("robin", "wren"));
+    let _ = other
+        .run()
+        .ends_with(1)
+        .error_says("the user is no session");
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    world.service.stop();
+    let start = Instant::now();
+    let _ = whoami().run().ends_with(1).error_says("does not run");
+    let time = start.elapsed().as_secs();
+    assert!((10..15).contains(&time), "{time}");
+    drop(robin);
+}
+
+/// A socket that hands each request to the real one, and loses the first answer. The
+/// result is the number of requests until now.
+fn loses_the_first_answer(world: &World, real: PathBuf) -> (PathBuf, Arc<AtomicUsize>) {
+    let place = world.path("~/lossy.sock");
+    let _ = fs::remove_file(&place);
+    let listener = UnixListener::bind(&place).unwrap();
+    let count = Arc::<AtomicUsize>::default();
+    let own = Arc::clone(&count);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            stream.read_to_end(&mut request).unwrap();
+            let is_first = own.fetch_add(1, Ordering::SeqCst) == 0;
+            let mut service = UnixStream::connect(&real).unwrap();
+            service.write_all(&request).unwrap();
+            service.shutdown(Shutdown::Write).unwrap();
+            let mut answer = Vec::new();
+            service.read_to_end(&mut answer).unwrap();
+            if is_first {
+                continue;
+            }
+            stream.write_all(&answer).unwrap();
+        }
+    });
+    (place, count)
+}
+
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn a_lost_answer_repeats_a_look_and_never_a_change() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("robin", "worker", &shop.dir);
+    let real = world.runtime_dir().join("sessions/robin/sock");
+    let run = |words: &[&str]| {
+        let (socket, count) = loses_the_first_answer(&world, real.clone());
+        let command = world.command(words);
+        let command = command.env("AGENTS_ARMY_SOCKET", &socket.display().to_string());
+        (command.run(), count.load(Ordering::SeqCst))
+    };
+    let (look, count) = run(&["whoami"]);
+    let _ = look.ok().says("robin");
+    assert_eq!(count, 2);
+    // The process of a new tab asks again, and still counts as the first one.
+    let mut ids = fs::read_dir(world.state_dir().join("sessions")).unwrap();
+    let id = ids.next().unwrap().unwrap().file_name();
+    let record = world
+        .state_dir()
+        .join("sessions")
+        .join(&id)
+        .join("session.json");
+    let mut session: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert!(session["first"].is_object(), "{session:#}");
+    session["first"] = Value::Null;
+    fs::write(&record, session.to_string()).unwrap();
+    let (start, count) = run(&[
+        "start",
+        id.to_str().unwrap(),
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo it runs",
+    ]);
+    let _ = start.ok().says("it runs");
+    assert_eq!(count, 2);
+    // The service can have done it already.
+    let (change, count) = run(&["message", "robin", "a word"]);
+    let _ = change.ends_with(1).error_says("cannot be read");
+    assert_eq!(count, 1);
 }

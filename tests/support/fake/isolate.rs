@@ -15,6 +15,8 @@ use rustix::process::{Pid, Signal, WaitOptions};
 use rustix::thread::{CapabilitySet, UnshareFlags};
 
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+/// Its line `btime` is the time of the last start.
+const STATISTICS: &str = "/proc/stat";
 
 /// Enter new namespaces as the same user.
 // The safe form of rustix is marked as deprecated because a thread can lose
@@ -80,12 +82,13 @@ pub fn first_process(argv: &[OsString]) -> io::Result<i32> {
     }
 }
 
-/// `after-boot <file> <program>...`: run a program on a host whose boot id is
-/// the text of the file.
+/// `after-boot <boot id> <statistics> <program>...`: run a program on a host
+/// that started again. The two files stand in the place of the ones of the kernel.
 pub fn after_boot(argv: &[OsString]) -> io::Result<i32> {
     enter(UnshareFlags::NEWNS)?;
     rustix::mount::mount_bind(&argv[0], BOOT_ID)?;
-    Err(Command::new(&argv[1]).args(&argv[2..]).exec())
+    rustix::mount::mount_bind(&argv[1], STATISTICS)?;
+    Err(Command::new(&argv[2]).args(&argv[3..]).exec())
 }
 
 /// `on-terminal <program>...`: make the pseudo-terminal on stdin the terminal of

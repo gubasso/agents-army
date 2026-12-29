@@ -33,4 +33,16 @@ Exit codes:
         #[arg(long)]
         json: bool,
     },
+    /// Check the background service: its unit, its sockets, its version, the files of
+    /// its state, and the service of the desktop notification.
+    #[command(after_help = "\
+Exit codes:
+  0  no check failed, and each one ran
+  1  a check failed or did not run
+  2  wrong use")]
+    Service {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }

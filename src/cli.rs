@@ -9,6 +9,7 @@ pub mod pending;
 pub mod rules;
 pub mod service;
 pub mod sessions;
+pub mod tasks;
 
 use clap::{Parser, Subcommand};
 
@@ -56,6 +57,16 @@ pub enum Command {
     Answer(messages::AnswerArgs),
     /// Give a question to an aide.
     Assign(messages::AssignArgs),
+    /// Show the tasks of a captain or a lieutenant.
+    #[command(
+        subcommand,
+        after_help = "\
+Exit codes:
+  0  the command did its work
+  1  the command refused or failed, or the task file holds a problem
+  2  wrong use"
+    )]
+    Task(tasks::TaskCommand),
     /// Show the coding agents that a session can use.
     #[command(
         subcommand,

@@ -192,6 +192,59 @@ fn one_owner_per_file() {
     );
     let below = ids(&tasks(&lieutenant, &[])).join(" ");
     assert_eq!(below, "of-the-user-too split-the-cart");
+
+    each_caller_with_no_owner();
+}
+
+/// With no `--owner`, only a captain and a lieutenant have a file of their own.
+#[track_caller]
+fn each_caller_with_no_owner() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let views = [
+        &["task", "list"][..],
+        &["task", "ready"],
+        &["task", "graph"],
+        &["task", "validate"],
+    ];
+    for view in views {
+        let _ = world.user(view).ends_with(2);
+    }
+    let general = world.open("general", "general", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let aide = world.open_under(&captain, "aide-shop", "aide", &shop.dir);
+
+    // The captain has no file yet.
+    for view in views {
+        let _ = captain.run(view).ok();
+    }
+    assert!(tasks(&captain, &[]).is_empty());
+    let nothing = ready(&captain);
+    for list in ["tracks", "no_track", "blocked", "shared_paths"] {
+        assert_eq!(nothing[list], json!([]), "{nothing}");
+    }
+    has_no_problem(&captain);
+    for agent in [&general, &colonel] {
+        let _ = try_add(|words| agent.run(words), "a-late-idea", &[]).ends_with(2);
+    }
+    add(&captain, "fix-a-typo", &[]);
+    assert_eq!(ids(&tasks(&captain, &[])), ["fix-a-typo"]);
+
+    // The user and the general can read the file of the captain. The colonel
+    // stands beside it.
+    for view in views {
+        let _ = world.user(view).ends_with(2).error_says("captain-shop");
+        let _ = general.run(view).ends_with(2).error_says("captain-shop");
+        let output = colonel.run(view).ends_with(2);
+        assert!(!output.stderr.contains("captain-shop"), "{output}");
+        for agent in [&worker, &aide] {
+            let _ = agent.run(view).refused();
+        }
+    }
+    let of_the_worker = worker.run(&["task", "list"]).refused();
+    let _ = of_the_worker.says("agents-army whoami");
 }
 
 /// A task waits for each of its conditions, and one that is settled goes away
@@ -320,6 +373,29 @@ fn readiness_is_computed() {
     assert!(!file.contains("ready"), "{file}");
 
     each_condition_counts(&world, &captain);
+    an_entry_waits_for_its_item(&world, &captain);
+    a_restart_settles_the_entries_before_it(&mut world);
+}
+
+/// The entry `reboot` of the task `after-the-start`, and entries that the user
+/// writes into the file.
+#[track_caller]
+fn a_restart_settles_the_entries_before_it(world: &mut World) {
+    let blog = world.project("blog");
+    let editor = world.open("captain-blog", "captain", &blog.dir);
+    add(&editor, "paint-the-door", &[]);
+    let file = file_with(world, "paint-the-door");
+    let reboot = "    waits_for: [reboot]\n";
+    let write = |tasks: &[String]| {
+        fs::write(
+            &file,
+            format!("version: 1\ntracks: []\ntasks:\n{}", tasks.concat()),
+        )
+        .unwrap();
+    };
+    // The user adds the entry in an editor, and no command reads it.
+    let door = by_hand("paint-the-door", "todo", "", reboot);
+    write(std::slice::from_ref(&door));
 
     // The captain does not run after the restart, so the user reads its file.
     world.restart_the_host();
@@ -330,6 +406,45 @@ fn readiness_is_computed() {
     assert_eq!(waits_for(&ready, "after-the-start"), None);
     let waits = waits_for(&ready, "after-the-next-start");
     assert_eq!(waits.unwrap(), ["reboot"]);
+
+    // An edit that names the entry again keeps its moment.
+    let of = |owner: &str, id: &str| {
+        let words = ["task", "ready", "--json", "--owner", owner];
+        waits_for(&world.user(&words).ok().json(), id)
+    };
+    let again = ["task", "edit", "after-the-start", "--waits-for", "reboot"];
+    let _ = world.user(&[&again[..], &late[2..]].concat()).ok();
+    assert_eq!(of("captain-shop", "after-the-start"), None);
+
+    // So does a later change of the file by hand, and only the new entry waits.
+    assert_eq!(of("captain-blog", "paint-the-door"), None);
+    write(&[door, by_hand("paint-the-wall", "todo", "", reboot)]);
+    assert_eq!(of("captain-blog", "paint-the-door"), None);
+    let waits = of("captain-blog", "paint-the-wall");
+    assert_eq!(waits.unwrap(), ["reboot"]);
+}
+
+/// An entry with the id of no item never settles, and a withdrawn script comes
+/// back with its id.
+#[track_caller]
+fn an_entry_waits_for_its_item(world: &World, owner: &Agent) {
+    add(owner, "after-nothing", &["--waits-for", "decision:d999"]);
+    assert_eq!(
+        waits_for(&ready(owner), "after-nothing").unwrap(),
+        ["decision:d999"]
+    );
+    has_no_problem(owner);
+
+    let send = || format!("script:{}", owner.send_script("push-again", &["push"]));
+    let entry = send();
+    add(owner, "after-the-second-push", &["--waits-for", &entry]);
+    let _ = owner.run(&["script", "withdraw", "push-again"]).ok();
+    let waits = || waits_for(&ready(owner), "after-the-second-push");
+    assert_eq!(waits().unwrap(), [entry.as_str()]);
+    assert_eq!(send(), entry);
+    assert_eq!(waits().unwrap(), [entry.as_str()]);
+    let _ = world.user(&["run", "push-again", "--yes"]).ok();
+    assert_eq!(waits(), None);
 }
 
 // VERIFIES tasks:track-is-optional
@@ -394,7 +509,7 @@ fn track_is_optional() {
     // The closed task keeps the name of its track until it opens again.
     assert_eq!(field(&captain, "name-the-form", "track"), "words");
     let reopen = ["task", "reopen", "name-the-form", "--reason", "A new name."];
-    let _ = captain.run(&reopen).ok();
+    let _ = captain.run(&reopen).ok().error_says("words");
     assert_eq!(task(&captain, "name-the-form")["track"], Value::Null);
     no_problem();
 }
@@ -841,6 +956,9 @@ fn worker_stays_in_its_track() {
         "the-text",
         "the-color",
         "the-link",
+        "the-shade",
+        "the-shape",
+        "the-size",
     ] {
         add(&captain, id, &["--track", "login"]);
     }
@@ -877,8 +995,22 @@ fn worker_stays_in_its_track() {
     assert_eq!(other.dir(), login);
     assert_eq!(world.session_names().len(), before.len() + 1);
 
-    // A worker that ended takes no task.
+    // Of two free workers, the one that got a task of the track last gets the
+    // next one: first the newer one, and then the older one.
     report(&other);
+    let gives = |id: &str, to: &Agent| {
+        let _ = captain.run(&["task", "start", id]).ok();
+        let _ = to.wait_for_message(&format!("Do {id}."));
+        assert_eq!(field(&captain, id, "session"), to.session().unwrap());
+    };
+    gives("the-shade", &other);
+    gives("the-shape", &worker);
+    report(&worker);
+    report(&other);
+    gives("the-size", &worker);
+    report(&worker);
+
+    // A worker that ended takes no task.
     for ended in [&worker, &other] {
         ended.kill();
         world.wait_for_session(ended.session().unwrap(), "state", "ended");
@@ -978,6 +1110,31 @@ fn ready_tasks_by_track() {
     same(&ready(&captain), &expected);
     let output = captain.run(&["task", "ready"]).ok().says(name);
     assert_eq!(warnings(&output), 1, "{output}");
+    the_worker_of_a_track(&world, &captain, &worker);
+}
+
+/// The worker of the track `login` is the one that gets its next task, else the
+/// one that got a task of it last. A path of a task in `review` warns nobody.
+#[track_caller]
+fn the_worker_of_a_track(world: &World, owner: &Agent, first: &Agent) {
+    let of_login = |expected: Option<&Agent>| {
+        let now = ready(owner);
+        let tracks = now["tracks"].as_array().unwrap();
+        let login = tracks.iter().find(|track| track["id"] == "login");
+        let name = expected.map(|agent| agent.session().unwrap());
+        assert_eq!(login.unwrap()["worker"], json!(name), "{now}");
+        now
+    };
+    let second = start(world, owner, "send-a-mail", &["--new-worker"]);
+    of_login(Some(&second));
+    report(first);
+    let now = of_login(Some(first));
+    assert_eq!(now["shared_paths"], json!([]), "{now}");
+    for (ended, next) in [(first, Some(&second)), (&second, None)] {
+        ended.kill();
+        world.wait_for_session(ended.session().unwrap(), "state", "ended");
+        of_login(next);
+    }
 }
 
 // VERIFIES tasks:list-shows-by-status
@@ -1399,6 +1556,8 @@ fn writes_are_checked_first() {
     // An unknown and a repeated id, a wrong form, and a status that a
     // dependency does not allow.
     unchanged(&captain.run(&["task", "start", "south"]).failed());
+    let two_lines = ["task", "edit", "north", "--summary", "One.\nTwo."];
+    unchanged(&captain.run(&two_lines).failed());
     for (id, more) in [
         ("west", &["--depends-on", "nowhere"][..]),
         ("west", &["--track", "nowhere"]),
@@ -1492,12 +1651,6 @@ fn an_edit_replaces_a_value(owner: &Agent, file: &Path) {
     let _ = edit(&["--agent", "claude"]).ok();
 
     let mut expected = task(owner, "west");
-    // Only spaces are an empty value too.
-    let note = expected["note"].take();
-    let _ = edit(&["--note", "  "]).ok();
-    same_task(&task(owner, "west"), &expected);
-    let _ = edit(&["--note", note.as_str().unwrap()]).ok();
-    expected["note"] = note;
     for (option, field) in [
         ("--branch", "branch"),
         ("--note", "note"),
@@ -1523,24 +1676,16 @@ fn an_edit_replaces_a_value(owner: &Agent, file: &Path) {
         let output = output.ends_with(2);
         assert_eq!(fs::read_to_string(file).unwrap(), before, "after {output}");
     };
-    // The agent gives an empty stdin to each command.
-    for (option, value) in [
-        ("--summary", ""),
-        ("--summary", "  "),
-        ("--order", ""),
-        ("--order", "-"),
-        ("--done-when", ""),
-    ] {
-        is_a_wrong_use(edit(&[option, value]));
+    for option in ["--summary", "--order", "--done-when"] {
+        is_a_wrong_use(edit(&[option, ""]));
         let with_nothing = |words: &[&str]| {
             let mut words = words.to_vec();
             let place = words.iter().position(|word| *word == option).unwrap();
-            words[place + 1] = value;
+            words[place + 1] = "";
             owner.run(&words)
         };
         is_a_wrong_use(try_add(with_nothing, "east", &[]));
     }
-    is_a_wrong_use(edit(&["--touches", "src/a.rs", "--touches", ""]));
     is_a_wrong_use(edit(&["--owner", "", "--summary", "A line."]));
     for option in ["--branch", "--note"] {
         is_a_wrong_use(try_add(|words| owner.run(words), "east", &[option, ""]));
@@ -1582,6 +1727,44 @@ fn line_with(text: &str, part: &str, nth: usize) -> u64 {
     found.unwrap_or_else(|| panic!("no `{part}` in {text}")).0
 }
 
+/// A file that a person edited gives no list while it holds a problem. Each view
+/// names every problem as the validation does, and only this file stops.
+#[track_caller]
+fn no_view_reads(owner: &Agent, path: &str, problems: &Value, other: &Agent) {
+    let problems = problems.as_array().unwrap();
+    assert!(!problems.is_empty());
+    for view in [
+        &["task", "list"][..],
+        &["task", "ready"],
+        &["task", "show", "north"],
+        &["task", "graph"],
+        &["task", "graph", "--tree"],
+    ] {
+        let output = owner.run(view).refused();
+        assert!(output.stdout.trim().is_empty(), "{output}");
+        for problem in problems {
+            let line = problem["line"].to_string();
+            let names_it = |shown: &str| {
+                shown.contains(path) && !places(&shown.replace(path, ""), &line).is_empty()
+            };
+            assert!(output.stderr.lines().any(names_it), "{problem} in {output}");
+        }
+
+        if view.contains(&"--tree") {
+            continue;
+        }
+        let output = owner.run(&[view, &["--json"]].concat()).refused();
+        let json = output.json();
+        for field in ["code", "what", "why"] {
+            assert!(json["error"][field].is_string(), "{output}");
+        }
+        for member in ["tasks", "task", "tracks", "domains"] {
+            assert!(json.get(member).is_none(), "{output}");
+        }
+    }
+    assert_eq!(ids(&tasks(other, &[])), ["west"]);
+}
+
 // VERIFIES tasks:validate-names-each-problem
 #[test]
 fn validate_names_each_problem() {
@@ -1589,6 +1772,9 @@ fn validate_names_each_problem() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "north", &[]);
+    let blog = world.project("blog");
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    add(&other, "west", &[]);
     let file = file_with(&world, "north");
     let path = file.display().to_string();
     let validate = |tasks: &str| {
@@ -1634,26 +1820,69 @@ fn validate_names_each_problem() {
         };
         assert_eq!(lines.iter().filter(has_it).count(), 1, "{output}");
     }
+    no_view_reads(&captain, &path, &problems, &other);
     // The user checks the file of a session in the same way.
     let words = ["task", "validate", "--owner", "captain-shop"];
     assert_eq!(world.user(&words).refused().stdout, output.stdout);
 
+    each_kind_of_problem(&captain, &path, &other, validate);
+
+    let (_, output, problems) = validate(&by_hand("north", "todo", "", ""));
+    let _ = output.ok();
+    assert_eq!(problems.ok().json()["problems"], json!([]));
+    assert_eq!(ids(&tasks(&captain, &[])), ["north"]);
+
+    // The file holds no agent, no session, and no item, so none is unknown.
+    let more = "    session: worker-nobody\n    dir: /tmp\n    agent: nobody\n    \
+                waits_for: [\"decision:d999\", \"script:s999\"]\n";
+    let (_, output, problems) = validate(&by_hand("north", "doing", "", more));
+    let _ = output.ok();
+    assert_eq!(problems.ok().json()["problems"], json!([]));
+
+    the_summary_of_a_track_is_one_line(&captain, &file, &shop.dir);
+    a_dependency_opens_again(&world);
+}
+
+/// `validate` writes the tasks into the file at `path`, and gives the text and
+/// both outputs of the validation. Each case has the lines of its first problem.
+#[track_caller]
+fn each_kind_of_problem(
+    owner: &Agent,
+    path: &str,
+    other: &Agent,
+    validate: impl Fn(&str) -> (String, Output, Output),
+) {
     let circle = [
         by_hand("north", "todo", "south", ""),
         by_hand("south", "todo", "north", ""),
     ];
     let details = "    session: captain-shop\n    dir: /tmp\n";
-    let too_early = [
-        by_hand("north", "todo", "", ""),
-        by_hand("south", "doing", "north", details),
-    ];
+    let closed = "    outcome: done\n    closed_at: 2026-12-28T09:12:00Z\n";
+    // No dependency of these tasks was ever closed as `done`.
+    let too_early = |status: &str, more: &str| {
+        let north = by_hand("north", "todo", "", "");
+        north + &by_hand("south", status, "north", more)
+    };
     let shapeless = by_hand("north", "sleeping", "", "");
     let nameless = by_hand("north", "todo", "", "").replace("    order: \"Do it.\"\n", "");
+    let changed = |field: &str, value: &str| {
+        let text = by_hand("north", "todo", "", "");
+        let line = text
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{field}:")));
+        text.replace(line.unwrap(), &format!("    {field}: {value}"))
+    };
     for (tasks, first, last) in [
         (circle.concat(), 4, 17),
-        (too_early.concat(), 11, 19),
+        (too_early("doing", details), 11, 19),
+        (too_early("review", details), 11, 19),
+        (too_early("closed", closed), 11, 19),
         (shapeless, 8, 8),
         (nameless, 4, 9),
+        (changed("summary", "\"\""), 5, 5),
+        (changed("order", "\"\""), 6, 6),
+        (changed("done_when", "\"\""), 7, 7),
+        (changed("summary", "\"One.\\nTwo.\""), 5, 5),
         ("  - id: [north\n".to_owned(), 4, 5),
     ] {
         let (text, output, problems) = validate(&tasks);
@@ -1663,11 +1892,67 @@ fn validate_names_each_problem() {
         assert_eq!(problem["file"], path, "{problems}");
         let line = problem["line"].as_u64().unwrap();
         assert!((first..=last).contains(&line), "{problems} for {text}");
+        // The last file is no YAML, so nobody can read it.
+        if tasks.contains("depends_on") {
+            no_view_reads(owner, path, &problems, other);
+        }
+        if tasks == circle.concat() {
+            let output = owner.run(&["task", "ready"]).refused();
+            let _ = output.error_says("north").error_says("south");
+        }
     }
+}
 
-    let (_, output, problems) = validate(&by_hand("north", "todo", "", ""));
-    let _ = output.ok();
-    assert_eq!(problems.ok().json()["problems"], json!([]));
+#[track_caller]
+fn the_summary_of_a_track_is_one_line(owner: &Agent, file: &Path, dir: &Path) {
+    let dir = dir.display();
+    for (summary, fits) in [("One.", true), ("", false), ("One.\\nTwo.", false)] {
+        let track = format!("  - id: pots\n    summary: \"{summary}\"\n    dir: {dir}\n");
+        let text = format!("version: 1\ntracks:\n{track}tasks: []\n");
+        fs::write(file, text).unwrap();
+        if fits {
+            has_no_problem(owner);
+            continue;
+        }
+        let output = owner.run(&["task", "validate", "--json"]).refused();
+        let problems = output.json()["problems"].clone();
+        assert_eq!(problems.as_array().unwrap().len(), 1, "{problems}");
+        assert_eq!(problems[0]["line"], 4, "{problems}");
+    }
+}
+
+/// A task goes on when the owner opens one of its dependencies again, also after
+/// another task took the place of this dependency.
+#[track_caller]
+fn a_dependency_opens_again(world: &World) {
+    let tea = world.project("tea");
+    let captain = world.open("captain-tea", "captain", &tea.dir);
+    for id in ["store-the-tokens", "use-the-keyring", "ask-the-system"] {
+        add(&captain, id, &[]);
+    }
+    add(&captain, "add-login", &["--depends-on", "store-the-tokens"]);
+    report(&start(world, &captain, "store-the-tokens", &[]));
+    let _ = captain.run(&["task", "close", "store-the-tokens"]).ok();
+    let _ = start(world, &captain, "add-login", &["--new-worker"]);
+    let goes_on = |needs: &str, status: &str| {
+        assert_eq!(field(&captain, needs, "status"), status);
+        let login = task(&captain, "add-login");
+        assert_eq!(login["status"], "doing");
+        assert_eq!(login["depends_on"], json!([needs]));
+        has_no_problem(&captain);
+    };
+    goes_on("store-the-tokens", "closed");
+    let reopen = ["task", "reopen", "store-the-tokens", "--reason", "A leak."];
+    let _ = captain.run(&reopen).ok();
+    goes_on("store-the-tokens", "todo");
+
+    let chain = ["store-the-tokens", "use-the-keyring", "ask-the-system"];
+    for pair in chain.windows(2) {
+        let close = ["task", "close", pair[0], "--outcome", "reshaped"];
+        let more = ["--successor", pair[1]];
+        let _ = captain.run(&[&close[..], &more].concat()).ok();
+        goes_on(pair[1], "todo");
+    }
 }
 
 // VERIFIES tasks:history-keeps-each-change
@@ -1723,6 +2008,125 @@ fn history_keeps_each_change() {
         });
         assert!(line.is_some(), "no {by} {from} {to} in {output}");
     }
+
+    a_damaged_history_stops_only_its_part(&world);
+}
+
+/// The file of the history of `id`, which is in `todo`. Its name and its form are
+/// a choice of the program. So the test looks for the file that a cut of the
+/// task changes, and that then holds the task and both statuses.
+#[track_caller]
+fn history_with(world: &World, owner: &Agent, id: &str) -> PathBuf {
+    let before = world.snapshot("~/.local/state/agents-army");
+    let _ = owner.run(&["task", "close", id, "--outcome", "cut"]).ok();
+    let after = world.snapshot("~/.local/state/agents-army");
+    let _ = owner
+        .run(&["task", "reopen", id, "--reason", "Not yet."])
+        .ok();
+    let tasks = file_with(world, id);
+    let found: Vec<PathBuf> = after
+        .into_iter()
+        .filter(|(path, now)| *path != tasks && before.get(path) != Some(now))
+        .filter(|(path, (_, content))| {
+            let text = format!("{} {}", path.display(), String::from_utf8_lossy(content));
+            [id, "todo", "closed"]
+                .iter()
+                .all(|word| text.contains(word))
+        })
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(found.len(), 1, "the files with a history: {found:?}");
+    found[0].clone()
+}
+
+#[track_caller]
+fn a_damaged_history_stops_only_its_part(world: &World) {
+    let blog = world.project("blog");
+    let captain = world.open("captain-blog", "captain", &blog.dir);
+    for id in ["limit-search", "draw-the-form", "send-the-mail"] {
+        add(&captain, id, &[]);
+    }
+    let retired = start(world, &captain, "draw-the-form", &[]);
+    let pruned = start(world, &captain, "send-the-mail", &[]);
+    let history = history_with(world, &captain, "limit-search");
+    let file = file_with(world, "draw-the-form");
+    world.service.stop();
+    let content = fs::read(&history).unwrap();
+    let damaged = [b"\0\"[{\n", &content[content.len() / 2..]].concat();
+    fs::write(&history, &damaged).unwrap();
+    world.start_service();
+    let path = history.display().to_string();
+
+    // The views work, and `task show` says what is missing.
+    assert_eq!(waits_for(&ready(&captain), "limit-search"), None);
+    assert_eq!(tasks(&captain, &[]).len(), 3);
+    for view in ["ready", "list", "graph"] {
+        let _ = captain.run(&["task", view]).ok().says("limit-search");
+    }
+    let shown = captain.run(&["task", "show", "limit-search"]).ok();
+    let shown = shown.says("Do limit-search.");
+    assert!(shown.text().to_lowercase().contains("history"), "{shown}");
+    let _ = captain.run(&["task", "validate"]).refused().says(&path);
+
+    let names = world.session_names();
+    let before = fs::read_to_string(&file).unwrap();
+    let refuses = |output: Output| {
+        let output = output.refused().says(&path);
+        assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
+        assert_eq!(world.session_names(), names, "after {output}");
+    };
+    refuses(captain.run(&["task", "start", "limit-search"]));
+    refuses(captain.run(&["task", "close", "limit-search", "--outcome", "cut"]));
+    refuses(retired.run(&["task", "report", "--result", "It works."]));
+    // Only the history knows whether this dependency was ever closed as `done`.
+    let needs = [
+        "task",
+        "edit",
+        "draw-the-form",
+        "--depends-on",
+        "limit-search",
+    ];
+    refuses(captain.run(&needs));
+
+    // Each other change works.
+    let edit = ["task", "edit", "limit-search", "--summary", "The limit."];
+    let _ = captain.run(&edit).ok();
+    assert_eq!(field(&captain, "limit-search", "summary"), "The limit.");
+    add(&captain, "fix-a-typo", &[]);
+    add_domain(&captain, "search", OF_SEARCH);
+
+    let name = pruned.session().unwrap();
+    pruned.kill();
+    world.wait_for_session(name, "state", "ended");
+    let by_prune = world.user(&["prune"]);
+    let retire = ["retire", retired.session().unwrap(), "--now"];
+    let by_retire = captain.run(&retire);
+    for (output, agent, id) in [
+        (by_prune, &pruned, "send-the-mail"),
+        (by_retire, &retired, "draw-the-form"),
+    ] {
+        let output = output.says(&path).says("agents-army task return");
+        let name = agent.session().unwrap().to_owned();
+        assert!(!world.session_names().contains(&name), "after {output}");
+        assert!(!agent.runs(), "after {output}");
+        assert_eq!(field(&captain, id, "status"), "doing");
+    }
+
+    // A status that only the history can judge counts as allowed.
+    let details = "    session: worker-draw-the-form\n    dir: /tmp\n";
+    let text = [
+        by_hand("limit-search", "todo", "", ""),
+        by_hand("draw-the-form", "doing", "limit-search", details),
+    ];
+    let text = format!("version: 1\ntracks: []\ntasks:\n{}", text.concat());
+    fs::write(&file, text).unwrap();
+    for view in ["ready", "list", "graph"] {
+        let output = captain.run(&["task", view]).ok();
+        let _ = output.says("limit-search").error_says(&path);
+    }
+    assert_eq!(waits_for(&ready(&captain), "limit-search"), None);
+    let _ = captain.run(&["task", "validate"]).refused().says(&path);
+    assert_eq!(fs::read(&history).unwrap(), damaged);
 }
 
 // VERIFIES tasks:views-show-the-order

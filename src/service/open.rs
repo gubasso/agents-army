@@ -36,7 +36,7 @@ use place::Screen;
 use plan::{Draft, New, Plan};
 
 pub use failed::watch as watch_the_failed;
-pub use place::Openings;
+pub use place::{FILE as REMEMBERED, Openings, Remembered};
 
 const NOT_OPENED: &str = "No session opened.";
 const NOT_STARTED: &str = "No agent started in this tab.";

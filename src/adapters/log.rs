@@ -19,13 +19,20 @@ impl FormatTime for Utc {
     }
 }
 
-/// Send each event of this process to a file.
+/// Send each event of this process to a file, or to stderr where nobody can write
+/// the file. The error tells the cause of the second one.
 pub fn start(file: &Path) -> io::Result<()> {
-    tracing_subscriber::fmt()
-        .with_writer(Mutex::new(files::open_to_append(file)?))
+    let folder = file.parent().map_or(Ok(()), files::close_own_folder);
+    let opened = folder.and_then(|()| files::open_to_append(file));
+    let (writer, result): (Box<dyn io::Write + Send>, _) = match opened {
+        Ok(file) => (Box::new(file), Ok(())),
+        Err(error) => (Box::new(io::stderr()), Err(error)),
+    };
+    let started = tracing_subscriber::fmt()
+        .with_writer(Mutex::new(writer))
         .with_ansi(false)
         .with_target(false)
         .with_timer(Utc)
-        .try_init()
-        .map_err(io::Error::other)
+        .try_init();
+    result.and_then(|()| started.map_err(io::Error::other))
 }

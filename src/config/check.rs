@@ -37,6 +37,8 @@ pub struct Checked {
     /// The path of each section of a project, as the file writes it.
     pub projects: Vec<String>,
     pub problems: Vec<Problem>,
+    /// The path and the mistake of each key or table whose value nobody can take.
+    pub mistakes: Vec<(Vec<String>, String)>,
     /// Whether nobody can read the file, so that what it sets stays unknown.
     pub is_closed: bool,
     /// The line of each id in `agents.list`.
@@ -183,6 +185,8 @@ impl Walk<'_> {
             self.add(line, message, &fix);
             return;
         }
+        let known = self.checked.problems.len();
+        let mut is_a_table = false;
         if let Some(setting) = key.setting() {
             if key == Key::of(&LIST) {
                 self.agents(&key, line, place, value);
@@ -198,9 +202,14 @@ impl Walk<'_> {
                 self.checked.projects.push(name.clone());
             }
             self.table(&key.0, table, values);
+            is_a_table = true;
         } else {
             let message = format!("`{key}` takes a table");
             self.add(line, message, &format!("correct `{key}`"));
+        }
+        // Each key of a table has its own one.
+        if !is_a_table && let Some(first) = self.checked.problems.get(known) {
+            self.checked.mistakes.push((key.0, first.text()));
         }
     }
 

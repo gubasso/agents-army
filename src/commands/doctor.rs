@@ -1,4 +1,6 @@
-//! `doctor agents` and `doctor config`.
+//! `doctor agents`, `doctor config`, and `doctor service`.
+
+mod of_the_service;
 
 use std::time::Duration;
 
@@ -7,7 +9,7 @@ use super::config::context_of;
 use crate::adapters::folders::Folders;
 use crate::cli::config::ContextArgs;
 use crate::cli::doctor::DoctorCommand;
-use crate::domain::check::Verdict;
+use crate::domain::check::{Check, Verdict};
 use crate::protocol::{Ask, Exit, Failure, Reply, Request};
 use crate::service::InUse;
 use crate::{service, ui};
@@ -23,14 +25,19 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
     match command {
         DoctorCommand::Agents { json } => agents(json),
         DoctorCommand::Config { context, json } => config(context, json),
+        DoctorCommand::Service { json } => of_the_service::run(json),
     }
 }
 
 fn agents(as_json: bool) -> Result<Exit, Failure> {
     let folders = find_folders(NO_AGENTS)?;
     let checks = service::check_agents(&folders, agents_of_the_sessions())?;
-    ui::checks::list(&checks, as_json)?;
-    Ok(match Verdict::of(&checks) {
+    show(&checks, as_json)
+}
+
+fn show(checks: &[Check], as_json: bool) -> Result<Exit, Failure> {
+    ui::checks::list(checks, as_json)?;
+    Ok(match Verdict::of(checks) {
         Verdict::Well => Exit::Done,
         Verdict::Configuration => Exit::Configuration,
         Verdict::Problem => Exit::Failed,
@@ -45,7 +52,7 @@ fn agents_of_the_sessions() -> Result<InUse, String> {
         dir: None,
     };
     let ask = |request: &Request| {
-        let answer = client::call(&socket, request, Some(LIMIT), NO_AGENTS);
+        let answer = client::call_once(&socket, request, Some(LIMIT), NO_AGENTS);
         answer.map_err(|failure| failure.why)
     };
     let (Reply::Sessions(sessions), Reply::Agents(agents)) =

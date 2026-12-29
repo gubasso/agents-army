@@ -19,7 +19,7 @@ use crate::adapters::history::{History, Version, git};
 use crate::adapters::state::{Change, StateError};
 use crate::protocol::{Exit, Failure};
 
-const FOLDER: &str = "items";
+pub const FOLDER: &str = "items";
 
 /// The pause after a git that failed.
 const AFTER_A_FAILURE: Duration = Duration::from_secs(30);

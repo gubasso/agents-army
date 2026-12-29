@@ -222,7 +222,7 @@
 //! world.service.crash();                  // the supervisor starts it again
 //! world.service.stop();
 //! world.start_service();
-//! world.restart_the_host();               // every process ends, and the boot id changes
+//! world.restart_the_host();               // every process ends, and the boot id and the start time change
 //! let calls = world.systemctl_calls();     // the words of each run, such as `--user enable`
 //! ```
 //!
@@ -253,8 +253,9 @@
 //! The clock is the one of the host. A rule about days works only where a file
 //! of its contract holds the time, as for a package environment. No second
 //! version of the program exists, so no test covers a command of another version
-//! than the service. The time of the last start of the host stays the
-//! same after [`World::restart_the_host`], and only the boot id changes.
+//! than the service. After [`World::restart_the_host`], the boot id and `btime`
+//! of `/proc/stat` tell the new start. `/proc/uptime` and the clock since the
+//! start stay the ones of the host.
 
 // Each test binary uses another part of this folder.
 #![allow(dead_code, unused_imports)]

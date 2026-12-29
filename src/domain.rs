@@ -22,6 +22,7 @@ pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod tabs;
+pub mod task;
 pub mod template;
 pub mod text;
 pub mod version;

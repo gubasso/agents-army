@@ -94,6 +94,8 @@ pub struct Configuration {
     rules: Rules,
     /// Whether nobody can read the file of the user.
     pub is_closed: bool,
+    /// The path and the mistake of each key or table whose value nobody can take.
+    mistakes: Vec<(Vec<String>, String)>,
     /// The agents that the sections of the projects name, with the first key and
     /// its line.
     agents_of_projects: BTreeMap<String, (Key, Option<usize>)>,
@@ -151,6 +153,7 @@ impl Configuration {
             levels,
             rules,
             is_closed: checked.is_closed,
+            mistakes: checked.mistakes,
             agents_of_projects,
             lines_of_agents: checked.agents,
             hides_the_agents: checked.hides_the_agents,
@@ -263,6 +266,18 @@ impl Configuration {
             Some(Value::String(text)) => Some(text),
             _ => None,
         }
+    }
+
+    /// The mistake that hides what the user set for a key.
+    pub fn mistake_of(&self, path: &[&str]) -> Option<String> {
+        if self.is_closed {
+            return self.problems.first().map(Problem::text);
+        }
+        let mut mistakes = self.mistakes.iter();
+        let own = mistakes.find(|(place, _)| {
+            place.len() <= path.len() && place.iter().zip(path).all(|(one, other)| one == other)
+        });
+        own.map(|(_, mistake)| mistake.clone())
     }
 
     /// Whether a switch is on.

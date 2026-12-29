@@ -2,7 +2,7 @@
 //! last number.
 
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -18,6 +18,8 @@ pub struct Records<T> {
     folder: &'static str,
     all: RefCell<BTreeMap<u64, T>>,
     last: Cell<u64>,
+    /// The numbers of the ones that nobody can read.
+    damaged: BTreeSet<u64>,
     /// Whether the file with the last number can be written. A damaged one stays.
     counts: bool,
 }
@@ -27,6 +29,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     pub fn load(sessions: &Sessions, folder: &'static str) -> Result<Self, StateError> {
         let mut all = BTreeMap::new();
         let mut last = 0;
+        let mut damaged = BTreeSet::new();
         for name in sessions.names_in(folder)? {
             let number = name
                 .strip_suffix(".json")
@@ -40,24 +43,24 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
                     all.insert(number, record);
                 }
                 Ok(None) => {}
-                Err(StateError::Damaged(file, error)) => {
-                    tracing::error!("`{}` is damaged: {error}", file.display());
+                Err(error) => {
+                    tracing::error!("{error}");
+                    damaged.insert(number);
                 }
-                Err(error) => return Err(error),
             }
         }
         let (kept, counts) = match sessions.read::<u64>(&counter(folder)) {
             Ok(kept) => (kept.unwrap_or(0), true),
-            Err(StateError::Damaged(file, error)) => {
-                tracing::error!("`{}` is damaged: {error}", file.display());
+            Err(error) => {
+                tracing::error!("{error}");
                 (0, false)
             }
-            Err(error) => return Err(error),
         };
         Ok(Self {
             folder,
             all: RefCell::new(all),
             last: Cell::new(last.max(kept)),
+            damaged,
             counts,
         })
     }
@@ -101,12 +104,17 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
         self.all.borrow()
     }
 
+    /// Whether the record with a number is there, and nobody can read it.
+    pub fn is_damaged(&self, number: u64) -> bool {
+        self.damaged.contains(&number)
+    }
+
     fn file(&self, number: u64) -> PathBuf {
         Path::new(self.folder).join(format!("{number}.json"))
     }
 }
 
-fn counter(folder: &str) -> String {
+pub fn counter(folder: &str) -> String {
     format!("{folder}/last-number")
 }
 

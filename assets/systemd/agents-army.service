@@ -1,0 +1,17 @@
+# The background service of agents-army, as a unit of the user. The setup puts the
+# full path of the program in the place of {program}.
+[Unit]
+Description=The background service of agents-army
+# A service that fails again and again still starts again.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart="{program}" service run
+Restart=always
+RestartSec=1
+# The agents and their terminals can be children of the service, and they run on.
+KillMode=process
+
+[Install]
+WantedBy=default.target

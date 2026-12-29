@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::net::UnixListener;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::support::{CommandRun, World, never_within, wait_for};
 
@@ -128,20 +128,34 @@ fn systemctl_knows_no_service_before_the_setup() {
 }
 
 #[test]
-fn a_restart_of_the_host_ends_everything_and_changes_the_boot_id() {
+fn a_restart_of_the_host_ends_everything_and_changes_the_start() {
     let mut world = World::before_setup();
     let boot_id = |world: &World| {
         let terminal = world.in_terminal(&["cat", "/proc/sys/kernel/random/boot_id"]);
         terminal.shows("-");
         terminal.lines()[0].clone()
     };
+    // Whether a file of the user is older than the last start of the host.
+    let is_older = |world: &World, file: &str| {
+        let terminal = world.in_terminal(&["cat", "/proc/stat"]);
+        assert_eq!(terminal.wait_for_the_end(), 0);
+        let text = terminal.raw();
+        let start = text.lines().find_map(|line| line.strip_prefix("btime "));
+        let start = start.unwrap().trim().parse().unwrap();
+        let changed = fs::metadata(world.path(file)).unwrap().modified().unwrap();
+        changed < UNIX_EPOCH + Duration::from_secs(start)
+    };
     let before = boot_id(&world);
     let tab = world.in_lark(&world.path("~/"), &["claude"]);
     let agent = world.agent_on(tab.main());
-    std::fs::create_dir_all(world.runtime_dir()).unwrap();
+    fs::create_dir_all(world.runtime_dir()).unwrap();
     world.write("~/.local/state/agents-army/kept", "yes");
+    assert!(!is_older(&world, "~/.local/state/agents-army/kept"));
 
     world.restart_the_host();
+    world.write("~/late", "yes");
+    assert!(is_older(&world, "~/.local/state/agents-army/kept"));
+    assert!(!is_older(&world, "~/late"));
     assert!(!agent.runs() && world.agents().is_empty());
     assert!(world.terminal.windows().is_empty());
     assert!(!world.runtime_dir().exists());
@@ -151,6 +165,7 @@ fn a_restart_of_the_host_ends_everything_and_changes_the_boot_id() {
 
     world.restart_the_host();
     assert_ne!(second, boot_id(&world));
+    assert!(is_older(&world, "~/late"));
     let tab = world.in_lark(&world.path("~/"), &["claude"]);
     assert!(world.agent_on(tab.main()).runs());
 }

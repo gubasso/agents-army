@@ -8,6 +8,7 @@ pub mod messages;
 pub mod rules;
 pub mod sessions;
 mod table;
+pub mod tasks;
 
 use std::io::{self, Write};
 

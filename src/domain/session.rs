@@ -316,6 +316,25 @@ pub fn top_of_the_chain<'a>(sessions: &'a [Session], session: &'a Session) -> &'
     top
 }
 
+/// Whether a session stands under another one, at any depth.
+pub fn is_below(sessions: &[Session], session: &Session, above: &SessionId) -> bool {
+    let mut one = session;
+    // A damaged record can close a circle, so the way has an end.
+    for _ in 0..sessions.len() {
+        let Superior::Session(id) = &one.superior else {
+            return false;
+        };
+        if id == above {
+            return true;
+        }
+        let Some(next) = sessions.iter().find(|one| one.id == *id) else {
+            return false;
+        };
+        one = next;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,7 @@ mod pending;
 mod rules;
 mod service;
 mod sessions;
+mod tasks;
 mod usage;
 mod wait;
 
@@ -69,6 +70,7 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
         Command::Ask(args) => messages::ask(args),
         Command::Answer(args) => messages::answer(args),
         Command::Assign(args) => messages::assign(args),
+        Command::Task(command) => tasks::run(command),
         Command::Agent(command) => agent::run(command),
         Command::Event(args) => agent::event(&args),
         Command::Adapter(command) => Ok(adapter::run(command)),

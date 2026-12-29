@@ -13,17 +13,22 @@
 //! After a failure or a crash before step 4, each old file goes back to its
 //! place, and that can run twice. The disk has the journal before the first file
 //! goes back, so a crash there leaves the rest to the next start.
+//!
+//! A journal that nobody can read stays as it is, and the next one is in use:
+//! `journal-2/`, and so on.
 
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use super::files;
 
+/// The folder of the first journal. A later one has a number after it.
 const JOURNAL: &str = "journal";
-const CHANGES: &str = "journal/changes.json";
+const CHANGES: &str = "changes.json";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -65,6 +70,8 @@ struct Step {
 #[derive(Debug)]
 pub struct State {
     root: PathBuf,
+    /// The folder of the journal in use.
+    journal: PathBuf,
     /// A failed change whose old files are not all back.
     failed: Option<Vec<Step>>,
     lock: File,
@@ -82,9 +89,7 @@ impl State {
     /// Open the state, and take back a change that a crash cut.
     pub fn open(root: &Path) -> Result<Self, StateError> {
         let at = |path: PathBuf| |error| StateError::File(path, error);
-        for folder in [root.to_owned(), root.join("log"), root.join(JOURNAL)] {
-            files::close_own_folder(&folder).map_err(at(folder))?;
-        }
+        files::close_own_folder(root).map_err(at(root.to_owned()))?;
         let lock_file = root.join("lock");
         let lock = files::open_to_append(&lock_file).map_err(at(lock_file.clone()))?;
         match lock.try_lock() {
@@ -92,14 +97,10 @@ impl State {
             Err(TryLockError::WouldBlock) => return Err(StateError::InUse(root.to_owned())),
             Err(TryLockError::Error(error)) => return Err(StateError::File(lock_file, error)),
         }
-        let place = root.join(CHANGES);
-        let journal = files::read(&place, u64::MAX).map_err(at(place.clone()))?;
-        let failed = journal
-            .map(|text| serde_json::from_slice(&text))
-            .transpose()
-            .map_err(|error| StateError::Damaged(place, error))?;
+        let (journal, failed) = open_the_journal(root)?;
         let mut state = Self {
             root: root.to_owned(),
+            journal,
             failed,
             lock,
         };
@@ -109,9 +110,30 @@ impl State {
 
     /// The content of a file of the state, or `None` where no file is.
     pub fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>, StateError> {
+        self.read_up_to(path, u64::MAX)
+    }
+
+    fn read_up_to(&mut self, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, StateError> {
         self.settle()?;
         let path = self.root.join(path);
-        files::read(&path, u64::MAX).map_err(|error| StateError::File(path, error))
+        files::read(&path, limit).map_err(|error| StateError::File(path, error))
+    }
+
+    /// The content of a file of the state up to a limit, with the time of its last
+    /// change. A larger file is an error.
+    pub fn read_with_its_time(
+        &mut self,
+        path: &Path,
+        limit: u64,
+    ) -> Result<Option<(Vec<u8>, SystemTime)>, StateError> {
+        let content = self.read_up_to(path, limit)?;
+        let path = self.root.join(path);
+        let read = |content| {
+            let time = fs::metadata(&path).and_then(|data| data.modified());
+            let time = time.map_err(|error| StateError::File(path.clone(), error))?;
+            Ok((content, time))
+        };
+        content.map(read).transpose()
     }
 
     /// The names of what stands in a folder of the state, in their order.
@@ -172,14 +194,14 @@ impl State {
 
     /// Write each new file, and keep each old one. Nothing of the state changes.
     fn prepare(&self, changes: &[Change]) -> Result<Vec<Step>, StateError> {
-        let journal = self.root.join(JOURNAL);
+        let journal = &self.journal;
         let at = |path: &Path| {
             let path = path.to_owned();
             |error| StateError::File(path, error)
         };
         // What is left belongs to a change that ended.
-        for entry in fs::read_dir(&journal).map_err(at(&journal))? {
-            let path = entry.map_err(at(&journal))?.path();
+        for entry in fs::read_dir(journal).map_err(at(journal))? {
+            let path = entry.map_err(at(journal))?.path();
             files::remove_if_any(&path).map_err(at(&path))?;
         }
         let steps = changes.iter().enumerate().map(|(number, change)| {
@@ -209,7 +231,7 @@ impl State {
             })
         });
         let steps = steps.collect::<Result<_, _>>()?;
-        files::sync_folder(&journal).map_err(at(&journal))?;
+        files::sync_folder(journal).map_err(at(journal))?;
         Ok(steps)
     }
 
@@ -229,13 +251,13 @@ impl State {
     }
 
     fn write_the_journal(&self, steps: &[Step]) -> Result<(), StateError> {
-        let place = self.root.join(CHANGES);
+        let place = self.journal.join(CHANGES);
         let new = place.with_extension("new");
         let text =
             serde_json::to_vec(steps).map_err(|error| StateError::Damaged(place.clone(), error))?;
         files::write_synced(&new, &text)
             .and_then(|()| fs::rename(&new, &place))
-            .and_then(|()| files::sync_folder(&self.root.join(JOURNAL)))
+            .and_then(|()| files::sync_folder(&self.journal))
             .map_err(|error| StateError::File(place, error))
     }
 
@@ -243,9 +265,9 @@ impl State {
     /// crash in the middle then leaves the rest to the next start. The journal is
     /// missing for a change of one file, and after a failure of its removal.
     fn keep_the_journal(&self, steps: &[Step]) -> Result<(), StateError> {
-        let place = self.root.join(CHANGES);
+        let place = self.journal.join(CHANGES);
         if place.exists() {
-            return files::sync_folder(&self.root.join(JOURNAL))
+            return files::sync_folder(&self.journal)
                 .map_err(|error| StateError::File(place, error));
         }
         // No step back needs a new file, and a full disk needs the space.
@@ -256,9 +278,9 @@ impl State {
     }
 
     fn remove_the_journal(&self) -> Result<(), StateError> {
-        let place = self.root.join(CHANGES);
+        let place = self.journal.join(CHANGES);
         files::remove_if_any(&place)
-            .and_then(|()| files::sync_folder(&self.root.join(JOURNAL)))
+            .and_then(|()| files::sync_folder(&self.journal))
             .map_err(|error| StateError::File(place, error))
     }
 
@@ -281,7 +303,7 @@ impl State {
         let folder = place.parent().unwrap_or(&self.root);
         let result = if step.has_old {
             // The old file keeps its name in the journal for a second run.
-            let back = self.root.join(JOURNAL).join("back");
+            let back = self.journal.join("back");
             files::remove_if_any(&back)
                 .and_then(|()| fs::hard_link(self.old_file(number), &back))
                 .and_then(|()| fs::rename(&back, &place))
@@ -308,12 +330,75 @@ impl State {
     }
 
     fn new_file(&self, number: usize) -> PathBuf {
-        self.root.join(JOURNAL).join(format!("new-{number}"))
+        self.journal.join(format!("new-{number}"))
     }
 
     fn old_file(&self, number: usize) -> PathBuf {
-        self.root.join(JOURNAL).join(format!("old-{number}"))
+        self.journal.join(format!("old-{number}"))
     }
+}
+
+/// The journals of a state, by their numbers.
+fn journals(root: &Path) -> io::Result<Vec<(u32, PathBuf)>> {
+    let mut journals = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let number = name.to_str().and_then(|name| {
+            let rest = name.strip_prefix(JOURNAL)?;
+            if rest.is_empty() {
+                return Some(1);
+            }
+            rest.strip_prefix('-')?.parse().ok()
+        });
+        journals.extend(number.map(|number| (number, entry.path())));
+    }
+    journals.sort();
+    Ok(journals)
+}
+
+/// The change that a journal holds, or why nobody can take it back.
+fn change_in(journal: &Path) -> Result<Option<Vec<Step>>, String> {
+    let text = files::read(&journal.join(CHANGES), u64::MAX).map_err(|error| error.to_string())?;
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let steps: Vec<Step> = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
+    for (number, step) in steps.iter().enumerate() {
+        let mut places = step.new_folders.iter().chain([&step.place]);
+        if !places.all(|place| is_inside(place)) {
+            return Err("it names a place outside the state".to_owned());
+        }
+        if step.has_old && !journal.join(format!("old-{number}")).is_file() {
+            return Err(format!("the old file {number} is missing"));
+        }
+    }
+    Ok(Some(steps))
+}
+
+/// The journal in use, and the change that it holds. A damaged one stays as it is,
+/// and the next one takes its place.
+fn open_the_journal(root: &Path) -> Result<(PathBuf, Option<Vec<Step>>), StateError> {
+    let journals = journals(root).map_err(|error| StateError::File(root.to_owned(), error))?;
+    let (mut number, mut journal) = journals
+        .last()
+        .cloned()
+        .unwrap_or_else(|| (1, root.join(JOURNAL)));
+    let failed = change_in(&journal).unwrap_or_else(|_| {
+        number += 1;
+        journal = root.join(format!("{JOURNAL}-{number}"));
+        None
+    });
+    files::close_own_folder(&journal).map_err(|error| StateError::File(journal.clone(), error))?;
+    Ok((journal, failed))
+}
+
+/// The file of each journal that nobody can read. Of the last change in it, a part
+/// can be in the state.
+pub fn damaged_journals(root: &Path) -> Vec<PathBuf> {
+    let journals = journals(root).unwrap_or_default().into_iter();
+    let damaged = journals.filter(|(_, journal)| change_in(journal).is_err());
+    damaged.map(|(_, journal)| journal.join(CHANGES)).collect()
 }
 
 fn is_inside(path: &Path) -> bool {
@@ -422,6 +507,7 @@ mod tests {
     fn unsettled(root: &Path) -> State {
         State {
             root: root.to_owned(),
+            journal: root.join(JOURNAL),
             failed: None,
             lock: File::open(root).unwrap(),
         }
@@ -440,7 +526,7 @@ mod tests {
             for entry in fs::read_dir(&folder).unwrap() {
                 let path = entry.unwrap().path();
                 let name = path.strip_prefix(root).unwrap().to_owned();
-                if name == Path::new(JOURNAL) || name == Path::new("lock") {
+                if name.starts_with(JOURNAL) || name == Path::new("lock") {
                     continue;
                 }
                 if path.is_dir() {
@@ -572,15 +658,62 @@ mod tests {
         assert_eq!(files_of(root), named(&[("a/tasks", "base"), ("b", "base")]));
     }
 
+    // VERIFIES service:damaged-file-stops-only-itself
     #[test]
-    fn a_damaged_journal_is_named_and_kept() {
+    fn a_damaged_journal_is_named_and_kept_and_stops_nothing() {
+        let step = |place: &str| {
+            format!(r#"[{{"place":"{place}","has_new":true,"has_old":true,"new_folders":[]}}]"#)
+        };
+        // No JSON, no old file, and a place outside the state.
+        for (text, has_old) in [("[{", true), (&step("a"), false), (&step("../a"), true)] {
+            let home = tempfile::tempdir().unwrap();
+            let root = home.path();
+            let mut state = State::open(root).unwrap();
+            state.commit(&[write("a", "1")]).unwrap();
+            drop(state);
+            let journal = root.join(JOURNAL).join(CHANGES);
+            let old = root.join(JOURNAL).join("old-0");
+            fs::remove_file(&old).unwrap_or_default();
+            if has_old {
+                fs::write(&old, "0").unwrap();
+            }
+            fs::write(&journal, text).unwrap();
+            // The next start uses the same second journal.
+            for round in ["2", "3"] {
+                let mut state = State::open(root).unwrap();
+                assert_eq!(
+                    damaged_journals(root),
+                    std::slice::from_ref(&journal),
+                    "{text}"
+                );
+                state
+                    .commit(&[write("a", round), write("b", round)])
+                    .unwrap();
+                assert_eq!(read(root, "a").as_deref(), Some(round));
+            }
+            assert_eq!(fs::read_to_string(&journal).unwrap(), text);
+            assert!(!root.join("journal-3").exists());
+        }
+    }
+
+    // VERIFIES service:failure-loses-nothing
+    #[test]
+    fn a_second_journal_takes_a_change_back_too() {
         let home = tempfile::tempdir().unwrap();
-        drop(State::open(home.path()).unwrap());
-        let journal = home.path().join(CHANGES);
-        fs::write(&journal, "[{").unwrap();
-        let error = State::open(home.path()).unwrap_err().to_string();
-        assert!(error.contains(&journal.display().to_string()), "{error}");
-        assert_eq!(fs::read_to_string(journal).unwrap(), "[{");
+        let root = home.path();
+        drop(State::open(root).unwrap());
+        fs::write(root.join(JOURNAL).join(CHANGES), "[{").unwrap();
+        let mut state = State::open(root).unwrap();
+        state
+            .commit(&[write("a", "old"), write("b", "old")])
+            .unwrap();
+        let steps = state.prepare(&[write("a", "new"), write("b", "new")]);
+        let steps = steps.unwrap();
+        state.write_the_journal(&steps).unwrap();
+        state.run(0, &steps[0]).unwrap();
+        drop(state);
+        drop(State::open(root).unwrap());
+        assert_eq!(read(root, "a").as_deref(), Some("old"));
     }
 
     #[test]

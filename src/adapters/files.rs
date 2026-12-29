@@ -200,6 +200,11 @@ pub fn is_program(path: &Path) -> bool {
     path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
+/// Whether this user can add text at the end of a file.
+pub fn can_append(path: &Path) -> bool {
+    path.is_file() && rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+}
+
 /// Create a folder and each one above it that is missing.
 pub fn create_folder(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)

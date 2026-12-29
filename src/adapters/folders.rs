@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use etcetera::app_strategy::{AppStrategy, AppStrategyArgs, Xdg};
 
+/// The folder in the state with the temporary files of each session.
+pub const SCRATCH: &str = "scratch";
+
 #[derive(Clone, Debug)]
 pub struct Folders {
     pub home: PathBuf,
@@ -46,7 +49,7 @@ impl Folders {
 
     /// The folder for the temporary files of a session.
     pub fn scratch(&self, session: &str) -> PathBuf {
-        self.state.join("scratch").join(session)
+        self.state.join(SCRATCH).join(session)
     }
 
     /// The folder where the general works, unless the configuration names one.

@@ -9,7 +9,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rustix::process::Signal;
 use serde_json::Value;
@@ -1059,12 +1059,13 @@ impl World {
             fake_program().to_string_lossy().into_owned(),
             "after-boot".to_owned(),
             self.root.path().join("boot_id").display().to_string(),
+            self.root.path().join("stat").display().to_string(),
         ]
     }
 
     /// The host loses its power and starts again. Every process is gone, the
-    /// runtime folder is empty, each later process sees another boot id, and
-    /// the service starts with the session of the user.
+    /// runtime folder is empty, each later process sees another boot id and a
+    /// new time of the start, and the service starts with the session of the user.
     #[track_caller]
     pub fn restart_the_host(&mut self) {
         self.service.cut_off();
@@ -1078,17 +1079,53 @@ impl World {
         private(&run);
         self.boots += 1;
         let id = format!("{:08x}-0000-4000-8000-000000000000\n", self.boots);
-        let file = self.root.path().join(format!("boot_id_{}", self.boots));
-        // A new file, because an ended namespace can still hold the old one.
-        fs::write(&file, id)
-            .and_then(|()| fs::rename(&file, self.root.path().join("boot_id")))
-            .unwrap_or_else(|error| panic!("boot_id: {error}"));
+        self.replace_for_the_boot("boot_id", &id);
+        let start = self.next_second();
+        let statistics = fs::read_to_string("/proc/stat").unwrap_or_default();
+        let statistics: String = statistics
+            .lines()
+            .map(|line| {
+                if line.starts_with("btime ") {
+                    format!("btime {start}\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        self.replace_for_the_boot("stat", &statistics);
         self.terminal.after_boot(self.boot_words());
         self.desktop.focus_the_browser();
         self.service.set_start(self.boot_words());
         if self.service.is_enabled() {
             self.start_service();
         }
+    }
+
+    /// A new file, because an ended namespace can still hold the old one.
+    #[track_caller]
+    fn replace_for_the_boot(&self, name: &str, text: &str) {
+        let file = self.root.path().join(format!("{name}_{}", self.boots));
+        fs::write(&file, text)
+            .and_then(|()| fs::rename(&file, self.root.path().join(name)))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    /// Wait for the start of the next second, and give it. The kernel tells its
+    /// start in whole seconds. So each file from before is older than this start,
+    /// and each later one is not. The clock is the one that dates the files.
+    #[track_caller]
+    fn next_second(&self) -> u64 {
+        let file = self.root.path().join("clock");
+        let now = || {
+            fs::write(&file, "")
+                .and_then(|()| fs::metadata(&file)?.modified())
+                .unwrap_or_else(|error| panic!("clock: {error}"))
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+        };
+        let before = now();
+        wait_for("next second", || Some(now()).filter(|now| *now > before))
     }
 }
 

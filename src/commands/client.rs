@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::runtime_folder;
 use crate::adapters::{folders, socket};
 use crate::protocol::{Answer, Exit, Failure, Reply, Request, decode, encode};
+use crate::ui;
 
 /// The code of a service that runs and gives no answer.
 pub const NO_ANSWER: &str = "service/no-answer";
@@ -15,44 +16,70 @@ pub const NO_ANSWER: &str = "service/no-answer";
 /// The code of a service that does not run.
 const NOT_RUNNING: &str = "service/not-running";
 
-/// How long a command waits for the next service.
-const TO_START_AGAIN: Duration = Duration::from_secs(10);
+/// How long the command of a session waits for a service that ended and starts
+/// again.
+const RESTART: Duration = Duration::from_secs(10);
 
 /// The pause between two tries.
 const PAUSE: Duration = Duration::from_millis(100);
 
-/// Ask the service. The result is `None` where no service runs.
-pub fn ask(
-    socket: &Path,
-    request: &Request,
-    limit: Option<Duration>,
-    what: &str,
-) -> Option<Answer> {
+/// After this time, a command says what it waits for.
+const SILENCE: Duration = Duration::from_secs(1);
+
+/// The end of one try.
+enum Tried {
+    Answered(Answer),
+    /// Nobody listens on the socket.
+    NoListener,
+    /// The service took the request, and ended before its answer was whole.
+    Lost(Failure),
+}
+
+fn try_once(socket: &Path, request: &Request, limit: Option<Duration>, what: &str) -> Tried {
     let failed = |why: String| {
         Failure::new(Exit::Failed, NO_ANSWER, what, why)
             .next("Stop the service, and start it again with `agents-army service run`.")
     };
     let line = match encode(request) {
         Ok(line) => line,
-        Err(error) => return Some(Err(failed(error.to_string()))),
+        Err(error) => return Tried::Answered(Err(failed(error.to_string()))),
     };
     let answer = match socket::ask(socket, &line, limit) {
         Ok(answer) => answer,
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::NotFound | ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return None;
+        Err(error) => {
+            let failure = |error| failed(format!("the service did not answer: {error}"));
+            return match error.kind() {
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused => Tried::NoListener,
+                ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => Tried::Lost(failure(error)),
+                _ => Tried::Answered(Err(failure(error))),
+            };
         }
-        Err(error) => return Some(Err(failed(format!("the service did not answer: {error}")))),
     };
-    Some(decode::<Answer>(&answer).unwrap_or_else(|error| {
-        Err(failed(format!(
-            "the answer of the service cannot be read: {error}"
-        )))
-    }))
+    decode::<Answer>(&answer).map_or_else(
+        |error| {
+            let failure = failed(format!("the answer of the service cannot be read: {error}"));
+            if answer.ends_with(b"\n") {
+                Tried::Answered(Err(failure))
+            } else {
+                Tried::Lost(failure)
+            }
+        },
+        Tried::Answered,
+    )
+}
+
+/// Ask the service once. The result is `None` where no service runs.
+pub fn ask(
+    socket: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    what: &str,
+) -> Option<Answer> {
+    match try_once(socket, request, limit, what) {
+        Tried::Answered(answer) => Some(answer),
+        Tried::NoListener => None,
+        Tried::Lost(failure) => Some(Err(failure)),
+    }
 }
 
 /// The variable that names the socket of a session.
@@ -73,32 +100,71 @@ pub fn socket_of_the_caller(what: &str) -> Result<PathBuf, Failure> {
     )
 }
 
-/// Ask the service, which must run, on the socket of the caller. An agent can outlive
-/// its session, and then its call goes the way of each other agent.
+/// One try on the socket of the caller. An agent can outlive its session, and then its
+/// call goes the way of each other agent.
+fn try_as_the_caller(
+    socket: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    what: &str,
+) -> Tried {
+    let of_the_user = own_socket().and_then(|_| folders::runtime());
+    let of_the_user = of_the_user.map(|runtime| folders::user_socket(&runtime));
+    // A service opens the socket of the user last. So a session whose socket is closed
+    // after this look is gone, and not only early.
+    let of_a_service = of_the_user.filter(|socket| socket::has_a_listener(socket));
+    match (try_once(socket, request, limit, what), of_a_service) {
+        (Tried::NoListener, Some(of_the_user)) => try_once(&of_the_user, request, limit, what),
+        (tried, _) => tried,
+    }
+}
+
+/// Ask the service, which must run, on the socket of the caller. The command of a
+/// session waits for one that starts again, and the user gets the error at once.
 pub fn call(
     socket: &Path,
     request: &Request,
     limit: Option<Duration>,
     what: &str,
 ) -> Result<Reply, Failure> {
-    let answer = ask(socket, request, limit, what).or_else(|| {
-        own_socket()?;
-        let of_the_user = folders::user_socket(&folders::runtime()?);
-        ask(&of_the_user, request, limit, what)
-    });
-    answer.unwrap_or_else(|| Err(no_service(socket, what)))
-}
-
-/// As [`call`], with the time that a service needs to start again.
-pub fn call_and_wait(socket: &Path, request: &Request, what: &str) -> Result<Reply, Failure> {
-    let limit = Instant::now() + TO_START_AGAIN;
+    if own_socket().is_none() {
+        return call_once(socket, request, limit, what);
+    }
+    let start = Instant::now();
+    let mut is_told = false;
     loop {
-        let answer = call(socket, request, Some(TO_START_AGAIN), what);
-        let is_away = |failure: &Failure| [NO_ANSWER, NOT_RUNNING].contains(&&*failure.code);
-        if !answer.as_ref().is_err_and(is_away) || Instant::now() >= limit {
-            return answer;
+        let failure = match try_as_the_caller(socket, request, limit, what) {
+            Tried::Answered(answer) => return answer,
+            Tried::NoListener => None,
+            // The request can be done, and a second one does its work twice.
+            Tried::Lost(failure) if !request.can_run_twice() => return Err(failure),
+            Tried::Lost(failure) => Some(failure),
+        };
+        if start.elapsed() >= RESTART {
+            return Err(failure.unwrap_or_else(|| no_service(socket, what)));
+        }
+        if !is_told && start.elapsed() >= SILENCE {
+            is_told = true;
+            let seconds = RESTART.as_secs();
+            ui::message(&format!(
+                "The command waits up to {seconds} seconds for the service to start again.\n"
+            ));
         }
         thread::sleep(PAUSE);
+    }
+}
+
+/// As [`call`], and with no wait for a service that does not run.
+pub fn call_once(
+    socket: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    what: &str,
+) -> Result<Reply, Failure> {
+    match try_as_the_caller(socket, request, limit, what) {
+        Tried::Answered(answer) => answer,
+        Tried::NoListener => Err(no_service(socket, what)),
+        Tried::Lost(failure) => Err(failure),
     }
 }
 

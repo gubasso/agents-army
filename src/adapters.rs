@@ -11,6 +11,7 @@ pub mod folders;
 pub mod history;
 pub mod kitty;
 pub mod log;
+pub mod notifications;
 pub mod patience;
 pub mod process;
 pub mod processes;

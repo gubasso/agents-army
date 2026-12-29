@@ -2,6 +2,7 @@
 
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::{client, help};
 use crate::adapters::{files, process};
@@ -17,6 +18,9 @@ const NOT_STARTED: &str = "No agent started in this tab.";
 const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The sessions were not shown.";
 const NOT_KNOWN: &str = "The session was not shown.";
+
+/// How long the process of a new tab waits for the answer of a service that runs.
+const TO_ANSWER: Duration = Duration::from_secs(10);
 
 pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
     open_or_show(args, false)
@@ -106,7 +110,8 @@ fn brief(file: &Path) -> Result<GivenBrief, Failure> {
 pub fn start(args: StartArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_STARTED)?;
     let id = SessionId(args.id);
-    match client::call_and_wait(&socket, &Request::Start { id }, NOT_STARTED)? {
+    let request = Request::Start { id };
+    match client::call(&socket, &request, Some(TO_ANSWER), NOT_STARTED)? {
         Reply::Nothing => {
             let (program, error) = process::become_in_place(&args.agent);
             let program = visible(&program);

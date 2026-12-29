@@ -8,18 +8,17 @@ use serde::{Deserialize, Serialize};
 
 use super::sessions::Sessions;
 use crate::adapters::processes::{Processes, id_of_the_boot};
-use crate::adapters::state::StateError;
 use crate::domain::process::ProcessId;
 
 /// The file of the state with these agents.
-const FILE: &str = "agents.json";
+pub const FILE: &str = "agents.json";
 
 /// The names of the profiles that an agent had at the last look.
 pub type Seen = BTreeMap<ProcessId, Vec<String>>;
 
 /// The file. A process id tells one process only until the computer starts again.
 #[derive(Debug, Default, Deserialize, Serialize)]
-struct Kept {
+pub struct Kept {
     boot: Option<String>,
     agents: Vec<(ProcessId, Vec<String>)>,
 }
@@ -33,25 +32,24 @@ pub struct SeenAgents {
 }
 
 impl SeenAgents {
-    pub fn load(sessions: &Sessions) -> Result<Self, StateError> {
+    pub fn load(sessions: &Sessions) -> Self {
         let (all, is_kept) = match sessions.read::<Kept>(FILE) {
             Ok(all) => (all.unwrap_or_default(), true),
-            Err(StateError::Damaged(file, error)) => {
-                tracing::error!("`{}` is damaged: {error}", file.display());
+            Err(error) => {
+                tracing::error!("{error}");
                 (Kept::default(), false)
             }
-            Err(error) => return Err(error),
         };
         let boot = id_of_the_boot();
         let mut agents = all.agents;
         if all.boot != boot {
             agents.clear();
         }
-        Ok(Self {
+        Self {
             boot,
             all: RefCell::new(agents.into_iter().collect()),
             is_kept,
-        })
+        }
     }
 
     pub fn all(&self) -> Seen {
@@ -94,7 +92,7 @@ mod tests {
         for (boot, count) in [(id_of_the_boot(), 1), (Some("earlier".to_owned()), 0)] {
             let agents = vec![(id, vec!["robin".to_owned()])];
             sessions.write(FILE, &Kept { boot, agents }).unwrap();
-            assert_eq!(SeenAgents::load(&sessions).unwrap().all().len(), count);
+            assert_eq!(SeenAgents::load(&sessions).all().len(), count);
         }
     }
 }

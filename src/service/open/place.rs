@@ -27,7 +27,7 @@ use crate::service::focus::holds_the_session;
 use crate::service::places::{self, Named, failed};
 
 /// The file of the state with the windows that opened for a project.
-const FILE: &str = "windows.json";
+pub const FILE: &str = "windows.json";
 
 /// One lock for each project. Two openings at the same time would each make a
 /// window.
@@ -47,7 +47,7 @@ impl Openings {
 /// A window that opened for a project. It stays the one of the project when no
 /// session runs in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Remembered {
+pub struct Remembered {
     /// The name of the terminal profile.
     terminal: String,
     window: String,

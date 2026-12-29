@@ -237,6 +237,7 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
         (&["message", "list"], "hello."),
         (&["message", "show", "m1"], ""),
         (&["ask", "Why?", "--context", "It is new.", "--open"], "id="),
+        (&["task", "list"], ""),
         (&["agent", "list"], "claude"),
         (&["agent", "settings", "claude"], ""),
         (&["event", "prompt"], ""),

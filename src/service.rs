@@ -10,6 +10,7 @@ mod config;
 mod doctor;
 mod event;
 mod focus;
+mod health;
 mod items;
 mod list;
 mod messages;
@@ -23,6 +24,7 @@ mod rules;
 mod seen;
 mod sessions;
 mod stuck;
+mod tasks;
 
 pub use doctor::InUse;
 
@@ -42,13 +44,13 @@ use tokio::time::{sleep, timeout};
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::patience::Patience;
 use crate::adapters::project::checkout_of;
-use crate::adapters::state::{State, StateError};
+use crate::adapters::state::{self, State, StateError};
 use crate::adapters::{files, log, socket};
 use crate::config::Context;
 use crate::domain::check::Check;
 use crate::domain::question::Question;
 use crate::domain::session::SessionId;
-use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, decode, encode};
+use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, StateFiles, decode, encode};
 use by_hand::{AllByHand, LastPrograms, Profiles};
 use items::Items;
 use messages::{End, Handed, Messages};
@@ -113,21 +115,21 @@ pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
         let failure = not_started("service/state", error.to_string());
         match error {
             StateError::InUse(_) => failure.next("Stop the other service first."),
-            StateError::File(..) | StateError::Overlap(..) => failure.next(
+            StateError::File(..) | StateError::Overlap(..) | StateError::Damaged(..) => failure.next(
                 "Make sure that this user can read and write there, and start the service again.",
-            ),
-            StateError::Damaged(..) => failure.next(
-                "Put the file back from a backup, or remove it, and start the service again. \
-                 Without the file, a part of the last change can stay.",
             ),
         }
     })?;
     let file = folders.log_file();
-    log::start(&file).map_err(|error| {
-        let why = format!("`{}` cannot be written: {error}", file.display());
-        not_started("service/log", why)
-            .next("Make sure that this user can write the file, and start the service again.")
-    })?;
+    if let Err(error) = log::start(&file) {
+        tracing::error!("`{}` cannot be written: {error}", file.display());
+    }
+    for journal in state::damaged_journals(&folders.state) {
+        tracing::error!(
+            "`{}` is damaged, so a part of the last change can stay",
+            journal.display()
+        );
+    }
     let tasks = tasks().map_err(|error| not_started("service/runtime", error.to_string()))?;
     let result = LocalSet::new().block_on(&tasks, serve(folders, runtime, state));
     match &result {
@@ -163,6 +165,17 @@ pub fn check_agents(
     let tasks = tasks().map_err(|error| failed(error.to_string()))?;
     let checks = tasks.block_on(doctor::agents(folders, of_the_sessions));
     checks.map_err(|error| failed(error.to_string()))
+}
+
+/// Each damaged file of the state, for a host where no service runs.
+pub fn check_files(folders: &Folders) -> Result<StateFiles, String> {
+    let tasks = tasks().map_err(|error| error.to_string())?;
+    Ok(tasks.block_on(health::look_at_the_files(folders)))
+}
+
+/// Whether the user wants notifications, for a host where no service runs.
+pub fn wants_notifications(folders: &Folders) -> Result<bool, String> {
+    health::notifies(folders)
 }
 
 fn not_started(code: &str, why: String) -> Failure {
@@ -204,7 +217,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         messages: Messages::load(&sessions).map_err(not_read)?,
         questions: Records::load(&sessions, "questions").map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,
-        seen: SeenAgents::load(&sessions).map_err(not_read)?,
+        seen: SeenAgents::load(&sessions),
         sessions,
         by_hand: AllByHand::default(),
         programs: LastPrograms::default(),
@@ -350,6 +363,13 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         Request::Question(asked) => questions::ask(service, caller, pid, asked),
         Request::Answer { id, text } => questions::answer(service, caller, pid, &id, &text).await,
         Request::Assign { id, aide } => questions::assign(service, caller, pid, &id, &aide).await,
+        Request::Tasks { owner, view } => {
+            tasks::show(service, caller, pid, owner.as_deref(), &view)
+        }
+        Request::Health => health::tell(service),
+        Request::Files => Ok(Reply::Files(
+            health::look_at_the_files(&service.folders).await,
+        )),
         // `answer` and `handle` take these.
         Request::Event { .. }
         | Request::Message { .. }

@@ -67,6 +67,20 @@ target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes
 
 The questions need `git`, which keeps the history of each item in the state folder.
 
+A captain or a lieutenant keeps the work of its scope in a task file, `tasks.yaml` in the state folder. You can edit the file by hand. [The contract of the tasks](./_docs/specs/SPEC-tasks/interface-contract.md) states its fields. In a session of its owner, these commands read it, and everybody else names the owner with `--owner`:
+
+```bash
+target/debug/agents-army task list --owner captain-shop     # each domain, and the tasks by status
+target/debug/agents-army task ready --owner captain-shop    # the tasks that can start, and what the others wait for
+target/debug/agents-army task validate --owner captain-shop # each problem with its line
+```
+
+When something does not work, check the service. A damaged file of the state stops only its own part, and this command names it:
+
+```bash
+target/debug/agents-army doctor service # the unit, the sockets, the version, the files, and the notifications
+```
+
 With no configuration, the only agent is `claude`. The table `agents.list` in `config.toml` names each agent that a session can use, with the command that starts it. The command can start any tool around the agent, such as a container:
 
 ```toml
@@ -129,7 +143,7 @@ The devshell of `flake.nix` supplies the tools. [`host-requirements.toml`](./hos
 
 - The job `gate` of CI is the one check that the trunk requires. CI runs the two hook stages and holds no check of its own.
 - `lychee-system` checks the links at the push stage and stays out of CI, because an outside site can block a CI runner.
-- `host-tests` needs a desktop and paid agents, so it runs only by hand.
+- `host-tests` needs systemd, a desktop, and paid agents, so it runs only by hand.
 - The workflow `mutants` is a weekly report on the tests of `src/domain/`. It blocks nothing.
 
 ## License

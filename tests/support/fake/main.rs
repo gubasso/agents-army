@@ -88,7 +88,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
     let usage = || io::Error::other("fake-program: give an action and a program");
     let action = argv.get(1).ok_or_else(usage)?;
     let rest = &argv[2..];
-    let words = if action == "after-boot" { 2 } else { 1 };
+    let words = if action == "after-boot" { 3 } else { 1 };
     if rest.len() < words {
         return Err(usage());
     }
