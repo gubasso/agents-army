@@ -48,4 +48,4 @@ question: Which login method?
 answer: 1, magic link
 ```
 
-For an open question, the text of the user stands after `answer:`. For an edit that the user submitted, `answer:` holds `edited`, and the exact difference follows. An answer arrives whole, whatever its size is.
+For an open question, the text of the user stands after `answer:`. For an edit that the user submitted, `answer:` holds `edited`, and the exact difference follows. The size in `messages.inline` does not cut an answer, and it does not cut the item that an aide gets. Where such a text is longer than `message.longest` of the profile and comes in an answer of an event, its start arrives, by the interface contract of `SPEC-agents.md`.
