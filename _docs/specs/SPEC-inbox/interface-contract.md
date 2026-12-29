@@ -118,6 +118,8 @@ The urgency is critical, and `expire_timeout` is 0, so the notification does not
 | a session with work and no handoff after a restart of the host | `u<number>`                        | `<task>: <summary>`                  |
 | a message                                                      | `m<number>`                        | its first line                       |
 
+Where the task file has a problem, the title of an item `u<number>` is `<task>: <file>: <cause>`, with the task that the session worked on last.
+
 The kind and the text of a stuck session or a failure, by `program:failure-without-a-screen-is-seen`:
 
 | Kind                                      | When                                                                                                                                                                                                                             | Text                                                                           |

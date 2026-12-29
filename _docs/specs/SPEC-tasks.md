@@ -252,13 +252,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::writes_are_checked
 
 When the user or a session validates a task file, the program MUST print each problem with the file and the line, and change nothing.
 
-The checks are the size and the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow. A problem of the size names the file, its size, and the limit, and no line.
+The checks are the size and the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow. A problem of the size names the file, its size, and the limit, and no line. A problem of the nesting or the aliases names its line where one is known.
 
 - An empty text in a required field, and a `summary` of a task or a track with more than one line, are problems of the shape.
 - Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a session, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
 - A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. A task that was closed as `done` when a command changed it counts too, also when a person wrote that status by hand. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
 
-While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. Each other place of the program that shows the tasks of this file shows one line instead of them, with the file, the cause, and what to do. No place shows an empty list, as if there were no tasks. The files of the other owners work.
+While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. Each other place of the program that shows the tasks of this file shows one line instead of them, with the file, the cause, and what to do. No place shows an empty list, as if there were no tasks. When the service itself reads the file and refuses it, `program:failure-without-a-screen-is-seen` applies. The files of the other owners work.
 
 #### Scenario: A hand edit breaks two rules
 

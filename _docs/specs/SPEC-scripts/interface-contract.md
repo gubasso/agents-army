@@ -19,6 +19,8 @@ When it queues a script, `agents-army script new` prints only the line `id=s<num
 
 A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
 
+When several sessions had one name, `<session>/<slug>` and a plain `<slug>` name only a script of the last session that got it. A script of an earlier one starts in the dashboard, or with `agents-army run` and no slug. A need keeps the script that it named when it was sent.
+
 ## Files
 
 | Path                                        | Holds                                                                                                                                       | Rule                              |

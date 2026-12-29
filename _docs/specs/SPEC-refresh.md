@@ -30,7 +30,7 @@ When a session asks for its own refresh, or the user asks for it, the program MU
 
 A superior can propose a refresh in a message. If the session does not run, the program refuses the request of the user, and names `agents-army resume`.
 
-While an accepted refresh waits, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the handoff passed changes nothing in it, and the count of the failed checks stays.
+A refresh is accepted when `agents-army refresh` of the session passed the check. A request of the user alone is no accepted refresh. From then on, and until the next generation starts, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the refresh is accepted changes nothing in it, and the count of the failed checks stays.
 
 #### Scenario: A captain wants a fresh worker
 
@@ -85,6 +85,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_a_
 If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the session, then the program MUST refuse its refresh and name `agents-army agent settings`, and `agents-army restart` for a session that started before its settings.
 
 A restart and a resume start a new process, and an event of an earlier one does not count.
+
+If the agent reports a value of `status.idle` while an accepted refresh waits, the turn counts as ended, and the refresh goes on. If the profile maps the end of a turn and has no `status`, only an event ends the turn.
 
 For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the session stops its work after it.
 

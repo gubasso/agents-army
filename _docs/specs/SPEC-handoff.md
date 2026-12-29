@@ -69,7 +69,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::each_handoff_has
 
 When a session adds a file to a handoff, the program MUST store a copy with one line that says what it shows.
 
-If the story names a file that is neither in the handoff nor in a git commit, the check fails.
+The check fails and names the file when `## Findings`, `## Running work`, `## Next steps`, `## Check`, or `## If the check fails` names a file that exists in a temporary folder of the host, such as `/tmp`. A file that is in the handoff, in a git commit, or in a worktree that `state.json` lists passes, and so does every other named file.
 
 #### Scenario: A log in a temporary folder
 

@@ -112,7 +112,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::running_owner_g
 
 When the host restarted and a session with a task in `doing` or `review` no longer runs, the program MUST offer that session in the tab for work after a reboot, with its task and the last time it worked.
 
-It comes back with its earlier conversation, and learns that the host restarted and what changed.
+It comes back with its earlier conversation, and learns that the host restarted and what changed. Where the task file has a problem, the program takes the last status of each task from the history of the status changes. If it cannot read the history either, it offers each session that worked on a task of that file, no longer runs, and is not archived.
 
 #### Scenario: A power failure
 

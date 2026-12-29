@@ -180,6 +180,10 @@ An agent that runs a command reads its error, so that failure goes only to the l
 
 The item counts in the one notification. While the item is open, the same command with the same error text adds no second item, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For the two other cases, no new notification shows. After the user ended the item, the same failure makes a new item with a notification. An error text that differs only in a time or a number can make a second item. When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself.
 
+When no service runs, `agents-army event` writes the line into the log itself and shows no notification. When the service starts again, it makes one item for each such failure since it last ran, as for each other failure of a hook.
+
+Where a sandbox closes the log, the command writes the line into the scratch folder of the session, and the service takes it from there at its start. The service reads only a plain file there, and follows no link. Each line counts as a failure of that session, whatever it says, and `inbox:text-is-shown-safely` holds for its text.
+
 #### Scenario: A restart in the background
 
 - GIVEN an accepted refresh, whose new conversation does not start
