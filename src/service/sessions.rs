@@ -14,6 +14,7 @@ use tokio::time::sleep;
 use super::records::write;
 use super::{Caller, Connection};
 use crate::adapters::folders::session_socket;
+use crate::adapters::patience::Patience;
 use crate::adapters::state::{Change, State, StateError};
 use crate::adapters::{files, socket};
 use crate::config::nearest;
@@ -192,13 +193,13 @@ impl Sessions {
     }
 
     /// Open the socket of each session, after a start of the service.
-    pub fn listen_for_each(&self) {
+    pub fn listen_for_each(&self, patience: Patience) {
         let all = self.all().unwrap_or_else(|error| {
             tracing::error!("{error}");
             Vec::new()
         });
         for session in all {
-            if let Err(error) = self.listen(&session) {
+            if let Err(error) = patience.with(|| self.listen(&session), socket::is_in_use) {
                 tracing::error!("the socket of `{}` does not open: {error}", session.name);
             }
         }

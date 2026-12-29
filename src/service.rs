@@ -39,6 +39,7 @@ use tokio::task::{JoinSet, LocalSet, spawn_local};
 use tokio::time::{sleep, timeout};
 
 use crate::adapters::folders::{self, Folders};
+use crate::adapters::patience::Patience;
 use crate::adapters::state::{State, StateError};
 use crate::adapters::{files, log, socket};
 use crate::config::Context;
@@ -102,7 +103,9 @@ struct Service {
 
 /// Run until a signal stops it.
 pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
-    let state = State::open(&folders.state).map_err(|error| {
+    let is_in_use = |error: &StateError| matches!(error, StateError::InUse(_));
+    let state = Patience::start().with(|| State::open(&folders.state), is_in_use);
+    let state = state.map_err(|error| {
         let failure = not_started("service/state", error.to_string());
         match error {
             StateError::InUse(_) => failure.next("Stop the other service first."),
@@ -205,9 +208,11 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     });
     // A mistake that comes later finds the programs of each profile.
     let _ = Profiles::load(&service);
-    service.sessions.listen_for_each();
+    let patience = Patience::start();
+    service.sessions.listen_for_each(patience);
     // It comes last, so who reaches it finds the socket of each session too.
-    let listener = socket::listen(socket).map_err(no_socket)?;
+    let listener = patience.with(|| socket::listen(socket), socket::is_in_use);
+    let listener = listener.map_err(no_socket)?;
     spawn_local(stuck::watch_the_ends(service.clone()));
     spawn_local(stuck::watch_the_silent(service.clone()));
     spawn_local(messages::watch(service.clone()));

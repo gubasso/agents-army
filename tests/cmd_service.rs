@@ -7,12 +7,15 @@ mod support;
 
 use std::fs;
 use std::io::Write as _;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::fs::Mode;
-use support::{UserCommand, World, wait_for};
+use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
+use support::{UserCommand, World, wait_for, wait_up_to};
 
 /// Each file and folder that another user of the host can open.
 fn open_to_others(top: &Path) -> Vec<PathBuf> {
@@ -111,6 +114,90 @@ fn a_second_service_ends_and_the_first_one_goes_on() {
     let second = world.user(&["service", "run"]).ends_with(1);
     let _ = second.error_says("another service");
     let _ = world.user(&["config", "list"]).ok();
+}
+
+/// A child of a killed service holds the lock and the sockets until its own program
+/// starts.
+#[test]
+fn a_service_starts_while_a_child_of_the_killed_one_ends() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    world.service.stop();
+    let lock = fs::File::open(world.state_dir().join("lock")).unwrap();
+    lock.lock().unwrap();
+    let sockets = ["sessions/one/sock", "user.sock"].map(|socket| {
+        let socket = world.runtime_dir().join(socket);
+        let _ = fs::remove_file(&socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        listener
+    });
+    // Each try to lock makes this folder, so the second time tells a second try.
+    let journal = world.state_dir().join("journal");
+    fs::remove_dir_all(&journal).unwrap();
+    let service = world.command(&["service", "run"]).start();
+    wait_for("try to lock", || journal.is_dir().then_some(()));
+    fs::remove_dir_all(&journal).unwrap();
+    wait_for("another try to lock", || journal.is_dir().then_some(()));
+    lock.unlock().unwrap();
+    for socket in sockets {
+        // A try to listen first looks for a listener.
+        wait_for("try to listen", || socket.accept().ok());
+    }
+    let socket = world.runtime_dir().join("user.sock");
+    wait_for("socket", || UnixStream::connect(&socket).ok());
+    let _ = world.user(&["config", "list"]).ok();
+    let _ = one.run(&["whoami"]).ok();
+    service.kill();
+}
+
+/// Somebody who listens at a socket and takes no caller. The queue is full.
+fn deaf_listener(socket: &Path) -> (OwnedFd, UnixStream) {
+    let _ = fs::remove_file(socket);
+    let listener = net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    net::bind(&listener, &SocketAddrUnix::new(socket).unwrap()).unwrap();
+    net::listen(&listener, 0).unwrap();
+    let first = UnixStream::connect(socket).unwrap();
+    (listener, first)
+}
+
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn a_service_starts_in_time_although_somebody_holds_the_sockets_of_sessions() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let names = ["one", "two", "three", "four", "five", "six"];
+    for name in names {
+        let _ = world.open(name, "worker", &shop.dir);
+    }
+    world.service.stop();
+    let _held = names.map(|name| {
+        let socket = format!("sessions/{name}/sock");
+        deaf_listener(&world.runtime_dir().join(socket))
+    });
+    let service = world.command(&["service", "run"]).start();
+    let socket = world.runtime_dir().join("user.sock");
+    let in_time = Duration::from_secs(5);
+    wait_up_to(in_time, "socket", || UnixStream::connect(&socket).ok());
+    let _ = world.user(&["config", "list"]).ok();
+    service.kill();
+}
+
+#[test]
+fn nobody_waits_for_a_listener_that_takes_no_caller() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let _held = deaf_listener(&world.runtime_dir().join("user.sock"));
+    // A session with no socket looks whether a service runs.
+    let _ = one
+        .run(&["whoami"])
+        .ends_with(1)
+        .error_says("knows no session");
+    let second = world.user(&["service", "run"]).ends_with(1);
+    let _ = second.error_says("Stop the other service first.");
 }
 
 #[test]

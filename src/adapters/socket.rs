@@ -9,6 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::net::UnixListener;
 
 use super::files;
@@ -50,9 +51,17 @@ fn connect(socket: &Path) -> io::Result<UnixStream> {
     UnixStream::connect(&short.path)
 }
 
-/// Whether somebody listens there.
+/// Whether somebody listens there. It never waits: a listener that takes no caller
+/// has a full queue, and it is a listener too.
 pub fn has_a_listener(socket: &Path) -> bool {
-    connect(socket).is_ok()
+    let look = || -> io::Result<()> {
+        let short = Short::of(socket)?;
+        let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+        let own = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+        net::connect(&own, &SocketAddrUnix::new(&short.path)?)?;
+        Ok(())
+    };
+    look().map_or_else(|error| error.kind() == io::ErrorKind::WouldBlock, |()| true)
 }
 
 /// Send one request, and read the answer to its end. An error of the kind
@@ -95,6 +104,11 @@ impl AsFd for LongCall {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.get_ref().as_fd()
     }
+}
+
+/// Whether somebody listens on the socket that `listen` got.
+pub fn is_in_use(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::AddrInUse
 }
 
 /// Open a socket that only this user can reach. An old one that nobody uses
