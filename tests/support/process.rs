@@ -1,6 +1,7 @@
 //! The processes of the test. Each test sees only its own ones.
 
 use std::fs;
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal};
 
@@ -117,4 +118,36 @@ pub fn signal(pid: i32, signal: Signal) {
         // A process that ended already needs no signal.
         let _ = rustix::process::kill_process(pid, signal);
     }
+}
+
+/// What each process of a family does now, one line each, for the text of a
+/// failure. A slow program worked, or waited for a processor, for much of the
+/// time. A program that hangs did neither.
+pub(super) fn state_of_the_family(pid: i32) -> String {
+    let line = |process: &Process| {
+        let read = |name: &str| {
+            fs::read_to_string(format!("/proc/{}/{name}", process.pid)).unwrap_or_default()
+        };
+        let stat = read("stat");
+        let state = stat
+            .rsplit_once(')')
+            .and_then(|(_, fields)| fields.split_whitespace().next())
+            .unwrap_or("gone");
+        // Two times in nanoseconds, then a number of turns.
+        let times = read("schedstat");
+        let mut times = times
+            .split_whitespace()
+            .map(|time| Duration::from_nanos(time.parse().unwrap_or_default()));
+        format!(
+            "{} `{}`: state {state}, worked {:?}, waited for a processor {:?}, sleeps in `{}`\n",
+            process.pid,
+            process.argv.join(" "),
+            times.next().unwrap_or_default(),
+            times.next().unwrap_or_default(),
+            read("wchan"),
+        )
+    };
+    let load = fs::read_to_string("/proc/loadavg").unwrap_or_default();
+    let lines: String = family(pid).iter().map(line).collect();
+    format!("{lines}load of the computer: {load}")
 }

@@ -1,6 +1,11 @@
 //! The user, the supervisor of the service, and the restart of the host.
 
-use crate::support::{CommandRun, World, wait_for};
+use std::fs;
+use std::os::unix::net::UnixListener;
+use std::thread;
+use std::time::Duration;
+
+use crate::support::{CommandRun, World, never_within, wait_for};
 
 const UNIT: &str = "~/.config/systemd/user/agents-army.service";
 
@@ -68,6 +73,33 @@ fn the_supervisor_starts_a_killed_service_again() {
     assert_eq!(systemctl(&world, "disable --now agents-army").0, 0);
     assert!(!second.runs());
     assert!(!world.service.is_active() && !world.service.is_enabled());
+}
+
+#[test]
+fn a_crash_ends_with_the_last_copy_of_the_socket() {
+    let world = World::without_service();
+    world.install_command("serve");
+    let unit = format!("[Service]\nExecStart={}/serve run\n", world.env()["PATH"]);
+    world.write(UNIT, &unit);
+    assert_eq!(systemctl(&world, "start agents-army.service").0, 0);
+    let first = world.running_command("serve");
+    // The copy that a child of the service holds until its own program runs.
+    fs::create_dir_all(world.runtime_dir()).unwrap();
+    let copy = UnixListener::bind(world.runtime_dir().join("user.sock")).unwrap();
+
+    thread::scope(|scope| {
+        let crash = scope.spawn(|| world.service.crash());
+        wait_for("end of the first process", || (!first.runs()).then_some(()));
+        never_within(Duration::from_millis(300), "end of the crash", || {
+            crash.is_finished().then_some(())
+        });
+        assert_eq!(world.command_starts("serve").len(), 1);
+        drop(copy);
+        crash.join().unwrap();
+    });
+    wait_for("second start", || {
+        world.command_starts("serve").into_iter().nth(1)
+    });
 }
 
 #[test]

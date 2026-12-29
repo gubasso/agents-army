@@ -140,6 +140,11 @@ impl Service {
                         .code()
                         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
                 });
+            // A child that the service was about to start holds a copy of the
+            // socket until its own program runs. That copy still takes
+            // connections, and nobody answers them. The end of the service comes
+            // after it, so that no caller meets the old socket.
+            let _ = look_until(SOON, || (!self.takes_connections()).then_some(()));
             let mut state = self.state();
             state.pid = None;
             state.ends.push(code);
@@ -148,11 +153,15 @@ impl Service {
         }
     }
 
+    fn takes_connections(&self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+
     /// Wait until the service answers on the socket of the user.
     #[track_caller]
     pub fn wait_until_ready(&self) {
         let ready = look_until(SOON, || {
-            if UnixStream::connect(&self.socket).is_ok() {
+            if self.takes_connections() {
                 return Some(true);
             }
             (self.state().ends.len() >= 3).then_some(false)
@@ -177,9 +186,10 @@ impl Service {
     pub fn crash(&self) {
         let pid = wait_for("process of the service", || self.pid());
         signal(pid, Signal::KILL);
-        wait_for("end of the killed service", || {
-            (self.pid() != Some(pid)).then_some(())
-        });
+        wait_for(
+            "end of the killed service and of each copy of its socket",
+            || (self.pid() != Some(pid)).then_some(()),
+        );
     }
 
     /// Stop the unit.
@@ -191,7 +201,9 @@ impl Service {
                 signal(pid, Signal::KILL);
             }
         }
-        wait_for("end of the service", || self.pid().is_none().then_some(()));
+        wait_for("end of the service and of each copy of its socket", || {
+            self.pid().is_none().then_some(())
+        });
     }
 
     /// The host goes down: no start again, and no time to end.

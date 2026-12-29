@@ -17,7 +17,7 @@ use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::Winsize;
 
-use super::process::runs_its_program;
+use super::process::{runs_its_program, state_of_the_family};
 use super::wait::{SOON, look_until, wait_for};
 
 /// The size of a terminal: rows, then columns.
@@ -299,13 +299,21 @@ impl Pty {
             super::wait::look_until(super::wait::SOON, || fits(&self.screen()).then_some(()));
         assert!(
             seen.is_some(),
-            "no {what}. `{}` {}, and its screen is:\n{}",
+            "no {what}. `{}` {}, and its screen is:\n{}\nIts last output: {:?}\nIts processes:\n{}",
             self.argv.join(" "),
             self.end()
                 .map_or_else(|| "runs".to_owned(), |code| format!("ended with {code}")),
-            self.screen()
+            self.screen(),
+            self.last_output(),
+            state_of_the_family(self.pid)
         );
         self
+    }
+
+    /// The end of the output, with its control characters.
+    fn last_output(&self) -> String {
+        let raw: Vec<char> = self.raw().chars().collect();
+        raw[raw.len().saturating_sub(600)..].iter().collect()
     }
 
     /// The exit code, once the program ended.
