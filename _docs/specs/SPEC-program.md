@@ -80,13 +80,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::machine_output_i
 
 When a command prints to a terminal, the program MUST use the layout with color, and otherwise plain lines with no color and no control characters.
 
-`NO_COLOR` turns the color off in a terminal too.
+`NO_COLOR` turns the color off in a terminal too, and so does a `TERM` that is empty or `dumb`. Where the locale does not name UTF-8, each mark and each line that the program draws itself is plain ASCII. The first of `LC_ALL`, `LC_CTYPE`, and `LANG` that holds a value gives the locale. Both hold for the dashboard too.
 
 #### Scenario: A list in a pipe
 
 - GIVEN three sessions
 - WHEN the user runs `agents-army list | grep worker`
 - THEN each line is one session, with no color code in it
+
+#### Scenario: A plain console
+
+- GIVEN a terminal where `TERM` is `dumb` and `LC_ALL` is `C`
+- WHEN the user runs `agents-army run` with two waiting scripts, one of which needs the other
+- THEN the list shows no color code, and its marks and lines are ASCII
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::output_fits_its_reader)'`
 
@@ -156,13 +162,39 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::files_follow_the
 
 ### `program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard
 
-When work of the service fails and no caller waits for its result, the program MUST write it to the log and show one item in the tab for stuck sessions, which the user ends with a key.
+When work of the service or a command with no terminal fails, the program MUST write it to the log and, where nobody reads the error, show one item in the tab for stuck sessions, which the user ends with a key.
+
+An agent that runs a command reads its error, so that failure goes only to the log. Nobody reads the error in three cases:
+
+- work of the service, when no caller waits for its result
+- a command of the user with no terminal on its stderr, such as from a menu or a key of the desktop
+- `agents-army event` and `agents-army message wait`, which the settings of an agent run. An error of `agents-army event` counts here, although it ends with 0
+
+The item counts in the one notification. While the item is open, the same command with the same error text adds no second item, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For the two other cases, no new notification shows. After the user ended the item, the same failure makes a new item with a notification. An error text that differs only in a time or a number can make a second item. When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself.
 
 #### Scenario: A restart in the background
 
 - GIVEN an accepted refresh, whose new conversation does not start
 - WHEN nobody looks at the tab
 - THEN one item names the session, the cause, and the next step
+
+#### Scenario: A start from the menu of the desktop
+
+- GIVEN a mistake in `config.toml`, and an entry of the desktop menu that runs `agents-army` with no terminal
+- WHEN the user chooses the entry
+- THEN one item and one notification name the command and the mistake
+
+#### Scenario: The same start fails again
+
+- GIVEN the item of that failure, whose notification the user closed
+- WHEN the user chooses the entry of the menu again
+- THEN the notification shows again, and there is still one item
+
+#### Scenario: A worker uses a wrong name
+
+- GIVEN a worker whose agent runs `agents-army message worker-logn 'Rebase first.'`
+- WHEN the command ends with 1
+- THEN the log holds the failure, and no item and no notification shows
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::failure_without_a_screen_is_seen)'`
 
