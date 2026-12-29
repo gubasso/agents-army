@@ -30,7 +30,7 @@ It counts only for the agent of the session itself, as an event does by `agents:
 | `question:` | the sender needs an answer of the receiver                                |
 | `info:`     | the receiver needs to know it for its own work                            |
 
-In `agents-army message list --json`, `state` is the first word with no colon, or null when the message starts with no word of the table, as a message of the user can. The list holds each message that the caller sent or received. The first message of a session is one of them, from `agents-army`. `delivered` is a boolean. `from` and `to` are the present names of the two sessions, `user`, or `agents-army` for a message of the program itself.
+In `agents-army message list --json`, `state` is the first word with no colon, or null when the message starts with no word of the table, as a message of the user can. The list holds each message that the caller sent or received. The first message of a session is one of them, from `agents-army`. `delivered` is a boolean. `agents-army message show` prints only such a message too, and refuses each other one. The user can read every message. `from` and `to` are the present names of the two sessions, `user`, or `agents-army` for a message of the program itself.
 
 It arrives in this form, where the program writes the first line:
 
@@ -38,6 +38,8 @@ It arrives in this form, where the program writes the first line:
 [message m42 from captain-shop, captain, your superior]
 order: use the magic link for the login
 ```
+
+A message of the user has no rank in its heading: `[message m2 from user]`, or `[message m2 from user, your superior]` for a session directly under the user. An order of the user binds in both cases.
 
 After a refresh of the sender, its generation stands behind its name in the heading, as in `from captain-shop, generation 2, captain`. The first generation has no such part.
 
