@@ -98,7 +98,8 @@ pub fn all(processes: &Processes) -> Answer<Vec<(Instance, Vec<OsWindow>)>> {
     if found.is_empty() {
         return Err(
             "no kitty takes a command. Write `allow_remote_control socket-only` and \
-                    `listen_on unix:@kitty` into `kitty.conf`, and start kitty again"
+                    `listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}` into `kitty.conf`, \
+                    and start kitty again. Only your own user reaches a socket in that folder"
                 .to_owned(),
         );
     }

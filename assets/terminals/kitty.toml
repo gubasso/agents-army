@@ -1,5 +1,10 @@
-# kitty, through its remote control. It needs `allow_remote_control` and
-# `listen_on` in kitty.conf.
+# kitty, through its remote control. It needs these two lines in kitty.conf:
+#
+#   allow_remote_control socket-only
+#   listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}
+#
+# The permissions of a file protect this socket. Nothing protects an abstract one,
+# such as `unix:@kitty`, from another process in the same network.
 
 [actions]
 list = ["agents-army", "adapter", "kitty", "list"]
