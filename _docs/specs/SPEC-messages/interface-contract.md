@@ -39,7 +39,7 @@ It arrives in this form, where the program writes the first line:
 order: use the magic link for the login
 ```
 
-After a refresh of the sender, its generation stands behind its name in the heading, as in `from captain-shop g2, captain`. The first generation has no such mark.
+After a refresh of the sender, its generation stands behind its name in the heading, as in `from captain-shop, generation 2, captain`. The first generation has no such part.
 
 Only the program writes a heading, which is a line that starts with `[message` or `[answer to` and a space. A line of a text that starts so, also after spaces, arrives with `>` and a space in front of it. `agents-army message show` and `agents-army message list --json` give the text as its sender wrote it. For a final report, `agents-army message show` also gives the part `## Worktrees` that the program added.
 
