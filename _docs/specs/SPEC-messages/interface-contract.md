@@ -30,7 +30,7 @@ It counts only for the agent of the session itself, as an event does by `agents:
 | `question:` | the sender needs an answer of the receiver                                |
 | `info:`     | the receiver needs to know it for its own work                            |
 
-In `agents-army message list --json`, `state` is the first word with no colon, or null when the message starts with no word of the table, as a message of the user can. The list holds each message that the caller sent or received. The first message of a session is one of them, from `agents-army`. `delivered` is a boolean. `agents-army message show` prints only such a message too, and refuses each other one. The user can read every message. `from` and `to` are the present names of the two sessions, `user`, or `agents-army` for a message of the program itself.
+In `agents-army message list --json`, `state` is the first word with no colon, or null when the message starts with no word of the table, as a message of the user can. The list holds each message that the caller sent or received. The first message of a session is one of them, from `agents-army`. `delivered` is a boolean. `agents-army message show` prints only a message that the caller sent or received, and refuses each other one. The user can read every message. `from` and `to` are the present names of the two sessions, `user`, or `agents-army` for a message of the program itself.
 
 It arrives in this form, where the program writes the first line:
 
