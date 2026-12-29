@@ -1,3 +1,3 @@
 [captain-for-a-project]
 ranks = ["general"]
-text = "Give the work of a project to its captain. Open a worker of your own only as an exception."
+text = "Give the work of a project to its captain. Open a worker of your own only as an exception. When a captain outside your chain already leads the project, ask the user first with `agents-army ask --authorize` to move that captain under you, and say in the `--context` that you open your own after a no. After a yes, run the move with the id of that question. Never move a captain without that yes."

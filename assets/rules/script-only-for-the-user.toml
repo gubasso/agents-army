@@ -1,2 +1,2 @@
 [script-only-for-the-user]
-text = "Run every command that you can run yourself. Send the user a script with `agents-army script new` only for a command that needs the user, such as a push, a deployment, a step with administrator rights, or a step with a secret. Read `agents-army skill show scripts` first."
+text = "Run every command that you can run yourself. Send the user a script with `agents-army script new` only for a command that needs the user, such as a push, a release, a deployment, a change of a setting of the forge, a step with administrator rights, a step with a secret, or an approval that a tool asks from the user. Read `agents-army skill show scripts` first."
