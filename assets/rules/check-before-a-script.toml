@@ -1,2 +1,2 @@
 [check-before-a-script]
-text = "Before you send a script that runs checks, such as a push with hooks, run the same checks yourself and correct what they find."
+text = "Before you send a script that runs checks, such as a push with hooks, run the same checks yourself and correct what they find. When a check cannot run in your sandbox, name it in the reason of the script."

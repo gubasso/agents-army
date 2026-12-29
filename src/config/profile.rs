@@ -167,6 +167,13 @@ mod tests {
             ("tools.deny", "tools.edit"),
             ("fields.tool", "tools.edit"),
             ("message.args", "message.when_idle"),
+            ("status.args", "status"),
+            ("status.list", "status"),
+            ("status.conversation", "status"),
+            ("status.state", "status"),
+            ("status.waiting", "status"),
+            ("status.idle", "status"),
+            ("status.live", "status"),
         ];
         let whole = parts.iter().find(|(part, _)| *part == path);
         let is_gap = |whole: &str| words(profile, "cannot").iter().any(|gap| gap == whole);

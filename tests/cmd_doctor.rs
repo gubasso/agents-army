@@ -236,8 +236,14 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
     let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     world.agent_on(&terminal).wait_until_idle();
     let _ = one(&world, "robin", "program", "ok");
-    let gap = one(&world, "robin", "gap", "note");
-    assert!(gap.contains("`quiet`"), "{gap}");
+    let all = about(&world, "robin");
+    let gaps: Vec<_> = all.iter().filter(|(name, _, _)| name == "gap").collect();
+    let words = ["`quiet`", "`status`"];
+    assert_eq!(gaps.len(), words.len(), "{gaps:?}");
+    for ((_, result, gap), word) in gaps.into_iter().zip(words) {
+        assert_eq!(result, "note");
+        assert!(gap.contains(word), "{gap}");
+    }
     drop(terminal);
 }
 

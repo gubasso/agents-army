@@ -11,6 +11,7 @@ cannot = [
   "conversation.context_tokens",
   "conversation.author",
   "conversation.skip",
+  "status",
 ]
 
 [version]

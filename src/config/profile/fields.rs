@@ -40,6 +40,8 @@ pub enum Takes {
     TextOrList,
     /// A regular expression with one group.
     Pattern,
+    /// A table with the name of one field and its text.
+    Pair,
     /// One of these texts.
     OneOf(&'static [&'static str]),
     /// A list of abilities: the names of the fields, of the tables, and of the
@@ -62,6 +64,7 @@ impl Takes {
             Self::List | Self::Arguments => "a list of texts".to_owned(),
             Self::TextOrList => "a text or a list of texts".to_owned(),
             Self::Pattern => "a regular expression with one group".to_owned(),
+            Self::Pair => "a table with one field and its text".to_owned(),
             Self::OneOf(all) => format!("one of {}", all.join(", ")),
             Self::Abilities => "a list of fields and events".to_owned(),
         }
@@ -98,6 +101,9 @@ impl Takes {
                 .as_str()
                 .and_then(|text| Regex::new(text).ok())
                 .is_some_and(|pattern| pattern.captures_len() == 2),
+            Self::Pair => value
+                .as_table()
+                .is_some_and(|all| all.len() == 1 && all.values().all(is_text)),
             Self::OneOf(all) => value.as_str().is_some_and(|text| all.contains(&text)),
         }
     }

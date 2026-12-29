@@ -130,6 +130,11 @@ const GAPS: &[Gap] = &[
         "fields.wait",
         "a wait at a menu shows as `unknown`, or does not show",
     ),
+    part(
+        "status",
+        "needs_user",
+        "an item about a wait stays until the next event of its session",
+    ),
     gap(
         "skills",
         "`agents-army skill land` refuses, and `agents-army skill show` prints the text",

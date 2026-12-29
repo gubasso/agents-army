@@ -257,6 +257,8 @@ impl Agent {
             // A tool of the agent tells a menu too.
             "waits.menu" => !self.waits.menu.is_empty() || !self.tools.menu.is_empty(),
             "skills" => self.skills.is_some(),
+            // The program reads the table, and it asks no agent for its state yet.
+            "status" => false,
             event => self.events.contains_key(event),
         }
     }
@@ -330,6 +332,13 @@ impl Profile for Agent {
         field("waits.permission", Takes::List),
         field("waits.dialog", Takes::List),
         field("waits.menu", Takes::List),
+        field("status.args", Takes::Arguments),
+        field("status.list", Takes::Text),
+        field("status.conversation", Takes::Text),
+        field("status.state", Takes::Text),
+        field("status.waiting", Takes::List),
+        field("status.idle", Takes::List),
+        field("status.live", Takes::Pair),
         field("process", Takes::Programs),
         field("skills", Takes::Path),
         field("cannot", Takes::Abilities),
@@ -365,6 +374,10 @@ impl Profile for Agent {
             ("tools.menu", "tools.deny"),
             ("tools.menu", "fields.tool"),
             ("fields.wait", "waits"),
+            ("status", "status.args"),
+            ("status.args", "status.conversation"),
+            ("status.args", "status.state"),
+            ("status.args", "status.waiting"),
         ] {
             given.needs(because, path);
         }
@@ -477,6 +490,11 @@ mod tests {
             ("conversation.skip = [\"x\"]", "conversation.files"),
             ("settings.file = \"~/x\"", "settings.text"),
             ("fields.wait = \"x\"", "waits"),
+            ("status.idle = [\"x\"]", "status.args"),
+            (
+                "status.args = []\nstatus.conversation = \"x\"\nstatus.state = \"x\"",
+                "status.waiting",
+            ),
             (
                 "tools.menu = [\"x\"]\ntools.deny = \"x\"\nfields.tool = \"x\"",
                 "events.tool",
@@ -566,6 +584,13 @@ mod tests {
             ("tools.path = []", "a list of texts"),
             ("cannot = [\"fly\"]", "`fly`"),
             ("conversation = 1", "a table"),
+            ("status.live = \"yes\"", "one field and its text"),
+            ("status.live = {}", "one field and its text"),
+            (
+                "status.live = { a = \"x\", b = \"y\" }",
+                "one field and its text",
+            ),
+            ("status.live = { a = true }", "one field and its text"),
         ] {
             let found = problems(&format!("{SMALL}{more}\n"));
             assert_eq!(found.len(), 1, "{more}: {found:?}");
