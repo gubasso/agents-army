@@ -195,7 +195,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=handoff::words_of_the_use
 
 When a session starts from a handoff, the program MUST give it the story, the last exchange, the list of the other files, and what changed since the handoff: the tasks, the answers, the new commits, and the uncommitted changes.
 
-After a refresh, the first message starts with the name, the rank, the generation, the superior, and the scope of the session.
+After a refresh, the first message starts with the name, the rank, the generation, the superior, and the scope of the session. The line for the scope is the one that `sessions:brief-is-the-first-message` gives at that time, also for a session with no given scope. A next scope of `agents-army refresh --next` does not change this line, because it reaches the session with the request, by `refresh:work-is-never-cut`.
 
 The service reads only the folder of the session, the worktrees of its project, and those of its task file. For each other one, and for one that it cannot read in the way of `service:service-starts-nothing-of-a-session`, the first message names that worktree and `agents-army handoff show`, which reads it for the session.
 

@@ -44,7 +44,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::session_or_user_
 
 When the user asks for a refresh, the program MUST tell the session once, and let the session choose the point where it writes its handoff.
 
-The user can name the next scope with the request, and the text to the session then shows it. When a second request names another scope, the session gets one more text, with the new scope.
+The user can name the next scope with the request. The text to the session then shows it, and says that it belongs into `## Next steps` of the story. When a second request names another scope, the session gets one more text, with the new scope.
 
 #### Scenario: The user asks during a hard problem
 

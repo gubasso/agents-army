@@ -144,7 +144,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::list_shows_by_stat
 
 When the owner starts a ready task, the program MUST write the brief from the task, open the session or tell the worker of the track, set the status to `doing`, and record the session as one step.
 
-If the session does not open, the program undoes the whole step. A session that waits for a report of `sessions:start-is-confirmed` keeps the task in `doing`, and `agents-army task start` ends with 1. The task is `todo` as before only when the process of that session is gone.
+Below the order and the condition of completion, the brief also holds each reason of a return or a reopening that the history kept since the task was last closed, from the oldest to the newest. For a task that was never closed, these are all of them. A line of the program above each reason names who gave it, when, and for which change, and the reason has the marks of the contract of `SPEC-messages.md`. If the session does not open, the program undoes the whole step. A session that waits for a report of `sessions:start-is-confirmed` keeps the task in `doing`, and `agents-army task start` ends with 1. The task is `todo` as before only when the process of that session is gone.
 
 #### Scenario: Two starts at the same moment
 
@@ -206,7 +206,7 @@ If a command asks for a status change that the table does not hold, then the pro
 | `todo`   | `closed` | `task close`                          | the owner cuts or reshapes the task                                                                                   |
 | `closed` | `todo`   | `task reopen`                         | the work was not complete                                                                                             |
 
-A return from `review` sends the reason to the worker. A return from `doing` is refused while the worker runs. `task remove` works only for a task in `todo` that no other task depends on.
+A return from `review` sends the reason to the worker. The history keeps each reason of a return or a reopening, `agents-army task show` prints it, and the brief of each later start holds it until the task closes, by `tasks:start-is-atomic`. A return from `doing` is refused while the worker runs. `task remove` works only for a task in `todo` that no other task depends on.
 
 #### Scenario: A task closes without a check
 
@@ -282,7 +282,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::validate_names_eac
 
 ### `tasks:history-keeps-each-change` — Each status change is recorded
 
-When a status changes, the program MUST record the time, the caller, the old status, and the new one.
+When a status changes, the program MUST record the time, the caller, the old status, the new one, and the reason of a return or a reopening.
 
 If the history of an owner cannot be read and its task file is right, then only what needs the history stops:
 
@@ -297,9 +297,9 @@ If the history of an owner cannot be read and its task file is right, then only 
 
 #### Scenario: The user asks how long a task took
 
-- GIVEN a closed task
+- GIVEN the task `limit-search`, which its owner closed, opened again with the reason `The limit fails at 0.`, and started
 - WHEN the user runs `agents-army task show limit-search`
-- THEN the output lists each status change with its time and its caller
+- THEN the output lists each status change with its time and its caller, and this reason below its change. The brief of the worker holds the reason too, with the name of the owner
 
 #### Scenario: The history is damaged
 
