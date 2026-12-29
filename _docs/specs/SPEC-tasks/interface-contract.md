@@ -6,6 +6,14 @@ The public interface of `SPEC-tasks.md`. Each entry serves the rule that its `Ru
 
 Each command works on the task file of the caller. The user names another file with `--owner <session>`, and a superior reads the file of a session below it in the same way.
 
+With no `--owner`, each command except `task report` depends on the caller:
+
+| Caller                                                              | Result                                                                                                                                            |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a captain or a lieutenant with no file yet                          | the command works on an empty file. A view prints an empty result and ends with 0, `task validate` reports no problem, and `add` creates the file |
+| the user, a general, or a colonel                                   | a wrong use with 2. The error names each owner whose file the caller can read, or says that no file exists                                        |
+| each other one, such as a worker, an aide, or an agent with no rank | a refusal with 1 that says that this rank owns no task file. `agents-army whoami` shows the order of a worker                                     |
+
 | Command                          | Flag or argument   | Value                                           | Default                                           | Rule                                    |
 | -------------------------------- | ------------------ | ----------------------------------------------- | ------------------------------------------------- | --------------------------------------- |
 | `agents-army domain add <id>`    | `--summary`        | text that says what belongs to it, not empty    | required                                          | `tasks:domain-says-what-belongs`        |
@@ -48,9 +56,9 @@ Each command works on the task file of the caller. The user names another file w
 | `agents-army task graph`         | `--tree`, `--json` | none                                            | off                                               | `tasks:views-show-the-order`            |
 | `agents-army task validate`      | `--json`           | none                                            | off                                               | `tasks:validate-names-each-problem`     |
 
-A closed task keeps the name of a track that is removed later, and `task validate` accepts that. When the task opens again and the file has no track with that name, it loses the name. A new domain stands at the end of the list.
+A closed task keeps the name of a track that is removed later, and `task validate` accepts that. When such a task opens again, the program takes the name away and says so on stderr. A new domain stands at the end of the list.
 
-In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use, `--owner` included. A value that holds only spaces is an empty value, and so is a text from stdin with nothing in it. An empty value beside another one of the same option is a wrong use.
+In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use, `--owner` included.
 
 `agents-army task list` prints the domains in the order of the file. The filters `--status`, `--track`, and `--domain` change only the tasks that it prints, and never the domains or their numbers. A `--track` or `--domain` that names no entry of the file is refused.
 
@@ -128,9 +136,9 @@ Each entry of `domains` and `tracks` has the fields of the example. Only `domain
 }
 ```
 
-| Field          | Type            | Always present | Meaning                                                                           |
-| -------------- | --------------- | -------------- | --------------------------------------------------------------------------------- |
-| `tracks`       | list of objects | yes            | each track with a ready task, its worktree, its worker or null, and the ready ids |
-| `no_track`     | list of ids     | yes            | the ready tasks with no track                                                     |
-| `blocked`      | list of objects | yes            | each blocked task, with the tasks and entries that it waits for                   |
-| `shared_paths` | list of objects | yes            | each path that open tasks of two or more tracks change                            |
+| Field          | Type            | Always present | Meaning                                                                                                                                                                                                             |
+| -------------- | --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tracks`       | list of objects | yes            | each track with a ready task, its worktree, its worker or null, and the ready ids. `worker` is the running session that gets the next task of the track, else the running one that got a task of it last, else null |
+| `no_track`     | list of ids     | yes            | the ready tasks with no track                                                                                                                                                                                       |
+| `blocked`      | list of objects | yes            | each blocked task, with the tasks and entries that it waits for                                                                                                                                                     |
+| `shared_paths` | list of objects | yes            | each path that ready tasks or tasks in `doing` of two or more tracks change                                                                                                                                         |

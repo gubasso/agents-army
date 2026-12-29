@@ -56,13 +56,21 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 | `script:<id>`   | the script ended as `ok`                         |
 | `reboot`        | the host started again after the entry was added |
 
-An entry that cannot settle without a new step, such as a failed script, shows with its cause. A new version of the script keeps the id, so the entry settles when that version ends as `ok`.
+An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`.
+
+An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
 
 #### Scenario: A dependency was cut
 
 - GIVEN `add-login` depends on `store-the-tokens`, which is closed as `cut`
 - WHEN the owner runs `agents-army task ready`
 - THEN `add-login` is not in the list, and the output names `store-the-tokens` and its outcome
+
+#### Scenario: The user writes a restart into the file
+
+- GIVEN the user added `reboot` to `waits_for` of a task in an editor, and no command read the file since then
+- WHEN the host starts again and the owner runs `agents-army task ready`
+- THEN the task is ready
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::readiness_is_computed)'`
 
@@ -98,7 +106,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::domain_says_what_b
 
 When the owner starts the next task of a track whose worker runs and has no task in `doing`, the program MUST give the task to that worker.
 
-With `--new-worker`, another worker takes the task.
+With `--new-worker`, another worker takes the task. Of several such workers, the one that got a task of the track last gets it.
 
 #### Scenario: The second task of a feature
 
@@ -239,11 +247,29 @@ When the user or a session validates a task file, the program MUST print each pr
 
 The checks are the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow.
 
+- An empty text in a required field, and a `summary` of a task or a track with more than one line, are problems of the shape.
+- Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a session, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
+- A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
+
+While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. The files of the other owners work.
+
 #### Scenario: A hand edit breaks two rules
 
 - GIVEN a task file with a repeated id and a dependency that does not exist
 - WHEN `agents-army task validate` runs
 - THEN it prints two lines, one for each problem, and exits with 1
+
+#### Scenario: The list of a file with a circle
+
+- GIVEN two tasks in one file that depend on each other after a hand edit
+- WHEN the owner runs `agents-army task ready`
+- THEN no task shows as ready, the error names the circle with the file and the line, and the exit code is 1
+
+#### Scenario: A mistake in finished work
+
+- GIVEN `add-login` in `doing`, which depends on `store-the-tokens`, closed as `done`
+- WHEN the owner opens `store-the-tokens` again
+- THEN it is in `todo`, `add-login` stays in `doing`, and `agents-army task validate` reports no problem
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::validate_names_each_problem)'`
 
@@ -251,11 +277,28 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::validate_names_eac
 
 When a status changes, the program MUST record the time, the caller, the old status, and the new one.
 
+If the history of an owner cannot be read and its task file is right, then only what needs the history stops:
+
+| Command                                       | Result                                                                                                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task list`, `task ready`, `task graph`       | they work and end with 0. Where the history decides whether a status is allowed, the status counts as allowed, and a warning on stderr names the damaged file |
+| `task show`                                   | it shows the task, says that its history cannot be read, and ends with 0                                                                                      |
+| `task validate`                               | it prints each problem that it finds, names the damaged file, and ends with 1                                                                                 |
+| each command of `task` that changes a status  | it is refused with 1, writes nothing, and names the damaged file                                                                                              |
+| each other command that changes the task file | it works. Only where the history decides whether the result is allowed, it is refused with 1 and names the damaged file                                       |
+| `retire --now`, `prune`                       | the session closes. Its task stays in `doing`, and the output names the damaged file and `agents-army task return`                                            |
+
 #### Scenario: The user asks how long a task took
 
 - GIVEN a closed task
 - WHEN the user runs `agents-army task show limit-search`
 - THEN the output lists each status change with its time and its caller
+
+#### Scenario: The history is damaged
+
+- GIVEN an owner with a right task file, one ready task, and a damaged history
+- WHEN the owner runs `agents-army task ready`, and then starts that task
+- THEN the task shows as ready, the start fails and names the damaged file, and no session opens
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::history_keeps_each_change)'`
 
