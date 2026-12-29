@@ -189,11 +189,11 @@ command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}",
 profile = "codex"
 ```
 
-| Field of an entry | Required | Meaning                                                                                                                                                |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`              | yes      | the name of the agent in each key, option, task, and output. Two entries with one id are a mistake. It has the form of a slug                          |
-| `command`         | yes      | the program that starts the agent, and the words before the arguments of the profile. The first word is a name, or a path that starts with `/` or `~/` |
-| `profile`         | no       | the name of an agent profile. Without it, the profile with the name of the id. An entry with no such profile is a mistake                              |
+| Field of an entry | Required | Meaning                                                                                                                                                                                |
+| ----------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | yes      | the name of the agent in each key, option, task, and output. Two entries with one id are a mistake. It has the form of a slug                                                          |
+| `command`         | yes      | the program that starts the agent, and the words before the arguments of the profile. The first word is a name, or a path that starts with `/` or `~/`, and it holds no word in braces |
+| `profile`         | no       | the name of an agent profile. Without it, the profile with the name of the id. An entry with no such profile is a mistake                                                              |
 
 A command can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the session, the folder of its socket, its scratch folder, and the path of `agents-army`. For a `version.args` outside a session, `{dir}`, `{socket_dir}`, and `{scratch}` stand for one new empty folder, and the program runs it there. A tool can also read the variables of `SPEC-sandbox.md`, which name the same folders. A list of the user replaces the default one, and `config list` and `config get` show it as one value, with the line of its first entry. Where a command takes an `<agent>` or `--agent`, it means an id. `agents-army agent settings` also takes the name of a profile with no entry.
 
