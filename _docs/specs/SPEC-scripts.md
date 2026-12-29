@@ -26,11 +26,11 @@ The commands that a session sends to the user because only the user can run them
 
 ### `scripts:runs-exactly-as-checked` — A script runs exactly as it was checked
 
-If the file that the session sent, or the copy that the program keeps, differs from the text that passed its checks, then the program MUST hold the script, run nothing of it, and tell its session the reason once.
+If the file that the session sent, or the copy that the program keeps, differs from the text that passed its checks, or if that file is gone, then the program MUST hold the script, run nothing of it, and tell its session the reason once.
 
-The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its session sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. `agents-army run` then ends with 1. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
+The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its session sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
 
-A script from stdin has only the copy. A file that is gone changes nothing, because the program runs its copy.
+A script from stdin has only the copy.
 
 #### Scenario: A session edits a script after it sent it
 
@@ -160,7 +160,7 @@ When a session sends a slug again, withdraws it, or cleans it up, the program MU
 | `failed`, `interrupted`, `blocked` | replaces it                 | no                | removes it    |
 | `withdrawn`                        | sends a new script          | no                | removes it    |
 
-A withdrawn script never runs. A new version waits for its own start, and keeps the scripts that need it.
+A withdrawn script never runs. A new version waits for its own start, and keeps the scripts that need it. A start of the earlier version does not count for it.
 
 #### Scenario: A session corrects a script in the queue
 
@@ -172,7 +172,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::withdrawn_script
 
 ### `scripts:done-keeps-a-needed-script` — A clean-up keeps what another script needs
 
-When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST refuse, keep it, and name the script that needs it.
+When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST keep it and name the script that needs it.
+
+The command then ends with 0, because it refuses nothing: the clean-up works after the other script ended.
 
 #### Scenario: The need ends first
 

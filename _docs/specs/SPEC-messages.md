@@ -28,9 +28,9 @@ How one session writes to another one, and how the message arrives. A question t
 
 ### `messages:message-arrives-once` — A message arrives once
 
-When a session sends a message, the program MUST deliver it to the named session once, in the order of sending.
+When a session sends a message, the program MUST deliver it to the named session in the order of sending, and only once, except for a text that possibly did not arrive.
 
-The program keeps the message until its session has it. The order holds for the messages of one sender. If nobody knows whether the agent has a text, the text comes once more, and its first line says so. The same holds for an answer. The profile of the agent says how it arrives.
+The program keeps the message until its session has it. A text of the user can come before an earlier text of a session. If nobody knows whether the agent has a text, the text comes once more, and its first line says so. The same holds for an answer. The profile of the agent says how it arrives.
 
 #### Scenario: The receiver restarts
 
@@ -58,7 +58,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::message_never_a
 
 When a text of the program arrives for an idle session, and the profile of its agent names a way to wake it, the program MUST start a turn of that agent with this text.
 
-So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. Where the agent ends the waiting command after a time, the shipped settings set this time to at least one day. A session whose waiting command does not run, such as after an interrupt, gets the text at its next event. An agent can stop such wakes after several short turns in a row. The text then arrives with the next input of the user.
+So a captain goes on by itself when a worker reports. The text can be a message, an answer, or a request for a refresh. Each shipped profile names such a way where its agent has one. Where the agent ends the waiting command after a time, the shipped settings set this time to the longest one that the agent keeps as it is. After that time, a text arrives at the next event. A session whose waiting command does not run, such as after an interrupt, gets the text at its next event. An agent can stop such wakes after several short turns in a row. The text then arrives with the next input of the user.
 
 The unsent text of the input line stays. The user sees no typed text, except with the way `terminal`, where the message also waits as `messages:message-never-answers-a-prompt` says.
 
@@ -140,7 +140,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::author_decides_
 
 If a message comes from no known session and the program sees no sign of the user, then the program MUST give it a first line that says that the sender is not certain, and never the form of a text of the user.
 
-The sign is the dashboard, or a caller with a terminal: its line of processes reaches the leader of the session of that terminal, and no agent stands anywhere above it. That holds in a window, in a multiplexer, and over SSH. An answer with no such sign is refused, by `questions:only-the-user-answers`. So a message from a key of the desktop or from a timer is not certain. Outside a sandbox, an agent that wants to pass as the user can open such a terminal, or start a plugin of its own. The rule prevents mistakes there, and no attack.
+The sign is the dashboard, or a caller with a terminal: its line of processes reaches the leader of the session of that terminal, no agent stands anywhere above it, and no process of that line has `AGENTS_ARMY_SOCKET` in its environment. An environment that the program cannot read counts as one without it. The sign holds in a window, in a multiplexer, and over SSH. A shell that a session left behind, and a multiplexer that a session started, give no sign. An answer with no such sign is refused, by `questions:only-the-user-answers`. So a message from a key of the desktop or from a timer is not certain. Outside a sandbox, an agent that wants to pass as the user can open such a terminal, or start a plugin of its own. One case also happens with no such wish: a command in a new window that an agent opened in the multiplexer of the user counts as the user, because nothing there tells the two apart. The rule prevents mistakes, and no attack.
 
 #### Scenario: A process that left its agent
 
@@ -166,7 +166,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::message_is_no_d
 
 When a session sends a message, the program MUST require a first line that starts with one of the words of the contract.
 
-A message up to the size in `messages.inline` arrives whole, and so does each message that arrives as the own words of the user. Of a longer one, the first line arrives, and the receiver opens the rest when it needs it.
+A message up to the size in `messages.inline` arrives whole, and so does each message that arrives as the own words of the user. Of each other longer message, the first line arrives, and the receiver opens the rest when it needs it. A text that is longer than `message.longest` of the profile arrives in an answer of an event as its start, by the interface contract of `SPEC-agents.md`.
 
 #### Scenario: A long report
 

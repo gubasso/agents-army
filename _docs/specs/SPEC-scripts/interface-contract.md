@@ -15,15 +15,15 @@ The public interface of `SPEC-scripts.md`. Each entry serves the rule that its `
 | `agents-army script show <slug>`     | `--json`         | none                                      | off                              | `scripts:result-reaches-its-session-once`  |
 | `agents-army script show <slug>`     | `--output`       | the number of a step                      | none                             | `scripts:result-reaches-its-session-once`  |
 
-When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, except after `withdrawn`.
+When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`.
 
 A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
 
 ## Files
 
-| Path                                        | Holds                                                                                             | Rule                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `$XDG_STATE_HOME/agents-army/scripts/<id>/` | the copy of a queued script, with the same bytes as the sent text, in `steps.yaml` or `script.py` | `scripts:runs-exactly-as-checked` |
+| Path                                        | Holds                                                                                                                                       | Rule                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `$XDG_STATE_HOME/agents-army/scripts/<id>/` | the copy of a queued script, with the same bytes as the sent text, in `steps.yaml` or `script.py`. Only a check of this rule needs the path | `scripts:runs-exactly-as-checked` |
 
 ## Configuration keys
 

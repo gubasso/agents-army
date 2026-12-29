@@ -134,13 +134,24 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::superior_sees_th
 
 If the next generation cannot start, then the program MUST keep the handoff, list the session as stuck with the cause, and finish the refresh when the cause is gone.
 
-The program tries again by itself when a text in the input line was the cause. For each other cause, the next restart or resume finishes the refresh, with no authorization.
+When unsent text was the cause, the next step depends on what the user does with it:
+
+- If the user deletes the text, the refresh goes on by itself.
+- If the user sends the text, the handoff is older than the last words of the user, so no generation starts from it. The session answers first. The program then asks it once for a new handoff, and the refresh goes on after that handoff passes its check. Until then, each message reaches the session as usual.
+
+If the program cannot tell which of the two happened, it treats the text as sent. For each other cause, the next restart or resume finishes the refresh, with no authorization.
 
 #### Scenario: The user typed in the tab
 
 - GIVEN an accepted refresh, and unsent text in the input line
 - WHEN the turn ends
-- THEN the old conversation stays, the stuck item shows the text, and the refresh goes on when the line is empty
+- THEN the old conversation stays, the stuck item shows the text, and the refresh goes on when the user deletes the text
+
+#### Scenario: The user sends the text
+
+- GIVEN a refresh that waits, because the input line holds `use the blue design`
+- WHEN the user sends that text
+- THEN the session answers it, writes a new handoff, and the next generation starts from the new one
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_waits)'`
 
@@ -148,7 +159,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_
 
 When the agent shortens its own context, the program MUST give the session its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
 
-The texts of the user stand word for word, and of more than 4 KiB the last 4 KiB show. `agents-army whoami --words` prints all of them. Where the profile has no `conversation.author`, these texts are the answers and the messages of the user. A session with no handoff gets the texts since its start, and no story.
+The texts of the user stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers and the messages of the user. A session with no handoff gets the texts since its start, and no story.
 
 Where the agent does not report a compaction, `agents-army whoami` gives the same text.
 
