@@ -79,7 +79,7 @@ The service MUST start no code that a session gives, and no program that a folde
 
 The command that a session calls runs such code itself, or reads such a folder, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user.
 
-For the root of a project, the default branch, and the changes of the watched files, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
+For the root of a project, the default branch, the changes of the watched files, and the changes since a handoff, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
 
 #### Scenario: A repository that names a program
 
@@ -115,13 +115,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::request_runs_to_
 
 ### `service:values-stay-values` — A value never becomes an option
 
-When a request holds a value that starts with `-`, the program MUST treat it as that value in each program that it starts.
+If a scope, a name, a rank, or a desktop starts with `-`, then the program MUST refuse it, and pass each other value as a value to each program that it starts.
+
+The refusal is a wrong use and ends with 2. The text of a message is such another value: it can start with `-`.
 
 #### Scenario: A scope that looks like an option
 
 - GIVEN a session that opens an aide with the scope `--dangerous`
-- WHEN the program starts the agent
-- THEN the agent gets no option `--dangerous`, and the list shows it as the scope
+- WHEN it runs the command
+- THEN the command ends with 2, the error names the scope, and no aide opens
+
+#### Scenario: A message that looks like an option
+
+- GIVEN a message with the text `--dangerous`
+- WHEN it reaches its agent
+- THEN the agent gets the text, and no option `--dangerous`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_values)'`
 
