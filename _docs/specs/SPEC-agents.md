@@ -180,13 +180,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::agent_is_tested)'
 
 When an agent waits at a permission prompt, a dialog, or a menu, the program MUST list its session as stuck with the kind of wait, and remove the item when the agent goes on.
 
-The next event of the session that is not `needs_user`, or the end of its agent, shows that it goes on.
+The next event of the session that is not `needs_user`, or the end of its agent, shows that it goes on. Some agents send no event when the user leaves a prompt, such as with Esc. So where the profile has `status`, the program also asks the agent, and removes the item within 20 seconds after the agent no longer waits. If the agent reports a value of `status.idle`, its turn counts as ended, and its messages arrive as `messages:idle-session-wakes-up` says. With another value, the turn runs on. The program asks in the same way while a restart, a retirement, or an adoption waits for the end of a turn, and before it refuses a promotion because a turn runs. Without a clear answer of the agent, the item stays, and only an event ends the turn.
 
 #### Scenario: A permission in a hidden tab
 
 - GIVEN a worker whose agent asks for a permission in a tab that nobody sees
 - WHEN one second passes
 - THEN the item is in the tab for stuck sessions, with the kind `permission`
+
+#### Scenario: The user leaves the prompt with Esc
+
+- GIVEN a worker in Claude Code at a permission prompt, its item, and a message that waits for it
+- WHEN the user presses Esc at the prompt and touches nothing more
+- THEN the item is gone within 20 seconds, and the worker gets the message
 
 Verify: `cargo nextest run --test acceptance -E 'test(=agents::stuck_session_is_noticed)'`
 

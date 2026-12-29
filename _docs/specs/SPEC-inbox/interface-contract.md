@@ -80,7 +80,7 @@ The user can edit every part of the file.
 - Way: the D-Bus service `org.freedesktop.Notifications` on the session bus
 - Rule: `inbox:one-notification-for-all`
 
-A changed count replaces the notification, with `replaces_id`. The button is an action of the notification. When nothing waits or the dashboard gets the focus, the program removes the notification with `CloseNotification`. If no such service runs, nothing shows, and `agents-army doctor service` prints a note.
+The urgency is critical, and `expire_timeout` is 0, so the notification does not go away by itself. The body has one line for each item, with its `id`, its session, and its `title`. Where the notification service reads markup in the body, the program escapes `&`, `<`, and `>`. A change of the items replaces the notification, with `replaces_id`. The button is an action of the notification. When nothing waits or the dashboard gets the focus, the program removes the notification with `CloseNotification`. A notification that a command shows itself, because the service of the program does not run, has the normal urgency and the `expire_timeout` -1, which is the usual time of the desktop. If no notification service runs, nothing shows, and `agents-army doctor service` prints a note.
 
 ## Machine output
 
@@ -107,26 +107,26 @@ A changed count replaces the notification, with `replaces_id`. The button is an 
 | `session` | string or null | yes            | the session that waits, or null when the program itself asks or reports        |
 | `title`   | string         | yes            | the item in one line, by the table below                                       |
 | `mark`    | string or null | yes            | `needs input` or `needs input?` for a script that waits at a prompt, else null |
-| `since`   | date and time  | yes            | when it began to wait                                                          |
+| `since`   | date and time  | yes            | when it began to wait. For a failure that came again, it is the first time     |
 
 | Item                                                           | `id`                               | `title`                              |
 | -------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
 | a decision                                                     | `d<number>`                        | the question                         |
 | a script                                                       | `s<number>`                        | `<slug>: <reason>`                   |
-| a stuck session, or a failure of the service                   | `w<number>`                        | `<kind>: <text>`, by the table below |
+| a stuck session, or a failure                                  | `w<number>`                        | `<kind>: <text>`, by the table below |
 | a handoff for a restart of the host                            | the id of the handoff, `h<number>` | the first line below `## Goal`       |
 | a session with work and no handoff after a restart of the host | `u<number>`                        | `<task>: <summary>`                  |
 | a message                                                      | `m<number>`                        | its first line                       |
 
-The kind and the text of a stuck session or a failure:
+The kind and the text of a stuck session or a failure, by `program:failure-without-a-screen-is-seen`:
 
-| Kind                                      | When                                                                                                                                                                           | Text                                 |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `permission`, `dialog`, `menu`, `unknown` | the agent waits for the user                                                                                                                                                   | the name of the session              |
-| `draft`                                   | an unsent text stops a close, a refresh, or a message                                                                                                                          | the unsent text                      |
-| `events`                                  | no event arrived, by `agents:missing-events-are-found`                                                                                                                         | `agents-army agent settings <agent>` |
-| `handoff`                                 | three checks failed, by `refresh:refresh-needs-a-passed-handoff`                                                                                                               | the first problem                    |
-| `terminal`                                | a session waits for a terminal of the user, or the program cannot reach its terminal                                                                                           | `agents-army resume <session>`       |
-| `failure`                                 | other work of the service failed, a new conversation that does not start included, or a session closed and did not come back, by `sessions:failed-change-restores-the-session` | the cause                            |
+| Kind                                      | When                                                                                                                                                                                                                             | Text                                 |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `permission`, `dialog`, `menu`, `unknown` | the agent waits for the user                                                                                                                                                                                                     | the name of the session              |
+| `draft`                                   | an unsent text stops a close, a refresh, or a message                                                                                                                                                                            | the unsent text                      |
+| `events`                                  | no event arrived, by `agents:missing-events-are-found`                                                                                                                                                                           | `agents-army agent settings <agent>` |
+| `handoff`                                 | three checks failed, by `refresh:refresh-needs-a-passed-handoff`                                                                                                                                                                 | the first problem                    |
+| `terminal`                                | a session waits for a terminal of the user, or the program cannot reach its terminal                                                                                                                                             | `agents-army resume <session>`       |
+| `failure`                                 | a command failed where nobody reads its error, or other work of the service failed, a new conversation that does not start included, or a session closed and did not come back, by `sessions:failed-change-restores-the-session` | the cause                            |
 
 The user ends an item `failure` with the key `x`. Such an item of a refresh also goes away when the refresh ends, and one of a session that did not come back when that session runs again. The item in full holds the session, the cause, and each next step.

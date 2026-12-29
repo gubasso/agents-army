@@ -222,15 +222,15 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::session_comes_b
 
 When a session that the program did not start joins the chain, the program MUST continue its conversation, and give it a name, a rank, the rules of that rank, and a brief.
 
-It works only for an agent whose profile can continue a conversation, only while the session is idle, and only after its first turn. A session that is in the chain is refused, with its name and rank. The order in the brief is to tell the superior in one line what the session works on, and then to go on with that work.
+It works only for an agent whose profile can continue a conversation, and only after the first turn of the session. While the session works or waits at a prompt, the adoption waits up to two minutes for the end of the turn, and then refuses. A session that is in the chain is refused, with its name and rank. The order in the brief is to tell the superior in one line what the session works on, and then to go on with that work.
 
 The program takes the agent by itself only when one profile counts for the process, by the contract of `SPEC-agents.md`, and one entry of `agents.list` has this profile. In each other case it adopts nothing, and names each entry whose profile counts, with its command. The call then gives one of these ids with `--agent`. If no entry has such a profile, the error names the profile and `agents.list`. The output of an adoption names the id and the command, with each secret hidden.
 
 #### Scenario: The user started an agent by hand
 
-- GIVEN an idle agent that the user started in `shop`
+- GIVEN an agent that the user started in `shop`, in a turn that ends after ten seconds
 - WHEN the user adopts it as a captain
-- THEN it is `captain-shop`, and it still knows what the user told it before
+- THEN the command waits for the end of the turn. The agent is then `captain-shop`, and it still knows what the user told it before
 
 #### Scenario: Two entries for the same agent
 
@@ -278,13 +278,13 @@ Each script keeps its state. A start that the user gave still counts only for th
 
 The session gets a new brief with the order of an adopted session, by `sessions:adoption-keeps-the-conversation`. With a new rank, it takes the desktop and the place of that rank. With only a new name, it keeps both, except that a desktop in `places.sessions` for the new name counts.
 
-If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate. While an accepted refresh waits, the program refuses the change, and names `agents-army restart`, which finishes the refresh.
+If a subordinate cannot stand under the new rank, the program refuses the change and names that subordinate. While an accepted refresh waits, the program refuses the change, and names `agents-army restart`, which finishes the refresh. While the session works or waits at a prompt, the program refuses the change at once, and changes nothing.
 
 #### Scenario: A worker becomes a captain
 
 - GIVEN `worker-shop` with an open question and a waiting script
-- WHEN the user promotes it to `captain-shop`
-- THEN the answer and the result of the script reach `captain-shop`
+- WHEN the user promotes it to `captain-shop` during a turn, and once more after the turn
+- THEN the first command ends with 1 and changes nothing. After the second one, the answer and the result of the script reach `captain-shop`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=sessions::promotion_takes_everything_along)'`
 

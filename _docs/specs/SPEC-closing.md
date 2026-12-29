@@ -99,6 +99,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stop
 
 While a session works, the program MUST wait with a restart or a retirement until its turn ends, up to the time in `--wait`, and then refuse, except for a retirement with `--now`.
 
+An interrupt, such as with Esc, can end a turn with no event. The state that the agent reports then shows the end, by `agents:stuck-session-is-noticed`.
+
 #### Scenario: A restart during a long turn
 
 - GIVEN a worker in the middle of a turn

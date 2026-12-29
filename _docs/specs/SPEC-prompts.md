@@ -89,13 +89,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=prompts::only_yes_confirm
 
 If the user gives three answers that a prompt does not accept, then the program MUST take the safe end: No for a yes or no question, the default for a choice, and a stop of the script for a value or a secret.
 
-The end of the input counts as a wrong answer, and ends the prompt at once.
+The end of the input counts as a wrong answer, and ends the prompt at once. At a pause, it stops the script too, and the record says that the input ended.
 
 #### Scenario: An empty value three times
 
 - GIVEN a prompt for a value with no default
 - WHEN the user presses Enter three times
 - THEN the script stops, and its record says that no value came
+
+#### Scenario: The input ends at a pause
+
+- GIVEN a script that waits at a pause and then deploys
+- WHEN the input of its terminal ends with no Enter
+- THEN the script stops, and the deploy never starts
 
 Verify: `cargo nextest run --test acceptance -E 'test(=prompts::three_wrong_answers_end_a_prompt)'`
 

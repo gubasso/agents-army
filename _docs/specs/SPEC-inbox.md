@@ -57,13 +57,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::tabs_split_the_kin
 
 The program MUST show each item in exactly one box, by the table.
 
-| Box      | Holds                                                                                                                        |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `Inbox`  | items that wait for the user, a new reply, a stuck session, a message, a failure of the service, and a handoff that is ready |
-| `Drafts` | items that the user edited and did not submit                                                                                |
-| `Queue`  | scripts that the user started, which run or wait for their turn                                                              |
-| `Sent`   | items that wait for the session, held scripts, and a handoff that waits for the restart of the host                          |
-| `Done`   | closed items, ended scripts, and blocked scripts, with their history                                                         |
+| Box      | Holds                                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------- |
+| `Inbox`  | items that wait for the user, a new reply, a stuck session, a message, a failure, and a handoff that is ready |
+| `Drafts` | items that the user edited and did not submit                                                                 |
+| `Queue`  | scripts that the user started, which run or wait for their turn                                               |
+| `Sent`   | items that wait for the session, held scripts, and a handoff that waits for the restart of the host           |
+| `Done`   | closed items, ended scripts, and blocked scripts, with their history                                          |
 
 #### Scenario: A session replies to a message
 
@@ -191,13 +191,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::main_keys_stay_vis
 
 While items wait, the program MUST keep at most one desktop notification, with the count and a button that opens the dashboard, and remove it when nothing waits.
 
-While the dashboard has the focus, no notification shows.
+The notification names each item, and stays until nothing waits or the user closes it. After the user closed it, the next new item shows it again, and so does a command of the user that fails again, by `program:failure-without-a-screen-is-seen`. While the dashboard has the focus, no notification shows.
 
 #### Scenario: Three questions within a minute
 
 - GIVEN a closed dashboard
 - WHEN three sessions ask one question each
-- THEN one notification shows the count 3, and its button opens the dashboard
+- THEN one notification shows the count 3 and names the three questions, and its button opens the dashboard
+
+#### Scenario: The user is away
+
+- GIVEN one waiting question and its notification
+- WHEN the user comes back after an hour
+- THEN the notification is still there
 
 Verify: `cargo nextest run --test acceptance -E 'test(=inbox::one_notification_for_all)'`
 
