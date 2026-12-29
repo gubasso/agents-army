@@ -28,7 +28,7 @@ The configuration of the program: its levels, its files, and the commands that s
 
 When a value is set on several levels, the program MUST use the one of the highest level: an option, then the section of the project, then the general part of the user file, then the default.
 
-Every key has a default, so the program works with no file.
+Every key has a default, so the program works with no file. When the paths of several sections match a project, only the section of the winning path counts, by the interface contract.
 
 #### Scenario: One project with its own agent
 

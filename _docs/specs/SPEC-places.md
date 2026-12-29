@@ -102,7 +102,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::first_tab_is_the_
 
 Where a desktop profile is set, the program MUST take the desktop of a session from the option, else from its name, else from its rank, else from its project, else from `places.default`.
 
-For an aide and a colonel, `places.sessions` does not count. Of two projects that match, the longer path wins. Without a match, the window opens where the desktop puts it.
+For an aide and a colonel, `places.sessions` does not count. When several paths in `places.projects` match the project, the winning path gives the desktop, by the interface contract of `SPEC-config.md`. Without a match, the window opens where the desktop puts it.
 
 #### Scenario: The rank wins over the project
 

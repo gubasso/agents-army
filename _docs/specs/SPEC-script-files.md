@@ -133,7 +133,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::session_cod
 
 Where a comment directly above a line names a finding and a reason, the program MUST show that finding as accepted, with the reason, and not count it as an error.
 
-Several comments can stand directly above one another, and each one counts for the first line below them. A comment for a finding on the whole script, with the line 0, can stand on any line. No comment accepts a finding of the groups `secret`, `integrity`, `shape`, `allow`, or `check`, the findings `text/control`, `package/not-built`, and `package/other-source`, or the finding `command/not-fixed` in a script of steps.
+Several comments can stand directly above one another, and each one counts for the first line below them. A comment for a finding on the whole script, with the line 0, can stand on any line. No comment accepts a finding of the groups `secret`, `integrity`, `shape`, `allow`, or `check`, the findings `text/control`, `package/not-built`, and `package/other-source`, the finding `command/not-fixed` in a script of steps, or the finding `command/outside-library` for a name of the library that is not public.
 
 #### Scenario: A forced push that is right
 
