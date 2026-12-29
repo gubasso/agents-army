@@ -1,9 +1,9 @@
 //! The sockets between a command and the service.
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::Shutdown;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -67,6 +67,34 @@ pub fn ask(socket: &Path, request: &[u8], limit: Option<Duration>) -> io::Result
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer)?;
     Ok(answer)
+}
+
+/// A connection where the answer can take for ever, and a second line follows it.
+pub struct LongCall(BufReader<UnixStream>);
+
+impl LongCall {
+    pub fn start(socket: &Path, request: &[u8]) -> io::Result<Self> {
+        let mut stream = connect(socket)?;
+        stream.write_all(request)?;
+        Ok(Self(BufReader::new(stream)))
+    }
+
+    /// The next line. It is empty where the listener went away.
+    pub fn answer(&mut self) -> io::Result<Vec<u8>> {
+        let mut line = Vec::new();
+        self.0.read_until(b'\n', &mut line)?;
+        Ok(line)
+    }
+
+    pub fn say(&mut self, line: &[u8]) -> io::Result<()> {
+        self.0.get_mut().write_all(line)
+    }
+}
+
+impl AsFd for LongCall {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.get_ref().as_fd()
+    }
 }
 
 /// Open a socket that only this user can reach. An old one that nobody uses

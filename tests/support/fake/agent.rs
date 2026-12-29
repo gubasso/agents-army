@@ -19,12 +19,17 @@ use crate::link::{self, Sender};
 use crate::protocol::{AgentState, Doing, Order, Role, ToFake, ToWorld, Wait};
 use crate::roles;
 
+/// The exit code of a command in the background that wakes the agent up.
+const WAKES_UP: i32 = 7;
+
 const PASTE_START: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
 
 enum Input {
     Typed(String),
     Order(u64, Order),
+    /// The command in the background ended with a text.
+    Woken(String),
     TestEnded,
 }
 
@@ -86,6 +91,7 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
     } else {
         None
     };
+    let wake = inputs.clone();
     thread::spawn(move || {
         while let Ok(Some(ToFake::Do { id, order })) = receiver.next() {
             if inputs.send(Input::Order(id, order)).is_err() {
@@ -113,6 +119,7 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         wait: None,
         held: VecDeque::new(),
         next: VecDeque::new(),
+        wake,
     };
     let result = agent.live(&options, &input);
     if let Some(before) = before {
@@ -189,6 +196,7 @@ struct Agent {
     /// The texts that came during a wait for the user.
     held: VecDeque<String>,
     next: VecDeque<Vec<String>>,
+    wake: mpsc::Sender<Input>,
 }
 
 impl Agent {
@@ -197,6 +205,7 @@ impl Agent {
             self.remember("rules", rules)?;
         }
         let context = self.event("started", &json!({}))?;
+        self.wait_in_the_background("on_start_wait")?;
         self.take_context(&context)?;
         match &options.message {
             Some(message) => self.turn("message", message)?,
@@ -206,6 +215,7 @@ impl Agent {
             match input.recv() {
                 Ok(Input::Typed(text)) => self.keys(&text)?,
                 Ok(Input::Order(id, order)) => self.obey(id, order)?,
+                Ok(Input::Woken(text)) => self.wake_up(&text)?,
                 Ok(Input::TestEnded) | Err(_) => return Ok(1),
             }
         }
@@ -335,6 +345,7 @@ impl Agent {
         // comes first.
         self.set(Doing::Idle)?;
         let answer = self.event("turn_ended", &json!({}))?;
+        self.wait_in_the_background("on_stop_wait")?;
         if !self.quiet {
             self.sender.send(&ToWorld::Notified)?;
         }
@@ -351,6 +362,39 @@ impl Agent {
             }
         }
         Ok(())
+    }
+
+    /// Start the command that the settings name, and go on. When it ends with
+    /// [`WAKES_UP`], its output starts a turn.
+    fn wait_in_the_background(&self, own: &str) -> io::Result<()> {
+        let argv = self.command_of(own)?;
+        if argv.is_empty() {
+            return Ok(());
+        }
+        let wake = self.wake.clone();
+        thread::spawn(move || {
+            let result = roles::run(&argv, "");
+            if result["code"] == WAKES_UP {
+                let text = result["stdout"].as_str().unwrap_or_default().trim_end();
+                // The agent can have ended.
+                let _ = wake.send(Input::Woken(text.to_owned()));
+            }
+        });
+        Ok(())
+    }
+
+    /// A turn that nobody typed. No event tells its start.
+    fn wake_up(&mut self, text: &str) -> io::Result<()> {
+        if self.state.doing != Doing::Idle {
+            return self.receive("message", text);
+        }
+        self.set(Doing::Working)?;
+        self.remember("message", text)?;
+        self.do_what_comes_next()?;
+        if self.long_turns {
+            return Ok(());
+        }
+        self.end_turn()
     }
 
     fn wait_for_the_user(&mut self, kind: Wait) -> io::Result<()> {
@@ -421,17 +465,23 @@ impl Agent {
         self.end_turn()
     }
 
-    /// Run the command that the settings name for an event, and read its answer.
-    fn event(&self, event: &str, fields: &Value) -> io::Result<Value> {
+    /// The words that the settings hold below a name, or none.
+    fn command_of(&self, own: &str) -> io::Result<Vec<String>> {
         let Ok(settings) = fs::read_to_string(&self.settings) else {
-            return Ok(Value::Null);
+            return Ok(Vec::new());
         };
         let settings: Value = serde_json::from_str(&settings)?;
+        let command = settings[own].as_str().unwrap_or_default();
+        Ok(command.split_whitespace().map(str::to_owned).collect())
+    }
+
+    /// Run the command that the settings name for an event, and read its answer.
+    fn event(&self, event: &str, fields: &Value) -> io::Result<Value> {
         let own = own_name(event);
-        let Some(command) = settings[own].as_str() else {
+        let argv = self.command_of(own)?;
+        if argv.is_empty() {
             return Ok(Value::Null);
-        };
-        let argv: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+        }
         let mut stdin = json!({
             "hook": own,
             "session_id": self.state.conversation,

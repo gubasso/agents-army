@@ -51,6 +51,8 @@ enum Next {
     /// An event that the running turn brings.
     ThisTurn,
     AnEvent,
+    /// Nothing. The waiting command of the agent takes it now.
+    TheWait,
     /// The agent does not run.
     AStart,
 }
@@ -73,7 +75,8 @@ async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
     );
     match profile.way(turn_runs) {
         Way::Event if turn_runs => Next::ThisTurn,
-        Way::Event => Next::AnEvent,
+        Way::Wait if service.messages.has_a_wait(to) => Next::TheWait,
+        Way::Event | Way::Wait => Next::AnEvent,
         Way::Command => {
             let command = command_of(service, people, to, receiver, &profile);
             command.map_or(Next::AnEvent, Next::Command)
@@ -124,7 +127,7 @@ fn command_of(
 pub async fn note(service: &Service, people: &People, to: &Party) -> Option<String> {
     let name = &to.name;
     match next(service, people, &to.id).await {
-        Next::Command(_) | Next::Terminal => None,
+        Next::Command(_) | Next::Terminal | Next::TheWait => None,
         Next::TheUser => Some(format!(
             "It waits until the user answered the prompt of `{name}`."
         )),
@@ -201,6 +204,7 @@ async fn give(service: Rc<Service>, to: PartyId) {
         messages.pause(&to, pause);
     }
     messages.busy.borrow_mut().remove(&to);
+    service.sessions.tell_a_change();
 }
 
 /// What follows one hand-over.
@@ -227,7 +231,7 @@ async fn give_the_next(service: &Service, to: &PartyId, variables: &mut Option<V
     let command = match next(service, &people, to).await {
         Next::Command(command) => command,
         Next::Terminal => return typing::give(service, &people, to, events).await,
-        Next::AStart => return Step::Pause(None),
+        Next::AStart | Next::TheWait => return Step::Pause(None),
         // An event of the agent ends this pause.
         Next::TheUser | Next::ThisTurn | Next::AnEvent => {
             typing::look_at_the_draft(service, &people, to).await;

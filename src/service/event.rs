@@ -10,10 +10,13 @@ use super::sessions::failed;
 use super::{Caller, Given, Service, messages, pending, stuck};
 use crate::adapters::clock;
 use crate::adapters::processes::{self, Process, variable};
-use crate::config::profile::{self, agent::Agent};
+use crate::config::profile::{
+    self,
+    agent::{Agent, Way},
+};
 use crate::domain::conversation::field as field_of;
 use crate::domain::party::PartyId;
-use crate::domain::process::is_inside_another;
+use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
 use crate::domain::session::{Event, Session, SessionId, State};
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Failure, Reply};
@@ -58,6 +61,11 @@ pub fn take(
         return Ok(Reply::Nothing.into());
     };
     service.messages.count_the_event(&taken.from);
+    if matches!(event, Event::Prompt | Event::Tool) {
+        service
+            .messages
+            .end_the_wait(&service.sessions, &taken.from);
+    }
     if let Some(denial) = taken.denial {
         // A waiting text comes with the next event.
         return Ok(Reply::ForTheAgent(denial).into());
@@ -96,6 +104,14 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
     if texts.is_empty() {
         return Reply::Nothing.into();
     }
+    if event == Event::TurnEnded
+        && !handed.is_empty()
+        && profile.way(false) == Way::Wait
+        && let PartyId::Session(id) = to
+    {
+        // The agent goes on with the text, so a waiting command gives it no other one.
+        messages::set_the_turn(service, id, true);
+    }
     let answer = profile.answer(event, &texts.join("\n\n"));
     Given {
         reply: answer.map_or(Reply::Nothing, Reply::ForTheAgent),
@@ -114,20 +130,17 @@ fn reminder(count: usize) -> Option<String> {
     ))
 }
 
-/// Take an event of this session, whatever else the text says. `caller` is the
-/// process that reports it. An agent that runs inside the one of the session
-/// changes nothing.
-fn take_of_a_session(
-    service: &Service,
-    sessions: &[Session],
-    id: &SessionId,
-    caller: Option<u32>,
-    event: Event,
-    report: &Value,
-) -> Result<Option<Taken>, Failure> {
-    let Some(session) = sessions.iter().find(|session| session.id == *id) else {
-        return Ok(None);
-    };
+/// Who calls from inside a session.
+pub enum FromInside {
+    /// The agent of the session. Its process is `None` where nobody can tell it.
+    ItsAgent(Option<ProcessId>),
+    /// An agent that runs inside the one of the session, or a process that goes on after
+    /// such an agent.
+    AnotherAgent,
+}
+
+/// Which agent of a session a process works for.
+pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> FromInside {
     let socket = service.sessions.socket_of(session);
     let profiles = Profiles::load(service);
     let is_of_the_session = |process: &Process| {
@@ -142,9 +155,34 @@ fn take_of_a_session(
         .or_else(|| profiles.oldest(is_of_the_session));
     let line = known.map_or_else(Vec::new, processes::line_of);
     if is_inside_another(&senders, session.process, &line) {
-        return Ok(None);
+        return FromInside::AnotherAgent;
     }
-    let sender = senders.first().map(|sender| sender.id);
+    let above = caller.map_or_else(Vec::new, processes::above);
+    let above: Vec<ProcessId> = above.iter().map(Process::id).collect();
+    if is_an_orphan(&senders, &line, &above) {
+        return FromInside::AnotherAgent;
+    }
+    FromInside::ItsAgent(senders.first().map(|sender| sender.id))
+}
+
+/// Take an event of this session, whatever else the text says. `caller` is the
+/// process that reports it. An agent that runs inside the one of the session
+/// changes nothing.
+fn take_of_a_session(
+    service: &Service,
+    sessions: &[Session],
+    id: &SessionId,
+    caller: Option<u32>,
+    event: Event,
+    report: &Value,
+) -> Result<Option<Taken>, Failure> {
+    let Some(session) = sessions.iter().find(|session| session.id == *id) else {
+        return Ok(None);
+    };
+    let FromInside::ItsAgent(sender) = who_calls(service, session, caller) else {
+        return Ok(None);
+    };
+    let socket = service.sessions.socket_of(session);
     let loaded = profile::load::<Agent>(&service.folders, session.profile());
     // The session goes on with a profile that got a mistake later.
     let profile = loaded.and_then(|loaded| loaded.content.ok());

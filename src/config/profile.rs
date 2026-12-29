@@ -164,6 +164,11 @@ mod tests {
             || whole.is_some_and(|(_, whole)| is_gap(whole))
             // Only the way `event` does not reach an idle session.
             || (path == "message.when_idle" && way != "event")
+            // With the way `wait`, the agent starts the command itself, and the command
+            // brings the text of the end of a turn too.
+            || (["message.args", "message.answers.turn_ended"].contains(&path)
+                && profile["message"].get("when_idle").and_then(toml::Value::as_str)
+                    == Some("wait"))
             // The tool gives this kind of wait too.
             || (path == "waits.menu" && has_menu.is_some())
     }
@@ -205,6 +210,47 @@ mod tests {
                 let own = agent.cannot.iter().any(|own| own == gap.ability);
                 assert!(own, "{name}: `{}`", gap.ability);
             }
+        }
+    }
+
+    // VERIFIES messages:idle-session-wakes-up
+    #[test]
+    fn the_settings_of_claude_code_start_the_waiting_command() {
+        const A_DAY: u64 = 24 * 60 * 60;
+        for name in ["claude", "claude-session"] {
+            let profile = shipped(name);
+            assert_eq!(profile["message"]["when_idle"].as_str(), Some("wait"));
+            let text = profile["settings"]["text"].as_str().unwrap();
+            let settings: serde_json::Value = serde_json::from_str(text).unwrap();
+            for (event, entries) in settings["hooks"].as_object().unwrap() {
+                let all = entries[0]["hooks"].as_array().unwrap();
+                let starts = |command: &str| all.iter().find(|hook| hook["command"] == command);
+                let wait = starts("agents-army message wait --exit-code 2");
+                let is_place = ["SessionStart", "Stop"].contains(&event.as_str());
+                assert_eq!(wait.is_some(), is_place, "{name}: {event}");
+                let Some(wait) = wait else { continue };
+                assert_eq!(wait["asyncRewake"], true, "{name}: {event}");
+                let timeout = wait["timeout"].as_u64().unwrap();
+                // A timer of Claude Code takes at most 2^31 - 1 milliseconds.
+                assert!((A_DAY..2_147_483).contains(&timeout), "{name}: {event}");
+            }
+        }
+    }
+
+    // VERIFIES messages:idle-session-wakes-up
+    #[test]
+    fn each_shipped_agent_wakes_up_or_states_the_gap() {
+        for (name, _) in agent::Agent::SHIPPED {
+            let profile = shipped(name);
+            let message = &profile["message"];
+            let when_idle = message.get("when_idle").and_then(toml::Value::as_str);
+            let settings = profile["settings"]["text"].as_str().unwrap();
+            let starts_it = settings.contains("agents-army message wait")
+                || settings.contains(r#""agents-army", ["message", "wait"]"#);
+            assert_eq!(when_idle == Some("wait"), starts_it, "{name}");
+            let is_a_command = message["way"].as_str() == Some("command");
+            let is_a_gap = words(&profile, "cannot").contains(&"message.when_idle".to_owned());
+            assert_eq!(is_a_command || starts_it, !is_a_gap, "{name}");
         }
     }
 
@@ -298,6 +344,23 @@ mod tests {
                 assert!(serde_json::from_str::<serde_json::Value>(text).is_ok());
             } else if file.contains(".toml") {
                 assert!(toml::from_str::<toml::Table>(text).is_ok());
+            }
+        }
+    }
+
+    // VERIFIES messages:message-arrives-once
+    #[test]
+    fn no_text_goes_into_an_event_where_claude_code_ignores_it() {
+        for name in ["claude", "claude-session"] {
+            let profile = shipped(name);
+            let settings = profile["settings"]["text"].as_str().unwrap();
+            let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+            for ignores in ["StopFailure", "Interrupt"] {
+                let hooks = settings["hooks"][ignores][0]["hooks"].as_array().unwrap();
+                assert_eq!(hooks.len(), 1, "{name} {ignores}");
+                let command = hooks[0]["command"].as_str().unwrap();
+                let event = command.strip_prefix("agents-army event ").unwrap();
+                assert!(profile["message"]["answers"].get(event).is_none());
             }
         }
     }

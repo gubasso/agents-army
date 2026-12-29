@@ -4,9 +4,15 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 use crate::domain::process::ProcessId;
 
@@ -180,6 +186,50 @@ pub fn read_variable(pid: u32, name: &str) -> io::Result<Option<String>> {
     let mut all = all.split(|byte| *byte == 0);
     let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
     Ok(value.map(|value| String::from_utf8_lossy(value).into_owned()))
+}
+
+/// The outermost process above this one whose variable names this path. After the end
+/// of its agent, a command can have none.
+pub fn outermost_with(name: &str, path: &Path) -> Option<ProcessId> {
+    let above = above(std::process::id());
+    let own = above.iter().rfind(|process| {
+        variable(process.pid, name).is_some_and(|value| Path::new(&value) == path)
+    });
+    own.map(Process::id)
+}
+
+/// The end of a process, which a program can wait for with no processor time.
+pub struct EndOf(OwnedFd);
+
+impl EndOf {
+    /// `None` where the process ended before.
+    pub fn process(id: ProcessId) -> Option<Self> {
+        let pid = Pid::from_raw(i32::try_from(id.pid).ok()?)?;
+        let end = pidfd_open(pid, PidfdFlags::empty()).ok()?;
+        // Another process can have the number of one that ended.
+        runs(id).then_some(Self(end))
+    }
+
+    pub fn comes_within(&self, time: Duration) -> bool {
+        let time = Timespec {
+            tv_sec: i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: time.subsec_nanos().into(),
+        };
+        self.is_first(None, Some(&time))
+    }
+
+    /// Wait until the process ends or the other side can be read.
+    pub fn comes_before(&self, other: &impl AsFd) -> bool {
+        self.is_first(Some(other.as_fd()), None)
+    }
+
+    fn is_first(&self, other: Option<BorrowedFd<'_>>, time: Option<&Timespec>) -> bool {
+        let own = PollFd::new(&self.0, PollFlags::IN);
+        let other = other.map(|other| PollFd::from_borrowed_fd(other, PollFlags::IN));
+        let mut all: Vec<PollFd<'_>> = std::iter::once(own).chain(other).collect();
+        while poll(&mut all, time) == Err(Errno::INTR) {}
+        !all[0].revents().is_empty()
+    }
 }
 
 /// The oldest process whose variable names this path.

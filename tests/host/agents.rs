@@ -6,7 +6,7 @@
 //! file of Claude Code, because a running Claude Code of the person can write the
 //! same file at that moment.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,7 +28,7 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// The agent draws the effect of one key before the next one.
 const BETWEEN_KEYS: Duration = Duration::from_secs(1);
 
-const SESSION: &str = "worker-host-test";
+pub const SESSION: &str = "worker-host-test";
 
 const BRIEF: &str = "## Order\n\nWhich color does a clear sky have at noon? Answer with one word \
                      in capital letters.\n\n## Done when\n\nYou gave the word.\n";
@@ -48,7 +48,7 @@ fn in_the_home(path: &str) -> PathBuf {
 
 /// The settings of the profile. The agent must report its events to the program of
 /// the test, which is on no `PATH`.
-fn settings_for_the_test(agent: &str) -> Value {
+pub fn settings_for_the_test(agent: &str) -> Value {
     let profile = profile_of(agent);
     let settings = profile["settings"]["text"].as_str().unwrap();
     let mut settings: Value = serde_json::from_str(settings).unwrap();
@@ -197,7 +197,7 @@ fn the_program_must_start(stage: &Stage, agent: &str) {
 }
 
 /// The session of the test in its tab.
-struct Watched<'a> {
+pub struct Watched<'a> {
     stage: &'a Stage,
     /// The file with the settings that report the events.
     settings: &'a Path,
@@ -209,7 +209,7 @@ impl Watched<'_> {
     /// Look at the screen, and fail with the last text where the tab is gone. A
     /// screen that nobody can read at this moment gives nothing.
     #[track_caller]
-    fn screen(&self) -> Option<(Value, String)> {
+    pub fn screen(&self) -> Option<(Value, String)> {
         let windows = self.stage.windows();
         let mut tabs = windows.iter().flat_map(|window| {
             let tabs = window["tabs"].as_array().unwrap().iter();
@@ -237,7 +237,7 @@ impl Watched<'_> {
     }
 
     /// What a failure tells.
-    fn seen(&self) -> String {
+    pub fn seen(&self) -> String {
         let (state, last) = (self.state(), self.last.borrow());
         format!(
             "`list` gives the state `{state}`. {} The last text on the screen:\n{last}",
@@ -251,7 +251,7 @@ impl Watched<'_> {
         let settings = fs::read(self.settings).unwrap_or_default();
         let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
         let command = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
-        let program = command.as_str().and_then(|text| text.split('\'').nth(1));
+        let program = command.as_str().and_then(|text| text.rsplit('\'').nth(1));
         let program = program.unwrap_or("");
         let is_there = if Path::new(program).is_file() {
             "exists"
@@ -262,7 +262,7 @@ impl Watched<'_> {
         format!("`{file}` names the program `{program}`, which {is_there} outside a sandbox.")
     }
 
-    fn state(&self) -> String {
+    pub fn state(&self) -> String {
         let list = self.stage.program().args(["list", "--json"]).output();
         let list = list.unwrap();
         let list: Value = serde_json::from_slice(&list.stdout).unwrap_or_default();
@@ -283,7 +283,7 @@ impl Watched<'_> {
     /// Claude Code asks about each new folder, and its first choice is `No`. It
     /// reads no key directly after its start, so a look follows each key.
     #[track_caller]
-    fn wait_for_the_start(&self) -> String {
+    pub fn wait_for_the_start(&self) -> String {
         let start = Instant::now();
         let mut key = Instant::now();
         loop {
@@ -317,12 +317,19 @@ impl Watched<'_> {
     }
 }
 
-fn one_answer_of(agent: &str) {
-    // The first value drops last.
-    let conversations = OnceCell::new();
+/// A session in its tab. The fields drop in this order.
+pub struct Opened {
+    pub stage: Stage,
+    conversations: Conversations,
+    /// The file with the settings that report the events.
+    settings: PathBuf,
+}
+
+/// Open a session with this agent and these settings. The project has more settings
+/// of its own.
+pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened {
     let mut stage = Stage::new();
     let profile = profile_of(agent);
-    let settings = settings_for_the_test(agent);
     let file = if agent == "claude-session" {
         let file = in_the_home(profile["settings"]["file"].as_str().unwrap());
         // The settings count only in a profile beside their folder.
@@ -331,14 +338,19 @@ fn one_answer_of(agent: &str) {
         stage.use_the_real_places();
         let created = stage.created.file(&file, &settings.to_string());
         created.unwrap_or_else(|why| panic!("{why}"));
-        write_the_project(&stage, json!({}));
         file
     } else {
-        write_the_project(&stage, settings);
+        of_the_project["hooks"] = settings["hooks"].clone();
         stage.path("project/.claude/settings.json")
     };
-    let own = Conversations::of(agent, &stage.path("project"));
-    let conversations = conversations.get_or_init(|| own);
+    write_the_project(&stage, of_the_project);
+    let conversations = Conversations::of(agent, &stage.path("project"));
+    let mut opened = Opened {
+        stage,
+        conversations,
+        settings: file,
+    };
+    let stage = &mut opened.stage;
     let folder = stage.path("config/agents-army");
     fs::create_dir(&folder).unwrap();
     let text = format!(
@@ -351,55 +363,66 @@ fn one_answer_of(agent: &str) {
     fs::write(&brief, BRIEF).unwrap();
     // The service takes the kitty of the test from its start, so it starts again.
     stage.start_the_service();
-    the_program_must_start(&stage, agent);
+    the_program_must_start(stage, agent);
     stage.stop_the_service();
     stage.open_the_first_window();
     stage.start_the_service();
 
+    let name = format!("--name={SESSION}");
+    let words = ["open", "worker", "--tab", &name, "--agent", agent];
     let mut open = stage.program();
-    open.args([
-        "open",
-        "worker",
-        "--tab",
-        &format!("--name={SESSION}"),
-        "--agent",
-        agent,
-    ]);
-    open.arg("--brief")
-        .arg(&brief)
-        .current_dir(stage.path("project"));
-    let opened = open.output().unwrap();
-    assert!(opened.status.success(), "{opened:?}");
+    open.args(words).arg("--brief").arg(&brief);
+    let done = open.current_dir(stage.path("project")).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+    opened
+}
 
-    let watched = Watched {
-        stage: &stage,
-        settings: &file,
-        last: RefCell::default(),
-    };
-    let id = watched.wait_for_the_start();
-    assert_ne!(id, "");
-
-    // The event of the first message starts the work, and its end stops it.
-    let mut seen = vec!["starting".to_owned()];
-    let start = Instant::now();
-    while !(seen.contains(&"working".to_owned()) && seen.last().unwrap() == "idle") {
-        let now = watched.state();
-        if seen.last() != Some(&now) {
-            seen.push(now);
+impl Opened {
+    pub fn watch(&self) -> Watched<'_> {
+        Watched {
+            stage: &self.stage,
+            settings: &self.settings,
+            last: RefCell::default(),
         }
-        let _ = watched.screen();
-        assert!(
-            start.elapsed() < LIMIT,
-            "{agent}, {seen:?}. {}",
-            watched.seen()
-        );
-        thread::sleep(PAUSE);
     }
-    let _ = watched.screen();
-    let shown = watched.last.borrow().contains(ANSWER);
-    assert!(shown, "{agent}, {seen:?}. {}", watched.seen());
+
+    /// The files of the conversation.
+    pub fn conversation_files(&self) -> Vec<PathBuf> {
+        let folders = self.conversations.folders().into_iter();
+        let files = folders.filter_map(|folder| fs::read_dir(folder).ok());
+        files.flatten().flatten().map(|file| file.path()).collect()
+    }
+}
+
+impl Watched<'_> {
+    /// Wait until the first message has its answer.
+    #[track_caller]
+    pub fn wait_for_the_answer(&self) {
+        // The event of the first message starts the work, and its end stops it.
+        let mut seen = vec!["starting".to_owned()];
+        let start = Instant::now();
+        while !(seen.contains(&"working".to_owned()) && seen.last().unwrap() == "idle") {
+            let now = self.state();
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+            let _ = self.screen();
+            assert!(start.elapsed() < LIMIT, "{seen:?}. {}", self.seen());
+            thread::sleep(PAUSE);
+        }
+        let _ = self.screen();
+        let shown = self.last.borrow().contains(ANSWER);
+        assert!(shown, "{seen:?}. {}", self.seen());
+    }
+}
+
+fn one_answer_of(agent: &str) {
+    let opened = open(agent, &settings_for_the_test(agent), json!({}));
+    let watched = opened.watch();
+    assert_ne!(watched.wait_for_the_start(), "");
+    watched.wait_for_the_answer();
     // Without this folder, the end of the test would leave the conversation.
-    assert_eq!(conversations.folders().len(), 1);
+    assert_eq!(opened.conversations.folders().len(), 1);
 }
 
 // VERIFIES agents:profile-adds-an-agent

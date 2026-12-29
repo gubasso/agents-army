@@ -431,6 +431,13 @@ impl Sender {
     }
 }
 
+/// Whether a caller outlived its agent: none stands above it, and the known one of the
+/// session, the first of `line`, runs somewhere else. With no known one, nobody can
+/// tell, for example where the variables of the agent are out of reach.
+pub fn is_an_orphan(agents: &[Sender], line: &[ProcessId], above: &[ProcessId]) -> bool {
+    agents.is_empty() && line.first().is_some_and(|known| !above.contains(known))
+}
+
 /// Whether the innermost of these agents works for another one of them. They
 /// stand from the innermost to the outermost. `last` sent the last event of the
 /// session. `line` holds the agent that is known to run there, and each process
@@ -556,6 +563,15 @@ mod tests {
             &words(&[first]),
         )
         .map(str::to_owned)
+    }
+
+    #[test]
+    fn a_caller_is_an_orphan_only_beside_the_known_agent() {
+        let [one, other] = [4, 9].map(|pid| ProcessId { pid, started: 7 });
+        assert!(is_an_orphan(&[], &[one], &[other]));
+        // The agent stands above the caller, although nobody can read its variables.
+        assert!(!is_an_orphan(&[], &[one], &[other, one]));
+        assert!(!is_an_orphan(&[], &[], &[other]));
     }
 
     #[test]

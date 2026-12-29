@@ -6,7 +6,6 @@ process = ["pi"]
 skills = "~/.agents/skills"
 cannot = [
   "quiet",
-  "message.when_idle",
   "input_line",
   "conversation.skip",
   "tools.menu",
@@ -15,6 +14,7 @@ cannot = [
 
 [message]
 way = "event"
+when_idle = "wait"
 
 [message.answers]
 started = '{ "text": "{message}" }'
@@ -58,7 +58,7 @@ menu = ["select"]
 [settings]
 file = "~/.pi/agent/extensions/agents-army.ts"
 text = '''
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Answer = { text?: string; block?: boolean; reason?: string };
@@ -73,6 +73,7 @@ export default function (pi: ExtensionAPI) {
         timeout: 15000,
       });
       let printed = "";
+      child.stdout.setEncoding("utf8");
       child.stdout.on("data", (part) => (printed += part));
       child.stdin.on("error", () => {});
       child.on("error", () => resolve({}));
@@ -87,31 +88,58 @@ export default function (pi: ExtensionAPI) {
     });
   const message = (text: string) => ({ customType: "agents-army", content: text, display: true });
 
+  // After the end of the session, this instance can send nothing.
+  let isOver = false;
+  const send: ExtensionAPI["sendMessage"] = (own, options) => {
+    if (!isOver) pi.sendMessage(own, options);
+  };
+
+  // Wait in the background for a text, which then starts a turn.
+  let waiting: ChildProcess | undefined;
+  const wait = () => {
+    if (isOver) return;
+    const child = spawn("agents-army", ["message", "wait"], { stdio: ["ignore", "pipe", "ignore"] });
+    let printed = "";
+    waiting = child;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (part) => (printed += part));
+    child.on("error", () => {});
+    child.on("close", () => {
+      if (printed) send(message(printed.trimEnd()), { triggerTurn: true });
+    });
+  };
+
   pi.on("session_start", async (_event, ctx) => {
     const { text } = await tell("started", ctx);
-    if (text) pi.sendMessage(message(text), { deliverAs: "nextTurn" });
+    if (text) send(message(text), { deliverAs: "nextTurn" });
+    wait();
   });
-  pi.on("before_agent_start", async (_event, ctx) => {
-    const { text } = await tell("prompt", ctx);
+  pi.on("before_agent_start", async (event, ctx) => {
+    // A message of an extension starts a turn too, and is no text of the user.
+    const own = { prompt: event.message?.content ?? event.prompt };
+    const { text } = await tell("prompt", ctx, own);
     if (text) return { message: message(text) };
   });
   pi.on("tool_call", async (event, ctx) => {
     const answer = await tell("tool", ctx, { tool: event.toolName, input: event.input });
     if (answer.block) return { block: true, reason: answer.reason };
-    if (answer.text) pi.sendMessage(message(answer.text), { deliverAs: "steer" });
+    if (answer.text) send(message(answer.text), { deliverAs: "steer" });
   });
   pi.on("ui_prompt_start", async (event, ctx) => {
     await tell("needs_user", ctx, { wait: event.kind });
   });
   pi.on("agent_settled", async (_event, ctx) => {
     const { text } = await tell("turn_ended", ctx);
-    if (text) pi.sendMessage(message(text), { triggerTurn: true });
+    if (text) send(message(text), { triggerTurn: true });
+    wait();
   });
   pi.on("session_compact", async (_event, ctx) => {
     const { text } = await tell("compacted", ctx);
-    if (text) pi.sendMessage(message(text), { deliverAs: "steer" });
+    if (text) send(message(text), { deliverAs: "steer" });
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    isOver = true;
+    waiting?.kill();
     await tell("ended", ctx);
   });
 }

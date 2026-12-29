@@ -64,6 +64,8 @@ pub enum Way {
     Command,
     /// Typed into the terminal.
     Terminal,
+    /// Printed by a command that waits in the background, whose end wakes the agent.
+    Wait,
 }
 
 /// How a message arrives.
@@ -297,7 +299,10 @@ impl Profile for Agent {
         field("message.answers.turn_ended", Takes::Text),
         field("message.answers.ended", Takes::Text),
         field("message.answers.compacted", Takes::Text),
-        field("message.when_idle", Takes::OneOf(&["command", "terminal"])),
+        field(
+            "message.when_idle",
+            Takes::OneOf(&["command", "terminal", "wait"]),
+        ),
         field("conversation.files", Takes::Path),
         field("conversation.context_tokens", Takes::TextOrList),
         field("conversation.author", Takes::Text),
@@ -557,7 +562,7 @@ mod tests {
             ("input_line = '(a)(b)'", "one group"),
             ("resume = \"--continue\"", "a list of texts"),
             ("resume = [1]", "a list of texts"),
-            ("message.when_idle = \"event\"", "command, terminal"),
+            ("message.when_idle = \"event\"", "command, terminal, wait"),
             ("tools.path = []", "a list of texts"),
             ("cannot = [\"fly\"]", "`fly`"),
             ("conversation = 1", "a table"),

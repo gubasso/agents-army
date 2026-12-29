@@ -240,7 +240,7 @@ async fn close(service: &Service, listener: UnixListener, socket: &Path, mut cal
     if let Err(error) = files::remove_if_any(socket) {
         tracing::warn!("the socket stays: {error}");
     }
-    service.messages.stop();
+    service.messages.stop(&service.sessions);
     let answers = async {
         while callers.join_next().await.is_some() {}
         while service.messages.moves() {
@@ -263,6 +263,7 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
         _ => return,
     }
     let given = match decode::<Request>(&line) {
+        Ok(Request::Wait) => return messages::wait(&service, &caller, caller_pid, stream).await,
         Ok(request) => handle(&service, &caller, caller_pid, request).await,
         Err(error) => Err(Failure::new(
             Exit::Failed,
@@ -326,10 +327,11 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         Request::Question(asked) => questions::ask(service, caller, pid, asked),
         Request::Answer { id, text } => questions::answer(service, caller, pid, &id, &text).await,
         Request::Assign { id, aide } => questions::assign(service, caller, pid, &id, &aide).await,
-        // `handle` takes these.
+        // `answer` and `handle` take these.
         Request::Event { .. }
         | Request::Message { .. }
         | Request::Messages
-        | Request::ShowMessage { .. } => Ok(Reply::Nothing),
+        | Request::ShowMessage { .. }
+        | Request::Wait => Ok(Reply::Nothing),
     }
 }

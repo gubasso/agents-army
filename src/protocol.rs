@@ -1,7 +1,7 @@
 //! The requests of a command, and the answers of the service.
 //!
 //! A connection carries one request and one answer. Each of them is one line of
-//! JSON.
+//! JSON. Only after the text of a [`Request::Wait`], the caller sends a second line.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,9 @@ pub enum Request {
     Answer { id: String, text: String },
     /// An aide gets a question.
     Assign { id: String, aide: String },
+    /// The next text for the agent of the session. The answer comes when it is
+    /// there, and then the caller says with a [`Receipt`] whether it printed it.
+    Wait,
     /// The agent of the session reports something, in its own words.
     Event { kind: Event, text: String },
 }
@@ -282,17 +285,38 @@ pub struct Failure {
     pub exit: Exit,
 }
 
-/// How a command ends. The number is its exit code.
+/// What a caller did with a text that it waited for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[repr(u8)]
+pub enum Receipt {
+    Printed,
+    NotPrinted,
+}
+
+/// How a command ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Exit {
-    Done = 0,
+    Done,
     /// The command refused or failed.
-    Failed = 1,
-    WrongUse = 2,
+    Failed,
+    WrongUse,
     /// The configuration holds a mistake.
-    Configuration = 78,
+    Configuration,
+    /// The code that the caller of the command chose.
+    Chosen(u8),
+}
+
+impl Exit {
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Done => 0,
+            Self::Failed => 1,
+            Self::WrongUse => 2,
+            Self::Configuration => 78,
+            Self::Chosen(code) => code,
+        }
+    }
 }
 
 impl Failure {

@@ -3,11 +3,13 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rustix::process::Signal;
 use serde_json::Value;
 
 use crate::dashboard;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Background, Doing, Output, Wait, Way, World, never_within,
+    processes, signal, wait_for,
 };
 use crate::times;
 
@@ -512,6 +514,216 @@ fn only_its_two_sides_read_it(world: &World, message: &str, receiver: &Agent, ot
     ] {
         let _ = output.ok().says("Order of your captain: stop");
     }
+}
+
+/// The commands `agents-army message wait` that run now.
+fn waiting_commands() -> Vec<i32> {
+    let words = ["message", "wait"];
+    let waits = |argv: &[String]| argv.windows(2).any(|two| two == words);
+    let all = processes().into_iter();
+    all.filter(|process| waits(&process.argv))
+        .map(|process| process.pid)
+        .collect()
+}
+
+/// A change gives the idle agent one text and starts one turn. Nobody types.
+#[track_caller]
+fn wakes_up(agent: &Agent, text: &str, change: impl FnOnce()) -> String {
+    let _ = agent.wait_until_idle();
+    let turns = agent.turns();
+    let typed = |agent: &Agent| {
+        let all = agent.context().into_iter();
+        all.filter(|entry| entry.role == "user").count()
+    };
+    let before = typed(agent);
+    change();
+    let message = agent.wait_for_message(text);
+    wait_for("end of the turn", || (agent.turns() > turns).then_some(()));
+    assert_eq!(agent.turns(), turns + 1);
+    assert_eq!(typed(agent), before, "a typed text");
+    assert_eq!(count(agent, text), 1);
+    message
+}
+
+/// The turn that a text started goes on until its end, and the next text comes
+/// only then.
+#[track_caller]
+fn turn_after_a_wake_counts(world: &World, captain: &Agent, worker: &Agent) {
+    captain.long_turns(true);
+    let _ = send(worker, "captain-shop", "info: the bell is red");
+    let _ = captain.wait_for_message("the bell is red");
+    world.wait_for_session("captain-shop", "state", "working");
+    let command = captain.start(&["message", "wait"], "");
+    let _ = send(worker, "captain-shop", "info: the bell is loud");
+    never_within(A_MOMENT, "a text or an end during the turn", || {
+        let state = world.session("captain-shop")["state"].clone();
+        let came = count(captain, "the bell is loud") > 0 || command.ended();
+        (state != "working" || came).then_some(state)
+    });
+    captain.end_turn();
+    captain.long_turns(false);
+    if captain.doing() == Doing::Working {
+        captain.end_turn();
+    }
+    let _ = captain.wait_until_idle();
+    world.wait_for_session("captain-shop", "state", "idle");
+    // The answer to the event has the text, or the command that waited.
+    let printed = command.wait().ok().stdout.contains("the bell is loud");
+    assert_eq!(count(captain, "the bell is loud") + usize::from(printed), 1);
+}
+
+/// Another agent inside the session, and an agent that is no session, get no
+/// text and end no waiting command of the session.
+#[track_caller]
+fn only_the_agent_of_the_session_waits(world: &World, captain: &Agent, dir: &Path) {
+    let outside = world.agent_on(world.in_lark(dir, &["robin"]).main());
+    let _ = outside.wait_until_idle();
+    let known: Vec<i32> = world.agents().iter().map(Agent::pid).collect();
+    let ended = captain.start_program(&["robin", "--", "A small question."]);
+    let inner = wait_for("agent inside the session", || {
+        let mut agents = world.agents().into_iter();
+        agents.find(|agent| !known.contains(&agent.pid()))
+    });
+    let _ = inner.wait_until_idle();
+    for agent in [&outside, &inner] {
+        let output = agent.run(&["message", "wait", "--exit-code", "7"]).ok();
+        assert_eq!(output.stdout, "", "{output}");
+    }
+    inner.end();
+    let _ = ended.wait();
+    outside.end();
+}
+
+/// A newer command ends the older one. It prints the text in the form of each
+/// message, and ends with 0 when it gives no other code.
+#[track_caller]
+fn newest_command_gets_the_text(captain: &Agent, worker: &Agent) {
+    let one_is_left = |before: &[i32]| {
+        wait_for("one waiting command alone", || {
+            let now = waiting_commands();
+            (now.len() == 1 && now != before).then_some(now)
+        })
+    };
+    // Nothing shows which of two commands is the newer one, until it ended the
+    // other one.
+    let words = ["message", "wait", "--exit-code", "9"];
+    interrupt_the_wait();
+    let two = [captain.start(&words, ""), captain.start(&words, "")];
+    wait_for("end of the older command", || {
+        two.iter().any(Background::ended).then_some(())
+    });
+    let first = one_is_left(&[]);
+    let newest = captain.start(&["message", "wait"], "");
+    let _ = one_is_left(&first);
+    for older in two {
+        let output = older.wait().ok();
+        assert_eq!(output.stdout, "", "{output}");
+    }
+    let _ = send(worker, "captain-shop", "info: the bell is old");
+    let output = newest.wait().ok();
+    let first = output.stdout.lines().next().unwrap_or_default();
+    assert!(first.starts_with("[message "), "{output}");
+    assert!(first.contains(" from worker-shop, worker"), "{output}");
+    assert_eq!(output.stdout.lines().nth(1), Some("info: the bell is old"));
+}
+
+/// End the waiting command of the idle agent, as an interrupt of the user does.
+#[track_caller]
+fn interrupt_the_wait() {
+    let command = wait_for("waiting command", || waiting_commands().pop());
+    signal(command, Signal::KILL);
+    wait_for("end of the command", || {
+        waiting_commands().is_empty().then_some(())
+    });
+}
+
+// VERIFIES messages:idle-session-wakes-up
+#[test]
+fn idle_session_wakes_up() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").way(Way::EventOrWait));
+    world.configure("[ranks.captain]\nagent = \"robin\"\n");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let task = [
+        "task",
+        "add",
+        "fix-bell",
+        "--summary",
+        "The bell.",
+        "--order",
+        "Repair it.",
+        "--done-when",
+        "It rings.",
+    ];
+    let _ = captain.run(&task).ok();
+    let _ = captain
+        .run(&["task", "start", "fix-bell", "--new-worker"])
+        .ok();
+    let shown = captain
+        .run(&["task", "show", "fix-bell", "--json"])
+        .ok()
+        .json();
+    let name = shown["task"]["session"].as_str().unwrap().to_owned();
+    let reporter = world.agent(&name);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+
+    // The user began a text, and it stays.
+    let terminal = world.terminal.tab_of("captain-shop");
+    terminal.main().keys("please also");
+    terminal.main().shows("> please also");
+    let report = ["task", "report", "--result", "-"];
+    let message = wakes_up(&captain, "The bell rings.", || {
+        let _ = reporter.run_with_stdin(&report, "The bell rings.\n").ok();
+    });
+    assert!(message.starts_with("[message "), "{message}");
+    assert!(message.contains(&name), "{message}");
+    terminal.main().shows("> please also");
+    world.wait_for_session("captain-shop", "state", "idle");
+
+    // Each text of the program wakes the session, also after another one.
+    let _ = wakes_up(&captain, "the bell is blue", || {
+        let _ = send(&worker, "captain-shop", "info: the bell is blue");
+    });
+    let question = captain.ask("Which bell?");
+    let _ = wakes_up(&captain, &format!("[answer to {question} from "), || {
+        let _ = world.user(&["answer", &question, "1"]).ok();
+    });
+    turn_after_a_wake_counts(&world, &captain, &worker);
+
+    only_the_agent_of_the_session_waits(&world, &captain, &shop.dir);
+    let _ = wakes_up(&captain, "the bell is small", || {
+        let _ = send(&worker, "captain-shop", "info: the bell is small");
+    });
+    wait_for("waiting command", || waiting_commands().pop());
+    world.service.crash();
+    world.service.wait_until_ready();
+    let _ = wakes_up(&captain, "the bell is back", || {
+        let _ = send(&worker, "captain-shop", "info: the bell is back");
+    });
+
+    // An interrupt ends the waiting command, and the next event has the text.
+    let _ = captain.wait_until_idle();
+    interrupt_the_wait();
+    let _ = send(&worker, "captain-shop", "info: the bell is late");
+    never_within(A_MOMENT, "a text with no event", || {
+        (count(&captain, "the bell is late") > 0).then_some(())
+    });
+    captain.start_turn("Go on.");
+    let _ = captain.wait_for_message("the bell is late");
+    captain.end_turn();
+    assert_eq!(count(&captain, "the bell is late"), 1);
+    newest_command_gets_the_text(&captain, &worker);
+
+    // No command waits for an agent that ended.
+    let _ = captain.wait_until_idle();
+    captain.start_turn("Go on.");
+    captain.end_turn();
+    wait_for("waiting command", || waiting_commands().pop());
+    captain.end();
+    wait_for("end of the command", || {
+        waiting_commands().is_empty().then_some(())
+    });
 }
 
 // VERIFIES messages:sender-is-shown

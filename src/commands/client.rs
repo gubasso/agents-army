@@ -44,9 +44,12 @@ pub fn ask(
     }))
 }
 
+/// The variable that names the socket of a session.
+pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
+
 /// The socket of the session that runs this command, or `None` for the user.
 pub fn own_socket() -> Option<PathBuf> {
-    let socket = std::env::var_os("AGENTS_ARMY_SOCKET")?;
+    let socket = std::env::var_os(SOCKET)?;
     (!socket.is_empty()).then(|| socket.into())
 }
 

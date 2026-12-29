@@ -12,6 +12,7 @@ mod rules;
 mod service;
 mod sessions;
 mod usage;
+mod wait;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

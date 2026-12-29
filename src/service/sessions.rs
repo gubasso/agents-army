@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::sleep;
 
@@ -34,6 +34,8 @@ pub struct Sessions {
     runtime: PathBuf,
     sender: mpsc::Sender<Connection>,
     listeners: RefCell<BTreeMap<SessionId, AbortHandle>>,
+    /// Tells each change to who waits for one.
+    changes: watch::Sender<()>,
 }
 
 impl Sessions {
@@ -43,6 +45,7 @@ impl Sessions {
             runtime: runtime.to_owned(),
             sender,
             listeners: RefCell::default(),
+            changes: watch::Sender::default(),
         }
     }
 
@@ -83,7 +86,24 @@ impl Sessions {
 
     /// Make all of these changes, or none of them.
     pub fn commit(&self, changes: &[Change]) -> Result<(), StateError> {
-        self.state.borrow_mut().commit(changes)
+        let done = self.state.borrow_mut().commit(changes);
+        self.tell_a_change();
+        done
+    }
+
+    /// Each change from now on. A look at the state after it sees the change.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changes.subscribe()
+    }
+
+    /// Tell a change that no file of the state holds.
+    pub fn tell_a_change(&self) {
+        self.changes.send_replace(());
+    }
+
+    /// One session as it is now.
+    pub fn one(&self, id: &SessionId) -> Result<Option<Session>, StateError> {
+        self.read(&file_of(id).display().to_string())
     }
 
     fn save(&self, session: &Session) -> Result<(), StateError> {
@@ -120,8 +140,7 @@ impl Sessions {
         if let Err(error) = files::remove_folder(folder) {
             tracing::warn!("`{}` stays: {error}", folder.display());
         }
-        let change = Change::Remove(file_of(&session.id));
-        self.state.borrow_mut().commit(&[change])
+        self.commit(&[Change::Remove(file_of(&session.id))])
     }
 
     /// An id that no session has, greater than each other one.

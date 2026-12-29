@@ -11,7 +11,8 @@ use crate::domain::question::WantedAction;
     disable_help_subcommand = true,
     override_usage = "agents-army message <SESSION> <TEXT>\n       \
                       agents-army message show <ID>\n       \
-                      agents-army message list [--json]",
+                      agents-army message list [--json]\n       \
+                      agents-army message wait [--exit-code <CODE>]",
     after_help = "\
 Exit codes:
   0  the message is on its way, or it waits for its receiver
@@ -52,6 +53,20 @@ Exit codes:
         /// Print JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Wait until a text is there for this session and no turn runs, and print it. It
+    /// is for an agent that wakes up when a command in the background ends.
+    #[command(after_help = "\
+Exit codes:
+  0  no text comes: a turn started, the session ended or has a new process, a newer
+     `message wait` runs, or the caller is not the agent of a session
+  1  the text was not printed
+  2  wrong use
+With a text, the command ends with the code of `--exit-code`.")]
+    Wait {
+        /// The exit code after a text, from 0 to 255.
+        #[arg(long, value_name = "CODE", default_value_t = 0)]
+        exit_code: u8,
     },
 }
 

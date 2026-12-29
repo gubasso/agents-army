@@ -6,7 +6,6 @@ quiet = ['--settings={ "preferredNotifChannel": "notifications_disabled" }']
 process = ["claude", "claude.exe"]
 skills = "~/.claude/skills"
 cannot = [
-  "message.when_idle",
   "message.answers.compacted",
   "input_line",
   "conversation.context_tokens",
@@ -21,12 +20,14 @@ args = ["--version"]
 
 [message]
 way = "event"
+when_idle = "wait"
 
+# `Interrupt` and `StopFailure` ignore an answer, so the end of a turn gives none. The
+# text then comes with `message wait` or with the next event.
 [message.answers]
 started = '{ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "{message}" } }'
 prompt = '{ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "{message}" } }'
 tool = '{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": "{message}" } }'
-turn_ended = '{ "hookSpecificOutput": { "hookEventName": "Stop", "additionalContext": "{message}" } }'
 
 [conversation]
 files = "~/.claude/projects/*/{conversation}.jsonl"
@@ -66,6 +67,12 @@ text = '''
           {
             "type": "command",
             "command": "agents-army event started"
+          },
+          {
+            "type": "command",
+            "command": "agents-army message wait --exit-code 2",
+            "asyncRewake": true,
+            "timeout": 2000000
           }
         ]
       }
@@ -117,6 +124,12 @@ text = '''
           {
             "type": "command",
             "command": "agents-army event turn_ended"
+          },
+          {
+            "type": "command",
+            "command": "agents-army message wait --exit-code 2",
+            "asyncRewake": true,
+            "timeout": 2000000
           }
         ]
       }

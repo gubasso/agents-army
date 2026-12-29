@@ -13,5 +13,5 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let exit = commands::run(std::env::args_os().collect());
-    ExitCode::from(exit as u8)
+    ExitCode::from(exit.code())
 }

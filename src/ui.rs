@@ -58,6 +58,15 @@ pub fn text(text: &str) -> Result<(), Failure> {
     }
 }
 
+/// Print a text on stdout, and say whether a reader was there for it.
+pub fn text_for_a_reader(text: &str) -> io::Result<bool> {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        done => done.map(|()| true),
+    }
+}
+
 /// Print one object with the version of its form.
 pub fn json(content: &impl Serialize) -> Result<(), Failure> {
     let object = Versioned {

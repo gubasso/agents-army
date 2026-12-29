@@ -479,3 +479,46 @@ fn the_configuration_keeps_the_entries_of_the_agents() {
     world.disable_agent("safe");
     assert_eq!(world.read(file), "");
 }
+
+/// The agent waits in the background, and the end of the command starts a turn
+/// with its output. No event tells the start of that turn.
+#[test]
+fn a_command_in_the_background_wakes_the_agent_up() {
+    let world = World::new();
+    record_events(&world);
+    world.install_command("agents-army-wait");
+    let script = world.read("~/../bin/agents-army");
+    let (first, rest) = script.split_once('\n').unwrap();
+    let wait = "[ \"$1 $2\" = \"message wait\" ] && exec agents-army-wait \"$@\"";
+    world.install_shell_program("agents-army", &format!("{wait}\n{rest}"));
+    assert!(first.starts_with("#!"), "{first}");
+    world.install_agent(&AgentProfile::new("robin").way(Way::EventOrWait));
+    let terminal = world.in_terminal(&["robin", "--", "Start."]);
+    let agent = world.agent_on(&terminal);
+    let _ = agent.wait_until_idle();
+    // One command after the start, and one after the turn.
+    let command = wait_for("second waiting command", || {
+        world.command_starts("agents-army-wait").into_iter().nth(1)
+    });
+    assert_eq!(command.argv()[1..], ["message", "wait", "--exit-code", "7"]);
+    let turns = agent.turns();
+    command.print("The bell rings.\n");
+    command.end(7);
+    let _ = agent.wait_for_message("The bell rings.");
+    wait_for("end of the turn", || {
+        (agent.turns() == turns + 1).then_some(())
+    });
+    let prompts = event_names(&world);
+    let prompts = prompts.iter().filter(|name| *name == "prompt");
+    assert_eq!(prompts.count(), 1);
+
+    // Another exit code starts no turn.
+    let command = wait_for("third waiting command", || {
+        world.command_starts("agents-army-wait").into_iter().nth(2)
+    });
+    command.print("Nothing.\n");
+    command.end(0);
+    crate::support::never_within(std::time::Duration::from_millis(500), "a turn", || {
+        (agent.turns() != turns + 1).then_some(())
+    });
+}

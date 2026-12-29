@@ -36,6 +36,7 @@ pub fn message(args: MessageArgs) -> Result<Exit, Failure> {
     match args.command {
         Some(MessageCommand::Show { id }) => show(id),
         Some(MessageCommand::List { json }) => list(json),
+        Some(MessageCommand::Wait { exit_code }) => super::wait::run(exit_code),
         None => send(
             args.session.unwrap_or_default(),
             args.text.unwrap_or_default(),

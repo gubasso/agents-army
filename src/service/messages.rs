@@ -7,6 +7,7 @@
 
 mod delivery;
 mod typing;
+mod waiting;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +30,7 @@ use crate::domain::text::visible;
 use crate::protocol::{Answer, Exit, Failure, ListedMessage, Reply, Sent, ShownMessage};
 
 pub use delivery::{note, watch};
+pub use waiting::{set_the_turn, wait};
 
 const NOT_SENT: &str = "The message was not sent.";
 const NOT_SHOWN: &str = "The messages were not shown.";
@@ -47,6 +49,9 @@ pub struct Messages {
     pauses: RefCell<BTreeMap<PartyId, delivery::Pause>>,
     /// How many events of each agent arrived since the start of the service.
     events: RefCell<BTreeMap<PartyId, u64>>,
+    /// The newest `message wait` of each session, by its number.
+    waits: RefCell<BTreeMap<PartyId, u64>>,
+    last_wait: Cell<u64>,
     wake: Notify,
     stops: Cell<bool>,
 }
@@ -69,6 +74,8 @@ impl Messages {
             busy: RefCell::default(),
             pauses: RefCell::default(),
             events: RefCell::default(),
+            waits: RefCell::default(),
+            last_wait: Cell::default(),
             wake: Notify::new(),
             stops: Cell::new(false),
         })
@@ -172,8 +179,9 @@ impl Messages {
     }
 
     /// Start no other hand-over.
-    pub fn stop(&self) {
+    pub fn stop(&self, sessions: &Sessions) {
         self.stops.set(true);
+        sessions.tell_a_change();
     }
 
     /// Count an event. The next hand-over looks again at the agent.

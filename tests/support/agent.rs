@@ -1,5 +1,6 @@
 //! A coding agent with no language model: its profile, and one that runs.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -24,6 +25,9 @@ pub enum Way {
     Event,
     /// With the answer to an event, and typed into the terminal while no turn runs.
     EventOrTerminal,
+    /// With the answer to an event. While no turn runs, `agents-army message wait`
+    /// waits in the background, and its end wakes the agent up.
+    EventOrWait,
     /// Typed into the terminal.
     Terminal,
 }
@@ -124,10 +128,17 @@ impl AgentProfile {
     }
 
     pub(super) fn settings(&self) -> Option<String> {
-        let settings: BTreeMap<&str, String> = self
+        let mut settings: BTreeMap<&str, String> = self
             .events()
             .map(|(event, own)| (own, format!("agents-army event {event}")))
             .collect();
+        if self.way == Way::EventOrWait {
+            for own in ["on_start_wait", "on_stop_wait"] {
+                // The agent wakes up only after this exit code.
+                let command = "agents-army message wait --exit-code 7".to_owned();
+                settings.insert(own, command);
+            }
+        }
         self.settings_installed
             .then(|| serde_json::to_string_pretty(&settings).unwrap_or_default())
     }
@@ -194,6 +205,7 @@ impl AgentProfile {
             Way::Command => "way = \"command\"\n",
             Way::Event => "way = \"event\"\n",
             Way::EventOrTerminal => "way = \"event\"\nwhen_idle = \"terminal\"\n",
+            Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
             Way::Terminal => "way = \"terminal\"\n",
         };
         if self.way == Way::Command {
@@ -515,24 +527,35 @@ impl Agent {
     pub fn start(&self, args: &[&str], stdin: &str) -> Background {
         let mut argv = vec!["agents-army"];
         argv.extend(args);
-        self.start_program(&argv, stdin)
+        self.start_words(&argv, stdin)
+    }
+
+    /// Start another program in the session, and go on.
+    #[track_caller]
+    #[must_use]
+    pub fn start_program(&self, argv: &[&str]) -> Background {
+        self.start_words(argv, "")
     }
 
     /// Run another program in the session.
     #[track_caller]
     #[must_use]
     pub fn run_program(&self, argv: &[&str]) -> Output {
-        self.start_program(argv, "").wait()
+        self.start_words(argv, "").wait()
     }
 
     #[track_caller]
-    fn start_program(&self, argv: &[&str], stdin: &str) -> Background {
+    fn start_words(&self, argv: &[&str], stdin: &str) -> Background {
         let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
         let result = self.fake.send(Order::Run {
             argv: argv.clone(),
             stdin: stdin.to_owned(),
         });
-        Background { argv, result }
+        Background {
+            argv,
+            result,
+            seen: RefCell::default(),
+        }
     }
 
     /// The user writes to the agent, and the turn goes on until
@@ -667,17 +690,28 @@ impl Agent {
 pub struct Background {
     argv: Vec<String>,
     result: mpsc::Receiver<Value>,
+    /// The result that [`Background::ended`] saw.
+    seen: RefCell<Option<Value>>,
 }
 
 impl Background {
+    /// Whether the command ended.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        let mut seen = self.seen.borrow_mut();
+        *seen = seen.take().or_else(|| self.result.try_recv().ok());
+        seen.is_some()
+    }
+
     /// Wait for the end of the command.
     #[track_caller]
     #[must_use]
     pub fn wait(self) -> Output {
-        let result = self
-            .result
-            .recv_timeout(super::world::COMMAND_LIMIT)
-            .unwrap_or_else(|_| panic!("`{}` did not end", self.argv.join(" ")));
+        let result = self.seen.take().unwrap_or_else(|| {
+            self.result
+                .recv_timeout(super::world::COMMAND_LIMIT)
+                .unwrap_or_else(|_| panic!("`{}` did not end", self.argv.join(" ")))
+        });
         let answer: Answer = serde_json::from_value(result)
             .unwrap_or_else(|error| panic!("the result of a command: {error}"));
         Output::new(&self.argv, answer)

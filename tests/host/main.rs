@@ -12,3 +12,4 @@ mod agents;
 mod places;
 mod real_places;
 mod stage;
+mod wakes;
