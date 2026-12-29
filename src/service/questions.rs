@@ -2,12 +2,13 @@
 
 use super::focus::{self, Target};
 use super::items::{NewVersion, must_have_git};
-use super::messages::{caller_of, note};
+use super::messages::{Messages, caller_of, note};
 use super::people::People;
 use super::sessions::{failed, unknown};
+use super::tasks::{self, Drawn, NotDrawn};
 use super::{Caller, Service};
 use crate::adapters::clock;
-use crate::adapters::state::StateError;
+use crate::adapters::state::{Change, StateError};
 use crate::domain::message::{Form, Message};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::question::{
@@ -22,7 +23,13 @@ const NOT_ANSWERED: &str = "The question was not answered.";
 const NOT_ASSIGNED: &str = "Nobody got the question.";
 
 /// `ask`.
-pub fn ask(service: &Service, caller: &Caller, pid: Option<u32>, wanted: Asked) -> Answer {
+pub async fn ask(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+    wanted: Asked,
+    task: Option<&str>,
+) -> Answer {
     let people = People::look(service).map_err(|error| failed(NOT_ASKED, &error))?;
     let asker = caller_of(service, &people, caller, pid, NOT_ASKED)?;
     if asker.id == PartyId::User {
@@ -44,21 +51,42 @@ pub fn ask(service: &Service, caller: &Caller, pid: Option<u32>, wanted: Asked) 
     };
     content.check().map_err(|error| wrong(&content, &error))?;
     must_have_git(NOT_ASKED)?;
-    let question = Question {
-        number: service.questions.new_number(),
-        asker,
-        content,
-        action,
-        at: clock::now(),
-        decision: None,
-        helpers: Vec::new(),
-        notes: Vec::new(),
+    service
+        .questions
+        .numbers
+        .must_find(service, NOT_ASKED)
+        .await?;
+    // Nothing waits from here to the record of the question.
+    let people = People::look(service).map_err(|error| failed(NOT_ASKED, &error))?;
+    let number = service.questions.new_number();
+    let turn = || {
+        let waiting = task.map(|task| tasks::wait_for(service, &people, &asker, task, number));
+        let (task, drawn) = waiting.transpose()?.unzip();
+        let question = Question {
+            number,
+            asker: asker.clone(),
+            content: content.clone(),
+            action: action.clone(),
+            task,
+            at: clock::now(),
+            decision: None,
+            helpers: Vec::new(),
+            notes: Vec::new(),
+        };
+        let id = question.id();
+        let (by, at) = (question.asker.name.clone(), question.at.clone());
+        let Drawn { changes, gone } = drawn.unwrap_or_default();
+        let done = keep_with(service, question, None, (by, at, "a new question"), changes);
+        Ok(done.map(|()| Reply::Asked { id, gone }))
     };
-    let id = question.id();
-    let (by, at) = (question.asker.name.clone(), question.at.clone());
-    keep(service, question, None, (by, at, "a new question"))
-        .map_err(|error| failed(NOT_ASKED, &error))?;
-    Ok(Reply::Asked(id))
+    match tasks::with_the_last_text(NOT_ASKED, turn) {
+        Ok(reply) => Ok(reply),
+        Err(NotDrawn::Problems(problems)) => Ok(Reply::TaskProblems(problems)),
+        Err(NotDrawn::Refused(mut failure)) => {
+            NOT_ASKED.clone_into(&mut failure.what);
+            Err(*failure)
+        }
+    }
 }
 
 fn wrong(content: &Content, error: &NoQuestion) -> Failure {
@@ -185,7 +213,18 @@ fn keep(
     service: &Service,
     question: Question,
     message: Option<Message>,
+    version: (String, String, &str),
+) -> Result<(), StateError> {
+    keep_with(service, question, message, version, Vec::new())
+}
+
+/// The same, together with other changes.
+fn keep_with(
+    service: &Service,
+    question: Question,
+    message: Option<Message>,
     (by, at, what): (String, String, &str),
+    mut changes: Vec<Change>,
 ) -> Result<(), StateError> {
     let drawn = service.items.draw_up(NewVersion {
         id: question.id(),
@@ -194,7 +233,7 @@ fn keep(
         at,
         what: format!("{}: {what}", question.id()),
     })?;
-    let mut changes = service.questions.change(question.number, &question)?;
+    changes.extend(service.questions.change(question.number, &question)?);
     changes.extend(drawn.changes.iter().cloned());
     match message {
         Some(message) => service
@@ -226,16 +265,27 @@ pub async fn answer(
     id: &str,
     text: &str,
 ) -> Answer {
-    let people = People::look(service).map_err(|error| failed(NOT_ANSWERED, &error))?;
-    let user = caller_of(service, &people, caller, pid, NOT_ANSWERED)?;
-    if user.id != PartyId::User {
-        let why = "only the user answers a question";
-        return Err(
-            Failure::new(Exit::Failed, "service/only-the-user", NOT_ANSWERED, why)
-                .next("Wait for the answer. It comes to the session that asked."),
-        );
+    let look = || {
+        let people = People::look(service).map_err(|error| failed(NOT_ANSWERED, &error))?;
+        let user = caller_of(service, &people, caller, pid, NOT_ANSWERED)?;
+        if user.id != PartyId::User {
+            let why = "only the user answers a question";
+            return Err(
+                Failure::new(Exit::Failed, "service/only-the-user", NOT_ANSWERED, why)
+                    .next("Wait for the answer. It comes to the session that asked."),
+            );
+        }
+        Ok((people, user, find(service, id, NOT_ANSWERED)?))
+    };
+    // An answer that nobody takes needs no number for its message.
+    let (.., question) = look()?;
+    if let Some(first) = question.decision {
+        return Ok(Reply::AnsweredBefore(first));
     }
-    let mut question = find(service, id, NOT_ANSWERED)?;
+    let numbers = service.messages.numbers();
+    numbers.must_find(service, NOT_ANSWERED).await?;
+    // Another answer can come in that time.
+    let (people, user, mut question) = look()?;
     if let Some(first) = question.decision {
         return Ok(Reply::AnsweredBefore(first));
     }
@@ -246,7 +296,7 @@ pub async fn answer(
             .next("Give one of its numbers, or the text for an open question.")
     })?;
     let asker = people.now(&question.asker);
-    let message = service.messages.draw_up(
+    let message = Messages::draw_up(
         user.clone(),
         asker.clone(),
         Form::Bare,
@@ -265,6 +315,7 @@ pub async fn answer(
         (user.name, at, "the answer of the user"),
     )
     .map_err(|error| failed(NOT_ANSWERED, &error))?;
+    tasks::tell_the_owners(service);
     let note = note(service, &people, &asker).await;
     Ok(Reply::Answered(Sent {
         id: id.to_owned(),
@@ -282,37 +333,43 @@ pub async fn assign(
     aide: &str,
 ) -> Answer {
     let refused = |why: String| Failure::new(Exit::Failed, "questions/refused", NOT_ASSIGNED, why);
-    let people = People::look(service).map_err(|error| failed(NOT_ASSIGNED, &error))?;
-    let by = caller_of(service, &people, caller, pid, NOT_ASSIGNED)?;
-    let mut question = find(service, id, NOT_ASSIGNED)?;
-    let aide = people
-        .find(aide)
-        .ok_or_else(|| unknown(aide, &people.names(), NOT_ASSIGNED))?;
-    let name = &aide.name;
-    if by.id != PartyId::User && !people.is_the_superior(&by.id, &aide.id) {
-        let why = format!("only the user and the superior of `{name}` give it a question");
-        return Err(refused(why));
-    }
-    if aide.rank != Some(Rank::Aide) {
-        let why = format!("`{name}` is no aide, and only an aide takes over a question");
-        return Err(refused(why).next("Open an aide for it with `agents-army open aide`."));
-    }
-    if question.decision.is_some() {
-        return Err(refused(format!(
-            "the user answered `{}` already",
-            question.id()
-        )));
-    }
-    if question.helpers.iter().any(|one| one.aide.id == aide.id) {
-        return Err(refused(format!("`{name}` has `{}` already", question.id())));
-    }
+    let look = || {
+        let people = People::look(service).map_err(|error| failed(NOT_ASSIGNED, &error))?;
+        let by = caller_of(service, &people, caller, pid, NOT_ASSIGNED)?;
+        let question = find(service, id, NOT_ASSIGNED)?;
+        let aide = people
+            .find(aide)
+            .ok_or_else(|| unknown(aide, &people.names(), NOT_ASSIGNED))?;
+        let name = &aide.name;
+        if by.id != PartyId::User && !people.is_the_superior(&by.id, &aide.id) {
+            let why = format!("only the user and the superior of `{name}` give it a question");
+            return Err(refused(why));
+        }
+        if aide.rank != Some(Rank::Aide) {
+            let why = format!("`{name}` is no aide, and only an aide takes over a question");
+            return Err(refused(why).next("Open an aide for it with `agents-army open aide`."));
+        }
+        if question.decision.is_some() {
+            return Err(refused(format!(
+                "the user answered `{}` already",
+                question.id()
+            )));
+        }
+        if question.helpers.iter().any(|one| one.aide.id == aide.id) {
+            return Err(refused(format!("`{name}` has `{}` already", question.id())));
+        }
+        Ok((people, by, question, aide))
+    };
+    // A refusal needs no number for its message, and the look for one can take a while.
+    look()?;
+    let numbers = service.messages.numbers();
+    numbers.must_find(service, NOT_ASSIGNED).await?;
+    let (people, by, mut question, aide) = look()?;
     let at = clock::now();
     question.give_to(aide.clone(), by.clone(), &at);
     let text = question.for_a_helper(&people.now(&question.asker).name);
     let from = Party::program();
-    let message = service
-        .messages
-        .draw_up(from, aide.clone(), Form::Whole, text);
+    let message = Messages::draw_up(from, aide.clone(), Form::Whole, text);
     keep(
         service,
         question,
@@ -344,7 +401,7 @@ pub fn take_back(service: &Service, aide: &Party) {
         // The user gets no message, and reads it in the item.
         let news = (by.id != PartyId::User).then(|| {
             let program = Party::program();
-            service.messages.draw_up(program, by, Form::Message, text)
+            Messages::draw_up(program, by, Form::Message, text)
         });
         let version = (Party::program().name, at, "its aide did not start");
         if let Err(error) = keep(service, question, news, version) {

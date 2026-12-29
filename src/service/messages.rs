@@ -11,10 +11,14 @@ mod waiting;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::Notify;
+use tokio::time::sleep;
 
+use super::numbers::Numbers;
 use super::people::People;
 use super::records::Records;
 use super::sessions::{Sessions, failed, unknown};
@@ -34,6 +38,12 @@ use crate::protocol::{Answer, Exit, Failure, ListedMessage, Reply, Sent, ShownMe
 pub use delivery::{note, watch};
 pub use waiting::{set_the_turn, wait};
 
+/// The folder of the state with the messages of the program that wait for a number.
+pub const WITHOUT_A_NUMBER: &str = "messages-without-a-number";
+
+/// The pause after a look that did not find the last number.
+const AFTER_A_LOOK: Duration = Duration::from_secs(30);
+
 const NOT_SENT: &str = "The message was not sent.";
 const NOT_SHOWN: &str = "The messages were not shown.";
 
@@ -45,6 +55,9 @@ pub type Handed = Vec<(u64, Delivery)>;
 
 pub struct Messages {
     records: Records<Message>,
+    without_a_number: Records<Message>,
+    /// A message waits for a number.
+    one_waits: Notify,
     /// Who gets a message through a command or the terminal now.
     busy: RefCell<BTreeSet<PartyId>>,
     /// When the next try can start, after one that ended without a hand-over.
@@ -60,7 +73,7 @@ pub struct Messages {
 
 impl Messages {
     pub fn load(sessions: &Sessions) -> Result<Self, StateError> {
-        let records = Records::<Message>::load(sessions, "messages")?;
+        let records = Records::<Message>::of_a_letter(sessions, "messages", 'm')?;
         let cut: Vec<Message> = records
             .all()
             .values()
@@ -73,6 +86,8 @@ impl Messages {
         }
         Ok(Self {
             records,
+            without_a_number: Records::load(sessions, WITHOUT_A_NUMBER)?,
+            one_waits: Notify::new(),
             busy: RefCell::default(),
             pauses: RefCell::default(),
             events: RefCell::default(),
@@ -83,10 +98,15 @@ impl Messages {
         })
     }
 
-    /// A message that no change holds yet.
-    pub fn draw_up(&self, from: Party, to: Party, form: Form, text: String) -> Message {
+    /// The numbers of the messages.
+    pub const fn numbers(&self) -> &Numbers {
+        &self.records.numbers
+    }
+
+    /// A message that no change holds yet, and that has no number.
+    pub fn draw_up(from: Party, to: Party, form: Form, text: String) -> Message {
         Message {
-            number: self.records.new_number(),
+            number: 0,
             from,
             to,
             at: clock::now(),
@@ -96,17 +116,50 @@ impl Messages {
         }
     }
 
-    /// Make the change of a new message together with others, and take it.
+    /// Make the change of a new message together with others, take it, and tell its id.
+    /// The caller made sure that a number is there.
+    pub fn send_now(
+        &self,
+        sessions: &Sessions,
+        mut message: Message,
+        mut changes: Vec<Change>,
+    ) -> Result<String, StateError> {
+        message.number = self.records.new_number();
+        let id = message.id();
+        changes.extend(self.records.change(message.number, &message)?);
+        sessions.commit(&changes)?;
+        self.records.set(message.number, message);
+        self.wake.notify_one();
+        Ok(id)
+    }
+
+    /// The same for a message of the program, which waits on the disk while nobody knows
+    /// the last number.
     pub fn send_with(
         &self,
         sessions: &Sessions,
         message: Message,
         mut changes: Vec<Change>,
     ) -> Result<(), StateError> {
-        changes.extend(self.records.change(message.number, &message)?);
+        if self.records.numbers.is_known(sessions) {
+            return self.send_now(sessions, message, changes).map(drop);
+        }
+        let place = self.without_a_number.new_number();
+        changes.extend(self.without_a_number.change(place, &message)?);
         sessions.commit(&changes)?;
-        self.records.set(message.number, message);
-        self.wake.notify_one();
+        self.without_a_number.set(place, message);
+        self.one_waits.notify_one();
+        Ok(())
+    }
+
+    /// Give each message that waits for a number its own one.
+    fn number_each(&self, sessions: &Sessions) -> Result<(), StateError> {
+        let all = self.without_a_number.all().clone();
+        for (place, message) in all {
+            let removal = self.without_a_number.removal(place);
+            self.send_now(sessions, message, vec![removal])?;
+            self.without_a_number.drop_one(place);
+        }
         Ok(())
     }
 
@@ -301,6 +354,26 @@ fn inline_of(configuration: &Configuration) -> Option<usize> {
     value.as_u64()?.try_into().ok()
 }
 
+/// Look for a lost number at the start, and again while a message waits for one.
+pub async fn find_the_numbers(service: Rc<Service>) {
+    let messages = &service.messages;
+    loop {
+        if messages.numbers().find(&service).await
+            && let Err(error) = messages.number_each(&service.sessions)
+        {
+            tracing::error!("a message waits for its number: {error}");
+        }
+        if messages.without_a_number.all().is_empty() {
+            messages.one_waits.notified().await;
+            continue;
+        }
+        tokio::select! {
+            () = messages.numbers().is_back.notified() => {}
+            () = sleep(AFTER_A_LOOK) => {}
+        }
+    }
+}
+
 /// `message <session> <text>`.
 pub async fn send(
     service: &Service,
@@ -309,6 +382,11 @@ pub async fn send(
     to: &str,
     text: &str,
 ) -> Answer {
+    service
+        .messages
+        .numbers()
+        .must_find(service, NOT_SENT)
+        .await?;
     let people = People::look(service).map_err(|error| failed(NOT_SENT, &error))?;
     let from = caller_of(service, &people, caller, pid, NOT_SENT)?;
     let to = people
@@ -317,10 +395,9 @@ pub async fn send(
     let is_the_superior = people.is_the_superior(&from.id, &to.id);
     let text = text_of(text, &from.id, is_the_superior).map_err(not_sent)?;
     let messages = &service.messages;
-    let message = messages.draw_up(from, to.clone(), Form::Message, text);
-    let id = message.id();
-    messages
-        .send_with(&service.sessions, message, Vec::new())
+    let message = Messages::draw_up(from, to.clone(), Form::Message, text);
+    let id = messages
+        .send_now(&service.sessions, message, Vec::new())
         .map_err(|error| failed(NOT_SENT, &error))?;
     let note = note(service, &people, &to).await;
     Ok(Reply::Sent(Sent {
@@ -445,6 +522,13 @@ pub fn forget(service: &Service, session: &Party) {
         .cloned()
         .partition(|message| message.from.id == PartyId::Program);
     drop(all);
+    let waiting = messages.without_a_number.all().clone();
+    for (place, _) in waiting.iter().filter(|(_, one)| one.to.id == session.id) {
+        let removed = messages.without_a_number.remove(&service.sessions, *place);
+        if let Err(error) = removed {
+            tracing::error!("a message to `{}` stays: {error}", session.name);
+        }
+    }
     for message in first {
         if let Err(error) = messages.records.remove(&service.sessions, message.number) {
             tracing::error!("a message of `{}` stays: {error}", session.name);
@@ -457,7 +541,7 @@ pub fn forget(service: &Service, session: &Party) {
             message.id()
         );
         let number = message.id();
-        let news = messages.draw_up(Party::program(), message.from, Form::Message, text);
+        let news = Messages::draw_up(Party::program(), message.from, Form::Message, text);
         // The user sees the message in their list, and that it waits.
         if news.to.id != PartyId::User
             && let Err(error) = messages.send_with(&service.sessions, news, Vec::new())

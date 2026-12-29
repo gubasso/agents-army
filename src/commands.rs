@@ -70,6 +70,8 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
         Command::Ask(args) => messages::ask(args),
         Command::Answer(args) => messages::answer(args),
         Command::Assign(args) => messages::assign(args),
+        Command::Domain(command) => tasks::domain(command),
+        Command::Track(command) => tasks::track(command),
         Command::Task(command) => tasks::run(command),
         Command::Agent(command) => agent::run(command),
         Command::Event(args) => agent::event(&args),

@@ -1,13 +1,14 @@
 //! The records of one kind in the state: one file for each one, and a file with the
 //! last number.
 
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::numbers::Numbers;
 use super::sessions::Sessions;
 use crate::adapters::state::{Change, StateError};
 
@@ -17,16 +18,35 @@ use crate::adapters::state::{Change, StateError};
 pub struct Records<T> {
     folder: &'static str,
     all: RefCell<BTreeMap<u64, T>>,
-    last: Cell<u64>,
+    pub numbers: Numbers,
     /// The numbers of the ones that nobody can read.
     damaged: BTreeSet<u64>,
-    /// Whether the file with the last number can be written. A damaged one stays.
+    /// Whether the file with the last number can be written. A damaged one stays, where
+    /// no id holds the number.
     counts: bool,
 }
 
 impl<T: Serialize + DeserializeOwned> Records<T> {
     /// Read each record. A damaged one stays as it is and stops only itself.
     pub fn load(sessions: &Sessions, folder: &'static str) -> Result<Self, StateError> {
+        let mut own = Self::of_a_letter(sessions, folder, ' ')?;
+        match sessions.read::<u64>(&counter(folder)) {
+            Ok(kept) => own.numbers.raise(kept.unwrap_or(0)),
+            Err(error) => {
+                tracing::error!("{error}");
+                own.counts = false;
+            }
+        }
+        Ok(own)
+    }
+
+    /// The same, where an id holds the letter and the number. Only [`Numbers`] tells
+    /// whether a new one can come.
+    pub fn of_a_letter(
+        sessions: &Sessions,
+        folder: &'static str,
+        letter: char,
+    ) -> Result<Self, StateError> {
         let mut all = BTreeMap::new();
         let mut last = 0;
         let mut damaged = BTreeSet::new();
@@ -49,32 +69,25 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
                 }
             }
         }
-        let (kept, counts) = match sessions.read::<u64>(&counter(folder)) {
-            Ok(kept) => (kept.unwrap_or(0), true),
-            Err(error) => {
-                tracing::error!("{error}");
-                (0, false)
-            }
-        };
         Ok(Self {
             folder,
             all: RefCell::new(all),
-            last: Cell::new(last.max(kept)),
+            numbers: Numbers::new(letter, folder, last),
             damaged,
-            counts,
+            counts: true,
         })
     }
 
     /// A number that no record had before. It counts once the change with it is
     /// made, so one change can hold only one new record of a kind.
     pub const fn new_number(&self) -> u64 {
-        self.last.get() + 1
+        self.numbers.last() + 1
     }
 
     /// The change that writes a record.
     pub fn change(&self, number: u64, record: &T) -> Result<Vec<Change>, StateError> {
         let mut changes = vec![write(self.file(number), record)?];
-        if self.counts && number > self.last.get() {
+        if self.counts && number > self.numbers.last() {
             changes.push(write(counter(self.folder).into(), &number)?);
         }
         Ok(changes)
@@ -82,7 +95,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
 
     /// Take a record whose change was made.
     pub fn set(&self, number: u64, record: T) {
-        self.last.set(self.last.get().max(number));
+        self.numbers.raise(number);
         self.all.borrow_mut().insert(number, record);
     }
 
@@ -94,9 +107,19 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     }
 
     pub fn remove(&self, sessions: &Sessions, number: u64) -> Result<(), StateError> {
-        sessions.commit(&[Change::Remove(self.file(number))])?;
-        self.all.borrow_mut().remove(&number);
+        sessions.commit(&[self.removal(number)])?;
+        self.drop_one(number);
         Ok(())
+    }
+
+    /// The change that removes a record.
+    pub fn removal(&self, number: u64) -> Change {
+        Change::Remove(self.file(number))
+    }
+
+    /// Forget a record whose removal was made.
+    pub fn drop_one(&self, number: u64) {
+        self.all.borrow_mut().remove(&number);
     }
 
     /// Every record by its number. No caller keeps it over a wait.

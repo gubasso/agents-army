@@ -11,9 +11,11 @@ mod doctor;
 mod event;
 mod focus;
 mod health;
+mod host;
 mod items;
 mod list;
 mod messages;
+mod numbers;
 mod open;
 mod pending;
 mod people;
@@ -27,6 +29,7 @@ mod stuck;
 mod tasks;
 
 pub use doctor::InUse;
+pub use host::LIMIT_OF_A_LOOK;
 
 use std::fs;
 use std::path::Path;
@@ -50,7 +53,9 @@ use crate::config::Context;
 use crate::domain::check::Check;
 use crate::domain::question::Question;
 use crate::domain::session::SessionId;
-use crate::protocol::{Answer, Ask, Exit, Failure, Reply, Request, StateFiles, decode, encode};
+use crate::protocol::{
+    Answer, Ask, Exit, Failure, Host, Reply, Request, StateFiles, decode, encode,
+};
 use by_hand::{AllByHand, LastPrograms, Profiles};
 use items::Items;
 use messages::{End, Handed, Messages};
@@ -115,7 +120,10 @@ pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
         let failure = not_started("service/state", error.to_string());
         match error {
             StateError::InUse(_) => failure.next("Stop the other service first."),
-            StateError::File(..) | StateError::Overlap(..) | StateError::Damaged(..) => failure.next(
+            StateError::File(..)
+            | StateError::Overlap(..)
+            | StateError::Damaged(..)
+            | StateError::Changed(..) => failure.next(
                 "Make sure that this user can read and write there, and start the service again.",
             ),
         }
@@ -178,6 +186,12 @@ pub fn wants_notifications(folders: &Folders) -> Result<bool, String> {
     health::notifies(folders)
 }
 
+/// What the command sees on the host, where no service answers.
+pub fn look_at_the_host() -> Result<Host, String> {
+    let tasks = tasks().map_err(|error| error.to_string())?;
+    Ok(tasks.block_on(host::look()))
+}
+
 fn not_started(code: &str, why: String) -> Failure {
     Failure::new(Exit::Failed, code, "The service did not start.", why)
 }
@@ -215,7 +229,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let service = Rc::new(Service {
         folders,
         messages: Messages::load(&sessions).map_err(not_read)?,
-        questions: Records::load(&sessions, "questions").map_err(not_read)?,
+        questions: Records::of_a_letter(&sessions, "questions", 'd').map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,
         seen: SeenAgents::load(&sessions),
         sessions,
@@ -224,6 +238,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         openings: Openings::default(),
         general: OpeningOfTheGeneral::default(),
     });
+    // The last service can end between an answer and this message.
+    tasks::tell_the_owners(&service);
     // A mistake that comes later finds the programs of each profile.
     let _ = Profiles::load(&service);
     let patience = Patience::start();
@@ -235,6 +251,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     spawn_local(stuck::watch_the_silent(service.clone()));
     spawn_local(open::watch_the_failed(service.clone()));
     spawn_local(messages::watch(service.clone()));
+    spawn_local(messages::find_the_numbers(service.clone()));
+    spawn_local(find_the_last_question(service.clone()));
     spawn_local(items::keep_the_history(service.clone()));
     tracing::info!("the service listens on {}", socket.display());
     let mut callers = JoinSet::new();
@@ -260,6 +278,11 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     }
     close(&service, listener, socket, callers).await;
     Ok(())
+}
+
+/// Look at the start for the last number of the questions, where it is lost.
+async fn find_the_last_question(service: Rc<Service>) {
+    service.questions.numbers.find(&service).await;
 }
 
 /// Take no other caller, and give the last answers and the last messages.
@@ -360,13 +383,19 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         Request::Rules { rank, context } => {
             rules::show(folders, rank, &context_of(service, caller, context))
         }
-        Request::Question(asked) => questions::ask(service, caller, pid, asked),
+        Request::Question { asked, task } => {
+            questions::ask(service, caller, pid, asked, task.as_deref()).await
+        }
         Request::Answer { id, text } => questions::answer(service, caller, pid, &id, &text).await,
         Request::Assign { id, aide } => questions::assign(service, caller, pid, &id, &aide).await,
         Request::Tasks { owner, view } => {
             tasks::show(service, caller, pid, owner.as_deref(), &view)
         }
+        Request::ChangeTasks { owner, change } => {
+            tasks::change(service, caller, pid, owner.as_deref(), &change)
+        }
         Request::Health => health::tell(service),
+        Request::Host => Ok(Reply::Host(host::look().await)),
         Request::Files => Ok(Reply::Files(
             health::look_at_the_files(&service.folders).await,
         )),

@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 
 use super::items::{self, NewVersion};
+use super::messages::WITHOUT_A_NUMBER;
 use super::open::{REMEMBERED, Remembered};
 use super::records::counter;
 use super::sessions::{FOLDER as SESSIONS, failed};
@@ -33,6 +34,10 @@ pub fn tell(service: &Service) -> Answer {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         closed: closed.map(|one| one.name.to_string()).collect(),
         notifies: notifies(&service.folders),
+        lost: [&service.questions.numbers, service.messages.numbers()]
+            .into_iter()
+            .filter_map(|numbers| numbers.lost(service))
+            .collect(),
     }))
 }
 
@@ -60,6 +65,13 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     look.records::<Message>("messages");
     look.records::<Question>("questions");
     look.records::<NewVersion>("item-versions");
+    look.records::<Message>(WITHOUT_A_NUMBER);
+    for folder in ["item-versions", WITHOUT_A_NUMBER] {
+        let _ = look.value::<u64>(Path::new(&counter(folder)));
+    }
+    for folder in ["messages", "questions"] {
+        look.last_number(&counter(folder));
+    }
     look.sessions();
     let _ = look.names(Path::new(SCRATCH));
     look.items().await;
@@ -121,7 +133,28 @@ impl Look<'_> {
                 let _ = self.value::<T>(&Path::new(folder).join(name));
             }
         }
-        let _ = self.value::<u64>(Path::new(&counter(folder)));
+    }
+
+    /// The record of a letter. The program writes a new one where this one is damaged.
+    fn last_number(&mut self, record: &str) {
+        let place = self.root.join(record);
+        // The place of its folder has its own report.
+        let is_lost = |error: &io::Error| error.kind() != io::ErrorKind::NotADirectory;
+        let is_damaged = match files::read(&place, u64::MAX) {
+            Ok(text) => text.is_some_and(|text| serde_json::from_slice::<u64>(&text).is_err()),
+            Err(error) => is_lost(&error),
+        };
+        if is_damaged {
+            let place = place.display();
+            self.found.unknown.push(Unknown {
+                place: place.to_string(),
+                text: format!(
+                    "`{place}` is damaged. The program writes a new one at its next start, or \
+                     when something needs a new id"
+                ),
+                next: "Start the service, and run the command again.".to_owned(),
+            });
+        }
     }
 
     fn sessions(&mut self) {
@@ -149,7 +182,7 @@ impl Look<'_> {
             Ok(None) => return,
             Ok(Some(text)) => match read(&text, history.map(History::were_done).as_ref()) {
                 Ok(_) => return,
-                Err(problems) => problems.first().map(|one| one.line),
+                Err(wrong) => wrong.problems.first().map(|one| one.line),
             },
             Err(_) => None,
         };
@@ -182,9 +215,10 @@ impl Look<'_> {
                     }
                     _ => "Run the command again.",
                 };
-                self.found.unknown = Some(Unknown {
-                    place: versions.display().to_string(),
-                    why: error.to_string(),
+                let place = versions.display();
+                self.found.unknown.push(Unknown {
+                    place: place.to_string(),
+                    text: format!("nobody knows it of `{place}`: {error}"),
                     next: next.to_owned(),
                 });
             }

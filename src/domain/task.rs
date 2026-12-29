@@ -1,15 +1,24 @@
 //! The task file of a coordinator: its domains, its tracks, and its tasks.
 
+pub mod change;
 pub mod history;
+pub mod marks;
 mod node;
+mod path;
 pub mod problem;
 pub mod read;
 pub mod ready;
 pub mod restart;
+pub mod write;
+
+pub use node::LARGEST;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+/// The one version of the file.
+const VERSION: u64 = 1;
 
 /// The whole file, with each list in the order of the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -175,6 +184,30 @@ pub fn is_slug(text: &str) -> bool {
 }
 
 impl Task {
+    /// A task that nobody started.
+    pub fn new(id: &str, summary: &str, order: &str, done_when: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            track: None,
+            domain: None,
+            branch: None,
+            agent: None,
+            summary: summary.to_owned(),
+            order: order.to_owned(),
+            done_when: done_when.to_owned(),
+            status: Status::Todo,
+            depends_on: Vec::new(),
+            touches: Vec::new(),
+            waits_for: Vec::new(),
+            session: None,
+            dir: None,
+            note: None,
+            outcome: None,
+            closed_at: None,
+            successor: None,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.status != Status::Closed
     }

@@ -98,6 +98,9 @@ pub struct AskArgs {
     /// Take a text as the answer.
     #[arg(long)]
     pub open: bool,
+    /// The task that waits for the answer. A worker names only its own task.
+    #[arg(long, value_name = "ID")]
+    pub task: Option<String>,
     /// Ask for one action: `retire <session>`, `restart <session>`,
     /// `adopt <session> <rank> <superior> [<agent>]`,
     /// `promote <session> <rank> <superior>`, or `move <session> <superior>`. The

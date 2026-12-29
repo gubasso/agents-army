@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{Agent, AgentProfile, Way, World, never_within};
+use support::{Agent, AgentProfile, Output, Way, World, never_within, wait_for};
 
 const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -113,6 +113,40 @@ fn no_agent_answers() {
     assert_eq!(with(&one, "[answer to"), [""; 0]);
     let _ = world.user(&["answer", &id, "1"]).ok();
     let _ = one.wait_for_message("answer: 1, the first way");
+}
+
+// VERIFIES questions:only-the-user-answers
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_refused_answer_needs_no_number_of_a_message() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    let open = one.ask("Which door?");
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    let _ = one.wait_for_message("answer: 1, the first way");
+    world.service.stop();
+    let folder = world.state_dir().join("messages");
+    fs::write(folder.join("last-number"), "x").unwrap();
+    fs::create_dir(folder.join("77.json")).unwrap();
+    world.start_service();
+    let refused = |shown: Output, cause: &str| {
+        let shown = shown.ends_with(1).error_says(cause);
+        let _ = shown.never_says("last-number");
+    };
+    let again = world.user(&["answer", &id, "2"]);
+    refused(again, "it has the answer `1, the first way` since ");
+    refused(one.run(&["answer", &open, "1"]), "only the user answers");
+    refused(
+        world.user(&["answer", "d99", "1"]),
+        "no question has the id",
+    );
+    // This answer needs a number.
+    let _ = world
+        .user(&["answer", &open, "1"])
+        .ends_with(1)
+        .error_says("last-number");
 }
 
 // VERIFIES chain:caller-is-session-or-user
@@ -294,6 +328,44 @@ fn only_the_first_answer_counts() {
     for wrong in ["d999", "1", "d", "../d1"] {
         let _ = world.user(&["answer", wrong, "1"]).refused();
     }
+}
+
+// VERIFIES questions:only-the-user-answers
+#[test]
+fn of_two_answers_that_wait_for_a_number_only_one_counts() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let id = one.ask("Which way?");
+    let state = world.state_dir();
+    wait_for("the history of the question", || {
+        let branch = state.join("items/.git/refs/heads/items");
+        branch.exists().then_some(())
+    });
+    // The look for the number waits at the gate, and both answers wait for the look.
+    let git = fs::canonicalize(world.path("~").with_file_name("bin").join("git")).unwrap();
+    let gate = world.path("~/gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *batch-check*) read -r word < '{}' ;; esac\nexec '{}' \"$@\"\n",
+        gate.display(),
+        git.display()
+    );
+    world.install_shell_program("git", &script);
+    fs::remove_file(state.join("messages/last-number")).unwrap();
+    let mut calls = ["1", "2"].map(|text| world.command(&["answer", &id, text]).start());
+    never_within(A_MOMENT, "the end of an answer", || {
+        (!calls.iter_mut().all(support::UserRun::runs)).then_some(())
+    });
+    fs::write(&gate, "go\n").unwrap();
+    let mut codes = calls.map(|call| call.wait().code);
+    codes.sort_unstable();
+    assert_eq!(codes, [0, 1]);
+    let _ = one.wait_for_message("[answer to");
+    never_within(A_MOMENT, "another answer", || {
+        (with(&one, "[answer to").len() != 1).then_some(())
+    });
 }
 
 // VERIFIES questions:authorization-names-one-action

@@ -16,6 +16,7 @@ use crate::domain::question::{Content, Decision, WantedAction};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
 use crate::domain::session::{Event, Instructions, SessionId, State};
+use crate::domain::task::change::TaskChange;
 use crate::domain::task::ready::{Filter, ListedDomain, ListedTask, ReadyTasks};
 
 /// What a command asks for.
@@ -53,7 +54,11 @@ pub enum Request {
     /// One message in full.
     ShowMessage { id: String },
     /// A question of the caller to the user.
-    Question(Asked),
+    Question {
+        asked: Asked,
+        /// The task that waits for the answer.
+        task: Option<String>,
+    },
     /// The answer of the user.
     Answer { id: String, text: String },
     /// An aide gets a question.
@@ -68,13 +73,32 @@ pub enum Request {
         owner: Option<String>,
         view: TaskView,
     },
+    /// A change of the same file.
+    ChangeTasks {
+        owner: Option<String>,
+        change: TaskChange,
+    },
     /// What only the service knows about itself.
     Health,
+    /// What the service sees on the host, for `doctor`.
+    Host,
     /// The files of the state that nobody can read. The look can take minutes.
     Files,
 }
 
 impl Request {
+    /// Whether the service gives a new id for it.
+    pub const fn needs_an_id(&self) -> bool {
+        matches!(
+            self,
+            Self::Open(_)
+                | Self::Message { .. }
+                | Self::Question { .. }
+                | Self::Answer { .. }
+                | Self::Assign { .. }
+        )
+    }
+
     /// Whether a second try after a lost answer does no work twice.
     pub const fn can_run_twice(&self) -> bool {
         matches!(
@@ -89,6 +113,7 @@ impl Request {
                 | Self::Rules { .. }
                 | Self::Tasks { .. }
                 | Self::Health
+                | Self::Host
                 | Self::Files
         )
     }
@@ -180,8 +205,12 @@ pub enum Reply {
     Sent(Sent),
     Messages(Vec<ListedMessage>),
     Message(ShownMessage),
-    /// The id of a new question.
-    Asked(String),
+    Asked {
+        /// The id of the new question.
+        id: String,
+        /// The comments that the task file lost.
+        gone: Vec<FileProblem>,
+    },
     Answered(Sent),
     /// The first answer, which counts.
     AnsweredBefore(Decision),
@@ -192,7 +221,15 @@ pub enum Reply {
     Ready(ShownReady),
     /// The problems of a task file, also where the caller wants its tasks.
     TaskProblems(Vec<FileProblem>),
+    /// The end of a check. A warning is no problem.
+    CheckedTasks {
+        problems: Vec<FileProblem>,
+        warnings: Vec<FileProblem>,
+    },
+    /// The task file has the change, and it lost these comments.
+    TasksChanged(Vec<FileProblem>),
     Health(Health),
+    Host(Host),
     Files(StateFiles),
     Nothing,
 }
@@ -211,11 +248,12 @@ pub struct ShownReady {
     pub warnings: Vec<String>,
 }
 
-/// A problem of a file that a person can edit, with its fields in their order.
+/// A line of a file that a person can edit, and what is with it, with its fields in their order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileProblem {
     pub file: String,
-    pub line: usize,
+    /// `None` for a problem of the whole file.
+    pub line: Option<usize>,
     pub text: String,
 }
 
@@ -227,21 +265,63 @@ pub struct Health {
     pub closed: Vec<String>,
     /// Whether the user wants notifications, or the mistake that hides it.
     pub notifies: Result<bool, String>,
+    pub lost: Vec<LostNumber>,
+}
+
+/// The last number of a letter that the program does not know now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LostNumber {
+    pub letter: char,
+    /// The file that holds the number.
+    pub record: String,
+    /// The highest number that the program found until now.
+    pub highest: u64,
+    /// The place that nobody can use, and why. `None` while the program looks.
+    pub closed: Option<(String, String)>,
+}
+
+/// What a look at the host found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    pub unit: Unit,
+    pub desktop: Desktop,
+}
+
+/// The unit of the service, with the path of its file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Unit {
+    Installed(String),
+    Missing(String),
+    /// Nobody can read it, for this cause.
+    Closed(String, String),
+    /// Nobody knows its folder.
+    NoFolder,
+}
+
+/// What a look for the service of the desktop notification found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Desktop {
+    ShowsNotifications,
+    /// No service shows a notification. The value tells whether the systemd of the
+    /// user holds a desktop, or why nobody knows it.
+    Silent(Result<bool, String>),
+    /// Why the session bus tells nothing.
+    NoBus(String),
 }
 
 /// What a look at each file of the state found.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateFiles {
     pub damaged: Vec<Damaged>,
-    /// What the look could not reach.
-    pub unknown: Option<Unknown>,
+    /// What the look cannot tell.
+    pub unknown: Vec<Unknown>,
 }
 
-/// A part of the state with a cause outside of it.
+/// A part of the state that nobody has to put back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unknown {
     pub place: String,
-    pub why: String,
+    pub text: String,
     pub next: String,
 }
 

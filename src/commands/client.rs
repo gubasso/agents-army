@@ -2,6 +2,7 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -122,6 +123,51 @@ fn try_as_the_caller(
 /// Ask the service, which must run, on the socket of the caller. The command of a
 /// session waits for one that starts again, and the user gets the error at once.
 pub fn call(
+    socket: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    what: &str,
+) -> Result<Reply, Failure> {
+    if !request.needs_an_id() {
+        return call_with_patience(socket, request, limit, what);
+    }
+    after_the_silence(
+        || tell_a_look_for_a_number(socket),
+        || call_with_patience(socket, request, limit, what),
+    )
+}
+
+/// Say that the service looks for the last number of a letter, where it does so now.
+fn tell_a_look_for_a_number(socket: &Path) {
+    let health = try_as_the_caller(socket, &Request::Health, Some(SILENCE), "");
+    let Tried::Answered(Ok(Reply::Health(health))) = health else {
+        return;
+    };
+    for lost in health.lost.iter().filter(|lost| lost.closed.is_none()) {
+        ui::message(&format!(
+            "The command waits for the service, which looks for the last number of the ids with \
+             the letter `{}`.\n",
+            lost.letter
+        ));
+    }
+}
+
+/// Do a work, and call `tell` where it takes more than a second.
+pub fn after_the_silence<T>(tell: impl FnOnce() + Send, work: impl FnOnce() -> T) -> T {
+    let (done, is_done) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            if is_done.recv_timeout(SILENCE) == Err(RecvTimeoutError::Timeout) {
+                tell();
+            }
+        });
+        let result = work();
+        drop(done);
+        result
+    })
+}
+
+fn call_with_patience(
     socket: &Path,
     request: &Request,
     limit: Option<Duration>,

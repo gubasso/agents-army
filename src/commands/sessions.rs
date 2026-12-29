@@ -210,14 +210,14 @@ fn no_folder(what: &str, why: String) -> Failure {
     Failure::new(Exit::Failed, "sessions/no-folder", what, why)
 }
 
-fn current_folder(what: &str) -> Result<PathBuf, Failure> {
+pub fn current_folder(what: &str) -> Result<PathBuf, Failure> {
     std::env::current_dir().map_err(|error| {
         let why = format!("the current folder cannot be read: {error}");
         no_folder(what, why).next("Go to a folder that exists.")
     })
 }
 
-fn text_of(folder: &Path, what: &str) -> Result<String, Failure> {
+pub fn text_of(folder: &Path, what: &str) -> Result<String, Failure> {
     folder.to_str().map(str::to_owned).ok_or_else(|| {
         let why = format!("the name of the folder is no UTF-8: {}", folder.display());
         no_folder(what, why).next("Give the folder another name.")

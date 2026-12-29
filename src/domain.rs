@@ -7,6 +7,7 @@ pub mod duration;
 pub mod enabled;
 pub mod gap;
 pub mod home;
+pub mod id;
 pub mod item;
 pub mod keyboard;
 pub mod message;

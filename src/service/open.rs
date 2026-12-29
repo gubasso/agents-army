@@ -14,6 +14,7 @@ use tokio::time::sleep;
 
 use super::config::missing;
 use super::focus;
+use super::messages::Messages;
 use super::messages::{caller_of, known};
 use super::people::{People, of_a_session as party_of};
 use super::sessions::{Sessions, failed};
@@ -137,6 +138,9 @@ async fn open_one(
         Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
     };
+    // The first message of the session needs an id.
+    let numbers = service.messages.numbers();
+    numbers.must_find(service, NOT_OPENED).await?;
     let variables = environment::of_a_login().await.map_err(|error| {
         refused("sessions/no-environment", error.to_string())
             .next("Start a login shell of your own, and correct what it reports.")
@@ -373,7 +377,7 @@ fn create(
     }
     let not_kept = |error| failed(NOT_OPENED, &error);
     let own = Sessions::change_of(&session).map_err(not_kept)?;
-    let mut first = service.messages.draw_up(
+    let mut first = Messages::draw_up(
         Party::program(),
         party_of(&session),
         Form::Bare,
@@ -383,7 +387,7 @@ fn create(
     first.delivery = Delivery::Arrived;
     let kept = service
         .messages
-        .send_with(&service.sessions, first, vec![own]);
+        .send_now(&service.sessions, first, vec![own]);
     kept.map_err(not_kept)?;
     let made = files::create_empty_folder(&scratch)
         .map_err(at(&scratch))

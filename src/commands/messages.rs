@@ -22,7 +22,7 @@ fn call(request: &Request, what: &str) -> Result<Reply, Failure> {
 
 /// The text of an argument, or of stdin for `-`. The command reads it with the
 /// access of its caller.
-fn text_of(argument: String, what: &str) -> Result<String, Failure> {
+pub fn text_of(argument: String, what: &str) -> Result<String, Failure> {
     if argument != "-" {
         return Ok(argument);
     }
@@ -96,12 +96,14 @@ pub fn ask(args: AskArgs) -> Result<Exit, Failure> {
             is_open: args.open,
         }),
     };
-    match call(&Request::Question(asked), NOT_ASKED)? {
-        Reply::Asked(id) => {
+    let task = args.task;
+    match call(&Request::Question { asked, task }, NOT_ASKED)? {
+        Reply::Asked { id, gone } => {
+            ui::tasks::warn_of(&gone);
             ui::text(&format!("id={id}\n"))?;
             Ok(Exit::Done)
         }
-        _ => Err(client::wrong_answer(NOT_ASKED)),
+        reply => Err(super::tasks::no_tasks(reply, NOT_ASKED)),
     }
 }
 

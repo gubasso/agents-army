@@ -88,6 +88,60 @@ fn an_aide_gets_the_whole_question_once() {
 }
 
 // VERIFIES questions:helper-takes-a-question
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_refused_question_for_an_aide_needs_no_number_of_a_message() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "aide-captain-shop-one", "aide", &shop.dir);
+    let _ = world.open_under(&captain, "aide-captain-shop-two", "aide", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let ended = worker.ask("Which way?");
+    let _ = world.user(&["answer", &ended, "1"]).ok();
+    let open = worker.ask("Which door?");
+    let _ = captain
+        .run(&["assign", &open, "aide-captain-shop-one"])
+        .ok();
+    world.service.stop();
+    let folder = world.state_dir().join("messages");
+    std::fs::write(folder.join("last-number"), "x").unwrap();
+    std::fs::create_dir(folder.join("77.json")).unwrap();
+    world.start_service();
+    for (agent, id, aide, cause) in [
+        (
+            &captain,
+            "d99",
+            "aide-captain-shop-two",
+            "no question has the id",
+        ),
+        (
+            &captain,
+            &open,
+            "aide-captain-shop-three",
+            "no session has the name",
+        ),
+        (&captain, &open, "worker-shop", "is no aide"),
+        (
+            &worker,
+            &open,
+            "aide-captain-shop-two",
+            "the superior of `aide-captain-shop-two`",
+        ),
+        (&captain, &ended, "aide-captain-shop-two", "answered"),
+        (&captain, &open, "aide-captain-shop-one", "already"),
+    ] {
+        let shown = agent.run(&["assign", id, aide]).refused();
+        let _ = shown.error_says(cause).never_says("last-number");
+    }
+    // This one needs a number.
+    let shown = captain
+        .run(&["assign", &open, "aide-captain-shop-two"])
+        .ends_with(1);
+    let _ = shown.error_says("last-number");
+}
+
+// VERIFIES questions:helper-takes-a-question
 #[test]
 fn a_question_leaves_an_aide_that_never_started() {
     let world = World::new();

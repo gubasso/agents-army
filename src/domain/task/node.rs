@@ -39,8 +39,8 @@ pub struct Key {
 /// and each level takes a part of the stack.
 const DEPTH: usize = 16;
 
-/// The most bytes of a text that these limits are for. The caller looks at the size.
-const LARGEST: usize = 2 * 1024 * 1024;
+/// The most bytes of a task file. The caller looks at the size.
+pub const LARGEST: usize = 2 * 1024 * 1024;
 
 /// The most values that aliases can repeat. A few lines can repeat millions. An alias
 /// and the sign before the next one have three bytes, so aliases of single values never
@@ -56,8 +56,9 @@ const KEPT: usize = LARGEST / 2 * 4;
 const TEXT_IN_MIB: usize = 64;
 
 /// The most text that the parser counts. It counts what an escape stands for, such as
-/// three bytes for the two of `\L`. It counts the full name of a tag, which has at most 16
-/// bytes more than `!!str`, for each of the values of the file and of the aliases.
+/// three bytes for the two of `\L`. It counts the full name of each tag in the file too. A
+/// tag of YAML itself, such as `!!str`, has at most 16 bytes more there. A line `%TAG` can
+/// declare a longer name, and many such tags reach the limit with less text.
 const COUNTED_IN_MIB: usize = TEXT_IN_MIB / 2 * 3 + 16;
 
 /// The most text that the parser keeps a second time for the anchors around it. A text

@@ -21,16 +21,59 @@ pub const BY_HAND: u64 = 1024 * 1024;
 /// The content of a file, or `None` where no file is. A pipe, a device, and a
 /// file above the limit are errors, so no path can block the caller.
 pub fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
-    match fs::metadata(path) {
-        Ok(data) => must_be_regular(&data)?,
-        // A link to nothing is a file that nobody can read.
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
+    let read = fs::metadata(path).and_then(|data| {
+        must_be_regular(&data)?;
+        read_open(path, limit)
+    });
+    match read {
+        Ok((content, _)) => Ok(Some(content)),
+        // The file can also go after the first look. A link to nothing is a file that
+        // nobody can read.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => Ok(None),
+        Err(error) => Err(error),
     }
-    let (content, _) = read_open(path, limit)?;
-    Ok(Some(content))
+}
+
+/// Which file a path leads to now, and when it changed last. Each save gives another
+/// one.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    number: u64,
+    size: u64,
+    changed: (i64, i64),
+}
+
+/// The stamp of a file, or `None` where no file is.
+fn stamp(path: &Path) -> io::Result<Option<Stamp>> {
+    match fs::metadata(path) {
+        Ok(data) => Ok(Some(Stamp {
+            device: data.dev(),
+            number: data.ino(),
+            size: data.len(),
+            changed: (data.ctime(), data.ctime_nsec()),
+        })),
+        Err(error) if is_nothing(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Move a file to a place, if the look says that the right file stands there. The look can
+/// take a while. A save that comes during it stops the move, also one with an equal text,
+/// and nothing comes between the last stamp and the move. The result tells whether the
+/// file moved.
+pub fn move_over(
+    new: &Path,
+    place: &Path,
+    look: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
+    // Taken after the look, the stamp would hide a save that came during it.
+    let before = stamp(place)?;
+    if !look()? || stamp(place)? != before {
+        return Ok(false);
+    }
+    fs::rename(new, place)?;
+    Ok(true)
 }
 
 /// Which file a path led to.
@@ -70,9 +113,18 @@ fn read_open(path: &Path, limit: u64) -> io::Result<(Vec<u8>, File)> {
         .read(true)
         .custom_flags(no_wait)
         .open(path)?;
-    must_be_regular(&file.metadata()?)?;
+    let metadata = file.metadata()?;
+    must_be_regular(&metadata)?;
+    if metadata.len() > limit {
+        return Err(too_large(metadata.len(), limit));
+    }
     let content = read_up_to(&file, limit)?;
     Ok((content, file))
+}
+
+fn too_large(size: u64, limit: u64) -> io::Error {
+    let why = format!("it has {size} bytes, which is larger than the limit of {limit} bytes");
+    io::Error::new(io::ErrorKind::FileTooLarge, why)
 }
 
 /// Read to the end, where that comes before the limit.
@@ -274,6 +326,15 @@ pub fn sync_folder(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
+/// Whether something has this name, also a link to nothing.
+pub fn is_taken(path: &Path) -> io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if is_nothing(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Remove a file that can be gone already.
 pub fn remove_if_any(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
@@ -301,6 +362,54 @@ pub fn remove_empty_folder(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // VERIFIES service:damaged-file-stops-only-itself
+    #[test]
+    fn a_file_that_goes_during_its_read_is_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("one.json");
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let errors = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..20_000 {
+                    fs::write(&file, "one").unwrap();
+                    fs::remove_file(&file).unwrap();
+                }
+                ended.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            let mut errors = 0;
+            while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+                errors += usize::from(read(&file, BY_HAND).is_err());
+            }
+            errors
+        });
+        assert_eq!(errors, 0);
+    }
+
+    // VERIFIES tasks:writes-are-checked-first
+    #[test]
+    fn a_save_during_the_look_stops_the_move() {
+        let root = tempfile::tempdir().unwrap();
+        let [place, new, draft] = ["tasks", "new", "draft"].map(|name| root.path().join(name));
+        fs::write(&new, "new").unwrap();
+        fs::write(&draft, "old").unwrap();
+        // Each look finds the text that it wants, and somebody saves the file in it.
+        let stops = |save: &dyn Fn() -> io::Result<()>, left: Option<&str>| {
+            let moved = move_over(&new, &place, || save().map(|()| true));
+            assert!(!moved.unwrap());
+            assert_eq!(fs::read_to_string(&place).ok().as_deref(), left);
+        };
+        stops(&|| fs::write(&place, "old"), Some("old"));
+        // An editor puts another file there, with an equal text.
+        stops(&|| fs::rename(&draft, &place), Some("old"));
+        // Another one writes into the same file.
+        stops(&|| fs::write(&place, "older"), Some("older"));
+        stops(&|| fs::remove_file(&place), None);
+        // The look finds another text.
+        assert!(!move_over(&new, &place, || Ok(false)).unwrap());
+        assert!(move_over(&new, &place, || Ok(true)).unwrap());
+        assert_eq!(fs::read_to_string(&place).unwrap(), "new");
+    }
 
     #[test]
     fn a_star_leads_to_each_fitting_file() {

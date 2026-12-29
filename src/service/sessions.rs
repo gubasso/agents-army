@@ -104,6 +104,11 @@ impl Sessions {
         self.state.borrow_mut().names_in(Path::new(folder))
     }
 
+    /// Give a file that nobody can read another name, and tell that name.
+    pub fn keep_aside(&self, file: &str) -> Result<Option<PathBuf>, StateError> {
+        self.state.borrow_mut().keep_aside(Path::new(file))
+    }
+
     /// Make all of these changes, or none of them.
     pub fn commit(&self, changes: &[Change]) -> Result<(), StateError> {
         let done = self.state.borrow_mut().commit(changes);

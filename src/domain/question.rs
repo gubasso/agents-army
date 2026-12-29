@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::enabled::is_id;
 use super::party::{Party, PartyId};
 use super::rank::Rank;
+use super::session::SessionId;
 use super::text::{in_a_shell, lines_of, visible};
 
 /// The two options of an authorization.
@@ -285,6 +286,16 @@ pub struct Helper {
     pub by: Party,
 }
 
+/// The task that waits for the answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingTask {
+    /// Whose task file it is in.
+    pub owner: SessionId,
+    pub id: String,
+    /// Whether the owner still has to hear that the task is ready.
+    pub is_owed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub number: u64,
@@ -292,6 +303,7 @@ pub struct Question {
     pub content: Content,
     /// What an authorization permits.
     pub action: Option<Action>,
+    pub task: Option<WaitingTask>,
     /// When it was asked, in UTC and in whole seconds.
     pub at: String,
     pub decision: Option<Decision>,
@@ -462,6 +474,7 @@ mod tests {
             asker: party("worker-shop"),
             content,
             action: None,
+            task: None,
             at: "2026-12-28T09:12:00Z".to_owned(),
             decision: None,
             helpers: Vec::new(),

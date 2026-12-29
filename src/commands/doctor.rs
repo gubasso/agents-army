@@ -15,7 +15,7 @@ use crate::service::InUse;
 use crate::{service, ui};
 
 /// How long the check waits for a service that hangs.
-const LIMIT: Duration = Duration::from_secs(2);
+const LIMIT: Duration = Duration::from_secs(10);
 
 const NOT_CHECKED: &str = "The configuration was not checked.";
 

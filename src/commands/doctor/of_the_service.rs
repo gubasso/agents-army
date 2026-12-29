@@ -1,15 +1,15 @@
 //! `doctor service`.
 
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
 use std::time::Duration;
 
 use super::{LIMIT, find_folders, show};
 use crate::adapters::history::LIMIT_OF_A_CHECK;
-use crate::adapters::{files, folders, notifications};
 use crate::commands::client;
 use crate::domain::check::{Check, CheckResult};
-use crate::protocol::{Damaged, Exit, Failure, Health, Reply, Request, StateFiles};
+use crate::protocol::{
+    Damaged, Desktop, Exit, Failure, Health, Host, LostNumber, Reply, Request, StateFiles, Unit,
+    Unknown,
+};
 use crate::{service, ui};
 
 const NOT_CHECKED: &str = "The service was not checked.";
@@ -17,30 +17,79 @@ const NOT_CHECKED: &str = "The service was not checked.";
 /// How long the check waits for the look at the files. The look stops first.
 const LIMIT_OF_THE_FILES: Duration = LIMIT_OF_A_CHECK.saturating_add(Duration::from_secs(30));
 
-/// After this time, the command says what it waits for.
-const SILENCE: Duration = Duration::from_secs(1);
+/// How long the check waits for the looks at the host. They stop first.
+const LIMIT_OF_THE_HOST: Duration = service::LIMIT_OF_A_LOOK.saturating_mul(3);
+
+/// The next step for a service that runs and gives no answer.
+const RESTART: &str = "Restart the service with `agents-army service restart --now`. This command \
+                       ends each running script as `interrupted`.";
 
 /// The version of this command.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Who looked at the host. The command looks only where the service gives no answer,
+/// for the cause in the failure.
+enum Looker {
+    Service,
+    User(Failure),
+    /// The sandbox of a session can hide what is there.
+    Session(Failure),
+}
+
 pub fn run(as_json: bool) -> Result<Exit, Failure> {
-    let health = health();
-    let mut checks = vec![of_the_unit()];
+    let health = with_a_word(LIMIT, "the answer of the service", health);
+    let (host, looker) = with_a_word(LIMIT_OF_THE_HOST, "the look at the host", || host(&health))?;
+    let mut checks = vec![of_the_unit(&host.unit, &looker)];
     checks.extend(of_the_sockets(&health));
     checks.push(of_the_version(&health));
     checks.extend(of_the_files(&health)?);
-    checks.push(of_the_notifications(&health));
+    checks.push(of_the_desktop(&host.desktop, &looker, &wants(&health)));
     show(&checks, as_json)
 }
 
 /// What the service tells about itself, or why it tells nothing.
 fn health() -> Result<Health, Failure> {
-    let socket = client::socket_of_the_caller(NOT_CHECKED)?;
-    let reply = client::call_once(&socket, &Request::Health, Some(LIMIT), NOT_CHECKED)?;
-    let Reply::Health(health) = reply else {
+    let Reply::Health(health) = ask(&Request::Health, LIMIT)? else {
         return Err(client::wrong_answer(NOT_CHECKED));
     };
     Ok(health)
+}
+
+/// What somebody sees on the host.
+fn host(health: &Result<Health, Failure>) -> Result<(Host, Looker), Failure> {
+    let of_the_service = || match ask(&Request::Host, LIMIT_OF_THE_HOST)? {
+        Reply::Host(host) => Ok(host),
+        _ => Err(client::wrong_answer(NOT_CHECKED)),
+    };
+    let health = health.as_ref().map_err(Clone::clone);
+    let failure = match health.and_then(|_| of_the_service()) {
+        Ok(host) => return Ok((host, Looker::Service)),
+        Err(failure) => failure,
+    };
+    let failed = |why| Failure::new(Exit::Failed, "service/runtime", NOT_CHECKED, why);
+    let host = service::look_at_the_host().map_err(failed)?;
+    let looker = if client::own_socket().is_some() {
+        Looker::Session(failure)
+    } else {
+        Looker::User(failure)
+    };
+    Ok((host, looker))
+}
+
+fn ask(request: &Request, limit: Duration) -> Result<Reply, Failure> {
+    let socket = client::socket_of_the_caller(NOT_CHECKED)?;
+    client::call_once(&socket, request, Some(limit), NOT_CHECKED)
+}
+
+/// Whether the user wants notifications, or the mistake that hides it.
+fn wants(health: &Result<Health, Failure>) -> Result<bool, String> {
+    let own_look = |_: &Failure| {
+        let own = find_folders(NOT_CHECKED).map_err(|failure| failure.why)?;
+        service::wants_notifications(&own)
+    };
+    health
+        .as_ref()
+        .map_or_else(own_look, |health| health.notifies.clone())
 }
 
 const fn check(
@@ -59,36 +108,47 @@ const fn check(
     }
 }
 
-fn of_the_unit() -> Check {
-    let of =
-        |result, text, next: Option<&str>| check("unit", result, text, next.map(str::to_owned));
-    let setup = Some("Install the unit with `agents-army setup`.");
-    let Some(unit) = folders::service_unit() else {
-        let text = "nobody knows the folder of the unit, because `HOME` is not set";
-        return of(CheckResult::Failed, text.to_owned(), Some("Set `HOME`."));
-    };
-    let shown = unit.display();
-    match files::read(&unit, files::BY_HAND) {
-        Ok(Some(_)) => of(
-            CheckResult::Ok,
-            format!("systemd has the unit `{shown}`"),
-            None,
+fn of_the_unit(unit: &Unit, looker: &Looker) -> Check {
+    let setup = "Install the unit with `agents-army setup`.";
+    let (text, next) = match unit {
+        Unit::Installed(file) => {
+            let text = format!("systemd has the unit `{file}`");
+            return check("unit", CheckResult::Ok, text, None);
+        }
+        Unit::Missing(file) => (
+            format!("the unit `{file}` is missing, so nothing starts the service"),
+            setup,
         ),
-        Ok(None) => {
-            let text = format!("the unit `{shown}` is missing, so nothing starts the service");
-            of(CheckResult::Failed, text, setup)
-        }
-        Err(error) => {
-            let text = format!("nobody can read the unit `{shown}`: {error}");
-            of(CheckResult::Failed, text, setup)
-        }
+        Unit::Closed(file, why) => (format!("nobody can read the unit `{file}`: {why}"), setup),
+        Unit::NoFolder => (
+            "nobody knows the folder of the unit, because `HOME` is not set".to_owned(),
+            "Set `HOME`.",
+        ),
+    };
+    if let Looker::Session(failure) = looker {
+        return not_seen("unit", &text, failure);
     }
+    check("unit", CheckResult::Failed, text, Some(next.to_owned()))
+}
+
+/// The check of something that a session did not find in its own look. Its sandbox can
+/// hide it.
+fn not_seen(name: &'static str, found: &str, failure: &Failure) -> Check {
+    let text = format!(
+        "only the service can tell this for a session, and {}. In this session, {found}",
+        failure.why
+    );
+    check(name, CheckResult::Skipped, text, next_of(failure))
 }
 
 fn of_the_sockets(health: &Result<Health, Failure>) -> Vec<Check> {
     match health {
         Err(failure) => {
-            let next = failure.next.as_ref().map(ToString::to_string);
+            let next = if *failure.code == *client::NO_ANSWER {
+                Some(RESTART.to_owned())
+            } else {
+                next_of(failure)
+            };
             vec![check(
                 "sockets",
                 CheckResult::Failed,
@@ -143,7 +203,7 @@ fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure>
         Ok(_) => files_of_the_service(),
         Err(failure) => Err(failure.clone()),
     };
-    let found = match with_a_word(look) {
+    let found = match with_a_word(LIMIT_OF_THE_FILES, "the check of the files", look) {
         Ok(found) => found,
         Err(failure) if client::own_socket().is_some() => {
             let text = format!(
@@ -156,13 +216,24 @@ fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure>
         Err(_) => {
             let failed = |why| Failure::new(Exit::Failed, "service/runtime", NOT_CHECKED, why);
             let folders = find_folders(NOT_CHECKED)?;
-            with_a_word(|| service::check_files(&folders)).map_err(failed)?
+            with_a_word(LIMIT_OF_THE_FILES, "the check of the files", || {
+                service::check_files(&folders)
+            })
+            .map_err(failed)?
         }
     };
+    let lost = health.as_ref().map_or(&[][..], |health| &health.lost);
     let mut checks: Vec<Check> = found.damaged.iter().map(of_a_file).collect();
-    checks.extend(found.unknown.map(|unknown| {
-        let text = format!("nobody checked `{}`: {}", unknown.place, unknown.why);
-        check("files", CheckResult::Skipped, text, Some(unknown.next))
+    checks.extend(lost.iter().map(of_a_number));
+    let is_new = |one: &Unknown| lost.iter().all(|lost| lost.record != one.place);
+    checks.extend(found.unknown.into_iter().filter(is_new).map(|unknown| {
+        let others = if found.damaged.is_empty() {
+            "each other file of the state can be read"
+        } else {
+            "the look at the other files is complete"
+        };
+        let text = format!("{others}, and {}", unknown.text);
+        check("files", CheckResult::Note, text, Some(unknown.next))
     }));
     if checks.is_empty() {
         let text = "each file of the state can be read";
@@ -172,35 +243,21 @@ fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure>
 }
 
 fn files_of_the_service() -> Result<StateFiles, Failure> {
-    let socket = client::socket_of_the_caller(NOT_CHECKED)?;
-    let reply = client::call_once(
-        &socket,
-        &Request::Files,
-        Some(LIMIT_OF_THE_FILES),
-        NOT_CHECKED,
-    )?;
-    let Reply::Files(found) = reply else {
+    let Reply::Files(found) = ask(&Request::Files, LIMIT_OF_THE_FILES)? else {
         return Err(client::wrong_answer(NOT_CHECKED));
     };
     Ok(found)
 }
 
-/// Do a long look, and say so where it takes more than a second.
-fn with_a_word<T>(look: impl FnOnce() -> T) -> T {
-    let (done, is_done) = mpsc::channel::<()>();
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            if is_done.recv_timeout(SILENCE) == Err(RecvTimeoutError::Timeout) {
-                let minutes = LIMIT_OF_THE_FILES.as_secs().div_ceil(60);
-                ui::message(&format!(
-                    "The check of the files can take up to {minutes} minutes.\n"
-                ));
-            }
-        });
-        let found = look();
-        drop(done);
-        found
-    })
+/// Do a look that can take long, and say so where it takes more than a second.
+fn with_a_word<T>(limit: Duration, what: &str, look: impl FnOnce() -> T) -> T {
+    let tell = || {
+        let seconds = limit.as_secs();
+        ui::message(&format!(
+            "The command waits up to {seconds} seconds for {what}.\n"
+        ));
+    };
+    client::after_the_silence(tell, look)
 }
 
 fn of_a_file(damaged: &Damaged) -> Check {
@@ -228,41 +285,97 @@ fn of_a_file(damaged: &Damaged) -> Check {
     check("files", CheckResult::Failed, text, Some(next))
 }
 
-fn of_the_notifications(health: &Result<Health, Failure>) -> Check {
-    let why = match notifications::has_a_service(LIMIT) {
-        Ok(true) => {
-            let text = "a service of the desktop notification runs".to_owned();
-            return check("notifications", CheckResult::Ok, text, None);
+/// The last number of a letter that the program does not know now.
+fn of_a_number(lost: &LostNumber) -> Check {
+    let LostNumber {
+        letter,
+        record,
+        highest,
+        closed,
+    } = lost;
+    let start =
+        format!("`{record}` does not tell the last number of the ids with the letter `{letter}`");
+    let (text, next) = match closed {
+        None => (
+            format!("{start}, and the program looks for it now"),
+            format!(
+                "Wait, and run the command again. The program writes `{record}` itself. The \
+                 highest number that it found until now is {highest}."
+            ),
+        ),
+        Some((place, why)) if place == record => (
+            format!("{start}, and nobody can write it: {why}"),
+            format!(
+                "Make sure that this user can write `{record}`. The highest number that the \
+                 program found is {highest}."
+            ),
+        ),
+        Some((place, why)) => (
+            format!(
+                "{start}, so nothing gets a new one. The program cannot read `{place}`: {why}. A \
+                 number there can be higher"
+            ),
+            format!(
+                "Repair `{place}`, or write the last number into `{record}`. The highest number \
+                 that the program found is {highest}."
+            ),
+        ),
+    };
+    check("files", CheckResult::Failed, text, Some(next))
+}
+
+/// What a look at the desktop means. The service looks, because it sends the
+/// notifications.
+fn of_the_desktop(desktop: &Desktop, looker: &Looker, wants: &Result<bool, String>) -> Check {
+    let silent = "no service of the desktop shows a notification";
+    let (result, text, next) = match (desktop, looker) {
+        (Desktop::ShowsNotifications, _) => {
+            let text = "a service of the desktop shows notifications";
+            (CheckResult::Ok, text.to_owned(), None)
         }
-        Ok(false) => "no service of the desktop notification runs".to_owned(),
-        Err(error) => format!("the session bus of the desktop does not answer: {error}"),
-    };
-    let own_look = |_: &Failure| {
-        let own = find_folders(NOT_CHECKED).map_err(|failure| failure.why)?;
-        service::wants_notifications(&own)
-    };
-    let wants = health
-        .as_ref()
-        .map_or_else(own_look, |health| health.notifies.clone());
-    let text = format!("no notification shows: {why}");
-    match wants {
-        Ok(true) => {
+        (Desktop::Silent(_), Looker::Session(failure)) => {
+            return not_seen("notifications", silent, failure);
+        }
+        (Desktop::Silent(_), _) if *wants == Ok(false) => {
+            (CheckResult::Note, silent.to_owned(), None)
+        }
+        (Desktop::Silent(Ok(true) | Err(_)), _) if let Err(mistake) = wants => {
+            let text = format!("{silent}, and nobody knows if you want one: {mistake}");
+            let next = "Run `agents-army doctor config`.";
+            (CheckResult::Note, text, Some(next.to_owned()))
+        }
+        (Desktop::Silent(Ok(true)), _) => {
             let next = "Start one in your desktop session, or set `inbox.notify` to `false`.";
-            check(
-                "notifications",
+            (
                 CheckResult::Failed,
-                text,
+                silent.to_owned(),
                 Some(next.to_owned()),
             )
         }
-        Ok(false) => check("notifications", CheckResult::Note, text, None),
-        Err(mistake) => {
-            let text = format!("{text}, and nobody knows if you want one: {mistake}");
-            let next = Some("Run `agents-army doctor config`.".to_owned());
-            Check {
-                waits_for_the_configuration: true,
-                ..check("notifications", CheckResult::Skipped, text, next)
-            }
+        (Desktop::Silent(Ok(false)), _) => {
+            let text = format!("{silent}, and the systemd of the user knows no desktop");
+            (CheckResult::Note, text, None)
         }
-    }
+        (Desktop::Silent(Err(why)), _) => {
+            let text =
+                format!("{silent}, and the program cannot tell whether a desktop runs: {why}");
+            (CheckResult::Note, text, None)
+        }
+        (Desktop::NoBus(why), Looker::Service) => {
+            let text = format!(
+                "nobody saw whether a notification shows, because the service cannot reach the \
+                 session bus: {why}"
+            );
+            (CheckResult::Note, text, None)
+        }
+        (Desktop::NoBus(why), Looker::User(failure) | Looker::Session(failure)) => {
+            let text = format!(
+                "nobody saw whether a notification shows, because {}, and this command cannot \
+                 reach the session bus: {why}",
+                failure.why
+            );
+            (CheckResult::Skipped, text, next_of(failure))
+        }
+    };
+    check("notifications", result, text, next)
 }

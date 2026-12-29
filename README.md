@@ -75,6 +75,19 @@ target/debug/agents-army task ready --owner captain-shop    # the tasks that can
 target/debug/agents-army task validate --owner captain-shop # each problem with its line
 ```
 
+These commands change the file. Only its owner and you can run them, and you name the owner with `--owner`. Each command keeps your comments. If you remove an entry, its comments go with it, and the command names each one. It writes nothing if the result has a problem. The help of each command names its options:
+
+```bash
+target/debug/agents-army domain add checkout --summary "The cart and the payment."
+target/debug/agents-army track add login --summary "The login." --dir ../shop@login
+target/debug/agents-army task add add-login --summary "Build the login." --order "Build it." --done-when "A user can log in." --track login
+target/debug/agents-army task edit add-login --depends-on draw-page
+target/debug/agents-army task close add-login --outcome cut
+target/debug/agents-army ask "Which method?" --context "Both work." --open --task add-login
+```
+
+The last command asks you a question, and the task waits for your answer.
+
 When something does not work, check the service. A damaged file of the state stops only its own part, and this command names it:
 
 ```bash

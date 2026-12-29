@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::table::{Cell, Color, is_for_a_person, table};
+use crate::config::place;
 use crate::domain::task::ready::{Blocker, ListedDomain, ReadyTask};
 use crate::domain::task::{Status, Task};
 use crate::domain::text::visible;
@@ -145,15 +146,15 @@ pub fn problems(problems: &[FileProblem], as_json: bool) -> Result<(), Failure> 
     super::text(&lines(problems))
 }
 
-/// Print the same lines on stderr.
+/// Print such lines on stderr.
 pub fn warn_of(problems: &[FileProblem]) {
     super::message(&lines(problems));
 }
 
 fn lines(problems: &[FileProblem]) -> String {
     let line = |one: &FileProblem| {
-        let (file, text) = (visible(&one.file), visible(&one.text));
-        format!("{file}:{}: {text}\n", one.line)
+        let place = place(&visible(&one.file), one.line);
+        format!("{place}: {}\n", visible(&one.text))
     };
     problems.iter().map(line).collect()
 }

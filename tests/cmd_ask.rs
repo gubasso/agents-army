@@ -7,9 +7,11 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
-use support::{Agent, AgentProfile, Output, Project, World, wait_for};
+use support::{Agent, AgentProfile, Output, Project, World, never_within, wait_for};
 
 const CONTEXT: [&str; 2] = ["--context", "Any word works."];
 
@@ -228,7 +230,154 @@ fn a_damaged_question_stops_only_itself() {
     let _ = world.user(&["answer", &second, "an oak"]).ok();
     let _ = world.user(&["answer", &first, "a heron"]).refused();
     assert_eq!(std::fs::read_to_string(&record).unwrap(), "{ half");
+    // The damaged number keeps its text under another name, and the log names both.
+    let aside = folder.join("last-number.damaged-1");
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "x");
+    assert_eq!(std::fs::read_to_string(&counter).unwrap(), &third[1..]);
+    let log = std::fs::read_to_string(world.state_dir().join("log/service.log")).unwrap();
+    let names =
+        |line: &&str| [&counter, &aside].map(|one| line.contains(&format!("`{}`", one.display())));
+    assert!(log.lines().any(|line| names(&line) == [true; 2]), "{log}");
+}
+
+/// Take the last numbers away while no service runs, and start it again after `change`.
+fn lose_the_last_question(world: &World, change: impl FnOnce(&Path)) {
+    world.service.stop();
+    let state = world.state_dir();
+    let counter = state.join("questions/last-number");
+    std::fs::remove_file(&counter).unwrap_or_default();
+    change(&state);
+    world.start_service();
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_lost_number_is_above_each_id_that_something_names() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let ask = || ask_openly(&one, "Which bird?");
+    let _ = ask();
+    assert_eq!(ask(), "d2");
+    let _ = versions(&world, &shop, 2);
+    // Only the history knows both questions now.
+    lose_the_last_question(&world, |state| {
+        for number in 1..=2 {
+            let record = state.join(format!("questions/{number}.json"));
+            std::fs::remove_file(record).unwrap();
+            std::fs::remove_file(state.join(format!("items/d{number}.md"))).unwrap();
+        }
+    });
+    assert_eq!(ask(), "d3");
+    // A version that waits for its place in the history, with an escape before the id.
+    lose_the_last_question(&world, |state| {
+        std::fs::write(state.join("item-versions/77.json"), r#"{"what":"a\nd20"}"#).unwrap();
+    });
+    assert_eq!(ask(), "d21");
+    lose_the_last_question(&world, |state| {
+        std::fs::write(state.join("items/d30.md"), "").unwrap();
+    });
+    assert_eq!(ask(), "d31");
+    // The name of a record counts, and the damaged one stays under another name.
+    lose_the_last_question(&world, |state| {
+        std::fs::write(state.join("questions/40.json"), "{ half").unwrap();
+        std::fs::write(state.join("questions/last-number"), "-1").unwrap();
+        std::fs::write(state.join("questions/last-number.damaged-1"), "x").unwrap();
+    });
+    assert_eq!(ask(), "d41");
+    let aside = |number: u8| {
+        let file = world.state_dir().join("questions");
+        std::fs::read_to_string(file.join(format!("last-number.damaged-{number}"))).unwrap()
+    };
+    assert_eq!((&*aside(1), &*aside(2)), ("x", "-1"));
+    let _ = world
+        .user(&["message", "one", "info: look at d50, not at d60x"])
+        .ok();
+    // The record goes away while the service runs.
+    std::fs::remove_file(world.state_dir().join("questions/last-number")).unwrap();
+    assert_eq!(ask(), "d51");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn with_a_closed_place_no_question_gets_an_id() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let first = ask_openly(&one, "Which bird?");
+    let state = world.state_dir();
+    let (closed, counter) = (
+        state.join("questions/7.json"),
+        state.join("questions/last-number"),
+    );
+    lose_the_last_question(&world, |_| {
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::write(&counter, "x").unwrap();
+    });
+    let words = [&["ask", "Which tree?", "--open"][..], &CONTEXT].concat();
+    let refused = one.run(&words).ends_with(1);
+    let _ = refused
+        .error_says(&counter.display().to_string())
+        .error_says(&closed.display().to_string());
+    assert_eq!(world.pending().len(), 1);
     assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+    let failed = || {
+        let shown = world.user(&["doctor", "service", "--json"]).json();
+        let checks = shown["checks"].as_array().unwrap().clone();
+        let own = |one: &Value| one["text"].as_str().unwrap().contains("the letter `d`");
+        checks.into_iter().find(own)
+    };
+    let check = failed().unwrap();
+    assert_eq!(check["result"], "failed");
+    let next = check["next"].as_str().unwrap();
+    assert!(next.contains(&counter.display().to_string()), "{next}");
+    assert!(next.contains("is 7."), "{next}");
+    // Each item that exists, and each other letter, works on.
+    let _ = world.user(&["answer", &first, "a heron"]).ok();
+    let _ = world.user(&["message", "one", "info: it works"]).ok();
+    // The user can write the number.
+    std::fs::write(&counter, "9").unwrap();
+    assert_eq!(failed(), None);
+    assert_eq!(ask_openly(&one, "Which tree?"), "d10");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+// VERIFIES program:wait-says-what-it-waits-for
+#[test]
+fn only_who_needs_an_id_waits_for_a_long_look() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let _ = ask_openly(&one, "Which bird?");
+    let _ = versions(&world, &shop, 1);
+    let git = std::fs::canonicalize(world.path("~").with_file_name("bin").join("git")).unwrap();
+    let gate = world.path("~/gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *batch-check*) read -r word < '{}' ;; esac\nexec '{}' \"$@\"\n",
+        gate.display(),
+        git.display()
+    );
+    world.install_shell_program("git", &script);
+    lose_the_last_question(&world, |_| {});
+    let words = [&["ask", "Which tree?", "--open"][..], &CONTEXT].concat();
+    let asking = one.start(&words, "");
+    never_within(Duration::from_secs(3), "the end of the question", || {
+        asking.ended().then_some(())
+    });
+    let shown = world.user(&["doctor", "service"]).ends_with(1);
+    let _ = shown.says("the program looks for it now").says("is 1.");
+    let _ = world.user(&["message", "one", "info: it works"]).ok();
+    // The version of the answer waits for the look, and the answer does not.
+    let _ = world.user(&["answer", "d1", "a heron"]).ok();
+    let words = ["task", "add", "north", "--summary", "x", "--order", "x"];
+    let _ = one.run(&[&words[..], &["--done-when", "x"]].concat()).ok();
+    std::fs::write(&gate, "go\n").unwrap();
+    let asked = asking.wait().ok().error_says("the letter `d`");
+    assert_eq!(id_of(&asked), "d2");
+    let _ = versions(&world, &shop, 3);
 }
 
 // VERIFIES questions:question-carries-its-context

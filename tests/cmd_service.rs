@@ -290,10 +290,12 @@ fn no_damaged_file_stops_the_service() {
     let texts = [
         state.join("journal/changes.json"),
         state.join("questions/1.json"),
-        state.join("questions/last-number"),
-        state.join("messages/last-number"),
         state.join("item-versions/last-number"),
     ];
+    let of_an_id = ["questions/last-number", "messages/last-number"].map(|one| state.join(one));
+    for file in &of_an_id {
+        fs::write(file, "[{").unwrap();
+    }
     for file in &texts {
         fs::write(file, "[{").unwrap();
     }
@@ -326,6 +328,10 @@ fn no_damaged_file_stops_the_service() {
     assert!(has("robin") && has("lark") && !has("wren"));
     for file in &texts {
         assert_eq!(fs::read_to_string(file).unwrap(), "[{");
+    }
+    for file in &of_an_id {
+        let aside = file.with_extension("damaged-1");
+        assert_eq!(fs::read_to_string(aside).unwrap(), "[{");
     }
     assert!(folders.iter().all(|file| file.is_dir()));
     drop(wren);

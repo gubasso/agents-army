@@ -1,7 +1,12 @@
-//! `task list`, `task ready`, and `task validate`.
+//! `task`, `domain`, and `track`.
+
+mod changes;
+
+pub use changes::{domain, track};
 
 use super::client;
 use crate::cli::tasks::TaskCommand;
+use crate::domain::task::problem::List;
 use crate::domain::task::ready::Filter;
 use crate::protocol::{Exit, Failure, FileProblem, Reply, Request, TaskView};
 use crate::ui;
@@ -11,6 +16,15 @@ const NOT_CHECKED: &str = "The task file was not checked.";
 
 pub fn run(command: TaskCommand) -> Result<Exit, Failure> {
     match command {
+        TaskCommand::Add(args) => changes::add(args),
+        TaskCommand::Edit(args) => changes::edit(args),
+        TaskCommand::Remove { id, owner } => changes::remove(List::Tasks, id, owner),
+        TaskCommand::Close {
+            id,
+            outcome,
+            successor,
+            owner,
+        } => changes::close(id, outcome, successor, owner),
         TaskCommand::List {
             statuses,
             track,
@@ -25,22 +39,23 @@ pub fn run(command: TaskCommand) -> Result<Exit, Failure> {
             };
             match ask(owner.owner, TaskView::List(filter), NOT_SHOWN)? {
                 Reply::Tasks(tasks) => ui::tasks::list(&tasks, json)?,
-                reply => return Err(no_tasks(reply)),
+                reply => return Err(no_tasks(reply, NOT_SHOWN)),
             }
             Ok(Exit::Done)
         }
         TaskCommand::Ready { owner, json } => {
             match ask(owner.owner, TaskView::Ready, NOT_SHOWN)? {
                 Reply::Ready(ready) => ui::tasks::ready(&ready, json)?,
-                reply => return Err(no_tasks(reply)),
+                reply => return Err(no_tasks(reply, NOT_SHOWN)),
             }
             Ok(Exit::Done)
         }
         TaskCommand::Validate { owner, json } => {
             let reply = ask(owner.owner, TaskView::Problems, NOT_CHECKED)?;
-            let Reply::TaskProblems(problems) = reply else {
+            let Reply::CheckedTasks { problems, warnings } = reply else {
                 return Err(client::wrong_answer(NOT_CHECKED));
             };
+            ui::tasks::warn_of(&warnings);
             ui::tasks::problems(&problems, json)?;
             Ok(if problems.is_empty() {
                 Exit::Done
@@ -57,9 +72,9 @@ fn ask(owner: Option<String>, view: TaskView, what: &str) -> Result<Reply, Failu
 }
 
 /// Name each problem of a file whose tasks nobody can trust.
-fn no_tasks(reply: Reply) -> Failure {
+pub fn no_tasks(reply: Reply, what: &str) -> Failure {
     let Reply::TaskProblems(problems) = reply else {
-        return client::wrong_answer(NOT_SHOWN);
+        return client::wrong_answer(what);
     };
     ui::tasks::warn_of(&problems);
     let file = problems.first().map_or("", |one: &FileProblem| &one.file);
@@ -68,6 +83,10 @@ fn no_tasks(reply: Reply) -> Failure {
         count => format!("{count} problems"),
     };
     let why = format!("the task file `{file}` holds {count}");
-    Failure::new(Exit::Failed, "tasks/problem", NOT_SHOWN, why)
-        .next("Correct each line in the file. `agents-army task validate` checks it again.")
+    let next = if problems.iter().any(|one| one.line.is_none()) {
+        "Make the file smaller in an editor. No command can change it before."
+    } else {
+        "Correct each line in the file. `agents-army task validate` checks it again."
+    };
+    Failure::new(Exit::Failed, "tasks/problem", what, why).next(next)
 }

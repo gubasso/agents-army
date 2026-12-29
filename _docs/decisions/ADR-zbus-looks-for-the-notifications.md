@@ -12,7 +12,7 @@
 
 ## Decision Outcome
 
-Chosen option: `zbus`, which the tests of the desktop use already. The command looks itself, because the bus belongs to the login of its caller. It asks only who owns the name, so it starts no service.
+Chosen option: `zbus`, which the tests of the desktop use already. The program asks only who owns the name, so it starts no service.
 
 Enforced by `doctor:category-runs-alone` and `doctor:doctor-changes-nothing`.
 

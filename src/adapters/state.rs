@@ -4,8 +4,8 @@
 //! files goes through a journal in the folder `journal/`:
 //!
 //! 1. Each new file goes to `new-<number>`, and each old one gets a second name,
-//!    `old-<number>`. No file of the state changes in place, so the second name
-//!    keeps the old content.
+//!    `old-<number>`. The program changes no file of the state in place, so the
+//!    second name keeps the old content.
 //! 2. `changes.json` names the place of each one.
 //! 3. Each new file moves to its place.
 //! 4. `changes.json` goes away. From here on, the change counts.
@@ -13,6 +13,10 @@
 //! After a failure or a crash before step 4, each old file goes back to its
 //! place, and that can run twice. The disk has the journal before the first file
 //! goes back, so a crash there leaves the rest to the next start.
+//!
+//! A person can save a file of theirs at each moment, also between these steps. So the
+//! change looks at it right before its move, and ends where it is another text. No step
+//! back replaces a text of the person.
 //!
 //! A journal that nobody can read stays as it is, and the next one is in use:
 //! `journal-2/`, and so on.
@@ -40,18 +44,28 @@ pub enum StateError {
     Overlap(PathBuf),
     #[error("another service uses the state in `{}`", .0.display())]
     InUse(PathBuf),
+    /// Somebody else saved a file after the look that a change comes from.
+    #[error("`{}` changed at the same moment", .0.display())]
+    Changed(PathBuf),
 }
 
 /// One change of the state. The path starts at the folder of the state.
 #[derive(Clone, Debug)]
 pub enum Change {
     Write(PathBuf, Vec<u8>),
+    /// A new text for a file that a person edits too. It lands only where the file still
+    /// has the old text, or is still missing.
+    Replace {
+        place: PathBuf,
+        old: Option<String>,
+        new: String,
+    },
     Remove(PathBuf),
 }
 
 impl Change {
     fn place(&self) -> &Path {
-        let (Self::Write(place, _) | Self::Remove(place)) = self;
+        let (Self::Write(place, _) | Self::Replace { place, .. } | Self::Remove(place)) = self;
         place
     }
 }
@@ -64,6 +78,10 @@ struct Step {
     has_old: bool,
     /// The folders that the change creates, from the deepest one.
     new_folders: Vec<PathBuf>,
+    /// The new text of a file that a person edits too. A step back finds out with it
+    /// whether the file is still the one of the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_text: Option<String>,
 }
 
 /// The folder of the state, which no other service uses at the same time.
@@ -154,6 +172,31 @@ impl State {
         }
     }
 
+    /// Give a file that nobody can read another name beside its own, and tell that name.
+    /// Its content stays as it is. The result is `None` where no file is.
+    pub fn keep_aside(&mut self, path: &Path) -> Result<Option<PathBuf>, StateError> {
+        self.settle()?;
+        let old = self.root.join(path);
+        let at = |error| StateError::File(old.clone(), error);
+        if !files::is_taken(&old).map_err(at)? {
+            return Ok(None);
+        }
+        let mut number = 1;
+        let new = loop {
+            let mut name = old.clone().into_os_string();
+            name.push(format!(".damaged-{number}"));
+            let new = PathBuf::from(name);
+            if !files::is_taken(&new).map_err(at)? {
+                break new;
+            }
+            number += 1;
+        };
+        fs::rename(&old, &new).map_err(at)?;
+        self.sync_from(old.parent().unwrap_or(&self.root))
+            .map_err(at)?;
+        Ok(Some(new))
+    }
+
     /// Make all of these changes, or none of them. After a success, a crash
     /// loses nothing. After an error, the change never lands, with one exception:
     /// the disk refuses each write, the journal too, and the process ends before a
@@ -169,7 +212,7 @@ impl State {
             return Err(StateError::Overlap(file.to_owned()));
         }
         let steps = self.prepare(changes)?;
-        let result = self.make(&steps);
+        let result = self.make(&steps, changes);
         if result.is_err() {
             self.failed = Some(steps);
             // Where this fails too, the next call tries it again, and nobody
@@ -208,7 +251,8 @@ impl State {
             let place = change.place();
             debug_assert!(is_inside(place), "{} leaves the state", place.display());
             let new = match change {
-                Change::Write(_, content) => Some(content),
+                Change::Write(_, content) => Some(&content[..]),
+                Change::Replace { new, .. } => Some(new.as_bytes()),
                 Change::Remove(_) => None,
             };
             if let Some(content) = new {
@@ -228,6 +272,10 @@ impl State {
                 has_new: new.is_some(),
                 has_old,
                 new_folders: new_folders.map(Path::to_owned).collect(),
+                new_text: match change {
+                    Change::Replace { new, .. } => Some(new.clone()),
+                    _ => None,
+                },
             })
         });
         let steps = steps.collect::<Result<_, _>>()?;
@@ -235,13 +283,17 @@ impl State {
         Ok(steps)
     }
 
-    fn make(&self, steps: &[Step]) -> Result<(), StateError> {
+    fn make(&self, steps: &[Step], changes: &[Change]) -> Result<(), StateError> {
         let is_one = steps.len() == 1;
         if !is_one {
             self.write_the_journal(steps)?;
         }
-        for (number, step) in steps.iter().enumerate() {
-            self.run(number, step)?;
+        for (number, (step, change)) in steps.iter().zip(changes).enumerate() {
+            if let Change::Replace { old, .. } = change {
+                self.replace(number, step, old.as_deref())?;
+            } else {
+                self.run(number, step)?;
+            }
         }
         if is_one {
             Ok(())
@@ -297,11 +349,39 @@ impl State {
             .map_err(|error| StateError::File(place, error))
     }
 
+    /// Move a new file to its place where nobody saved another text there since the look
+    /// at the old one. Each wait for the disk is over. The read of a large file takes a
+    /// while too, so a look at its stamp comes last, and nothing between it and the move.
+    fn replace(&self, number: usize, step: &Step, old: Option<&str>) -> Result<(), StateError> {
+        let place = self.root.join(&step.place);
+        let folder = place.parent().unwrap_or(&self.root);
+        let new = self.new_file(number);
+        let moved = || -> io::Result<bool> {
+            files::create_folder(folder)?;
+            files::move_over(&new, &place, || {
+                let now = files::read(&place, u64::MAX)?;
+                Ok(now.as_deref() == old.map(str::as_bytes))
+            })
+        };
+        let at = |error| StateError::File(place.clone(), error);
+        if !moved().map_err(at)? {
+            return Err(StateError::Changed(place));
+        }
+        self.sync_from(folder).map_err(at)
+    }
+
     /// Put the old file back, also where the step did not run.
     fn take_back(&self, number: usize, step: &Step) -> Result<(), StateError> {
         let place = self.root.join(&step.place);
         let folder = place.parent().unwrap_or(&self.root);
-        let result = if step.has_old {
+        // A file that nobody can read is no work of the change either.
+        let is_of_the_change = |new: &String| {
+            let now = files::read(&place, u64::MAX);
+            now.is_ok_and(|now| now.as_deref() == Some(new.as_bytes()))
+        };
+        let result = if !step.new_text.as_ref().is_none_or(is_of_the_change) {
+            Ok(())
+        } else if step.has_old {
             // The old file keeps its name in the journal for a second run.
             let back = self.journal.join("back");
             files::remove_if_any(&back)
@@ -500,6 +580,83 @@ mod tests {
             let expected: &[(&str, &str)] = if done > steps.len() { &new } else { &old };
             assert_eq!(files_of(root), named(expected), "{done}");
             assert_eq!(root.join("a").exists(), done > steps.len());
+        }
+    }
+
+    fn replace(old: Option<&str>, new: &str) -> Change {
+        Change::Replace {
+            place: "tasks".into(),
+            old: old.map(str::to_owned),
+            new: new.to_owned(),
+        }
+    }
+
+    // VERIFIES tasks:writes-are-checked-first
+    #[test]
+    fn a_text_that_a_person_saved_takes_no_change_of_an_older_one() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let mut state = State::open(root).unwrap();
+        state.commit(&[write("history", "old")]).unwrap();
+        let history = || write("history", "new");
+        let is_refused = |state: &mut State, changes: &[Change]| {
+            let refused = state.commit(changes);
+            assert!(matches!(refused, Err(StateError::Changed(_))));
+            assert_eq!(read(root, "history").as_deref(), Some("old"));
+        };
+        // The file came, changed, or went away since the look.
+        fs::write(root.join("tasks"), "saved").unwrap();
+        for old in [None, Some("before")] {
+            is_refused(&mut state, &[replace(old, "new")]);
+            is_refused(&mut state, &[replace(old, "new"), history()]);
+            is_refused(&mut state, &[history(), replace(old, "new")]);
+            assert_eq!(read(root, "tasks").as_deref(), Some("saved"));
+        }
+        fs::remove_file(root.join("tasks")).unwrap();
+        is_refused(&mut state, &[replace(Some("saved"), "new"), history()]);
+        assert_eq!(read(root, "tasks"), None);
+        state.commit(&[replace(None, "one"), history()]).unwrap();
+        state.commit(&[replace(Some("one"), "two")]).unwrap();
+        drop(state);
+        drop(State::open(root).unwrap());
+        let expected = [("history", "new"), ("tasks", "two")];
+        assert_eq!(files_of(root), named(&expected));
+    }
+
+    // VERIFIES tasks:writes-are-checked-first
+    // VERIFIES service:failure-loses-nothing
+    #[test]
+    fn a_crash_leaves_the_last_text_of_a_person() {
+        let changes = [replace(Some("old"), "new"), write("history", "new")];
+        // How many steps ran before the crash, and how the person saves after them.
+        for done in 0..=changes.len() {
+            for save in [None, Some(false), Some(true)] {
+                let home = tempfile::tempdir().unwrap();
+                let root = home.path();
+                let mut state = State::open(root).unwrap();
+                let first = [write("tasks", "old"), write("history", "old")];
+                state.commit(&first).unwrap();
+                let steps = state.prepare(&changes).unwrap();
+                state.write_the_journal(&steps).unwrap();
+                for (number, step) in steps.iter().enumerate().take(done) {
+                    state.run(number, step).unwrap();
+                }
+                drop(state);
+                if let Some(is_in_place) = save {
+                    let file = root.join("tasks");
+                    let draft = if is_in_place {
+                        file.clone()
+                    } else {
+                        root.join("draft")
+                    };
+                    fs::write(&draft, "saved").unwrap();
+                    fs::rename(&draft, &file).unwrap();
+                }
+                drop(State::open(root).unwrap());
+                let tasks = save.map_or("old", |_| "saved");
+                let expected = [("history", "old"), ("tasks", tasks)];
+                assert_eq!(files_of(root), named(&expected), "{done} {save:?}");
+            }
         }
     }
 

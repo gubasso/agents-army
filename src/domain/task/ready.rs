@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::history::History;
+use super::path::shortest;
 use super::{Entry, Status, Task, TaskFile};
 
 /// What the program knows about a question that a task waits for.
@@ -109,7 +110,7 @@ impl Tasks<'_> {
         }
     }
 
-    fn is_ready(&self, task: &Task) -> bool {
+    pub fn is_ready(&self, task: &Task) -> bool {
         task.status == Status::Todo && self.blockers(task).is_empty()
     }
 
@@ -217,13 +218,13 @@ impl Tasks<'_> {
 
     /// The paths that the ready and the running tasks of two or more tracks change.
     fn shared_paths(&self) -> Vec<SharedPath> {
-        let mut tracks: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut tracks: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for task in &self.file.tasks {
             let Some(track) = &task.track else {
                 continue;
             };
             if task.status == Status::Doing || self.is_ready(task) {
-                for path in &task.touches {
+                for path in task.touches.iter().filter_map(|path| shortest(path)) {
                     let own = tracks.entry(path).or_default();
                     if !own.contains(track) {
                         own.push(track.clone());
@@ -232,11 +233,9 @@ impl Tasks<'_> {
             }
         }
         let shared = tracks.into_iter().filter(|(_, tracks)| tracks.len() > 1);
-        let shared = shared.map(|(path, tracks)| SharedPath {
-            path: path.to_owned(),
-            tracks,
-        });
-        shared.collect()
+        shared
+            .map(|(path, tracks)| SharedPath { path, tracks })
+            .collect()
     }
 }
 
@@ -399,7 +398,7 @@ mod tests {
         };
         file.tasks[4].track = Some("docs".to_owned());
         let times = history(&format!(
-            r#"{{"one":{},"two":{},"three":{},"four":{}}}"#,
+            r#"{{"changes":{{"one":{},"two":{},"three":{},"four":{}}}}}"#,
             start("3", "robin"),
             start("2", "wren"),
             start("4", "lark"),
@@ -459,6 +458,9 @@ mod tests {
         assert_eq!(shared(vec![first(), same]), Vec::<String>::new());
         let none = on("other", Status::Todo, None);
         assert_eq!(shared(vec![first(), none]), Vec::<String>::new());
+        let mut other_form = on("other", Status::Todo, Some("two"));
+        other_form.touches = vec!["./src/b/..//a.rs".to_owned()];
+        assert_eq!(shared(vec![first(), other_form]), ["one two"]);
         let mut blocked = on("other", Status::Todo, Some("two"));
         blocked.waits_for = vec![Entry::Reboot];
         assert_eq!(shared(vec![first(), blocked]), Vec::<String>::new());

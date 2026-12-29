@@ -19,4 +19,5 @@ pub mod processes;
 pub mod project;
 pub mod socket;
 pub mod state;
+pub mod systemd;
 pub mod terminal;

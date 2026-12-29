@@ -8,6 +8,7 @@ mod support;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
@@ -567,7 +568,7 @@ fn each_part_of_the_service_has_a_check() {
         ("sockets", "failed"),
         ("version", "skipped"),
         ("files", "ok"),
-        ("notifications", "note"),
+        ("notifications", "skipped"),
     ];
     assert_eq!(results(&shown), stopped);
     let next = shown["checks"][1]["next"].as_str().unwrap();
@@ -705,8 +706,41 @@ fn a_long_check_of_the_history_is_no_broken_service() {
     let of_a_session = robin.start(&DOCTOR, "");
     hold(&mut || !of_a_session.ended());
     for shown in [doctor.wait(), of_a_session.wait()] {
-        let shown = shown.ok().error_says("minutes");
+        let shown = shown.ok().error_says("the check of the files");
         assert_eq!(part(&shown.json(), "files")[0].0, "ok");
+    }
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_history_that_nobody_can_read_is_damaged() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let _ = robin.ask("Which way?");
+    let version = world.state_dir().join("item-versions/1.json");
+    support::wait_for("history", || (!version.exists()).then_some(()));
+    let history = world.state_dir().join("items/.git");
+    let set = |mode| fs::set_permissions(&history, fs::Permissions::from_mode(mode)).unwrap();
+    for runs in [true, false] {
+        if !runs {
+            world.service.stop();
+        }
+        for mode in [0o000, 0o300] {
+            set(mode);
+            let shown = world.user(&DOCTOR);
+            set(0o700);
+            let files = part(&shown.ends_with(1).json(), "files");
+            let [(result, text, next)] = &files[..] else {
+                panic!("{mode:o}: {files:?}");
+            };
+            assert_eq!(result, "failed", "{mode:o}");
+            assert!(text.contains(&history.display().to_string()), "{text}");
+            assert!(next.contains("from a backup"), "{next}");
+        }
+        let shown = world.user(&DOCTOR).json();
+        assert_eq!(part(&shown, "files")[0].0, "ok");
     }
 }
 
@@ -724,12 +758,14 @@ fn a_host_with_no_git_has_no_damaged_history() {
         if !runs {
             world.service.stop();
         }
-        let shown = world.user(&DOCTOR).ends_with(1).json();
+        let shown = world.user(&DOCTOR);
+        let shown = shown.ends_with(i32::from(!runs)).json();
         let files = part(&shown, "files");
         let [(result, text, next)] = &files[..] else {
             panic!("{shown:#}");
         };
-        assert_eq!(result, "skipped");
+        assert_eq!(result, "note");
+        assert!(text.contains("each other file"), "{text}");
         assert!(text.contains("`git` is missing"), "{text}");
         assert!(next.starts_with("Install `git`"), "{next}");
     }
@@ -748,10 +784,18 @@ fn a_file_in_the_place_of_a_folder_is_named() {
         let named = || {
             let shown = world.user(&DOCTOR).ends_with(1).json();
             let files = part(&shown, "files");
-            assert_eq!(files.len(), 1, "{shown:#}");
-            assert_eq!(files[0].0, "failed");
+            // With no messages or items, the last number of an id is lost too.
+            let count = if name == "messages" || name == "items" {
+                1..=3
+            } else {
+                1..=1
+            };
+            assert!(count.contains(&files.len()), "{shown:#}");
             let path = place.display().to_string();
-            assert!(files[0].1.contains(&path), "{shown:#}");
+            for (result, text, _) in files {
+                assert_eq!(result, "failed");
+                assert!(text.contains(&path), "{shown:#}");
+            }
         };
         named();
         world.start_service();
@@ -788,36 +832,163 @@ fn a_running_service_of_notifications_is_found() {
     assert_eq!(part(&shown, "notifications")[0].0, "ok", "{shown:#}");
 }
 
+/// A session bus with no service of notifications, at the address of the world.
+struct SilentBus(std::process::Child);
+
+impl SilentBus {
+    fn start(world: &World) -> Self {
+        let socket = world.path("~").with_file_name("bus");
+        let configuration = world.path("~/silent-bus.conf");
+        let text = format!(
+            "<busconfig>\n<type>session</type>\n<listen>unix:path={}</listen>\n\
+             <policy context=\"default\"><allow send_destination=\"*\"/>\
+             <allow receive_sender=\"*\"/><allow own=\"*\"/>\
+             </policy>\n</busconfig>\n",
+            socket.display()
+        );
+        fs::write(&configuration, text).unwrap();
+        let daemon = std::process::Command::new("dbus-daemon")
+            .arg("--nofork")
+            .arg(format!("--config-file={}", configuration.display()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn();
+        let bus = Self(daemon.unwrap());
+        support::wait_for("session bus", || socket.exists().then_some(()));
+        bus
+    }
+}
+
+impl Drop for SilentBus {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The check of the notifications, for the user.
+fn notifications_of(world: &World) -> (String, String, String) {
+    let shown = world.user(&DOCTOR).json();
+    part(&shown, "notifications")[0].clone()
+}
+
 // VERIFIES doctor:category-runs-alone
 // VERIFIES doctor:each-problem-has-a-next-step
 #[test]
 fn a_desktop_with_no_notifications_is_a_problem_where_the_user_wants_them() {
     let world = World::new();
-    let look = || {
-        let shown = world.user(&DOCTOR).json();
-        part(&shown, "notifications")[0].clone()
-    };
+    let _bus = SilentBus::start(&world);
+    let systemctl = [
+        ("echo LANG=C; echo WAYLAND_DISPLAY=wayland-90", "failed"),
+        ("echo LANG=C", "note"),
+    ];
     for runs in [true, false] {
         if !runs {
             world.service.stop();
         }
-        for (text, result) in [
-            ("", "failed"),
-            ("[inbox]\nnotify = true\n", "failed"),
-            ("[inbox]\nnotify = false\n", "note"),
-        ] {
-            world.configure(text);
-            let (shown, _, next) = look();
-            assert_eq!(shown, result, "{runs} {text}");
-            assert_eq!(next.contains("inbox.notify"), result == "failed", "{next}");
+        for (script, wanted) in systemctl {
+            let script = format!("#!/bin/sh\n{script}\n");
+            world.install_shell_program("systemctl", &script);
+            for (text, result) in [
+                ("", wanted),
+                ("[inbox]\nnotify = true\n", wanted),
+                ("[inbox]\nnotify = false\n", "note"),
+            ] {
+                world.configure(text);
+                let (shown, why, next) = notifications_of(&world);
+                assert_eq!(shown, result, "{runs} {text} {script} {why}");
+                assert_eq!(next.contains("inbox.notify"), result == "failed", "{next}");
+                assert_eq!(next.is_empty(), result == "note", "{next}");
+            }
         }
     }
 }
 
+// VERIFIES doctor:category-runs-alone
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_session_bus_that_nobody_reaches_is_no_problem_of_the_desktop() {
+    let world = World::new();
+    let (shown, why, _) = notifications_of(&world);
+    assert_eq!(shown, "note", "{why}");
+    assert!(why.contains("session bus"), "{why}");
+    world.service.stop();
+    let (shown, why, next) = notifications_of(&world);
+    assert_eq!(shown, "skipped", "{why}");
+    assert!(why.contains("session bus"), "{why}");
+    assert!(next.contains("agents-army setup"), "{next}");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn the_service_looks_for_the_notifications_and_not_the_command() {
+    let world = World::without_service();
+    let _desktop = world.notifications();
+    world.start_service();
+    let nowhere = "unix:path=/nowhere/bus";
+    let look = || {
+        let command = world.command(&DOCTOR);
+        let shown = command.env("DBUS_SESSION_BUS_ADDRESS", nowhere).run();
+        part(&shown.json(), "notifications")[0].0.clone()
+    };
+    assert_eq!(look(), "ok");
+    world.service.stop();
+    assert_eq!(look(), "skipped");
+    assert_eq!(notifications_of(&world).0, "ok");
+}
+
+// VERIFIES doctor:category-runs-alone
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_service_with_no_answer_is_a_problem_and_the_command_looks_itself() {
+    let world = World::without_service();
+    let _desktop = world.notifications();
+    world.start_service();
+    let pid = Pid::from_raw(world.service.pid().unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let shown = world.user(&DOCTOR);
+    kill_process(pid, Signal::CONT).unwrap();
+    let shown = shown.ends_with(1).error_says("10 seconds").json();
+    let (result, _, next) = part(&shown, "sockets")[0].clone();
+    assert_eq!(result, "failed", "{shown:#}");
+    let names = ["agents-army service restart --now", "`interrupted`"];
+    assert!(names.iter().all(|name| next.contains(name)), "{next}");
+    for (name, wanted) in [
+        ("unit", "ok"),
+        ("version", "skipped"),
+        ("notifications", "ok"),
+    ] {
+        assert_eq!(part(&shown, name)[0].0, wanted, "{shown:#}");
+    }
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn the_service_tells_a_session_what_the_session_cannot_find() {
+    let world = World::new();
+    let _bus = SilentBus::start(&world);
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let unit = world.path("~/.config/systemd/user/agents-army.service");
+    fs::remove_file(unit).unwrap();
+    let results = |shown: &Value| {
+        let of = |name| part(shown, name)[0].0.clone();
+        [of("unit"), of("notifications")]
+    };
+    let shown = robin.run(&DOCTOR).ends_with(1).json();
+    assert_eq!(results(&shown), ["failed", "failed"], "{shown:#}");
+    world.service.stop();
+    let shown = robin.run(&DOCTOR).ends_with(1).json();
+    assert_eq!(results(&shown), ["skipped", "skipped"], "{shown:#}");
+    let shown = world.user(&DOCTOR).ends_with(1).json();
+    assert_eq!(results(&shown), ["failed", "failed"], "{shown:#}");
+}
+
 // VERIFIES doctor:doctor-runs-on-a-broken-host
 #[test]
-fn a_mistake_that_hides_the_wish_for_notifications_skips_their_check() {
+fn a_mistake_that_hides_the_wish_for_notifications_is_a_note() {
     let world = World::new();
+    let _bus = SilentBus::start(&world);
     let shop = world.project("shop");
     let robin = world.open("robin", "worker", &shop.dir);
     for runs in [true, false] {
@@ -825,30 +996,27 @@ fn a_mistake_that_hides_the_wish_for_notifications_skips_their_check() {
             world.service.stop();
         }
         for (text, result) in [
-            ("[inbox\n", "skipped"),
-            ("[inbox]\nnotify = \"no\"\n", "skipped"),
-            ("inbox = 3\n", "skipped"),
+            ("[inbox\n", "note"),
+            ("[inbox]\nnotify = \"no\"\n", "note"),
+            ("inbox = 3\n", "note"),
             ("[inbox]\nprefix = 3\n", "failed"),
             ("[run]\njobs = \"many\"\n[inbox]\nnotify = false\n", "note"),
         ] {
             world.configure(text);
             let config = world.path("~/.config/agents-army/config.toml");
-            for shown in [world.user(&DOCTOR), robin.run(&DOCTOR)] {
-                let own = part(&shown.json(), "notifications")[0].clone();
-                assert_eq!(own.0, result, "{runs} {text}: {own:?}");
-                let code = match result {
-                    _ if !runs => 1,
-                    "skipped" => 78,
-                    "failed" => 1,
-                    _ => 0,
-                };
-                let _ = shown.ends_with(code);
-                if result == "skipped" {
-                    let place = format!("{}:", config.display());
-                    assert!(own.1.contains(&place), "{own:?}");
-                    assert!(own.2.contains("doctor config"), "{own:?}");
-                }
-            }
+            let shown = world
+                .user(&DOCTOR)
+                .ends_with(i32::from(!runs || result == "failed"));
+            let own = part(&shown.json(), "notifications")[0].clone();
+            assert_eq!(own.0, result, "{runs} {text}: {own:?}");
+            let is_hidden = !text.contains("notify = false") && result == "note";
+            let place = format!("{}:", config.display());
+            assert_eq!(own.1.contains(&place), is_hidden, "{own:?}");
+            assert_eq!(own.2.contains("doctor config"), is_hidden, "{own:?}");
+            // Without the service, a session cannot tell what its sandbox hides.
+            let of_a_session = part(&robin.run(&DOCTOR).json(), "notifications")[0].clone();
+            let wanted = if runs { result } else { "skipped" };
+            assert_eq!(of_a_session.0, wanted, "{of_a_session:?}");
         }
     }
 }

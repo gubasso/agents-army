@@ -4,12 +4,14 @@ pub mod adapter;
 pub mod agent;
 pub mod config;
 pub mod doctor;
+pub mod domains;
 pub mod messages;
 pub mod pending;
 pub mod rules;
 pub mod service;
 pub mod sessions;
 pub mod tasks;
+pub mod tracks;
 
 use clap::{Parser, Subcommand};
 
@@ -57,7 +59,28 @@ pub enum Command {
     Answer(messages::AnswerArgs),
     /// Give a question to an aide.
     Assign(messages::AssignArgs),
-    /// Show the tasks of a captain or a lieutenant.
+    /// Change the domains of a task file: the parts of the project and what belongs to
+    /// each one.
+    #[command(
+        subcommand,
+        after_help = "\
+Exit codes:
+  0  the command did its work
+  1  the command refused or failed, or the task file holds a problem
+  2  wrong use"
+    )]
+    Domain(domains::DomainCommand),
+    /// Change the tracks of a task file: the units of work with their worktrees.
+    #[command(
+        subcommand,
+        after_help = "\
+Exit codes:
+  0  the command did its work
+  1  the command refused or failed, or the task file holds a problem
+  2  wrong use"
+    )]
+    Track(tracks::TrackCommand),
+    /// Show and change the tasks of a captain or a lieutenant.
     #[command(
         subcommand,
         after_help = "\

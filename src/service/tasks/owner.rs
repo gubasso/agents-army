@@ -1,28 +1,102 @@
-//! Whose task file a caller reads.
+//! Whose task file a caller reads or changes.
 
-use super::has_a_file;
+use super::change::NotDrawn;
+use super::{Files, has_a_file};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::rank::Rank;
 use crate::domain::session::{Session, is_below};
+use crate::domain::task::{Status, Task};
+use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
-use crate::service::messages::caller_of;
+use crate::service::Service;
 use crate::service::people::People;
 use crate::service::sessions::{failed, unknown};
-use crate::service::{Caller, Service};
 
-/// The owner of the file that a caller wants, where the caller can read it.
+/// What a caller wants to do with a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    /// Only the owner and the user can do it.
+    Change,
+}
+
+/// The owner of the file that a caller wants, where the caller has this access to it.
 pub fn find<'a>(
     service: &Service,
     people: &'a People,
-    (caller, pid): (&Caller, Option<u32>),
-    owner: Option<&str>,
+    caller: &Party,
+    (owner, access): (Option<&str>, Access),
     what: &str,
 ) -> Result<&'a Session, Failure> {
-    let caller = caller_of(service, people, caller, pid, what)?;
     owner.map_or_else(
-        || own(service, people, &caller, what),
-        |name| named(people, &caller, name, what),
+        || own(service, people, caller, what),
+        |name| named(people, caller, (name, access), what),
     )
+}
+
+const NOT_ASKED: &str = "No question was asked.";
+
+/// The owner of the task that a question of this asker can name: its own file for an
+/// owner, and for a worker the file with the task that it works on.
+pub fn of_a_named_task<'a>(
+    service: &Service,
+    people: &'a People,
+    asker: &Party,
+    task: &str,
+) -> Result<&'a Session, NotDrawn> {
+    let refused = |why: String| Failure::new(Exit::Failed, "questions/task", NOT_ASKED, why);
+    let session = people.session(&asker.id);
+    if let Some(session) = session.filter(|one| one.rank.is_coordinator()) {
+        return Ok(session);
+    }
+    let Some(worker) = session.filter(|one| one.rank == Rank::Worker) else {
+        let who = with_an_article(asker.rank);
+        let why = format!("{who} has no task, so its question names none");
+        return Err(refused(why).next("Ask without `--task`.").into());
+    };
+    let mut own = Vec::new();
+    let mut problems = Vec::new();
+    let above = people
+        .sessions
+        .iter()
+        .filter(|one| one.rank.is_coordinator() && is_below(&people.sessions, worker, &one.id));
+    for owner in above {
+        let saved = match Files::of(service, &owner.id).look().file {
+            Ok(right) => right.saved,
+            Err(faulty) => {
+                problems.extend(faulty.problems);
+                match faulty.saved {
+                    Some(saved) => *saved,
+                    None => continue,
+                }
+            }
+        };
+        let is_its = |one: &&Task| {
+            matches!(one.status, Status::Doing | Status::Review)
+                && one.session.as_deref() == Some(worker.name.as_str())
+        };
+        for one in saved.file.tasks.iter().filter(is_its) {
+            if one.id == task {
+                return Ok(owner);
+            }
+            own.push(format!("`{}`", one.id));
+        }
+    }
+    if own.is_empty() && !problems.is_empty() {
+        return Err(NotDrawn::Problems(problems));
+    }
+    let why = format!(
+        "`{}` is not the task of `{}`, and a worker names only its own task",
+        visible(task),
+        asker.name
+    );
+    Err(refused(why)
+        .next(if own.is_empty() {
+            "Ask without `--task`.".to_owned()
+        } else {
+            format!("Name {}, or ask without `--task`.", own.join(" or "))
+        })
+        .into())
 }
 
 /// The caller itself, where its rank owns a file.
@@ -64,7 +138,7 @@ fn own<'a>(
 fn named<'a>(
     people: &'a People,
     caller: &Party,
-    name: &str,
+    (name, access): (&str, Access),
     what: &str,
 ) -> Result<&'a Session, Failure> {
     let found = people.find(name);
@@ -77,13 +151,20 @@ fn named<'a>(
         return Err(Failure::new(Exit::Failed, "tasks/no-file", what, why)
             .next("Name a captain or a lieutenant."));
     };
-    if can_read(people, caller, owner) {
+    let (is_open, who) = match access {
+        Access::Read => (
+            can_read(people, caller, owner),
+            format!("the user, `{name}`, and each session above it can read it"),
+        ),
+        Access::Change => (
+            caller.id == PartyId::User || caller.id == PartyId::Session(owner.id.clone()),
+            format!("the user and `{name}` can change it"),
+        ),
+    };
+    if is_open {
         return Ok(owner);
     }
-    let why = format!(
-        "the task file belongs to `{name}`, and only the user, `{name}`, and each session above it \
-         can read it"
-    );
+    let why = format!("the task file belongs to `{name}`, and only {who}");
     Err(Failure::new(Exit::Failed, "tasks/other-owner", what, why)
         .next(format!("Ask `{name}` with `agents-army message`.")))
 }

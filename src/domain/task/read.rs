@@ -5,12 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 
 use super::node::{Key, Node, Value, parse};
+use super::path::{is_full, shortest};
 use super::problem::{List, Place, Problem, check};
-use super::{Domain, Entry, Outcome, Status, Task, TaskFile, Track, is_slug};
+use super::restart::Reading;
+use super::{Domain, Entry, Outcome, Status, Task, TaskFile, Track, VERSION, is_slug};
 use crate::domain::text::visible;
-
-/// The one version of the file.
-const VERSION: u64 = 1;
 
 /// A file with no problem.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,23 +19,43 @@ pub struct Checked {
     pub needs_the_history: bool,
 }
 
-/// Read a file and run each check. An error holds every problem at once, in the
-/// order of the lines. `were_done` holds each task that was closed as `done` at some
+/// A file with a problem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    /// Every problem at once, in the order of the lines.
+    pub problems: Vec<Problem>,
+    /// What the file says, where each value has its right form. A command can then
+    /// correct the problem.
+    pub file: Option<TaskFile>,
+    /// What it says about the entries `reboot`.
+    pub reading: Reading,
+}
+
+/// Read a file and run each check. `were_done` holds each task that was closed as `done` at some
 /// time, or `None` where the history cannot be read.
-pub fn read(text: &[u8], were_done: Option<&BTreeSet<String>>) -> Result<Checked, Vec<Problem>> {
+pub fn read(text: &[u8], were_done: Option<&BTreeSet<String>>) -> Result<Checked, Box<Wrong>> {
     let mut reader = Reader {
         problems: Vec::new(),
         lines: BTreeMap::new(),
         were_done: were_done.cloned().unwrap_or_default(),
+        unsure: BTreeSet::new(),
+        has_each_task: true,
     };
     let file = match parse(text) {
         Ok(root) => reader.file(root),
-        Err(problem) => return Err(vec![problem]),
+        Err(problem) => {
+            return Err(Box::new(Wrong {
+                problems: vec![problem],
+                file: None,
+                reading: Reading::default(),
+            }));
+        }
     };
     let (undecided, found): (Vec<_>, Vec<_>) = check(&file, &reader.were_done)
         .into_iter()
         .partition(|one| one.needs_the_history && were_done.is_none());
     let mut problems = std::mem::take(&mut reader.problems);
+    let has_its_form = problems.is_empty();
     problems.extend(
         found
             .into_iter()
@@ -49,7 +68,12 @@ pub fn read(text: &[u8], were_done: Option<&BTreeSet<String>>) -> Result<Checked
             needs_the_history: !undecided.is_empty(),
         })
     } else {
-        Err(problems)
+        let is_sure = |task| !reader.unsure.contains(&task);
+        Err(Box::new(Wrong {
+            problems,
+            reading: Reading::of(&file, is_sure, reader.has_each_task),
+            file: has_its_form.then_some(file),
+        }))
     }
 }
 
@@ -60,6 +84,10 @@ struct Reader {
     /// With each task whose status cannot be read, because nobody knows whether it
     /// is done.
     were_done: BTreeSet<String>,
+    /// The number of each task with a problem in `waits_for`.
+    unsure: BTreeSet<usize>,
+    /// Whether each entry of `tasks` is a task.
+    has_each_task: bool,
 }
 
 /// The fields of one entry.
@@ -108,6 +136,7 @@ impl Reader {
             );
         }
         let mut file = TaskFile::default();
+        self.has_each_task &= tasks.is_some();
         let (has_domains, has_tracks) = (domains.is_some(), tracks.is_some());
         for fields in domains.unwrap_or_default() {
             file.domains.push(self.domain(fields));
@@ -177,6 +206,7 @@ impl Reader {
                 });
             } else {
                 self.report(line, format!("the {} has no fields", list.one()));
+                self.has_each_task &= list != List::Tasks;
             }
         }
         Some(entries)
@@ -199,6 +229,7 @@ impl Reader {
             branch: self.optional(&mut fields, "branch"),
             dir: self.required(&mut fields, "dir"),
         };
+        self.of_a_folder(&fields, &track.id, Some(&track.dir));
         self.no_other(fields);
         track
     }
@@ -223,7 +254,7 @@ impl Reader {
             done_when: self.required(of, "done_when"),
             status: status.unwrap_or(Status::Closed),
             depends_on: self.references(of, "depends_on"),
-            touches: self.paths(of, "touches"),
+            touches: self.paths(of, &id),
             waits_for: self.waits_for(of),
             session: self.optional(of, "session"),
             dir: self.optional(of, "dir"),
@@ -233,6 +264,7 @@ impl Reader {
             successor: self.reference(of, "successor"),
             id,
         };
+        self.of_a_folder(&fields, &task.id, task.dir.as_deref());
         let is_known = status.is_some() && outcome.is_ok();
         if is_known {
             self.of_the_status(&fields, &task);
@@ -404,22 +436,39 @@ impl Reader {
         ids
     }
 
-    fn paths(&mut self, fields: &mut Fields, name: &'static str) -> Vec<String> {
+    /// The paths of a task, each one as the file names it.
+    fn paths(&mut self, fields: &mut Fields, task: &str) -> Vec<String> {
         let mut paths = Vec::new();
-        for (line, path) in self.required_list(fields, name) {
-            if path.is_empty() || path.starts_with(['/', '~']) {
-                let path = visible(&path);
-                let text = format!("`{path}` in `{name}` is no path from the root of the project");
-                self.report(line, text);
-            } else {
+        for (line, path) in self.required_list(fields, "touches") {
+            if !path.is_empty() && shortest(&path).is_some() {
                 paths.push(path);
+                continue;
             }
+            let (path, task) = (visible(&path), visible(task));
+            let text = format!(
+                "the path `{path}` in `touches` of the task `{task}` is no path in the project"
+            );
+            self.report(line, text);
         }
         paths
     }
 
+    /// Report a folder that nobody can find from the task file.
+    fn of_a_folder(&mut self, fields: &Fields, id: &str, dir: Option<&str>) {
+        let Some(dir) = dir.filter(|dir| !dir.is_empty() && !is_full(dir)) else {
+            return;
+        };
+        let line = self.line_of(fields.place("dir"));
+        let (one, id, dir) = (fields.list.one(), visible(id), visible(dir));
+        let text = format!(
+            "the path `{dir}` in `dir` of the {one} `{id}` starts with neither `/` nor `~/`"
+        );
+        self.report(line, text);
+    }
+
     fn waits_for(&mut self, fields: &mut Fields) -> Vec<Entry> {
         let mut entries = Vec::new();
+        let problems = self.problems.len();
         for (line, text) in self.list(fields, "waits_for").unwrap_or_default() {
             match Entry::parse(&text) {
                 Ok(entry) => entries.push(entry),
@@ -428,6 +477,9 @@ impl Reader {
                     self.report(line, text);
                 }
             }
+        }
+        if self.problems.len() > problems {
+            self.unsure.insert(fields.entry);
         }
         entries
     }
@@ -537,7 +589,7 @@ mod tests {
     #[track_caller]
     fn has(text: &str, were_done: &[&str], expected: &[(usize, &str)]) {
         let problems = read(text.as_bytes(), Some(&known(were_done)));
-        let problems = problems.err().unwrap_or_default();
+        let problems = problems.err().map_or_else(Vec::new, |one| one.problems);
         let lines: Vec<usize> = problems.iter().map(|one| one.line).collect();
         let wanted: Vec<usize> = expected.iter().map(|(line, _)| *line).collect();
         assert_eq!(lines, wanted, "{problems:#?}\n{text}");
@@ -695,7 +747,22 @@ tasks:
             &[],
             &[(9, "no list")],
         );
-        has(&one("touches: []", "touches: [/etc]"), &[], &[(10, "/etc")]);
+        for path in ["/etc", "~/etc", "src/../../etc", "''"] {
+            let said = path.trim_matches('\'');
+            let said = format!("the path `{said}` in `touches` of the task `north`");
+            let text = one("touches: []", &format!("touches: [{path}]"));
+            has(&text, &[], &[(10, &said)]);
+        }
+        has(
+            &one("touches: []", "touches: []\n    dir: shop"),
+            &[],
+            &[(11, "the path `shop` in `dir` of the task `north`")],
+        );
+        has(
+            "version: 1\ntracks:\n  - {id: login, summary: x,\n     dir: ../a}\ntasks: []\n",
+            &[],
+            &[(4, "the path `../a` in `dir` of the track `login`")],
+        );
         has(
             &one("touches: []\n", "touches: []\n    speed: 1\n"),
             &[],
@@ -856,7 +923,7 @@ tasks:
         let right = tasks(&[task("first", "todo", "", "")]);
         assert!(!read(right.as_bytes(), None).unwrap().needs_the_history);
         let circle = tasks(&[task("first", "doing", "first", RUNS)]);
-        let problems = read(circle.as_bytes(), None).unwrap_err();
+        let problems = read(circle.as_bytes(), None).unwrap_err().problems;
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].text.contains("circle"), "{problems:?}");
     }
@@ -896,7 +963,8 @@ tasks:
             let head = if has_a_head { HEAD } else { "" };
             let text = format!("{head}{}", lines.concat());
             let last = text.lines().count() + 1;
-            if let Err(problems) = read(text.as_bytes(), None) {
+            if let Err(wrong) = read(text.as_bytes(), None) {
+                let problems = wrong.problems;
                 prop_assert!(!problems.is_empty());
                 for problem in problems {
                     prop_assert!((1..=last).contains(&problem.line), "{problem:?}\n{text}");
