@@ -78,7 +78,7 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
     }
 }
 
-/// The folder of the sockets, which each command but a few needs.
+/// The folder of the sockets, which the user and the service need.
 fn runtime_folder(what: &str) -> Result<PathBuf, Failure> {
     folders::runtime().ok_or_else(|| {
         let why = "`XDG_RUNTIME_DIR` names no full path, and the sockets are there";

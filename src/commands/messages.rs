@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::{client, runtime_folder};
+use super::client;
 use crate::adapters::{clock, files};
 use crate::cli::messages::{AnswerArgs, AskArgs, AssignArgs, MessageArgs, MessageCommand};
 use crate::domain::question::Content;
@@ -16,8 +16,8 @@ const NOT_ANSWERED: &str = "The question was not answered.";
 const NOT_ASSIGNED: &str = "Nobody got the question.";
 
 fn call(request: &Request, what: &str) -> Result<Reply, Failure> {
-    let runtime = runtime_folder(what)?;
-    client::call(&runtime, request, None, what)
+    let socket = client::socket_of_the_caller(what)?;
+    client::call(&socket, request, None, what)
 }
 
 /// The text of an argument, or of stdin for `-`. The command reads it with the

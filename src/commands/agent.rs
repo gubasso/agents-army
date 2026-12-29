@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal as _};
 use std::time::Duration;
 
-use super::{client, runtime_folder};
+use super::client;
 use crate::adapters::files;
 use crate::cli::agent::{AgentCommand, EventArgs};
 use crate::protocol::{Exit, Failure, Reply, Request};
@@ -32,8 +32,8 @@ pub fn run(command: AgentCommand) -> Result<Exit, Failure> {
 }
 
 fn list(as_json: bool) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_SHOWN)?;
-    match client::call(&runtime, &Request::Agents, None, NOT_SHOWN)? {
+    let socket = client::socket_of_the_caller(NOT_SHOWN)?;
+    match client::call(&socket, &Request::Agents, None, NOT_SHOWN)? {
         Reply::Agents(agents) => {
             ui::agents::list(&agents, as_json)?;
             Ok(Exit::Done)
@@ -43,8 +43,8 @@ fn list(as_json: bool) -> Result<Exit, Failure> {
 }
 
 fn settings(agent: String) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NO_SETTINGS)?;
-    match client::call(&runtime, &Request::Settings { agent }, None, NO_SETTINGS)? {
+    let socket = client::socket_of_the_caller(NO_SETTINGS)?;
+    match client::call(&socket, &Request::Settings { agent }, None, NO_SETTINGS)? {
         Reply::Settings(settings) => {
             ui::agents::settings(&settings)?;
             Ok(Exit::Done)
@@ -55,7 +55,7 @@ fn settings(agent: String) -> Result<Exit, Failure> {
 
 pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
     let is_by_hand = client::own_socket().is_none();
-    let runtime = runtime_folder(NOT_KEPT)?;
+    let socket = client::socket_of_the_caller(NOT_KEPT)?;
     // The event counts also where nobody can read its text.
     let text = if io::stdin().is_terminal() {
         Vec::new()
@@ -69,10 +69,9 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
     let reply = if is_by_hand {
         // The same settings serve an agent that no session started. It works also
         // without the service.
-        let socket = client::socket_of_the_caller(&runtime);
         client::ask(&socket, &request, Some(LIMIT), NOT_KEPT).transpose()?
     } else {
-        Some(client::call(&runtime, &request, Some(LIMIT), NOT_KEPT)?)
+        Some(client::call(&socket, &request, Some(LIMIT), NOT_KEPT)?)
     };
     if let Some(Reply::ForTheAgent(answer)) = reply {
         ui::text(&format!("{answer}\n"))?;

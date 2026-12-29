@@ -122,6 +122,20 @@ fn go_on(agent: &Agent, number: usize) {
     });
 }
 
+// VERIFIES program:files-follow-the-xdg-folders
+#[test]
+fn the_command_needs_no_folder_of_the_sockets() {
+    let (world, agent) = world_with_one();
+    let words = ["env", "-u", "XDG_RUNTIME_DIR", "agents-army"];
+    let wait = [&words[..], &["message", "wait", "--exit-code", "2"]].concat();
+    let wait = agent.start_program(&wait);
+    wait_for("start of the command", || {
+        waits(&agent).into_iter().find(|pid| is_asleep(*pid))
+    });
+    let _ = world.user(&["message", "one", "info: hello."]).ok();
+    let _ = wait.wait().ends_with(2).says("info: hello.");
+}
+
 // VERIFIES messages:idle-session-wakes-up
 #[test]
 fn a_message_ends_the_command_with_its_text() {

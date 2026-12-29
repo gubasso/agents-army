@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{client, runtime_folder};
+use super::client;
 use crate::cli::config::{ConfigCommand, ContextArgs};
 use crate::config::{Context, Key, Setting, settings};
 use crate::protocol::{Ask, Exit, Failure, Reply, Request};
@@ -11,7 +11,7 @@ use crate::ui;
 const NOT_SHOWN: &str = "The configuration was not shown.";
 
 pub fn run(command: ConfigCommand) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_SHOWN)?;
+    let socket = client::socket_of_the_caller(NOT_SHOWN)?;
     let (context, ask, json) = match command {
         ConfigCommand::List { context, json } => (context, Ask::List, json),
         ConfigCommand::Get {
@@ -27,7 +27,7 @@ pub fn run(command: ConfigCommand) -> Result<Exit, Failure> {
     };
     let context = context_of(context)?;
     let request = Request::Config { context, ask };
-    let Reply::Config(values) = client::call(&runtime, &request, None, NOT_SHOWN)? else {
+    let Reply::Config(values) = client::call(&socket, &request, None, NOT_SHOWN)? else {
         return Err(client::wrong_answer(NOT_SHOWN));
     };
     ui::config::values(&values, json)?;

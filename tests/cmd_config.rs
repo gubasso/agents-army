@@ -212,6 +212,70 @@ fn without_the_folder_of_the_sockets_each_command_names_it() {
     }
 }
 
+// VERIFIES program:files-follow-the-xdg-folders
+#[test]
+fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let _ = world.open("two", "worker", &shop.dir);
+    let id = one.ask("Which way?");
+    let file = "~/.local/state/agents-army/scratch/one/brief.md";
+    world.write(file, support::BRIEF);
+    let brief = world.path(file);
+    let brief = brief.to_str().unwrap();
+    let run = |words: &[&str]| {
+        let start = ["env", "-u", "XDG_RUNTIME_DIR", "agents-army"];
+        one.run_program(&[&start[..], words].concat())
+    };
+    for (words, part) in [
+        (&["whoami"][..], "one"),
+        (&["list"], "two"),
+        (&["pending"], id.as_str()),
+        (&["focus", "two"], "two"),
+        (&["message", "two", "info: hello."], "`two`"),
+        (&["message", "list"], "hello."),
+        (&["message", "show", "m1"], ""),
+        (&["ask", "Why?", "--context", "It is new.", "--open"], "id="),
+        (&["agent", "list"], "claude"),
+        (&["agent", "settings", "claude"], ""),
+        (&["event", "prompt"], ""),
+        (&["config", "list"], "run.jobs"),
+        (&["config", "get", "run.jobs"], ""),
+        (&["config", "options"], "run.jobs"),
+        (&["rules", "show", "worker"], ""),
+        (&["doctor", "config"], ""),
+        (
+            &["open", "worker", "--name", "three", "--brief", brief],
+            "three",
+        ),
+    ] {
+        let output = run(words).ok().says(part);
+        assert!(!output.stderr.contains("XDG_RUNTIME_DIR"), "{output}");
+    }
+    assert_eq!(world.session("one")["state"], "working");
+    // Only the service knows which sessions run.
+    let agents = run(&["doctor", "agents"]);
+    assert!(!agents.stdout.contains("XDG_RUNTIME_DIR"), "{agents}");
+    // The service itself makes the sockets.
+    let _ = run(&["service", "run"])
+        .ends_with(1)
+        .error_says("XDG_RUNTIME_DIR");
+    // An empty variable names no socket.
+    let words = ["-u", "XDG_RUNTIME_DIR", "AGENTS_ARMY_SOCKET="];
+    let words = [&["env"][..], &words, &["agents-army", "list"]].concat();
+    let _ = one
+        .run_program(&words)
+        .ends_with(1)
+        .error_says("XDG_RUNTIME_DIR");
+    // Without the folder, the command cannot know whether a service runs.
+    world.service.stop();
+    let _ = run(&["whoami"])
+        .ends_with(1)
+        .error_says("sessions/one/sock")
+        .error_says("the service does not run, or it knows no such session");
+}
+
 // VERIFIES service:missing-service-is-named
 #[test]
 fn without_a_service_the_error_names_the_next_step() {

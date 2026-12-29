@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::runtime_folder;
 use crate::adapters::{folders, socket};
 use crate::protocol::{Answer, Exit, Failure, Reply, Request, decode, encode};
 
@@ -53,20 +54,23 @@ pub fn own_socket() -> Option<PathBuf> {
     (!socket.is_empty()).then(|| socket.into())
 }
 
-/// The socket of the caller.
-pub fn socket_of_the_caller(runtime: &Path) -> PathBuf {
-    own_socket().unwrap_or_else(|| folders::user_socket(runtime))
+/// The socket of the caller. A session names its own one, so only the user needs
+/// the folder of the sockets.
+pub fn socket_of_the_caller(what: &str) -> Result<PathBuf, Failure> {
+    own_socket().map_or_else(
+        || runtime_folder(what).map(|runtime| folders::user_socket(&runtime)),
+        Ok,
+    )
 }
 
-/// Ask the service, which must run.
+/// Ask the service, which must run, on the socket of the caller.
 pub fn call(
-    runtime: &Path,
+    socket: &Path,
     request: &Request,
     limit: Option<Duration>,
     what: &str,
 ) -> Result<Reply, Failure> {
-    ask(&socket_of_the_caller(runtime), request, limit, what)
-        .unwrap_or_else(|| Err(no_service(runtime, what)))
+    ask(socket, request, limit, what).unwrap_or_else(|| Err(no_service(socket, what)))
 }
 
 /// The failure of an answer that belongs to another request.
@@ -77,22 +81,23 @@ pub fn wrong_answer(what: &str) -> Failure {
 }
 
 /// The failure of a command whose socket has no listener.
-fn no_service(runtime: &Path, what: &str) -> Failure {
-    let of_the_user = folders::user_socket(runtime);
-    if let Some(socket) = own_socket()
-        && socket::has_a_listener(&of_the_user)
-    {
-        let why = format!(
-            "the service knows no session with the socket `{}`",
-            socket.display()
-        );
+fn no_service(own: &Path, what: &str) -> Failure {
+    let own = own.display();
+    let is_a_session = own_socket().is_some();
+    let runtime = folders::runtime();
+    let of_the_user = runtime.map(|runtime| folders::user_socket(&runtime));
+    let runs = of_the_user.map(|socket| socket::has_a_listener(&socket));
+    if is_a_session && runs == Some(true) {
+        let why = format!("the service knows no session with the socket `{own}`");
         return Failure::new(Exit::Failed, "service/unknown-session", what, why)
             .next("Open a new session with `agents-army open`.");
     }
-    let why = format!(
-        "the service does not run: nothing listens on `{}`",
-        socket_of_the_caller(runtime).display()
-    );
+    let why = if runs.is_none() {
+        // Without the folder of the sockets, nobody can look for the service.
+        format!("nothing listens on `{own}`: the service does not run, or it knows no such session")
+    } else {
+        format!("the service does not run: nothing listens on `{own}`")
+    };
     let next = if folders::service_unit().is_some_and(|unit| unit.exists()) {
         "Repair and start the service with `agents-army setup`."
     } else {

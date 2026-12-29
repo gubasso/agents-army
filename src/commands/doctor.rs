@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::client;
 use super::config::context_of;
-use crate::adapters::folders::{self, Folders};
+use crate::adapters::folders::Folders;
 use crate::cli::config::ContextArgs;
 use crate::cli::doctor::DoctorCommand;
 use crate::domain::check::Verdict;
@@ -39,14 +39,13 @@ fn agents(as_json: bool) -> Result<Exit, Failure> {
 
 /// What the live sessions use, or why nobody knows it.
 fn agents_of_the_sessions() -> Result<InUse, String> {
-    let runtime = folders::runtime();
-    let runtime = runtime.ok_or("the service has no folder: `XDG_RUNTIME_DIR` is not set")?;
+    let socket = client::socket_of_the_caller(NO_AGENTS).map_err(|failure| failure.why)?;
     let request = Request::List {
         live: true,
         dir: None,
     };
     let ask = |request: &Request| {
-        let answer = client::call(&runtime, request, Some(LIMIT), NO_AGENTS);
+        let answer = client::call(&socket, request, Some(LIMIT), NO_AGENTS);
         answer.map_err(|failure| failure.why)
     };
     let (Reply::Sessions(sessions), Reply::Agents(agents)) =
@@ -73,11 +72,9 @@ fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {
     };
     // The values in use are the ones of the service. Where it gives no answer,
     // the check reads the same files itself.
-    let answer = folders::runtime()
-        .and_then(|runtime| {
-            let socket = client::socket_of_the_caller(&runtime);
-            client::ask(&socket, &request, Some(LIMIT), NOT_CHECKED)
-        })
+    let answer = client::socket_of_the_caller(NOT_CHECKED)
+        .ok()
+        .and_then(|socket| client::ask(&socket, &request, Some(LIMIT), NOT_CHECKED))
         .filter(|answer| !matches!(answer, Err(failure) if *failure.code == *client::NO_ANSWER));
     let answer = match answer {
         Some(answer) => answer,

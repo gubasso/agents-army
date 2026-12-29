@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 
-use super::{client, help, runtime_folder};
+use super::{client, help};
 use crate::adapters::{files, process};
 use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
@@ -21,7 +21,7 @@ pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
 }
 
 fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_OPENED)?;
+    let socket = client::socket_of_the_caller(NOT_OPENED)?;
     let from = current_folder(NOT_OPENED)?;
     let dir = args.dir.map(|dir| text_of(&from.join(dir), NOT_OPENED));
     let dir = dir.transpose()?;
@@ -48,12 +48,12 @@ fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
         is_here,
         is_bare,
     };
-    match client::call(&runtime, &Request::Open(order), None, NOT_OPENED)? {
+    match client::call(&socket, &Request::Open(order), None, NOT_OPENED)? {
         Reply::Opened(opened) => {
             ui::sessions::opened(&opened)?;
             let start = opened.start.as_ref();
             start.map_or(Ok(Exit::Done), |start| {
-                become_the_agent(&runtime, &opened, start)
+                become_the_agent(&socket, &opened, start)
             })
         }
         Reply::Help => help(),
@@ -71,9 +71,9 @@ pub fn show_the_general() -> Result<Exit, Failure> {
 }
 
 pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_FOCUSED)?;
+    let socket = client::socket_of_the_caller(NOT_FOCUSED)?;
     let request = Request::Focus { name: args.session };
-    match client::call(&runtime, &request, None, NOT_FOCUSED)? {
+    match client::call(&socket, &request, None, NOT_FOCUSED)? {
         Reply::Place(place) => {
             ui::sessions::place(&place)?;
             Ok(Exit::Done)
@@ -108,11 +108,11 @@ fn brief(file: &Path) -> Result<GivenBrief, Failure> {
 }
 
 /// Start the agent in the place of this process. It returns only after an error.
-fn become_the_agent(runtime: &Path, opened: &Opened, start: &Start) -> Result<Exit, Failure> {
+fn become_the_agent(socket: &Path, opened: &Opened, start: &Start) -> Result<Exit, Failure> {
     let error = process::become_program(&start.command, &start.env, Path::new(&opened.dir));
     let id = start.id.clone();
     let request = Request::NotStarted { id };
-    let gone = client::call(runtime, &request, None, NOT_OPENED);
+    let gone = client::call(socket, &request, None, NOT_OPENED);
     let why = format!("`{}` does not start: {error}", start.command[0]);
     let failure = Failure::new(Exit::Failed, "sessions/not-started", NOT_OPENED, why);
     Err(failure.next(if gone.is_ok() {
@@ -123,7 +123,7 @@ fn become_the_agent(runtime: &Path, opened: &Opened, start: &Start) -> Result<Ex
 }
 
 pub fn list(args: ListArgs) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_SHOWN)?;
+    let socket = client::socket_of_the_caller(NOT_SHOWN)?;
     let dir = args.dir.map(|dir| {
         // A full path counts also where the current folder is gone.
         if dir.is_absolute() {
@@ -136,7 +136,7 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
         live: args.live,
         dir: dir.transpose()?,
     };
-    match client::call(&runtime, &request, None, NOT_SHOWN)? {
+    match client::call(&socket, &request, None, NOT_SHOWN)? {
         Reply::Sessions(sessions) => {
             ui::sessions::list(&sessions, args.json)?;
             Ok(Exit::Done)
@@ -146,8 +146,8 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
 }
 
 pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
-    let runtime = runtime_folder(NOT_KNOWN)?;
-    match client::call(&runtime, &Request::Me, None, NOT_KNOWN)? {
+    let socket = client::socket_of_the_caller(NOT_KNOWN)?;
+    match client::call(&socket, &Request::Me, None, NOT_KNOWN)? {
         Reply::Me(me) => show_me(&me, args),
         _ => Err(client::wrong_answer(NOT_KNOWN)),
     }
