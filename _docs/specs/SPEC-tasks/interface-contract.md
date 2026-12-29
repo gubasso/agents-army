@@ -58,7 +58,7 @@ With no `--owner`, each command except `task report` depends on the caller:
 
 A closed task keeps the name of a track that is removed later, and `task validate` accepts that. When such a task opens again, the program takes the name away and says so on stderr. A new domain stands at the end of the list.
 
-In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use, `--owner` included.
+In `task edit` and `track edit`, an empty value takes an optional field away: `--track`, `--domain`, `--branch`, `--agent`, or `--note`. A list that `task edit` names replaces the whole list, and an empty value leaves it empty. An item that is in both lists keeps its place and its comment, and a new item stands at the end. For each other option, and for each option of `task add` and `track add`, an empty value is a wrong use, `--owner` included.
 
 `agents-army task list` prints the domains in the order of the file. The filters `--status`, `--track`, and `--domain` change only the tasks that it prints, and never the domains or their numbers. A `--track` or `--domain` that names no entry of the file is refused.
 
@@ -115,6 +115,15 @@ Each entry of `domains` and `tracks` has the fields of the example. Only `domain
 | `outcome`    | string          | in `closed`                 | `done`, `cut`, or `reshaped`                                                                                            |
 | `closed_at`  | date and time   | in `closed`                 | when the owner closed it                                                                                                |
 | `successor`  | id              | with the outcome `reshaped` | the task that replaces it                                                                                               |
+
+A person can edit the file by hand and write comments into it. A command that changes the file treats them in this way:
+
+- A comment between the fields of a removed task, track, or domain goes with it. A comment above its first field or below its last field stays, because it can belong to another entry.
+- A comment behind a field or a list item goes only when the command removes that field or item.
+- The command prints each comment that goes on stderr, with its line.
+- A new entry and a new value have the form of the example, so the quotes of a changed text can differ.
+
+A line that starts with `%`, such as `%YAML 1.2`, is no problem of the shape, and the views read such a file. A command that changes the file ends with 1, names that line, and leaves the file as it is. The same holds where a YAML anchor, such as `summary: &d Hello` with `summary: *d` in another task, makes a change of one entry alter another one. The error then names the line of the anchor.
 
 ## Machine output
 

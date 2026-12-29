@@ -233,11 +233,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::reshaped_names_its
 
 When a command changes a task file, the program MUST run every check of `agents-army task validate` on the result first, and leave the file unchanged when one fails.
 
+The program reads its own result back, and then replaces the file with it in one step. If the result is wrong, the command stops with an error, and the old file stays. The command changes only what it must change, so each other line stays as a person wrote it, with its comments.
+
 #### Scenario: A new dependency closes a circle
 
 - GIVEN `b` depends on `a`
 - WHEN the owner makes `a` depend on `b`
 - THEN the file is unchanged, and the error names the circle `a`, `b`, `a`
+
+#### Scenario: A comment of the user
+
+- GIVEN a task file with the comment `# ask Ana first` above the field `order` of `add-login`
+- WHEN the owner starts `add-login`
+- THEN the status is `doing`, and the comment stands above `order` as before
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::writes_are_checked_first)'`
 
