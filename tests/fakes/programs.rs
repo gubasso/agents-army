@@ -32,7 +32,7 @@ fn an_order_comes_after_the_welcome() {
             if let Some(push) = world.command_starts("push").into_iter().nth(round) {
                 break push;
             }
-            assert_eq!(terminal.end(), None);
+            assert_eq!(terminal.end(), None, "{}", terminal.screen());
         };
         push.print("half done\n");
         push.end(0);
@@ -165,5 +165,20 @@ fn a_program_ends_with_its_terminal_also_during_its_start() {
             terminal.wait_for_the_end();
             assert!(!is_running(terminal.pid));
         }
+    }
+}
+
+/// After a close, the next terminal can get the same place.
+#[test]
+fn a_late_program_never_takes_the_next_terminal() {
+    let world = World::before_setup();
+    for _ in 0..20 {
+        let closed = world.in_terminal(&["quill"]);
+        closed.close();
+        let next = world.in_terminal(&["bash", "-c", "read -r word; echo got-$word"]);
+        next.keys("swan\n");
+        next.shows("got-swan");
+        assert_eq!(next.wait_for_the_end(), 0);
+        closed.wait_for_the_end();
     }
 }

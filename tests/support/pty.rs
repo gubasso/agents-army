@@ -118,14 +118,18 @@ impl Pty {
         words.extend([
             super::world::fake_program().to_string_lossy().into_owned(),
             "on-terminal".to_owned(),
-            place.display().to_string(),
         ]);
+        // The program gets it open. A program that is late would open the path
+        // after a close, when it can be the terminal of another test.
+        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let terminal = rustix::fs::open(&place, flags, Mode::empty())?;
         words.extend_from_slice(argv);
         let mut child = Command::new(&words[0])
             .args(&words[1..])
             .current_dir(dir)
             .env_clear()
             .envs(env)
+            .stdin(terminal)
             .spawn()?;
         let shown = Arc::new(Mutex::new(Shown {
             parser: vt100::Parser::new_with_callbacks(rows, columns, 1000, Signs::default()),
@@ -183,8 +187,8 @@ impl Pty {
                             type_into(&keyboard, &answers);
                         }
                     }
-                    // Nothing has the terminal open now. Before the program
-                    // opens it, the same error can come.
+                    // Nothing has the terminal open now. The program ended, or
+                    // it closed the terminal and goes on.
                     _ if program_ended.load(Ordering::Acquire) => break,
                     _ => thread::sleep(Duration::from_millis(2)),
                 }
@@ -313,8 +317,8 @@ impl Pty {
 
     /// The user closes the terminal. The kernel sends the hangup, and each read
     /// of the terminal ends. A signal alone is no close: it misses a program
-    /// that has no terminal yet, and a shell that gets it during its start can
-    /// go on to its prompt.
+    /// that is not on its terminal yet, and a shell that gets it during its
+    /// start can go on to its prompt.
     #[track_caller]
     pub fn close(&self) {
         // While this copy is open, no other terminal gets the same place.

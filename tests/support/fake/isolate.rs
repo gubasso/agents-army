@@ -88,17 +88,16 @@ pub fn after_boot(argv: &[OsString]) -> io::Result<i32> {
     Err(Command::new(&argv[1]).args(&argv[2..]).exec())
 }
 
-/// `on-terminal <terminal> <program>...`: make a pseudo-terminal the terminal
-/// of a program, and become this program.
+/// `on-terminal <program>...`: make the pseudo-terminal on stdin the terminal of
+/// a program, and become this program. The test opened it, because after its
+/// close a path such as `/dev/pts/7` can be the terminal of another test.
 pub fn on_terminal(argv: &[OsString]) -> io::Result<i32> {
     rustix::process::setsid()?;
-    let terminal = rustix::fs::open(&argv[0], OFlags::RDWR, Mode::empty())?;
-    rustix::process::ioctl_tiocsctty(&terminal)?;
-    rustix::stdio::dup2_stdin(&terminal)?;
-    rustix::stdio::dup2_stdout(&terminal)?;
-    rustix::stdio::dup2_stderr(&terminal)?;
-    drop(terminal);
-    Err(Command::new(&argv[1]).args(&argv[2..]).exec())
+    let terminal = rustix::stdio::stdin();
+    rustix::process::ioctl_tiocsctty(terminal)?;
+    rustix::stdio::dup2_stdout(terminal)?;
+    rustix::stdio::dup2_stderr(terminal)?;
+    Err(Command::new(&argv[0]).args(&argv[1..]).exec())
 }
 
 /// The sandbox `cage`. It closes each folder of `--close`, except the parts

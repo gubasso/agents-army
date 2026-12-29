@@ -115,7 +115,7 @@ fn follow(
         }
         sender.done(id, act(order)?)?;
     }
-    Ok(1)
+    Err(io::Error::other("the test let this program go"))
 }
 
 pub fn draw(text: &str) -> io::Result<()> {

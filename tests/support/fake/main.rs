@@ -11,8 +11,8 @@
 #![allow(clippy::print_stderr, clippy::print_stdout)]
 
 use std::ffi::OsString;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 
 mod agent;
 mod isolate;
@@ -25,26 +25,58 @@ mod roles;
 fn main() {
     let code = play().unwrap_or_else(|error| {
         eprintln!("{error}");
+        keep_the_cause(&error);
         1
     });
     std::process::exit(code);
 }
 
-fn play() -> io::Result<i32> {
-    let argv: Vec<OsString> = std::env::args_os().collect();
-    let mut program = std::env::current_exe()?;
+/// Write why this program failed beside `bin/`. The test shows it when it fails,
+/// because nobody sees the terminal or the log that got the error.
+fn keep_the_cause(error: &io::Error) {
+    let words: Vec<String> = std::env::args().collect();
+    let Ok(program) = played_program() else {
+        return;
+    };
+    if program.ends_with("fake-program") {
+        return;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root_of(&program).join("causes"));
+    // In a sandbox, or after the end of the test, the file can be out of reach.
+    if let Ok(mut file) = file {
+        let _ = writeln!(file, "`{}`: {error}", words.join(" "));
+    }
+}
+
+fn root_of(program: &Path) -> PathBuf {
+    program.ancestors().nth(2).unwrap_or(program).to_owned()
+}
+
+/// The place in `bin/` of the program that this one plays.
+fn played_program() -> io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
     let mut place = program.clone().into_os_string();
     place.push(".plays");
-    if let Ok(place) = std::fs::read_link(place) {
-        program = place;
-    }
+    Ok(std::fs::read_link(place).unwrap_or(program))
+}
+
+fn play() -> io::Result<i32> {
+    let argv: Vec<OsString> = std::env::args_os().collect();
+    let program = played_program()?;
     let name = program
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     if name == "fake-program" {
-        return in_a_namespace(&argv);
+        // Its error goes to the output of the test, so it needs the words.
+        return in_a_namespace(&argv).map_err(|error| {
+            let words: Vec<_> = argv.iter().map(|word| word.to_string_lossy()).collect();
+            io::Error::other(format!("`{}`: {error}", words.join(" ")))
+        });
     }
-    let root: PathBuf = program.ancestors().nth(2).unwrap_or(&program).to_owned();
+    let root = root_of(&program);
     let words: Vec<String> = argv
         .iter()
         .map(|word| word.to_string_lossy().into_owned())
@@ -56,11 +88,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
     let usage = || io::Error::other("fake-program: give an action and a program");
     let action = argv.get(1).ok_or_else(usage)?;
     let rest = &argv[2..];
-    let words = if action == "after-boot" || action == "on-terminal" {
-        2
-    } else {
-        1
-    };
+    let words = if action == "after-boot" { 2 } else { 1 };
     if rest.len() < words {
         return Err(usage());
     }

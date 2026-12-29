@@ -1002,6 +1002,13 @@ impl Drop for World {
         // A process that still writes keeps the folder from going away.
         self.service.cut_off();
         process::end_every_process();
+        // A fake that failed says why, also where nobody saw its stderr.
+        if std::thread::panicking()
+            && let Ok(causes) = fs::read_to_string(self.root.path().join("causes"))
+        {
+            let mut output = std::io::stderr();
+            let _ = writeln!(output, "The fakes that ended with an error:\n{causes}");
+        }
     }
 }
 
