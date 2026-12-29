@@ -1,6 +1,6 @@
 //! The commands of a script, the editor, and the sandbox.
 
-use crate::support::{World, is_running, wait_for};
+use crate::support::{World, family, is_running, wait_for};
 
 #[test]
 fn a_command_waits_for_the_test() {
@@ -154,7 +154,7 @@ fn a_cage_closes_all_but_the_folders_that_it_opens() {
     });
 }
 
-/// The close can come before the program has its terminal.
+/// The close can come while the program loads.
 #[test]
 fn a_program_ends_with_its_terminal_also_during_its_start() {
     let world = World::new();
@@ -181,4 +181,19 @@ fn a_late_program_never_takes_the_next_terminal() {
         assert_eq!(next.wait_for_the_end(), 0);
         closed.wait_for_the_end();
     }
+}
+
+#[test]
+fn a_program_runs_when_its_terminal_is_there() {
+    let world = World::before_setup();
+    for word in ["7001", "7002", "7003"] {
+        let terminal = world.in_terminal(&["sleep", word]);
+        let own = family(terminal.pid);
+        assert_eq!(own.len(), 1, "{own:?}");
+        assert_eq!(own[0].argv, ["sleep", word]);
+    }
+    // The wait ends too for a program that ends at once, or that is not there.
+    assert_eq!(world.in_terminal(&["true"]).wait_for_the_end(), 0);
+    let missing = world.in_terminal(&["no-such-program"]);
+    assert_ne!(missing.wait_for_the_end(), 0);
 }

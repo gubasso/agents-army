@@ -17,6 +17,7 @@ use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::Winsize;
 
+use super::process::runs_its_program;
 use super::wait::{SOON, look_until, wait_for};
 
 /// The size of a terminal: rows, then columns.
@@ -87,8 +88,8 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Start a program. `start` holds the words before it, such as the one that
-    /// gives it another boot id.
+    /// Start a program, and return when it runs or ended. `start` holds the
+    /// words before it, such as the one that gives it another boot id.
     pub(super) fn start(
         start: &[String],
         argv: &[String],
@@ -115,10 +116,8 @@ impl Pty {
         let name = rustix::pty::ptsname(&master, Vec::new())?;
         let place = PathBuf::from(name.to_string_lossy().into_owned());
         let mut words = start.to_vec();
-        words.extend([
-            super::world::fake_program().to_string_lossy().into_owned(),
-            "on-terminal".to_owned(),
-        ]);
+        let on_terminal = super::world::fake_program().to_string_lossy().into_owned();
+        words.extend([on_terminal.clone(), "on-terminal".to_owned()]);
         // The program gets it open. A program that is late would open the path
         // after a close, when it can be the terminal of another test.
         let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
@@ -139,6 +138,12 @@ impl Pty {
         let keyboard = File::from(master);
         let mut screen = keyboard.try_clone()?;
         let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
+        // Until then, a list of the processes shows the words before the program.
+        let runs = look_until(SOON, || runs_its_program(pid, &on_terminal).then_some(()));
+        if runs.is_none() {
+            let late = format!("`{}` does not start", argv.join(" "));
+            return Err(std::io::Error::other(late));
+        }
         let pty = Self {
             pid,
             argv: argv.to_vec(),

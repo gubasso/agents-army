@@ -80,6 +80,18 @@ pub(super) fn end_every_process() -> bool {
     look_until(SOON, end).is_some()
 }
 
+/// Whether a process that this test started runs its program now, or ended.
+/// `before` is the program that becomes it. A process shows the words of its
+/// parent until its own ones are there, also when the spawn of it returned, and
+/// it can show none for a moment.
+pub(super) fn runs_its_program(pid: i32, before: &str) -> bool {
+    let test = std::env::args().next();
+    process(pid).is_none_or(|process| {
+        let first = process.argv.first();
+        first.is_some_and(|word| word != before && Some(word) != test.as_ref())
+    })
+}
+
 #[must_use]
 pub fn is_running(pid: i32) -> bool {
     process(pid).is_some()
