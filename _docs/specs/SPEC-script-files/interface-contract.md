@@ -72,7 +72,7 @@ A step can also be a prompt: `pause`, `ask`, `secret`, `confirm`, or `choose`. T
 
 It holds `requires-python`, the exact versions of `ruff`, `mypy`, and `pytest`, and the tables `tool.ruff` and `tool.mypy`. The table `tool.uv.index` can name one other package index, which replaces PyPI. More than one entry is a mistake. A mistake in this file stops only the scripts in Python, and `agents-army doctor config` names it. No variable and no other file of `uv` changes the index.
 
-For a download, the service gives `uv` only the names and the exact versions of the packages, from the header or the lock file, and the settings of this file. `uv` runs in a folder of the program, and reads no other configuration, no variable of a caller, and no file of a session. It takes a wheel only from the address that the index gives, with the hash of the lock file. A table `tool` in the header is refused with `package/other-source`, and so is an address in the lock file that the index does not give. This happens before `uv` starts.
+For a download, the service gives `uv` only the names and the exact versions of the packages, from the header or the lock file, and the settings of this file. `uv` runs in a folder of the program, and reads no other configuration, no variable of a caller, and no file of a session. It takes a wheel only from the address that the index gives, with the hash of the lock file. The table `tool.uv` in the header is refused with `package/other-source`, and so is an address in the lock file that the index does not give. Each other table `tool` in the header is refused with `package/tool-table`. This happens before `uv` starts.
 
 ### The templates, `scripts/templates/` in the configuration folder
 
@@ -162,6 +162,7 @@ Each code is the `id` of a finding, on stdout for `script check`, and on stderr 
 | `package/not-exact`       | error   | a package has no exact version                                                                                                                                                                                      | `script-files:lock-file-is-enforced`              |
 | `package/not-built`       | error   | a package has no wheel for this host and the Python version of the script environment                                                                                                                               | `script-files:packages-come-ready-built`          |
 | `package/other-source`    | error   | a package comes from another source than the index of the user                                                                                                                                                      | `script-files:packages-come-from-one-index`       |
+| `package/tool-table`      | error   | the header holds a table `tool`. The finding names it, and `scripts/pyproject.toml` as the place of the settings                                                                                                    | `script-files:environment-comes-from-the-program` |
 | `lock/outdated`           | error   | the lock file is missing or does not match                                                                                                                                                                          | `script-files:lock-file-is-enforced`              |
 | `safety/no-verify`        | error   | a git command skips the hooks                                                                                                                                                                                       | `script-files:one-finding-can-be-accepted`        |
 | `safety/force-push`       | error   | a push replaces the remote branch without a lease                                                                                                                                                                   | `script-files:one-finding-can-be-accepted`        |
@@ -174,7 +175,7 @@ Each code is the `id` of a finding, on stdout for `script check`, and on stderr 
 
 ## Files
 
-| Path                                                    | Holds                                                                      | Rule                                         |
-| ------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------- |
-| `$XDG_DATA_HOME/agents-army/python/envs/<id>/`          | one package environment                                                    | `script-files:unused-environment-is-deleted` |
-| `$XDG_DATA_HOME/agents-army/python/envs/<id>/last-used` | nothing. Its modification time is the last use of that package environment | `script-files:unused-environment-is-deleted` |
+| Path                                                    | Holds                                                                                                                | Rule                                         |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `$XDG_DATA_HOME/agents-army/python/envs/<id>/`          | one package environment                                                                                              | `script-files:unused-environment-is-deleted` |
+| `$XDG_DATA_HOME/agents-army/python/envs/<id>/last-used` | nothing. Its modification time is the last use of that package environment. Only a check of this rule needs the file | `script-files:unused-environment-is-deleted` |

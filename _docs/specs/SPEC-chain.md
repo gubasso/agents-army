@@ -63,7 +63,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::rank_has_allowed_s
 
 If a command would create a cycle, a second general, or a session under a superior that does not exist, then the program MUST refuse and change nothing.
 
-A command that names a session as the superior needs one that runs. An ended session keeps its subordinates, by `chain:orphan-moves-to-allowed-superior`, and gets no new one.
+A session that ended still counts as a superior, because it can come back. A retired one does not. A colonel opens only while a general runs.
 
 #### Scenario: An earlier general comes back
 
@@ -155,7 +155,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::unknown_session_st
 
 When a call arrives, the program MUST treat it as a call of a session if it comes on the socket of that session or from a process inside a known agent, and otherwise as a call of the user.
 
-An agent that the user started by hand counts as a session with no rank. A process that hides its agent, outside a sandbox, still counts as the user, except for a message and an answer, by `messages:unsure-sender-is-named`. The rule prevents mistakes there, and no attack. An agent that outlives its session counts as a session with no rank. If the program cannot tell the session of an agent, such as an agent of another service, it refuses each call where the caller matters, and `agents-army list` does not hold that agent.
+An agent that the user started by hand counts as a session with no rank. A process that hides its agent, outside a sandbox, still counts as the user, except for a message and an answer, by `messages:unsure-sender-is-named`. The rule prevents mistakes there, and no attack. An agent that outlives its session counts as a session with no rank, and so does an agent that belongs to no session of this service. An agent that the program knew stays one until its process ends, also when its profile goes.
 
 #### Scenario: An agent that the user started by hand
 

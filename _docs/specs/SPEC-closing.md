@@ -27,7 +27,7 @@ How a session ends or restarts without a loss: the final report, the work that s
 
 When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
 
-One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, and ends a turn that goes on after the time of `--wait`.
+One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, and ends a turn that goes on after the time of `--wait`.
 
 #### Scenario: A worker finished its work
 
@@ -135,14 +135,14 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::each_close_is_re
 
 When the user or the general runs `agents-army prune`, the program MUST archive each session whose agent no longer runs, and print one line for each.
 
-| What the session held                  | After the prune                                                  |
-| -------------------------------------- | ---------------------------------------------------------------- |
-| an open question, a script not started | withdrawn                                                        |
-| a script that runs                     | runs on, and its result stays in the archive                     |
-| a task in `doing`                      | `todo` again                                                     |
-| a task in `review`                     | stays for its owner                                              |
-| a task file                            | stays in the archive, where its superior reads it with `--owner` |
-| a handoff for a restart of the host    | the session is not archived                                      |
+| What the session held                  | After the prune                                                                   |
+| -------------------------------------- | --------------------------------------------------------------------------------- |
+| an open question, a script not started | withdrawn                                                                         |
+| a script that runs                     | runs on, and its result stays in the archive                                      |
+| a task in `doing`                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change` |
+| a task in `review`                     | stays for its owner                                                               |
+| a task file                            | stays in the archive, where its superior reads it with `--owner`                  |
+| a handoff for a restart of the host    | the session is not archived                                                       |
 
 Each other session is refused. An archived session can come back with `agents-army resume`, with its task file.
 

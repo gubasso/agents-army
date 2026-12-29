@@ -34,4 +34,4 @@ text = "Push your own branch after its checks passed."
 | `projects` | no             | the projects where this table holds. Without it, all of them. A path can hold `*`                     |
 | `off`      | no             | `true` ends the rule                                                                                  |
 
-If two files change the same rule for the same project, the program names both as a mistake. This holds when one path can match the `projects` of both, also when no such project exists.
+If two files change the same rule for the same project, the program names both as a mistake. A project counts when it exists and the paths of both files match it.

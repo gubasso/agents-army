@@ -51,13 +51,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_or
 
 While the selected script needs input or its output has the focus, the program MUST keep it selected.
 
-The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When a script starts to need input and its output has no focus, the terminal rings once, and its title names that script. If it is another one than the selected one, the program selects it at once, or as soon as it no longer must keep the selection. Of several scripts, it selects the one that asked first, and none that no longer needs input.
+The program also keeps the selection while no script is selected, and while an answer, a filter, a question, a confirmation, the help, the scroll, or the summary is open. When a script starts to need input, the terminal rings once, and its title names the first script of the list that needs input. When another script than the selected one starts to need input, or when the selected one no longer needs input, the program selects the first script of the list that needs input, at once or as soon as it no longer must keep the selection. After that, the user can select any other script, also while one still needs input.
 
 #### Scenario: A second script asks at the wrong moment
 
 - GIVEN the user types a password for `deploy`
 - WHEN `rotate-token` starts to need input
 - THEN `deploy` stays on the screen, and `rotate-token` is selected after the user went back to the list
+
+#### Scenario: The user looks at another script first
+
+- GIVEN `rotate-token` needs input and is selected, and the list has the focus
+- WHEN the user selects `backup`, which runs
+- THEN `backup` stays selected, although `rotate-token` still needs input
 
 Verify: `cargo nextest run --test acceptance -E 'test(=board::screen_never_moves_while_typing)'`
 
