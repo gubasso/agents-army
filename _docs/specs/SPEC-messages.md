@@ -140,7 +140,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=messages::author_decides_
 
 If a message comes from no known session and the program sees no sign of the user, then the program MUST give it a first line that says that the sender is not certain, and never the form of a text of the user.
 
-The sign is the dashboard, or a caller with a terminal: its line of processes reaches the leader of the session of that terminal, and no agent stands anywhere above it. That holds in a window, in a multiplexer, and over SSH. An answer with no such sign is refused, by the contract of `SPEC-questions.md`. So a message from a key of the desktop or from a timer is not certain. Outside a sandbox, an agent that wants to pass as the user can open such a terminal, or start a plugin of its own. The rule prevents mistakes there, and no attack.
+The sign is the dashboard, or a caller with a terminal: its line of processes reaches the leader of the session of that terminal, and no agent stands anywhere above it. That holds in a window, in a multiplexer, and over SSH. An answer with no such sign is refused, by `questions:only-the-user-answers`. So a message from a key of the desktop or from a timer is not certain. Outside a sandbox, an agent that wants to pass as the user can open such a terminal, or start a plugin of its own. The rule prevents mistakes there, and no attack.
 
 #### Scenario: A process that left its agent
 
