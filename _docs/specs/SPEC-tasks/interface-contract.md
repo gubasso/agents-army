@@ -116,6 +116,8 @@ Each entry of `domains` and `tracks` has the fields of the example. Only `domain
 | `closed_at`  | date and time   | in `closed`                 | when the owner closed it                                                                                                |
 | `successor`  | id              | with the outcome `reshaped` | the task that replaces it                                                                                               |
 
+The program compares each path of `touches` in its shortest form, so `./src/a.rs`, `src//a.rs`, and `src/x/../a.rs` are the path `src/a.rs`. In `dir` of a track or a task, `~` stands for the home of the user, and two forms of one folder are one worktree. The option `--dir` takes a relative path from the current folder, and the program writes it as an absolute one. The file keeps each path as a person wrote it.
+
 A person can edit the file by hand and write comments into it. A command that changes the file treats them in this way:
 
 - A comment between the fields of a removed task, track, or domain goes with it. A comment above its first field or below its last field stays, because it can belong to another entry.
@@ -123,7 +125,9 @@ A person can edit the file by hand and write comments into it. A command that ch
 - The command prints each comment that goes on stderr, with its line.
 - A new entry and a new value have the form of the example, so the quotes of a changed text can differ.
 
-A line that starts with `%`, such as `%YAML 1.2`, is no problem of the shape, and the views read such a file. A command that changes the file ends with 1, names that line, and leaves the file as it is. The same holds where a YAML anchor, such as `summary: &d Hello` with `summary: *d` in another task, makes a change of one entry alter another one. The error then names the line of the anchor.
+A line that starts with `%`, such as `%YAML 1.2`, is no problem of the shape, and the views read such a file. `task validate` names the line in a warning on stderr, and the warning does not change its exit code. A command that changes the file ends with 1, names that line, and leaves the file as it is. The same holds where a YAML anchor, such as `summary: &d Hello` with `summary: *d` in another task, makes a change of one entry alter another one. The error then names the line of the anchor.
+
+Where `retire --now` or `prune` cannot change the file, for one of these two causes or for a problem that `task validate` names, the session still closes. Its task stays in `doing`, and the output names the line.
 
 ## Machine output
 

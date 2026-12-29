@@ -58,7 +58,7 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 
 An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`.
 
-An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading, because it changes nothing. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
+An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading, because it changes nothing. Each other command that refuses the file for a problem still counts, for each entry that it can assign to one task. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
 
 #### Scenario: A dependency was cut
 
@@ -257,7 +257,7 @@ The checks are the shape of the file, an unknown or repeated id, a circle, and a
 
 - An empty text in a required field, and a `summary` of a task or a track with more than one line, are problems of the shape.
 - Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a session, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
-- A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
+- A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. A task that was closed as `done` when a command changed it counts too, also when a person wrote that status by hand. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
 
 While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. The files of the other owners work.
 
