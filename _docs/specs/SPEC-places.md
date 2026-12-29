@@ -42,7 +42,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::one_window_per_pr
 
 When the user opens or resumes a session in a terminal, the program MUST run it in that terminal, and otherwise in a tab.
 
-The options `--here` and `--tab` choose the other place. An aide and a colonel that open in a tab stand beside their superior. The rules about windows, tabs, and desktops hold for a session in a tab.
+The options `--here` and `--tab` choose the other place. An aide and a colonel that open in a tab follow `places:helper-stays-with-its-superior`. The rules about windows, tabs, and desktops hold for a session in a tab.
 
 #### Scenario: The user and a captain open a worker
 
@@ -69,6 +69,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::tabs_follow_the_r
 ### `places:helper-stays-with-its-superior` — A helper opens beside its superior
 
 When an aide or a colonel opens in a tab, the program MUST put it in the window of its superior.
+
+If the superior is the user, or no window shows the superior, the session opens as each other session does.
 
 #### Scenario: An aide of a captain
 

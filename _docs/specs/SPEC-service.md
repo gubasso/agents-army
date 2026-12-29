@@ -117,7 +117,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::request_runs_to_
 
 If a scope, a name, a rank, or a desktop starts with `-`, then the program MUST refuse it, and pass each other value as a value to each program that it starts.
 
-The refusal is a wrong use and ends with 2. The text of a message is such another value: it can start with `-`.
+In a command, such a value is a wrong use, and the refusal ends with 2. A desktop that the configuration gives is a mistake in the configuration. It stops each session that needs it, and that opening ends with 78, by `places:unknown-desktop-opens-nothing`. The text of a message can start with `-`.
 
 #### Scenario: A scope that looks like an option
 
