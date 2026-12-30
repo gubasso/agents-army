@@ -407,6 +407,8 @@ mod tests {
         // Only an item with a number has a file.
         add(&mut all, vec![new(&two, "2", "c")]);
         assert!(!all[0].has_a_new_title);
+        // An earlier one never takes the last time.
+        assert_eq!((&*all[0].first.at, &*all[0].last.at), ("2", "3"));
         all[0].number = Some(1);
         add(&mut all, vec![new(&two, "1", "c")]);
         // The number of the time stands in the command, so this is another title.

@@ -916,8 +916,11 @@ fn the_failures_of_one_start_count_in_the_order_of_their_times() {
     assert_eq!(last["at"], *parts[2]);
     // The item had this title from its start.
     let items = world.state_dir().join("items");
-    let log = wait_for("history of the item", || {
-        let is_there = items.join(".git/refs/heads/items").exists();
+    let log = wait_for("history with each version", || {
+        let waiting = fs::read_dir(world.state_dir().join("item-versions")).ok()?;
+        let mut waiting = waiting.map(|one| one.unwrap().file_name());
+        let is_whole = !waiting.any(|name| name.to_string_lossy().ends_with(".json"));
+        let is_there = is_whole && items.join(".git/refs/heads/items").exists();
         is_there.then(|| shop.git_in(&items, &["log", "--format=%s", "items"]))
     });
     assert_eq!(log.lines().count(), 1, "{log}");
