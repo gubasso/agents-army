@@ -59,11 +59,7 @@ When a command takes a file, the program MUST read it with the access of the cal
 
 The command reads the file and sends its content. The service opens no file that a call names, except to compare a script with its checked copy, by `scripts:runs-exactly-as-checked`, and it shows nothing of that file. The files of a handoff are the second exception. The command also writes each file that the program makes in a folder of the caller, with the access of the caller. An error about a file that the call did not send names the path and the line, and never shows its text.
 
-The file of a conversation counts only when it is a plain file below the folder that `conversation.files` names before its first `*` or `{conversation}`, with no link on the way from there. An id of a conversation with a `/` or a `*` is refused.
-
-An event changes the conversation of its session only when the new one is its own. It is its own in two cases: the session was the last one that had it, or no other session of the list or the archive has it or had it, in any generation, and its file was made after the start of the present process of the agent. The time of the last change does not count, because an old conversation can go on in another terminal. A file that does not exist yet counts as made after the start. Where the program cannot tell when the file was made, the conversation is not its own, except at the first event of a process that started a new conversation, such as after a refresh or an opening. The program keeps the id of each conversation that a session had. At a resume, a restart, a promotion, and an adoption, it records the id of the conversation that goes on before the first event of the new process, so an old file counts there. After an adoption, only the adopted session has the conversation. A refresh and an opening start a new conversation, whose file is new. So the first event of each process that starts a new conversation gives it, also where the program cannot tell when the file was made, unless another session of the list or the archive has it or had it. For an agent that the user started by hand, each event gives its conversation as it is until an adoption, also an old one and one that another session has or had. Without that, the adoption has no conversation to continue. Such an agent has no rank and holds no handoff, so the program shows it nothing of that conversation. An adoption then follows `sessions:adoption-keeps-the-conversation`, and a session needs an authorization of the user for it.
-
-With another id, everything else in the event still counts, such as the start and the end of a turn. Only a text that the user typed there is not kept as words of the user for this session. Its answer has one line with the reason, where the agent shows the output of its hook, and `agents-army doctor service` names it in each case. The next step is `agents-army resume` for a conversation of another session, and `agents-army adopt --conversation` for one that no session had.
+An event changes the conversation of its session only when the new one is its own. The interface contract says when that is, and what still counts from another one.
 
 Where a request names a file of the state, in each command, the service compares the text with the names that it holds for that item, such as the files of a handoff. It makes no path from such a name. It refuses each value that is no such name, such as one with `..`, an absolute path, or a link. A name for a new file, such as with `agents-army handoff add`, is the last part of its path. The service refuses a name that holds `/` or is `.` or `..`. It opens only a plain file, and follows no link.
 
@@ -109,7 +105,7 @@ In the scratch folder and in the folder of the socket of a session, the service 
 
 - GIVEN a conversation that the user began last week in an agent outside the program, and whose file changed after the start of a worker
 - WHEN the worker runs `agents-army event started` with its id
-- THEN the worker keeps its own conversation, and the answer names `agents-army adopt --conversation`
+- THEN the worker keeps its own conversation, and stderr names `agents-army adopt --conversation`
 
 #### Scenario: An old conversation in an agent of the user
 
@@ -149,9 +145,9 @@ In the scratch folder and in the folder of the socket of a session, the service 
 
 #### Scenario: A turn in the conversation of another session
 
-- GIVEN `captain-shop`, in whose agent the user continued the conversation of `captain-blog`
-- WHEN the turn there ends
-- THEN `captain-shop` is `idle`, and it still has its own conversation
+- GIVEN `captain-shop`, in whose agent the user continued the conversation of the ended `captain-blog`
+- WHEN the turn there ends, and the user runs `agents-army resume captain-blog`
+- THEN `captain-shop` is `idle`, still has its own conversation, and runs on. No process starts, and the error names `captain-shop`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_the_caller)'`
 
@@ -159,9 +155,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::file_is_read_as_
 
 The service MUST start no code that a session gives, and no program that a folder of a project or of a session names, except a script that the user started.
 
-The command that a session calls runs such code itself, or reads the changes of its worktrees, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user.
-
-For the root of a project, the default branch, the changes of the watched files, and the changes since a handoff, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
+The command that a session calls runs such code itself, or reads the changes of its worktrees, and sends the result. So the limits of the session hold, also when a tool around its agent sets them. The service runs `git` only in its own state folder, for `inbox:history-is-kept`, with no hook, no file monitor, and no configuration of the user. The programs that the configuration folder names are those of the user. For the root of a project, the default branch, the changes of the watched files, and the changes since a handoff, the program reads the repository only in ways that start no program of that repository. The same holds for the dashboard and for `agents-army run`.
 
 The service looks at such a folder with the access of the user, and it follows the git files there to the folders that they name. So a session can open an agent in a folder that its own sandbox closes, with each entry of `agents:command-comes-only-from-the-list`. It can also learn if such a folder exists, if it is a repository, and where its root is, and it can read the values and the rules that the user wrote for that project. For a repository that it puts into its task file, it learns the commits and the paths of the changes too. No command shows the content of a file there. This is a known risk, because the program is no jail.
 
@@ -221,7 +215,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_valu
 
 If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
 
-No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the windows end with it. If that systemd does not answer, an opening in a tab opens nothing, ends with 1, and names it as the cause, also when the user started the service by hand. The commands of the sessions wait up to ten seconds for the service.
+No end of the service ends a window or anything in it, and none ends a session. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a window with no session. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the windows end with it. If that systemd does not answer, an opening in a tab opens nothing, ends with 1, and names it as the cause, also when the user started the service by hand.
 
 #### Scenario: An editor in a window of the program
 
@@ -263,13 +257,27 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::update_waits_for
 
 If the service does not run and does not start, then the program MUST end each command with the cause and the next step.
 
-`agents-army message wait` is the exception: it tries again until its agent ends.
+The service starts only through its unit in the systemd of the user, or with `agents-army service run`. Of the commands, only `agents-army setup` and `agents-army service restart` start the unit. Each other command that needs the service waits up to ten seconds for it, and never starts it. The error then names `agents-army service run` where no systemd of the user answers, else `agents-army setup` where the unit is missing, and else `agents-army service restart`. A session can use none of these three commands, also while no service runs, so its error says that the user has to run `agents-army doctor service`, which names the right one. A start of the unit with `systemctl --user` stays free, also for a session, because the service then has no limit of that session.
+
+`agents-army message wait` is the exception: it tries again until its agent ends. Where a sandbox hides that agent, and the service gives no answer for 24 hours, it ends with 1 and names both causes.
 
 #### Scenario: The unit is not installed
 
 - GIVEN a host where the user did not run the setup
 - WHEN the user runs `agents-army list`
 - THEN the command ends within ten seconds, and names `agents-army setup`
+
+#### Scenario: A session meets a stopped service
+
+- GIVEN a worker, and a service that the user stopped
+- WHEN the worker runs `agents-army list`, and then `agents-army service run`
+- THEN both commands end with 1, the first error names `agents-army doctor service` for the user, and no service runs
+
+#### Scenario: A computer with no systemd of the user
+
+- GIVEN a container where no systemd of the user answers, and no service runs
+- WHEN the user runs `agents-army list`
+- THEN the command ends with 1, and names `agents-army service run`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::missing_service_is_named)'`
 
@@ -287,12 +295,20 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::state_is_private
 
 ### `service:damaged-file-stops-only-itself` — A damaged file stops only its own part
 
-If one file of the state cannot be read, then the program MUST name it, leave it unchanged, and keep the rest usable.
+If one file of the state cannot be read, then the program MUST name it, leave its content unchanged, and keep the rest usable.
+
+The file also keeps its name, so its own part stays closed until a person repairs or moves it. The program gives a damaged file another name, and writes a new one in its place, only where a contract says how it finds the right content. Today that is only the record of the last number of a letter, by the contract of `SPEC-inbox.md`. The program never does so with a file that a person also writes, such as a task file. A file that the program makes from other content before each use, such as the file of the rules or the folder of a plugin, is no such case: the program writes it again as always.
 
 #### Scenario: One broken task file
 
 - GIVEN two captains, and the task file of the first one is cut in the middle
 - WHEN the second captain lists its tasks
 - THEN the list shows, and `agents-army doctor service` names the broken file
+
+#### Scenario: The same record is damaged twice
+
+- GIVEN a stopped service, the messages `m1` to `m7`, and a damaged record of the letter `m`
+- WHEN the service starts and a session sends a message, the new record is damaged during a second stop, and a session sends one more message after the next start
+- THEN the two messages are `m8` and `m9`, and both damaged files stand beside the record with their content, under two names
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::damaged_file_stops_only_itself)'`

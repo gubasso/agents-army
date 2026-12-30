@@ -29,13 +29,25 @@ A file or a worktree that the sandbox closes stays closed for the command, by `s
 - WHEN it runs `agents-army task report --result -`
 - THEN its task is in `review`, as for a worker with no sandbox
 
+#### Scenario: A sandbox that hides the agent from the command
+
+- GIVEN an idle captain, whose `agents-army message wait` runs with a list of processes of its own that does not show the agent
+- WHEN the service restarts, and a worker then sends the captain a message
+- THEN the command waits until the message comes, and prints it
+
+#### Scenario: The agent ends, and its hidden command stays
+
+- GIVEN the same captain with a waiting command, and a stopped service
+- WHEN the agent ends and the command stays, the service starts, the user resumes the captain, and a worker sends it a message
+- THEN the earlier command ends with 0 and prints nothing, and the new process gets the message
+
 Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::commands_work_the_same_inside)'`
 
 ### `sandbox:needs-are-few-and-printed` — The program states what a sandbox must open
 
 When a caller asks for the needs, the program MUST print each folder, socket, and variable that a session needs, with its reason and whether it needs writing.
 
-A session needs the folder of its own socket, its own scratch folder, and the program itself. A session that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. A session whose agent gets a plugin of the program also needs the folder of that plugin, for reading only, so that no session can change it. The same holds for the folder with the files of the rules, where the agent takes its rules from a file. The commands of the program need no `uv`, no network, and no other part of the state. What the agent itself needs, such as the network to its model, belongs to the agent.
+A session needs the folder of its own socket, its own scratch folder, and the program itself. A session that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. A session whose agent gets a plugin of the program also needs the folder of that plugin, for reading only, so that no session can change it. The same holds for the folder with the files of the rules, where the agent takes its rules from a file. The commands of the program need no `uv`, no network, and no other part of the state. A tool around the agent must also close each socket whose program starts other programs, such as the control socket of the terminal, because a command leaves the tool through it. What the agent itself needs, such as the network to its model, belongs to the agent.
 
 #### Scenario: A user puts an agent into a tool
 

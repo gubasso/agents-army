@@ -19,7 +19,7 @@ The program sets these variables in each session. Each value is an absolute path
 | `AGENTS_ARMY_SOCKET_DIR` | the folder of that socket, which holds nothing else | `sandbox:folders-exist-before-the-start` |
 | `AGENTS_ARMY_SCRATCH`    | the scratch folder of the session                   | `sandbox:folders-exist-before-the-start` |
 
-The commands of the program need only `AGENTS_ARMY_SOCKET`, so it is the only one of these variables in the output of `agents-army sandbox needs`. The other two name folders for the agent and for the tool around it. When `agents-army event` needs the scratch folder and `AGENTS_ARMY_SCRATCH` is not set, it finds the folder by the name of the session in the path of the socket. When a session gets a new name, both folders get the paths of that name before its new process starts.
+The commands of the program need only `AGENTS_ARMY_SOCKET`, so it is the only one of these variables in the output of `agents-army sandbox needs`. The other two name folders for the agent and for the tool around it. When `agents-army event` or `agents-army message wait` needs the scratch folder and `AGENTS_ARMY_SCRATCH` is not set, it finds the folder by the name of the session in the path of the socket. When a session gets a new name, both folders get the paths of that name before its new process starts.
 
 ## Machine output
 

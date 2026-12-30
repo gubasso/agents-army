@@ -192,7 +192,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::scratch_belongs
 
 When a caller lists the sessions, the program MUST show for each one its name, rank, superior, chain, agent, state, task, folder, scope, and size of the context, as they are at that moment.
 
-The sessions of one chain stand together. A session whose agent ended is `ended` until it comes back or its record goes. A value that an agent cannot give is `unknown`.
+The sessions of one chain stand together. A session whose agent ended is `ended` until it comes back or its record goes. Where the program never found the agent behind the tool around it, such as in a container, the agent counts as running until the command that the program started for it ends. A value that an agent cannot give is `unknown`.
 
 #### Scenario: An agent ended without a word
 

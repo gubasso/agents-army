@@ -45,9 +45,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::profile_adds_an_a
 
 When the program starts an agent, it MUST take the command from the entry of that agent in `agents.list`, and from nowhere else.
 
-The command can start any tool around the agent, such as a container or a sandbox, and the program does not need to know it. A profile adds only arguments, and the `args` of the entry are the arguments of the user for this agent. A key, an option, and a task name only the id of an entry, and the program refuses each other id and names the enabled ones. The program finds the command in the environment of `sessions:environment-is-clean`, never with a value of the caller.
-
-Each session that can open another one can use each entry of the list, in each repository of the user. So a session in a sandbox can give work to an agent that reaches more than itself, and only the commands in the list limit that. A user who wants no agent outside a tool leaves that entry out.
+The command can start any tool around the agent, such as a container or a sandbox, and the program does not need to know it. A profile adds only arguments, and the `args` of the entry are the arguments of the user for this agent. A key, an option, and a task name only the id of an entry, and the program refuses each other id and names the enabled ones. The program finds the command in the environment of `sessions:environment-is-clean`, never with a value of the caller. Each session that can open another one can use each entry of the list, in each repository of the user. So a session in a sandbox can give work to an agent that reaches more than itself, and only the commands in the list limit that. A user who wants no agent outside a tool leaves that entry out.
 
 A session keeps the id of its agent. Each new process of the session, such as after a resume, a restart, or a refresh, uses the present command of that entry. The keys that name an agent count only for a new session: `agents.default`, `ranks.<rank>.agent`, and `agent` of a project. Each other key counts for each new process. If the entry is gone, the program starts nothing, ends no process, and names the id and `agents.list`.
 
@@ -143,7 +141,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=agents::session_gets_the_
 
 Where a profile can run one command in the own sandbox of its agent, the program MUST test, before each start of that agent, that such a command reaches the service, and start nothing without a yes.
 
-Each command of a session needs the service, so a session whose sandbox closes it can do no work. The test never looks at the name of a mode or at a file. A report of a hook is no proof, because a hook can run outside the sandbox. An opening without a yes ends with 1, opens no tab, and its task stays `todo`. The error keeps a no apart from a test with no answer, by the interface contract.
+Each command of a session needs the service, so a session whose sandbox closes it can do no work. The test never looks at the name of a mode or at a file. A report of a hook is no proof, because a hook can run outside the sandbox. An opening without a yes ends with 1, opens no tab, and its task stays `todo`. The error keeps a no apart from a test with no answer, by the interface contract. The same test refuses an agent that is older than the `version.lowest` of its profile. The error names both versions.
 
 The test can say yes for a sandbox that a turn does not have. So where the agent gets only a notice of its first message, and the turn that began with this notice, or a later one, ends before the session read that message, the program lists the session as stuck, with the cause `this session did not read its brief: possibly its commands do not reach the service`. A turn that the user interrupted, or one that still waits for the user, does not count as ended. The item goes when the session reads the message, and when its process ends.
 
@@ -154,6 +152,8 @@ The same test runs before a resume, a restart, a refresh, an adoption, and a pro
 - GIVEN an entry `codex` with no `args`, and a Codex with its default sandbox
 - WHEN a captain starts a worker with it from a task
 - THEN no session opens, the task is `todo`, and the error names the setting that stands only in a file of Codex, and then the two forms with their work and their price
+- WHEN the user adds the options of the open form, and an older Codex, 0.167.0, takes the place of the first one
+- THEN again no session opens, and the error names 0.167.0 and the lowest version, 0.180.0
 
 #### Scenario: A brief that nobody read
 

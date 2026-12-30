@@ -180,9 +180,13 @@ An agent that runs a command reads its error, so that failure goes only to the l
 
 While the service runs, an event counts as failed when the service refuses it or cannot read it, such as one with an unknown kind or a broken text on stdin. The state of the session on the dashboard can then be wrong. An event that the program leaves out on purpose is no failure, such as one of an agent inside the session, by `agents:event-counts-for-its-own-session`, or one that comes after the session ended. One with the id of another conversation is none either, by `service:file-is-read-as-the-caller`. `agents-army message wait` counts only when it ends with an error. It does not count while it tries again to reach the service, or when it ends with the code of `--exit-code`, because it then printed a text.
 
-The item counts in the one notification. While the item is open, the same command with the same error text adds no second item, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For the two other cases, no new notification shows. After the user ended the item, the same failure makes a new item with a notification. An error text that differs only in a time or a number can make a second item. When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself.
+The item counts in the one notification. After the user ended it, the next such failure makes a new item with a notification.
 
-When no service runs, `agents-army event` writes the line into the log itself and shows no notification. When the service starts again, it makes one item for each such failure since it last ran, as for each other failure of a hook.
+For the first two cases, the same command with the same error text adds no second item while the item is open, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For work of the service, no new notification shows. An error text that differs only in a time or a number can make a second item.
+
+For the third case, each session has at most one open item for all its failures, whatever their texts say. All agents that are no session share one more. Each further failure joins the open item, and no new notification shows. The title stays the cause of the first failure. The item in full shows the number of the failures, the first and the last one with their times, and the path of the log for the others.
+
+When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself. `agents-army event` and `agents-army message wait` then write the line into the log themselves and show no notification. When the service starts again, each such failure since it last ran counts for the item of its session.
 
 Where a sandbox closes the log, the command writes the line into the scratch folder of the session, and the service takes it from there at its start. The service reads only a plain file there, and follows no link. Each line counts as a failure of that session, whatever it says, and `inbox:text-is-shown-safely` holds for its text.
 
@@ -209,6 +213,12 @@ Where a sandbox closes the log, the command writes the line into the scratch fol
 - GIVEN a worker whose hook sends the end of a turn with a broken text on stdin, two times
 - WHEN `agents-army event` ends with 0 each time
 - THEN one item names the worker and the cause, and shows the first and the last time
+
+#### Scenario: A hook that fails with another text each time
+
+- GIVEN a worker whose hook failed thirty times, each time with another error text, and a captain whose hook failed one time
+- WHEN the user looks at the tab for stuck sessions, ends the item of the worker, and the hook of the worker fails again
+- THEN the tab first holds one item for each of the two sessions, and the one of the worker shows the number 30. After the new failure, a new item of the worker and a notification show
 
 #### Scenario: A worker uses a wrong name
 
