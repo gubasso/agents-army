@@ -2,7 +2,7 @@
 
 start = ["--", "--config=developer_instructions={rules}", "{message}"]
 resume = ["--", "resume", "{conversation}", "--config=developer_instructions={rules}"]
-quiet = ["--config=tui.notifications=false"]
+quiet = ["-c", "tui.notifications=false"]
 process = ["codex-session", "codex", "codex.js"]
 skills = "~/.agents/skills"
 cannot = [
