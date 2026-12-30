@@ -81,7 +81,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sessions::unknown_session
 
 The program MUST give each live session a name that no other live session has, and refuse a name outside the form of the contract.
 
-A given name that is in use is refused, and the error names its session. Without a given name, the name comes from the rank and the project, or from the task, with a number when the name is in use. The name of an ended session stays in use until that session retires or goes to the archive.
+A given name that is in use is refused, and the error names its session. Without a given name, the name comes from the rank and the project, or from the task, with a number when the name is in use. The name of an ended session stays in use until that session retires or goes to the archive. Where the agent has an option for a name, the shipped profile gives it this name at each start and each resume, so that the user can tell the sessions apart, also with `--here`.
 
 #### Scenario: Two captains of projects with the same folder name
 

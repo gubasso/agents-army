@@ -25,6 +25,8 @@ The skill `setup` goes through the list in the contract of `SPEC-setup.md`, in i
 
 For Codex, the skill runs the test first, with `agents-army doctor agents`. After a no, it asks `Does this agent have to commit?` before it shows a setting. It says that a commit fails with the smallest setting and works with full access, and that both open the way to the service. Then it says what the setting replaces in the user's own file, gives the one warning of the contract, and shows the setting for the answer. To a user with an own permission profile, it shows the setting for that profile. It says that nobody tried a commit there, and that full access takes away what the profile protects. It writes into the `args` of the entry, or into a file of Codex, only after a yes.
 
+A user of claude-session gets one short question: `Turn off the desktop notifications of the captains, the lieutenants, and the workers?` After a yes, the skill helps with the entry and the profile for it, by the contract of `SPEC-agents.md`.
+
 ## The candidates for `run.watch`
 
 One document ships in the folder of the skill `setup`, with the name `watched-files.md`. It lists files that decide what a command does, grouped by area. `agents-army skill show setup` prints it below the skill, and `agents-army skill land` writes it beside the skill. It holds at least these areas:

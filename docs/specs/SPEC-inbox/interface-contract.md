@@ -43,7 +43,7 @@ The name is the `<action>` of `inbox.keys.<action>`. The arrows, the numbers of 
 | the answer after `a`            | the number of an option, or the text for an open question, in one line. Enter sends it with no confirmation, and on an empty line it sends nothing. `esc` cancels |
 | the filter after `/`            | the list narrows with each letter. Enter goes back to the list and keeps the filter, and `esc` clears it, also later from the list                                |
 
-`m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing.
+`m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing. On an item of a stuck session or of a failure, `m` sends the message to the session that the item names. With no such session, it sends nothing and says so in one line.
 
 ## File formats
 
