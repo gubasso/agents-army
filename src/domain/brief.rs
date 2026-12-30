@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use super::party::superior_words;
 use super::rank::Rank;
 use super::text::{marked, visible};
 
@@ -143,6 +144,26 @@ fn with_a_tilde(folder: &Path, home: &Path) -> String {
     }
 }
 
+/// The session that wrote a brief.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Author<'a> {
+    pub name: &'a str,
+    /// Whether it was the direct superior of the reader then, and whether it is now.
+    pub was_the_superior: bool,
+    pub is_the_superior: bool,
+}
+
+/// The line directly above a brief. The author is the user where no session is.
+pub fn author_line(author: Option<&Author<'_>>) -> String {
+    author.map_or_else(
+        || "The brief of the user:".to_owned(),
+        |author| {
+            let superior = superior_words(author.was_the_superior, author.is_the_superior);
+            format!("The brief of {}{superior}:", author.name)
+        },
+    )
+}
+
 /// The first message of a session. Without a brief, the session asks for its order.
 pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
     let superior = facts
@@ -179,19 +200,19 @@ pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
         }
     }
     if let Some(text) = brief {
-        let author = facts.opener.map_or_else(
-            || format!("{FOLLOW_THE_USER}\nThe brief of the user:"),
-            |name| {
-                let is_the_superior = facts.superior == Some(name);
-                let superior = if is_the_superior {
-                    ", your superior"
-                } else {
-                    ""
-                };
-                format!("The brief of {name}{superior}:")
-            },
-        );
-        let _ = write!(message, "{author}\n{}", marked(text));
+        let author = facts.opener.map(|name| {
+            let is_the_superior = facts.superior == Some(name);
+            Author {
+                name,
+                was_the_superior: is_the_superior,
+                is_the_superior,
+            }
+        });
+        if author.is_none() {
+            let _ = writeln!(message, "{FOLLOW_THE_USER}");
+        }
+        let line = author_line(author.as_ref());
+        let _ = write!(message, "{line}\n{}", marked(text));
     }
     message
 }
@@ -271,6 +292,31 @@ mod tests {
             message.contains("The brief of captain-shop:\n"),
             "{message}"
         );
+    }
+
+    // VERIFIES messages:sender-is-shown
+    #[test]
+    fn the_author_of_a_brief_can_be_the_superior_no_longer() {
+        let line = |was_the_superior, is_the_superior| {
+            author_line(Some(&Author {
+                name: "captain-shop",
+                was_the_superior,
+                is_the_superior,
+            }))
+        };
+        assert_eq!(
+            line(true, true),
+            "The brief of captain-shop, your superior:"
+        );
+        assert_eq!(
+            line(true, false),
+            "The brief of captain-shop, your superior then:"
+        );
+        // It became the superior later, or never.
+        for now in [true, false] {
+            assert_eq!(line(false, now), "The brief of captain-shop:");
+        }
+        assert_eq!(author_line(None), "The brief of the user:");
     }
 
     // VERIFIES sessions:brief-is-the-first-message

@@ -182,7 +182,8 @@ fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
                 .next("Run `agents-army whoami` with no `--rules`."),
         );
     }
-    let order = kept.and_then(|kept| kept.order.as_deref());
+    let order = kept.and_then(|kept| kept.order.as_ref());
+    let order = order.map(|order| &*order.text);
     let rules = kept.filter(|_| args.rules).map(|kept| &kept.rules[..]);
     if args.json {
         ui::sessions::me_as_json(session, order, rules)?;

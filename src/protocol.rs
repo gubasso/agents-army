@@ -209,7 +209,7 @@ pub enum Reply {
     HostChecks(Vec<HostCheck>),
     Rules(ShownRules),
     Settings(Settings),
-    Me(Me),
+    Me(Box<Me>),
     Items(Vec<Item>),
     Sent(Sent),
     Messages(Vec<ListedMessage>),
@@ -468,6 +468,9 @@ pub struct Me {
     pub session: Listed,
     /// The line with the scope of its first message. An agent with no rank has none.
     pub scope_line: Option<String>,
+    /// The line above the order that names its author. An order of the program has none.
+    pub author_line: Option<String>,
+    /// An agent that the user started by hand got none.
     pub instructions: Option<Instructions>,
 }
 

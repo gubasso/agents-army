@@ -124,7 +124,11 @@ pub fn me(me: &Me, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Fa
     );
     if let Some(order) = order {
         let end = if order.ends_with('\n') { "" } else { "\n" };
-        let _ = write!(text, "\nThe order:\n\n{}{end}", marked(order));
+        // An order of the program has no author and no marks.
+        let _ = match &me.author_line {
+            Some(author) => write!(text, "\n{}\n{}{end}", visible(author), marked(order)),
+            None => write!(text, "\nThe order:\n\n{}{end}", lines_of(order)),
+        };
     } else {
         text += &table(&[row(("order", "-"))]);
     }

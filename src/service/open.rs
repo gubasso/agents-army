@@ -32,7 +32,7 @@ use crate::domain::party::Party;
 use crate::domain::process::ProcessId;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
-use crate::domain::session::{Instructions, Session, SessionId, State, Tab};
+use crate::domain::session::{Instructions, KeptBrief, Session, SessionId, State, Superior, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
@@ -327,8 +327,17 @@ fn create(
     mut env: Variables,
     first: Option<ProcessId>,
 ) -> Result<(Session, Start), Failure> {
+    let superior = match &new.superior {
+        Superior::User => None,
+        Superior::Session(id) => Some(id),
+    };
+    let author = draft.caller.as_ref();
     let instructions = Instructions {
-        order: draft.brief.as_ref().map(|brief| brief.as_str().to_owned()),
+        order: draft.brief.as_ref().map(|brief| KeptBrief {
+            text: brief.as_str().to_owned(),
+            author: author.map_or_else(Party::user, party_of),
+            is_from_the_superior: author.map(|author| &author.id) == superior,
+        }),
         rules: new.configuration.rules(draft.rank),
     };
     let rules = as_one_text(&instructions.rules);

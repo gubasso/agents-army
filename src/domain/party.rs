@@ -27,6 +27,16 @@ pub struct Party {
     pub rank: Option<Rank>,
 }
 
+/// The words behind the name of a sender or an author, for the one who got the text.
+/// `was` says whether it was the direct superior then, and `is` whether it is now.
+pub const fn superior_words(was: bool, is: bool) -> &'static str {
+    match (was, is) {
+        (true, true) => ", your superior",
+        (true, false) => ", your superior then",
+        (false, _) => "",
+    }
+}
+
 impl Party {
     pub fn program() -> Self {
         Self {

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::party::{Party, PartyId};
+use super::party::{Party, PartyId, superior_words};
 use super::question::heading_of_an_answer;
 use super::rank::Rank;
 use super::text::marked;
@@ -159,11 +159,7 @@ impl Message {
 
     /// The line of the program about the sender. `from` has the present name.
     pub fn heading(&self, from: &Party, is_the_superior: bool) -> String {
-        let superior = if is_the_superior {
-            ", your superior"
-        } else {
-            ""
-        };
+        let superior = superior_words(is_the_superior, is_the_superior);
         format!("[{}{superior}]", self.origin(&from.name, from.rank))
     }
 
@@ -178,11 +174,8 @@ impl Message {
         let is_an_answer = self.form == Form::Bare;
         let who = match reader {
             Reader::Receiver { is_the_superior } => {
-                match (self.is_from_the_superior && !is_an_answer, is_the_superior) {
-                    (true, true) => ", your superior".to_owned(),
-                    (true, false) => ", your superior then".to_owned(),
-                    (false, _) => String::new(),
-                }
+                let was = self.is_from_the_superior && !is_an_answer;
+                superior_words(was, is_the_superior).to_owned()
             }
             Reader::User { to } => format!(", to {to}"),
             Reader::Another { to } => format!(", to {to}, not to you"),

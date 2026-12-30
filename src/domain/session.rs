@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::name::SessionName;
+use super::party::Party;
 use super::process::ProcessId;
 use super::rank::Rank;
 use super::rule::Rule;
@@ -58,9 +59,18 @@ pub struct Session {
 /// here too.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instructions {
-    /// The text of the brief, or `None` where the user gives the order.
-    pub order: Option<String>,
+    /// The last brief, or `None` where the user gives the order.
+    pub order: Option<KeptBrief>,
     pub rules: Vec<Rule>,
+}
+
+/// A brief as its session got it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptBrief {
+    pub text: String,
+    pub author: Party,
+    /// Whether the author was the direct superior of the session then.
+    pub is_from_the_superior: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

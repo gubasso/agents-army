@@ -205,11 +205,18 @@ fn a_session_sees_the_order_of_its_brief() {
     let text = worker.run(&["whoami"]).ok().stdout;
     assert!(
         text.ends_with(&format!(
-            "\n\nThe order:\n\n> {}\n",
+            "\n\nThe brief of captain-shop, your superior:\n> {}\n",
             BRIEF.trim_end().replace('\n', "\n> ")
         )),
         "{text}"
     );
+
+    let words = ["open", "worker", "--new", "--name=two", "--brief=-"];
+    let user = world.command(&words).dir(&shop.dir).stdin("Paint it.\n");
+    let _ = user.run().ok();
+    let text = world.agent("two").run(&["whoami"]).ok().stdout;
+    let end = "\n\nThe brief of the user:\n> Paint it.\n";
+    assert!(text.ends_with(end), "{text}");
 }
 
 // VERIFIES inbox:text-is-shown-safely

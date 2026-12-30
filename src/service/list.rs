@@ -9,10 +9,10 @@ use super::sessions::failed;
 use super::{Caller, Service};
 use crate::adapters::processes;
 use crate::adapters::project::checkout_of;
-use crate::domain::brief::{self, Place};
+use crate::domain::brief::{self, Author, Place};
 use crate::domain::name::USER;
 use crate::domain::party::PartyId;
-use crate::domain::session::{Session, State, Superior, top_of_the_chain};
+use crate::domain::session::{KeptBrief, Session, State, Superior, top_of_the_chain};
 use crate::domain::text::visible;
 use crate::protocol::{Answer, Exit, Failure, Listed, Me, Reply};
 
@@ -90,11 +90,13 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
     let people = People::look(service).map_err(|error| failed(NOT_KNOWN, &error))?;
     let caller = caller_of(service, &people, caller, pid, NOT_KNOWN)?;
     if let Some(session) = people.session(&caller.id) {
-        return Ok(Reply::Me(Me {
+        let order = session.instructions.order.as_ref();
+        return Ok(Reply::Me(Box::new(Me {
             session: listed(&people.sessions, session),
             scope_line: Some(scope_line(service, session)),
+            author_line: order.and_then(|order| author_line(&people, session, order)),
             instructions: Some(session.instructions.clone()),
-        }));
+        })));
     }
     let mut by_hand = people.by_hand.iter();
     let agent = by_hand.find(|agent| caller.id == PartyId::ByHand(agent.id));
@@ -103,11 +105,30 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
         let failure = Failure::new(Exit::Failed, "service/only-a-session", NOT_KNOWN, why);
         failure.next("Run `agents-army list`, which shows each session.")
     })?;
-    Ok(Reply::Me(Me {
+    Ok(Reply::Me(Box::new(Me {
         session: by_the_user(agent),
         scope_line: None,
+        author_line: None,
         instructions: None,
-    }))
+    })))
+}
+
+/// The line that names the author of a brief, with the present name. A brief that the
+/// program wrote has none.
+fn author_line(people: &People, session: &Session, order: &KeptBrief) -> Option<String> {
+    let id = &order.author.id;
+    match id {
+        PartyId::Program => None,
+        PartyId::User => Some(brief::author_line(None)),
+        PartyId::Session(_) | PartyId::ByHand(_) => {
+            let own = PartyId::Session(session.id.clone());
+            Some(brief::author_line(Some(&Author {
+                name: &people.now(&order.author).name,
+                was_the_superior: order.is_from_the_superior,
+                is_the_superior: people.is_the_superior(id, &own),
+            })))
+        }
+    }
 }
 
 /// The line with the scope of a session, as its first message holds it.
