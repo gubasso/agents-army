@@ -28,6 +28,12 @@ setup = "tools-of-the-checks"
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 3 }
 
+# Each of these reads files with as many values as a task file can have. One needs up to
+# 400 MB, and it runs alone, so that no other test waits too long for the processor.
+[[profile.default.overrides]]
+filter = "test(/task::read::tests::a_large_file_/) | test(a_large_task_file_)"
+threads-required = "num-test-threads"
+
 # A test of the host waits for windows and for a paid agent. It must reach its own
 # end, because it then removes what it created. A desktop has one focus, so only one
 # of these tests runs at a time.

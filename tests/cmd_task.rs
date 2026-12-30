@@ -314,6 +314,48 @@ fn a_task_file_above_the_limit_names_its_size() {
     let _ = doctor.says(&file.display().to_string());
 }
 
+/// Each file has at most 2 MiB, and its aliases repeat the rest.
+// VERIFIES tasks:validate-names-each-problem
+#[test]
+fn a_large_task_file_counts_its_values_and_its_text() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let north = "summary: x, done_when: x, status: todo, depends_on: []";
+    let of = |order: &str, touches: &str| {
+        format!("{HEAD}- {{id: north, {north}, order: {order}, touches: [{touches}]}}\n")
+    };
+    let long = |name: &str, size: usize| format!("&{name} {}", "x".repeat(size));
+    // 190,000 values with 15 MiB of text.
+    let paths = format!(
+        "{},{}{}",
+        long("p", MIB),
+        "*p,".repeat(14),
+        "x,".repeat(189_900)
+    );
+    let inside = of("x", &paths);
+    let file = write(&world, "captain-shop", &inside);
+    let _ = captain.run(&["task", "validate"]).ok();
+
+    let values = of("x", &"x,".repeat(400_001));
+    let text = of("x", &format!("{},{}", long("p", MIB), "*p,".repeat(32)));
+    // The full name of a tag is text too.
+    let name = format!("%TAG !x! {}\n---\n", "x".repeat(350));
+    let tags = format!("{name}{}", of("x", &"!x!a x,".repeat(120_000)));
+    for (wrong, cause) in [
+        (values, "more than 200,000 values"),
+        (text, "more than 16 MiB of text"),
+        (tags, "more than 16 MiB of text"),
+    ] {
+        assert!(wrong.len() <= 2 * MIB, "{}", wrong.len());
+        fs::write(&file, &wrong).unwrap();
+        let shown = captain.run(&["task", "validate"]).ends_with(1);
+        let _ = shown.says(&file.display().to_string()).says(cause);
+        let is_the_same = fs::read_to_string(&file).unwrap() == wrong;
+        assert!(is_the_same, "{cause}");
+    }
+}
+
 // VERIFIES tasks:readiness-is-computed
 // VERIFIES questions:waiting-task-is-blocked
 #[test]

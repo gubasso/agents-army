@@ -42,27 +42,35 @@ const DEPTH: usize = 16;
 /// The most bytes of a task file. The caller looks at the size.
 pub const LARGEST: usize = 2 * 1024 * 1024;
 
-/// The most values that aliases can repeat. A few lines can repeat millions. An alias
-/// and the sign before the next one have three bytes, so aliases of single values never
-/// reach it.
+/// The most values of a file. An alias counts as everything that it repeats, each time.
+const VALUES: usize = 200_000;
+
+/// The most text of a file, counted in the same way, with the names of the fields and the
+/// full names of the tags.
+const TEXT_IN_MIB: usize = 16;
+
+/// The parser also counts the name of each field as a value. A file has fewer names than
+/// values, so this refuses no file with up to `VALUES`, and each one with twice as many.
+const COUNTED: usize = VALUES * 2;
+
+/// The parser counts what the contract counts. It refuses no file with up to `TEXT_IN_MIB`,
+/// and each one with more than twice as much.
+const COUNTED_IN_MIB: usize = TEXT_IN_MIB * 2;
+
+/// The most parts that aliases can repeat. A repeated field with an empty list has three:
+/// its name, the start of the list, and its end. No value has more, so a file with up to
+/// `VALUES` never reaches it. An alias and the sign before the next one have three bytes, so
+/// aliases of single values never reach it either.
 const REPEATED: usize = LARGEST / 3;
 
-/// The most values that the parser keeps a second time for the anchors around them. At
-/// most four of the lists and mappings of a task file stand inside each other, and two
-/// bytes hold at most one value.
-const KEPT: usize = LARGEST / 2 * 4;
+/// The most parts that the parser keeps a second time for the anchors around them. Three
+/// lists and mappings stand around each field of a task. The field has 7 such copies where
+/// it and they have an anchor, and 11 where it holds an empty list. Only 3 of the 18 fields
+/// hold a list, so no right file has 8 for each value.
+const KEPT: usize = VALUES * 8;
 
-/// The size of a file with each alias written out, up to which no limit refuses it.
-const TEXT_IN_MIB: usize = 64;
-
-/// The most text that the parser counts. It counts what an escape stands for, such as
-/// three bytes for the two of `\L`. It counts the full name of each tag in the file too. A
-/// tag of YAML itself, such as `!!str`, has at most 16 bytes more there. A line `%TAG` can
-/// declare a longer name, and many such tags reach the limit with less text.
-const COUNTED_IN_MIB: usize = TEXT_IN_MIB / 2 * 3 + 16;
-
-/// The most text that the parser keeps a second time for the anchors around it. A text
-/// has at most the four lists and mappings around it, and an anchor of its own.
+/// The most text that the parser keeps a second time for the anchors around it. In a task
+/// file, a text has at most the four lists and mappings around it, and an anchor of its own.
 const KEPT_TEXT_IN_MIB: usize = COUNTED_IN_MIB * 5;
 
 /// The one value of a text, or where the text is no YAML.
@@ -84,9 +92,9 @@ pub fn parse(text: &[u8]) -> Result<Node, Problem> {
             max_recorded_anchor_events: KEPT,
             max_recorded_anchor_bytes: KEPT_TEXT_IN_MIB * 1024 * 1024,
             max_total_scalar_bytes: COUNTED_IN_MIB * 1024 * 1024,
-            // The size of the text bounds each of these.
+            // The number of the values and the size of the file bound each of these.
             max_events: usize::MAX,
-            max_nodes: usize::MAX,
+            max_nodes: COUNTED,
             max_aliases: usize::MAX,
             max_anchors: usize::MAX,
             max_merge_keys: usize::MAX,
@@ -157,6 +165,9 @@ fn tag_of(line: &str) -> Option<&str> {
 /// the library talk to a programmer.
 fn cause(error: &Error) -> String {
     let deep = || format!("the values stand more than {DEPTH} levels deep. Take brackets out");
+    let too_many = "the file holds more than 200,000 values, where an alias counts as each value \
+                    that it repeats"
+        .to_owned();
     let cause = match error {
         Error::AliasError { error, .. } => return cause(error),
         // The parser has a limit of its own.
@@ -171,17 +182,19 @@ fn cause(error: &Error) -> String {
         }
         Error::MergeValueNotMapOrSeqOfMaps { .. } => "`<<` takes only the fields of an anchor",
         Error::AliasReplayLimitExceeded { .. } | Error::AliasReplayStackDepthExceeded { .. } => {
-            return format!("the aliases repeat more than {REPEATED} values");
+            return too_many;
         }
         Error::Budget { breach, .. } => match breach {
             BudgetBreach::Depth { .. } => return deep(),
+            BudgetBreach::Nodes { .. } => return too_many,
             BudgetBreach::ScalarBytes { .. } => {
-                return format!("the aliases repeat more than {TEXT_IN_MIB} MiB of text");
+                return format!(
+                    "the file holds more than {TEXT_IN_MIB} MiB of text, where an alias counts \
+                     as each text that it repeats"
+                );
             }
             BudgetBreach::RecordedAnchorBytes { .. } => {
-                return format!(
-                    "the anchors hold more than {KEPT_TEXT_IN_MIB} MiB of text inside each other"
-                );
+                "the anchors hold more text inside each other than the program takes"
             }
             _ => "the anchors hold more values inside each other than the program takes",
         },
@@ -352,7 +365,7 @@ mod tests {
         }
         let problem = parse(text.as_bytes()).unwrap_err();
         assert!((3..=9).contains(&problem.line), "{problem:?}");
-        assert!(problem.text.contains("aliases"), "{problem:?}");
+        assert!(problem.text.contains("200,000 values"), "{problem:?}");
         let long = format!(
             "a: &a {}\nb: [{}]\n",
             "x".repeat(70_000),
@@ -360,11 +373,11 @@ mod tests {
         );
         let problem = parse(long.as_bytes()).unwrap_err();
         assert_eq!(problem.line, 2);
-        assert!(problem.text.contains("64 MiB of text"), "{problem:?}");
+        assert!(problem.text.contains("16 MiB of text"), "{problem:?}");
         let kept = format!(
             "{}{}{}",
             "&a [".repeat(15),
-            "1,".repeat(280_000),
+            "1,".repeat(150_000),
             "]".repeat(15)
         );
         let problem = parse(kept.as_bytes()).unwrap_err();
@@ -374,11 +387,14 @@ mod tests {
             "{}&a \"\\t{}\",{}{}",
             "&a [".repeat(14),
             "x".repeat(60_000),
-            "*a,".repeat(900),
+            "*a,".repeat(300),
             "]".repeat(14)
         );
         let problem = parse(held.as_bytes()).unwrap_err();
-        assert!(problem.text.contains("560 MiB of text"), "{problem:?}");
+        assert!(
+            problem.text.contains("the anchors hold more text"),
+            "{problem:?}"
+        );
         for one in ["[", "- ", "{a: ", "? "] {
             let problem = parse(one.repeat(100_000).as_bytes()).unwrap_err();
             assert_eq!(problem.line, 1);
@@ -393,7 +409,7 @@ mod tests {
         for text in [
             format!("a: &a x\nb: [{}]\n", "*a,".repeat(50_001)),
             format!("a: [{}]\n", "&a x,".repeat(50_001)),
-            format!("[{}]\n", "1,".repeat(1_000_001)),
+            format!("[{}]\n", "1,".repeat(VALUES - 1)),
             format!("a: &a {{b: x}}\nc:\n{}", "- {<<: *a}\n".repeat(10_001)),
             // Each alias takes its text from the one before it.
             (1..100).fold("a: &a0 x\n".to_owned(), |text, number| {

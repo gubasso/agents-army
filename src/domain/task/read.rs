@@ -562,8 +562,11 @@ fn no_id(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use proptest::prelude::*;
 
+    use super::super::node::LARGEST;
     use super::*;
 
     const HEAD: &str = "version: 1\ntracks: []\ntasks:\n";
@@ -687,10 +690,10 @@ tasks:
         let start = "&root\nversion: 1\ntracks: []\ntasks: &tasks\n- &first\n  id: first\n";
         let rest = "  order: x\n  done_when: x\n  status: todo\n  depends_on: []\n  touches: []\n";
         // A block text, and one whose signs have more bytes than the file shows. The
-        // file has almost 64 MiB with each alias written out.
+        // file has almost 16 MiB with each alias written out.
         let texts = [
-            (format!("|\n    {}", "x".repeat(20_000)), 900),
-            (format!("\"{}\"", "\\L".repeat(10_000)), 1650),
+            (format!("|\n    {}", "x".repeat(20_000)), 400),
+            (format!("\"{}\"", "\\L".repeat(10_000)), 270),
         ];
         for (text, count) in texts {
             let own = |number| {
@@ -715,7 +718,7 @@ tasks:
         let aliases = "*a,".repeat(51_000);
         let one = format!("{HEAD}- {{id: north, {rest}, touches: [&a src/a.rs,{aliases}]}}\n");
         // Each value stands below four anchors.
-        let values = "x,".repeat(300_000);
+        let values = "x,".repeat(199_900);
         let anchored = format!("&root\n{HEAD}").replace("tasks:", "tasks: &tasks");
         let below =
             format!("{anchored}- &north {{id: north, {rest}, touches: &paths [{values}]}}\n");
@@ -951,6 +954,70 @@ tasks:
         let key = "(id|status|depends_on|order|tasks|dir|[a-z~7<]{0,3})";
         let value = r"(todo|doing|\||&x \[a, b\]|\*x|\PC{0,8})";
         (start, key, value).prop_map(|(start, key, value)| format!("{start}{key}: {value}\n"))
+    }
+
+    /// Every list and mapping has an anchor, so the parser keeps the most copies. The names
+    /// are aliases, because the file has at most 2 MiB.
+    // VERIFIES tasks:validate-names-each-problem
+    #[test]
+    fn a_large_file_inside_both_limits_has_no_problem() {
+        const FIELDS: [&str; 18] = [
+            "id",
+            "summary",
+            "order",
+            "done_when",
+            "status",
+            "depends_on",
+            "touches",
+            "waits_for",
+            "track",
+            "domain",
+            "branch",
+            "agent",
+            "session",
+            "dir",
+            "note",
+            "outcome",
+            "closed_at",
+            "successor",
+        ];
+        // The file, `version`, the three lists, a track, a domain, and each task.
+        const TASKS: usize = (200_000 - 12) / (FIELDS.len() + 1);
+        let mut text = "&r {version: &v 1, tracks: &t [&u {id: &a a, summary: &a x, dir: &a ~/x}], domains: &d [&e {id: &a a, summary: &a x}], tasks: &l [\n".to_owned();
+        for number in 0..TASKS {
+            text.push_str("&z {");
+            for (place, field) in FIELDS.iter().enumerate() {
+                let sign = char::from(b'A' + u8::try_from(place).unwrap());
+                let value = match *field {
+                    "id" => format!("&a t{number}"),
+                    // The parser copies a text with an escape. Each of these has 1500 bytes.
+                    "order" if number == 0 => format!("&o \"\\t{}\"", "x".repeat(1499)),
+                    "order" => "*o".to_owned(),
+                    "depends_on" | "touches" | "waits_for" => "&a []".to_owned(),
+                    "status" if number == 0 => "&s closed".to_owned(),
+                    "status" => "*s".to_owned(),
+                    "outcome" if number == 0 => "&c reshaped".to_owned(),
+                    "outcome" => "*c".to_owned(),
+                    "closed_at" if number == 0 => "&m 2026-12-28T09:12:00Z".to_owned(),
+                    "closed_at" => "*m".to_owned(),
+                    "successor" => "&a t0".to_owned(),
+                    "dir" => "&a ~/x".to_owned(),
+                    _ => "&a a".to_owned(),
+                };
+                if number == 0 {
+                    let _ = write!(text, "&{sign} {field}: {value},");
+                } else {
+                    let _ = write!(text, "*{sign} : {value},");
+                }
+            }
+            text.push_str("},\n");
+        }
+        text.push_str("]}\n");
+        assert!(text.len() <= LARGEST, "{}", text.len());
+        let checked = read(text.as_bytes(), None);
+        let problems = checked.as_ref().err().map(|wrong| wrong.problems.first());
+        assert_eq!(problems, None);
+        assert_eq!(checked.unwrap().file.tasks.len(), TASKS);
     }
 
     proptest! {
