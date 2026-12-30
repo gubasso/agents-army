@@ -297,11 +297,10 @@ fn own_conversation(
             Birth::Unknown => Made::Unknown,
         }
     };
-    let own = start;
     let by_hand = || {
         // Only an agent that still runs has one.
         let _ = service.by_hand.look(service, sessions);
-        service.by_hand.others_with(own, &id).into_iter().next()
+        service.by_hand.others_with(None, &id).into_iter().next()
     };
     let why = match own_conversation::check(session, sessions, &id, by_hand, made) {
         Ok(()) => return Ok(id),
