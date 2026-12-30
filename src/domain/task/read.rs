@@ -956,61 +956,43 @@ tasks:
         (start, key, value).prop_map(|(start, key, value)| format!("{start}{key}: {value}\n"))
     }
 
-    /// Every list and mapping has an anchor, so the parser keeps the most copies. The names
-    /// are aliases, because the file has at most 2 MiB.
+    /// Every list and mapping has an anchor, and a task with few fields has the highest share
+    /// of lists. So the parser keeps the most copies. The names are aliases, because the file
+    /// has at most 2 MiB.
     // VERIFIES tasks:validate-names-each-problem
     #[test]
     fn a_large_file_inside_both_limits_has_no_problem() {
-        const FIELDS: [&str; 18] = [
-            "id",
-            "summary",
-            "order",
-            "done_when",
-            "status",
-            "depends_on",
-            "touches",
-            "waits_for",
-            "track",
-            "domain",
-            "branch",
-            "agent",
-            "session",
-            "dir",
-            "note",
-            "outcome",
-            "closed_at",
-            "successor",
-        ];
-        // The file, `version`, the three lists, a track, a domain, and each task.
-        const TASKS: usize = (200_000 - 12) / (FIELDS.len() + 1);
-        let mut text = "&r {version: &v 1, tracks: &t [&u {id: &a a, summary: &a x, dir: &a ~/x}], domains: &d [&e {id: &a a, summary: &a x}], tasks: &l [\n".to_owned();
+        // The file, `version`, the three lists, and each task with its eight fields.
+        const TASKS: usize = (200_000 - 5) / 9;
+        let short = |number: usize| {
+            let sign = |of: usize| char::from_digit(u32::try_from(of).unwrap(), 36).unwrap();
+            let start = char::from(b'a' + u8::try_from(number / 1296).unwrap());
+            format!("{start}{}{}", sign(number / 36 % 36), sign(number % 36))
+        };
+        // The parser copies a text with an escape. All of these together have almost 16 MiB.
+        let order = format!("&o \"\\t{}\"", "x".repeat(740));
+        let mut text = "&r {version: &v 1, tracks: &t [], domains: &d [], tasks: &l [\n".to_owned();
         for number in 0..TASKS {
+            let (id, is_first) = (short(number), number == 0);
+            let order = if is_first { &order } else { "*o" };
             text.push_str("&z {");
-            for (place, field) in FIELDS.iter().enumerate() {
-                let sign = char::from(b'A' + u8::try_from(place).unwrap());
-                let value = match *field {
-                    "id" => format!("&a t{number}"),
-                    // The parser copies a text with an escape. Each of these has 1500 bytes.
-                    "order" if number == 0 => format!("&o \"\\t{}\"", "x".repeat(1499)),
-                    "order" => "*o".to_owned(),
-                    "depends_on" | "touches" | "waits_for" => "&a []".to_owned(),
-                    "status" if number == 0 => "&s closed".to_owned(),
-                    "status" => "*s".to_owned(),
-                    "outcome" if number == 0 => "&c reshaped".to_owned(),
-                    "outcome" => "*c".to_owned(),
-                    "closed_at" if number == 0 => "&m 2026-12-28T09:12:00Z".to_owned(),
-                    "closed_at" => "*m".to_owned(),
-                    "successor" => "&a t0".to_owned(),
-                    "dir" => "&a ~/x".to_owned(),
-                    _ => "&a a".to_owned(),
-                };
-                if number == 0 {
-                    let _ = write!(text, "&{sign} {field}: {value},");
+            for (sign, field, value) in [
+                ('A', "id", &*format!("&a {id}")),
+                ('B', "summary", "&a a"),
+                ('C', "order", order),
+                ('D', "done_when", "&a a"),
+                ('E', "status", "&a todo"),
+                ('F', "depends_on", "&a []"),
+                ('G', "touches", "&a []"),
+                ('H', "waits_for", "&a []"),
+            ] {
+                let _ = if is_first {
+                    write!(text, "&{sign} {field}: {value},")
                 } else {
-                    let _ = write!(text, "*{sign} : {value},");
-                }
+                    write!(text, "*{sign} : {value},")
+                };
             }
-            text.push_str("},\n");
+            text.push_str("},");
         }
         text.push_str("]}\n");
         assert!(text.len() <= LARGEST, "{}", text.len());

@@ -64,10 +64,11 @@ const COUNTED_IN_MIB: usize = TEXT_IN_MIB * 2;
 const REPEATED: usize = LARGEST / 3;
 
 /// The most parts that the parser keeps a second time for the anchors around them. Three
-/// lists and mappings stand around each field of a task. The field has 7 such copies where
-/// it and they have an anchor, and 11 where it holds an empty list. Only 3 of the 18 fields
-/// hold a list, so no right file has 8 for each value.
-const KEPT: usize = VALUES * 8;
+/// lists and mappings stand around each field of a task. The field has 8 such copies where
+/// it, its name, and they have an anchor, and 12 where it holds an empty list. The task
+/// itself has 6. The smallest task with its three lists has the most copies for each value:
+/// 82 for 9 values, so 200,000 values have at most 1,822,222.
+const KEPT: usize = 1_850_000;
 
 /// The most text that the parser keeps a second time for the anchors around it. In a task
 /// file, a text has at most the four lists and mappings around it, and an anchor of its own.

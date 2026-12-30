@@ -16,10 +16,10 @@ Chosen option: the limits of the YAML reader. It stops during the read.
 
 - Values: 400,000. The reader also counts the names of the fields, and a file has fewer names than values.
 - Text: 32 MiB.
-- Copies for anchors: 1,600,000. A right file with 200,000 values and an anchor at each place needs about 1,500,000.
+- Copies for anchors: 1,850,000. A right file with 200,000 values and an anchor at each place needs at most 1,822,222.
 - Text of these copies: 160 MiB. A text has at most five anchors around it and on it.
 
-In a measurement, files with 400,000 values and 32 MiB of text took from 73 MB to 384 MB, by the number of their anchors. This was a build for development, on 30 December 2026.
+In a measurement, files with 400,000 values and 32 MiB of text took from 73 MB to 449 MB, by the number of their anchors. This was a build for development, on 30 December 2026.
 
 Enforced by `tasks:validate-names-each-problem`.
 
