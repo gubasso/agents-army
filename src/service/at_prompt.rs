@@ -174,7 +174,7 @@ async fn ask(
     }
     let variables = variables.map_err(|error| tracing::warn!("{NOT_ASKED} {error}"));
     let question = question(service, id, variables.ok()?)?;
-    let done = process::run(question.command, b"", LIMIT).await;
+    let done = process::run(question.command, b"", LIMIT, process::Ends::TheGroup).await;
     let done = done.map_err(|error| tracing::warn!("{NOT_ASKED} {error}"));
     let done = done.ok().filter(|done| done.is_ok);
     if done.is_none() {

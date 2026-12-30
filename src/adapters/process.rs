@@ -42,10 +42,43 @@ pub struct TooSlow {
     pub stderr: Vec<u8>,
 }
 
-/// Run a program with this text on its stdin. After the limit, it ends with each
-/// program that it started, and the result is an error of the kind `TimedOut`, which holds a
-/// `TooSlow`.
-pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Result<Finished> {
+/// What ends with a program after its limit, or where its caller stops waiting.
+#[derive(Clone, Copy, Debug)]
+pub enum Ends {
+    /// Each program that it started, too.
+    TheGroup,
+    /// Nothing else. What it started goes on.
+    TheProgram,
+}
+
+/// The programs that end with this value.
+struct Group(Option<Pid>);
+
+impl Group {
+    /// The first program ended. What it left behind goes on, and the number of the group
+    /// can go to another program.
+    const fn leave(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+}
+
+/// Run a program with this text on its stdin. After the limit, it ends, and the result is an
+/// error of the kind `TimedOut`, which holds a `TooSlow`. It also ends where the caller stops
+/// waiting. Each time, `ends` tells what ends with it.
+pub async fn run(
+    mut command: Command,
+    stdin: &[u8],
+    limit: Duration,
+    ends: Ends,
+) -> io::Result<Finished> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -53,7 +86,11 @@ pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Res
         .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
-    let group = child.id().and_then(|id| i32::try_from(id).ok());
+    // It ends before `child`, which holds the number of the group until then.
+    let mut group = Group(match ends {
+        Ends::TheGroup => child.id().and_then(|id| Pid::from_raw(id.try_into().ok()?)),
+        Ends::TheProgram => None,
+    });
     let (input, output, errors) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let work = async {
@@ -71,6 +108,7 @@ pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Res
         loop {
             tokio::select! {
                 status = child.wait() => {
+                    group.leave();
                     if talks {
                         let _ = timeout(AFTER_THE_END, &mut talk).await;
                     }
@@ -81,9 +119,6 @@ pub async fn run(mut command: Command, stdin: &[u8], limit: Duration) -> io::Res
         }
     };
     let Ok(status) = timeout(limit, work).await else {
-        if let Some(group) = group.and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
         let why = TooSlow {
             seconds: limit.as_secs(),
             stdout,
@@ -168,13 +203,21 @@ mod tests {
     #[tokio::test]
     async fn the_output_and_the_end_arrive() {
         let text = vec![b'x'; 300_000];
-        let done = run(shell("cat; echo no >&2; exit 3"), &text, LONG).await;
+        let done = run(
+            shell("cat; echo no >&2; exit 3"),
+            &text,
+            LONG,
+            Ends::TheGroup,
+        )
+        .await;
         let done = done.unwrap();
         assert!(!done.is_ok);
         assert_eq!(done.stdout, text);
         assert_eq!(done.stderr, b"no\n");
         // A program that reads nothing is no error.
-        let done = run(shell("exit 0"), &text, LONG).await.unwrap();
+        let done = run(shell("exit 0"), &text, LONG, Ends::TheGroup)
+            .await
+            .unwrap();
         assert!(done.is_ok);
     }
 
@@ -183,15 +226,18 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("child");
         let text = format!("echo here; sleep 600 & echo $! > {}; wait", file.display());
-        let error = run(shell(&text), b"", Duration::from_secs(1)).await;
+        let error = run(shell(&text), b"", Duration::from_secs(1), Ends::TheGroup).await;
         let error = error.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         let why = error
             .get_ref()
             .and_then(|why| why.downcast_ref::<TooSlow>());
         assert_eq!(why.unwrap().stdout, b"here\n");
-        let child = std::fs::read_to_string(file).unwrap();
-        // Its end takes a moment, and then a zombie with no command line can stay.
+        wait_for_the_end(&std::fs::read_to_string(file).unwrap());
+    }
+
+    /// The end of a child takes a moment, and then a zombie with no command line can stay.
+    fn wait_for_the_end(child: &str) {
         let start = Instant::now();
         let command = || std::fs::read(format!("/proc/{}/cmdline", child.trim()));
         while !command().unwrap_or_default().is_empty() {
@@ -201,9 +247,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_caller_that_stops_waiting_ends_the_children_too() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("child");
+        // The child also ends with the folder, so it outlives no failed test.
+        let text = format!(
+            "while [ -d {} ]; do sleep 0.05; done & echo $! > {}; wait",
+            home.path().display(),
+            file.display()
+        );
+        let child = || std::fs::read_to_string(&file).unwrap_or_default();
+        let starts = async {
+            while !child().ends_with('\n') {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            done = run(shell(&text), b"", LONG, Ends::TheGroup) => panic!("{done:?}"),
+            () = starts => {}
+        }
+        wait_for_the_end(&child());
+    }
+
+    #[tokio::test]
+    async fn what_a_program_left_behind_goes_on_after_its_end() {
+        let home = tempfile::tempdir().unwrap();
+        let beats = home.path().join("beats");
+        std::fs::write(&beats, "").unwrap();
+        // It ends with the file, also after a failed test.
+        let text = format!(
+            "(while [ -e {0} ]; do echo; sleep 0.02; done) >> {0} 2>&1 &",
+            beats.display()
+        );
+        let done = run(shell(&text), b"", LONG, Ends::TheGroup).await.unwrap();
+        assert!(done.is_ok);
+        let count = || std::fs::read(&beats).unwrap().len();
+        let (start, before) = (Instant::now(), count());
+        while count() < before + 3 {
+            assert!(start.elapsed() < LONG, "the child ended");
+            std::thread::yield_now();
+        }
+    }
+
+    #[tokio::test]
     async fn a_child_in_the_background_holds_nothing_up() {
         let start = Instant::now();
-        let done = run(shell("echo here; sleep 8 &"), b"", LONG).await.unwrap();
+        let done = run(shell("echo here; sleep 8 &"), b"", LONG, Ends::TheGroup)
+            .await
+            .unwrap();
         assert_eq!(done.stdout, b"here\n");
         assert!(start.elapsed() < Duration::from_secs(6));
     }

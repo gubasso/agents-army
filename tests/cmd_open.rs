@@ -2176,8 +2176,8 @@ fn a_session_stays_as_starting_until_its_process_is_gone() {
     });
 }
 
-/// The end of an action takes the processes of its group with it, and the end of the
-/// service takes the ones of its unit. So the late one runs in a unit of its own.
+/// The end of the service takes the processes of its unit with it. So the late one runs in a
+/// unit of its own.
 const OPEN_LATER: &str = "cat > ~/tab\n\
     systemd-run --user --quiet sh -c \
     'until [ -e ~/go ]; do sleep 0.02; done; lark open < ~/tab; touch ~/late' \
@@ -3153,6 +3153,46 @@ fn an_agent_starts_without_the_marks_of_a_wrapper() {
             assert_eq!(agent.env(mark), None, "{:?}", agent.session());
         }
     }
+}
+
+/// The command of `open` can start a new terminal in its own group.
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn a_stop_during_an_opening_ends_nothing_that_the_terminal_started() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // Both programs end with the file, also after a failed test.
+    let slow = "if [ \"$1\" = open ]; then\n\
+                (while [ -e ~/beats ]; do echo; sleep 0.02; done) >> ~/beats &\n\
+                echo $$ > ~/first\n\
+                while [ -e ~/beats ]; do sleep 0.02; done; exit 3; fi\n\
+                exec lark \"$1\"\n";
+    world.install_shell_program("slow", slow);
+    world.configure("[places]\nfirst_tab = []\n");
+    let actions = ["list", "open"].map(|one| format!("{one} = [\"slow\", \"{one}\"]\n"));
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    world.write(file, &format!("[actions]\n{}", actions.concat()));
+    world.write("~/beats", "");
+    let count = || fs::read(world.path("~/beats")).unwrap().len();
+    let opening = world
+        .command(&["open", "worker", "--name=one"])
+        .dir(&shop.dir)
+        .start();
+    let first = wait_for("the command of the terminal", || {
+        let first = fs::read_to_string(world.path("~/first")).ok()?;
+        (first.ends_with('\n') && count() > 0).then(|| first.trim().to_owned())
+    });
+    world.service.stop();
+    wait_for("the end of the command", || {
+        let command = fs::read(format!("/proc/{first}/cmdline"));
+        command.unwrap_or_default().is_empty().then_some(())
+    });
+    let before = count();
+    wait_for("life of what the command started", || {
+        (count() >= before + 3).then_some(())
+    });
+    opening.kill();
+    fs::remove_file(world.path("~/beats")).unwrap();
 }
 
 // VERIFIES service:failure-loses-nothing

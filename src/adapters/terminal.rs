@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::action::{ActionError, LIMIT, NothingMore, act, act_apart, parse};
+use super::action::{self, ActionError, LIMIT, NothingMore, act, parse};
 use super::environment::Variables;
 
 /// How long the search for a terminal waits for one of them.
@@ -140,8 +140,7 @@ pub async fn list(command: &[String]) -> Result<Windows, ActionError> {
 }
 
 pub async fn open(command: &[String], input: &Open) -> Result<Opened, ActionError> {
-    // A terminal that starts here goes on after the end of the service.
-    let printed = act_apart("open", command, input, LIMIT).await?;
+    let printed = action::open(command, input, LIMIT).await?;
     parse("open", &printed)
 }
 

@@ -20,7 +20,7 @@ pub async fn holds_a_desktop(limit: Duration) -> io::Result<bool> {
 pub async fn environment(limit: Duration) -> io::Result<String> {
     let mut command = Command::new("systemctl");
     command.args(["--user", "show-environment"]);
-    let done = process::run(command, b"", limit).await;
+    let done = process::run(command, b"", limit, process::Ends::TheGroup).await;
     let done = done.map_err(|error| {
         let why = format!("`systemctl` did not work: {error}");
         io::Error::new(error.kind(), why)

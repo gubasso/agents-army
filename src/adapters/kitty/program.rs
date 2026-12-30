@@ -95,7 +95,7 @@ impl Program {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(errors.try_clone().map_err(failed)?)
-            // The end of the action, also a late one, ends its own group.
+            // The end of this value ends the whole group.
             .process_group(0)
             .spawn();
         Ok(Self {

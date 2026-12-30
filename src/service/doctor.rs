@@ -487,7 +487,7 @@ async fn print_the_version(
         run.env(name, &outside.path);
     }
     let words = visible(words);
-    let done = process::run(run, b"", LIMIT).await;
+    let done = process::run(run, b"", LIMIT, process::Ends::TheGroup).await;
     let done = done.map_err(|error| {
         let why = error.get_ref();
         let slow = why.and_then(|why| why.downcast_ref::<process::TooSlow>());

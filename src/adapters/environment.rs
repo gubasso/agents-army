@@ -75,7 +75,7 @@ pub async fn of_a_login_within(limit: Duration) -> io::Result<Variables> {
     let cat = in_a_shell(&[cat]);
     let text = format!("echo '{MARK}'; exec {cat} /proc/self/environ");
     command.args(["-l", "-c", &text]);
-    let done = process::run(command, b"", limit).await;
+    let done = process::run(command, b"", limit, process::Ends::TheGroup).await;
     let done = done.map_err(|error| {
         let why = format!("the login shell `{shell}` did not work: {error}");
         io::Error::new(error.kind(), why)

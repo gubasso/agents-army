@@ -363,7 +363,7 @@ impl History {
             command.args(["-c", value]);
         }
         command.args(words);
-        process::run(command, stdin.as_bytes(), limit).await
+        process::run(command, stdin.as_bytes(), limit, process::Ends::TheGroup).await
     }
 }
 

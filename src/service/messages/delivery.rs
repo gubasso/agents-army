@@ -266,7 +266,7 @@ async fn give_the_next(service: &Service, to: &PartyId, variables: &mut Option<V
 }
 
 async fn run(command: Command, number: u64, limit: Duration) -> End {
-    match process::run(command, b"", limit).await {
+    match process::run(command, b"", limit, process::Ends::TheGroup).await {
         Ok(done) if done.is_ok => End::Arrived,
         Ok(done) => {
             let cause = String::from_utf8_lossy(&done.stderr);

@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::{json, process};
+use super::json;
+use super::process::{self, Ends};
 
 /// The version of the object that an action gets.
 const SCHEMA_VERSION: u32 = 1;
@@ -63,6 +64,16 @@ pub async fn act(
     input: &(impl Serialize + Sync),
     limit: Duration,
 ) -> Result<Vec<u8>, ActionError> {
+    act_here(action, command, input, limit, Ends::TheGroup).await
+}
+
+async fn act_here(
+    action: &'static str,
+    command: &[String],
+    input: &(impl Serialize + Sync),
+    limit: Duration,
+    ends: Ends,
+) -> Result<Vec<u8>, ActionError> {
     let (program, _) = command.split_first().ok_or_else(|| no_program(action))?;
     let mut start = if program == OWN_NAME {
         // The running program is the one that the profile comes from. It needs
@@ -74,23 +85,35 @@ pub async fn act(
         Command::new(program)
     };
     start.args(&command[1..]);
-    run(action, program, start, input, limit).await
+    run(action, program, start, input, limit, ends).await
 }
 
-/// The same in a scope of its own in the systemd of the user, so that each program that
-/// the action starts goes on after the end of the service. Where no `systemd-run` is,
-/// the unit of the service keeps them.
-pub async fn act_apart(
-    action: &'static str,
+/// The action `open` of a terminal. Its command can start a new terminal, and each window goes
+/// on after a slow action and after the end of the service. So only the command itself ends
+/// early. It has a scope of its own in the systemd of the user. Where no `systemd-run` is,
+/// the unit of the service keeps what it started.
+pub async fn open(
     command: &[String],
     input: &(impl Serialize + Sync),
     limit: Duration,
 ) -> Result<Vec<u8>, ActionError> {
-    let (program, _) = command.split_first().ok_or_else(|| no_program(action))?;
     let path = std::env::var("PATH").unwrap_or_default();
-    let Some(systemd_run) = process::find_program("systemd-run", &path) else {
-        return act(action, command, input, limit).await;
+    let systemd_run = process::find_program("systemd-run", &path);
+    open_with(systemd_run, command, input, limit).await
+}
+
+async fn open_with(
+    systemd_run: Option<PathBuf>,
+    command: &[String],
+    input: &(impl Serialize + Sync),
+    limit: Duration,
+) -> Result<Vec<u8>, ActionError> {
+    let (action, ends) = ("open", Ends::TheProgram);
+    let (program, _) = command.split_first().ok_or_else(|| no_program(action))?;
+    let Some(systemd_run) = systemd_run else {
+        return act_here(action, command, input, limit, ends).await;
     };
+    let path = std::env::var("PATH").unwrap_or_default();
     // `systemd-run` becomes the program, so it cannot name itself.
     let own = format!("/proc/{}/exe", std::process::id());
     let file = if program == OWN_NAME {
@@ -105,7 +128,7 @@ pub async fn act_apart(
     let mut start = Command::new(systemd_run);
     start.args(["--user", "--scope", "--quiet", "--collect", "--"]);
     start.arg(file).args(&command[1..]);
-    run(action, program, start, input, limit).await
+    run(action, program, start, input, limit, ends).await
 }
 
 fn no_program(action: &'static str) -> ActionError {
@@ -118,6 +141,7 @@ async fn run(
     start: Command,
     input: &(impl Serialize + Sync),
     limit: Duration,
+    ends: Ends,
 ) -> Result<Vec<u8>, ActionError> {
     let failed = |why: String| ActionError::Failed(action, why);
     let input = Input {
@@ -125,7 +149,7 @@ async fn run(
         content: input,
     };
     let input = serde_json::to_vec(&input).map_err(|error| failed(error.to_string()))?;
-    let done = process::run(start, &input, limit).await;
+    let done = process::run(start, &input, limit, ends).await;
     let done = done.map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => ActionError::Missing(program.to_owned()),
         _ => failed(error.to_string()),
@@ -158,4 +182,50 @@ pub fn own_file() -> io::Result<PathBuf> {
         .to_str()
         .and_then(|text| text.strip_suffix(" (deleted)"));
     Ok(text.map(PathBuf::from).unwrap_or(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// The command has no scope of its own here, as on a host with no `systemd-run`.
+    // VERIFIES service:failure-loses-nothing
+    #[tokio::test]
+    async fn a_slow_opening_ends_nothing_that_it_started() {
+        let home = tempfile::tempdir().unwrap();
+        let (beats, first) = (home.path().join("beats"), home.path().join("first"));
+        fs::write(&beats, "").unwrap();
+        // Both end with the file, also after a failed test.
+        let text = format!(
+            "echo $$ > {1}\n(while [ -e {0} ]; do echo; sleep 0.02; done) >> {0} &\n\
+             while [ -e {0} ]; do sleep 0.02; done",
+            beats.display(),
+            first.display()
+        );
+        let command = ["sh", "-c", &text].map(str::to_owned);
+        let limit = Duration::from_secs(1);
+        let error = open_with(None, &command, &NothingMore {}, limit).await;
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            "the action `open` failed: it did not end within 1 seconds"
+        );
+        let first = fs::read_to_string(first).unwrap();
+        let first = || fs::read(format!("/proc/{}/cmdline", first.trim()));
+        let start = Instant::now();
+        let wait_until = |what: &str, is_so: &dyn Fn() -> bool| {
+            while !is_so() {
+                assert!(start.elapsed() < LIMIT, "{what}");
+                std::thread::yield_now();
+            }
+        };
+        wait_until("the command goes on", &|| {
+            first().unwrap_or_default().is_empty()
+        });
+        let count = || fs::read(&beats).unwrap().len();
+        let before = count();
+        wait_until("what it started ended", &|| count() >= before + 3);
+    }
 }
