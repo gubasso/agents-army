@@ -1,12 +1,14 @@
 //! kitty and dwm. It needs both, and it uses no agent.
 
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 
-use crate::stage::{Stage, wait_for};
+use crate::stage::{LOOK, Stage, TO_OPEN, wait_for};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -20,11 +22,18 @@ fn open(stage: &Stage, window: Option<&Value>, position: Option<u32>, name: &str
         "commands": [["sleep", "600"]],
         "env": { "PATH": std::env::var("PATH").unwrap() },
     });
-    stage.act("kitty", "open", input)
+    stage.act_within(TO_OPEN, "kitty", "open", input)
+}
+
+/// The window that has the focus, or nothing where the desktop does not answer in time.
+fn active() -> Option<Value> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || tell.send(active_window()));
+    told.recv_timeout(LOOK).ok().flatten()
 }
 
 /// The window that has the focus, as the window manager tells it.
-fn active() -> Option<Value> {
+fn active_window() -> Option<Value> {
     let (display, screen) = x11rb::connect(None).unwrap();
     let root = display.setup().roots[screen].root;
     let name = display.intern_atom(false, b"_NET_ACTIVE_WINDOW").unwrap();

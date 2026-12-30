@@ -7,10 +7,9 @@
 //! the test then names them, and how to remove them.
 
 use std::cell::Cell;
-use std::ffi::OsStr;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -20,15 +19,15 @@ use rustix::process::{Pid, Signal, pidfd_send_signal};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::stage::{kill, only_for_a_person, own_process, program, terminals_in, wait_for};
+use crate::stage::{
+    TO_OPEN, kill, link_the_systemd, only_for_a_person, own_process, program, real_runtime,
+    terminals_in, wait_for, within,
+};
 
 /// A rule gives a new start this long.
 const RESTART: Duration = Duration::from_secs(5);
 
 const SOON: Duration = Duration::from_secs(10);
-
-/// The start of a login shell, of kitty, and of the agent in it.
-const TO_OPEN: Duration = Duration::from_secs(40);
 
 /// The folders of the program below the folder of the test.
 const FOLDERS: [(&str, &str); 5] = [
@@ -109,14 +108,6 @@ fn variable(name: &str, value: &str) -> String {
     format!("Environment=\"{name}={}\"\n", value.replace('%', "%%"))
 }
 
-/// A program that hangs ends at this limit, so that the cleanup always runs.
-fn within(limit: Duration, program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new("timeout");
-    let seconds = limit.as_secs().to_string();
-    command.args(["--signal=KILL", &seconds]).arg(program);
-    command
-}
-
 fn systemctl(words: &[&str]) -> Output {
     let mut command = within(SOON, "systemctl");
     command.arg("--user").args(words).output().unwrap()
@@ -150,17 +141,12 @@ impl Unit {
             }
         }
         // systemd forgets what is there at the end of the login.
-        let runtime = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap());
+        let runtime = real_runtime();
         if let Ok(display) = env::var("WAYLAND_DISPLAY") {
             let display = runtime.join(display);
             variables += &variable("WAYLAND_DISPLAY", display.to_str().unwrap());
         }
-        // `systemd-run` looks for the systemd of the user in the folder of the sockets.
-        let run = folder.path().join("run");
-        fs::create_dir(run.join("systemd")).unwrap();
-        for socket in ["bus", "systemd/private"] {
-            symlink(runtime.join(socket), run.join(socket)).unwrap();
-        }
+        link_the_systemd(&folder.path().join("run"));
         let text = change(folder.path(), text.replace("[Service]\n", &variables));
         let word = ["{", "program", "}"].concat();
         assert!(text.contains(&word), "{text}");

@@ -4,22 +4,29 @@
 //! At its end, a test removes the conversation of its temporary project, also
 //! after a failure. The entry that trusts the folder of this project stays in the
 //! file of Claude Code, because a running Claude Code of the person can write the
-//! same file at that moment.
+//! same file at that moment. Each step has a limit of its own, as in `stage.rs`. Where
+//! somebody kills a test, its output names what can stay, and how to remove it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use serde_json::{Value, json};
 
 use crate::real_places::some_profile_has_the_layer;
-use crate::stage::{Stage, home, program};
+use crate::stage::{LOOK, Stage, TO_OPEN, home, program, within};
 
 /// The start of an agent, or one short answer.
 const LIMIT: Duration = Duration::from_secs(70);
+
+/// The start of a login shell.
+const TO_LOG_IN: Duration = Duration::from_secs(15);
+
+/// The first answer of a program that possibly starts a sandbox.
+const VERSION: Duration = Duration::from_secs(20);
 
 /// A short error shows only until the tab closes, so the looks follow each other
 /// closely.
@@ -79,7 +86,7 @@ fn write_the_project(stage: &Stage, mut settings: Value) {
     settings["claudeMdExcludes"] = files.collect();
     let file = project.join(".claude/settings.json");
     fs::write(file, settings.to_string()).unwrap();
-    let mut git = Command::new("git");
+    let mut git = within(LOOK, "git");
     git.args(["init", "--quiet"]).arg(&project);
     assert!(git.status().unwrap().success());
 }
@@ -111,6 +118,11 @@ impl Conversations {
             own,
             before: BTreeSet::new(),
         };
+        // nextest shows this text when the test fails or gets killed.
+        eprintln!(
+            "If this test gets killed, this command removes its conversation:\n  rm -r {}",
+            new.projects.join(&new.own).display()
+        );
         new.before = new.entries().into_iter().chain(new.folders()).collect();
         new
     }
@@ -156,18 +168,18 @@ impl Drop for Conversations {
 fn environment(stage: &Stage) -> BTreeMap<String, String> {
     const MARK: &str = "the environment follows";
     let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
-    let mut command = Command::new(&shell);
-    command
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin");
+    // `env` clears the environment, so the `PATH` of the test still finds `timeout`.
+    let mut command = within(TO_LOG_IN, "env");
+    command.args(["-i", "PATH=/usr/local/bin:/usr/bin:/bin"]);
     for (name, value) in env::vars() {
         let of_a_login = ["HOME", "USER", "LOGNAME", "SHELL", "LANG"];
         if of_a_login.contains(&name.as_str()) || name.starts_with("LC_") {
-            command.env(name, value);
+            command.arg(format!("{name}={value}"));
         }
     }
-    command.env("XDG_RUNTIME_DIR", stage.home_of("XDG_RUNTIME_DIR"));
-    command.current_dir(home());
+    let runtime = stage.home_of("XDG_RUNTIME_DIR").display();
+    command.arg(format!("XDG_RUNTIME_DIR={runtime}"));
+    command.arg(&shell).current_dir(home());
     let text = format!("echo '{MARK}'; exec cat /proc/self/environ");
     let done = command.args(["-l", "-c", &text]).stdin(Stdio::null());
     let done = done.output().unwrap();
@@ -181,7 +193,7 @@ fn environment(stage: &Stage) -> BTreeMap<String, String> {
         .collect();
 
     let get = ["config", "get", "run.variables", "--json"];
-    let variables = stage.program().args(get).output().unwrap();
+    let variables = stage.program(LOOK).args(get).output().unwrap();
     let variables: Value = serde_json::from_slice(&variables.stdout).unwrap();
     for name in variables["settings"][0]["value"].as_array().unwrap() {
         let name = name.as_str().unwrap();
@@ -199,9 +211,8 @@ fn the_program_must_start(stage: &Stage, agent: &str) {
     let arguments = profile["version"]["args"].as_array().unwrap().iter();
     let mut command = vec![agent];
     command.extend(arguments.map(|word| word.as_str().unwrap()));
-    // A program that hangs ends too, and its output shows.
-    let mut version = Command::new("timeout");
-    version.arg("30").args(&command).stdin(Stdio::null());
+    let mut version = within(VERSION, agent);
+    version.args(&command[1..]).stdin(Stdio::null());
     version.env_clear().envs(environment(stage));
     let done = version.current_dir(stage.path("project")).output().unwrap();
     assert!(
@@ -243,7 +254,7 @@ impl Watched<'_> {
         let pid = tab["processes"][0]["pid"].clone();
         let input = json!({ "window": window, "tab": tab["tab"], "pid": pid });
         // The tab or its program can end after the look at the windows.
-        let output = self.stage.try_to_act("kitty", "screen", input);
+        let output = self.stage.try_to_act(LOOK, "kitty", "screen", input);
         let output = output.status.success().then_some(output.stdout)?;
         let text: Value = serde_json::from_slice(&output).ok()?;
         let text = text["text"].as_str()?.to_owned();
@@ -280,7 +291,7 @@ impl Watched<'_> {
     }
 
     pub fn state(&self) -> String {
-        let list = self.stage.program().args(["list", "--json"]).output();
+        let list = self.stage.program(LOOK).args(["list", "--json"]).output();
         let list = list.unwrap();
         let list: Value = serde_json::from_slice(&list.stdout).unwrap_or_default();
         let state = list["sessions"][0]["state"].as_str();
@@ -385,7 +396,7 @@ pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened 
 
     let name = format!("--name={SESSION}");
     let words = ["open", "worker", "--tab", &name, "--agent", agent];
-    let mut open = stage.program();
+    let mut open = stage.program(TO_OPEN);
     open.args(words).arg("--brief").arg(&brief);
     let done = open.current_dir(stage.path("project")).output().unwrap();
     assert!(done.status.success(), "{done:?}");

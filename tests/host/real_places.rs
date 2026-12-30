@@ -41,6 +41,12 @@ fn not_created(path: &Path, error: &io::Error) -> String {
 impl Created {
     fn keep(&mut self, path: &Path) -> io::Result<()> {
         let own = number_of(path)?;
+        // nextest shows this text when the test fails or gets killed.
+        eprintln!(
+            "If this test gets killed, this command removes what it created here:\n  \
+             rm -r '{}'",
+            path.display()
+        );
         let path = path.to_owned();
         self.0.push(Place { path, own });
         Ok(())
