@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tempfile::TempPath;
@@ -16,6 +17,9 @@ use super::{action, files, folders, json, process};
 /// The most bytes of a file. The arguments and the environment of a program have a lower
 /// limit.
 const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// How long a start waits for its tab.
+const LONGEST: Duration = Duration::from_mins(10);
 
 /// The random letters and digits in the name of a file. No name comes back.
 const NAME: usize = 24;
@@ -54,6 +58,7 @@ impl Prepared {
     pub fn write(content: &Content) -> io::Result<Self> {
         let folder = folder().ok_or_else(|| io::Error::other("`XDG_RUNTIME_DIR` is not set"))?;
         files::close_folder(&folder)?;
+        remove_the_late();
         // A tab can run its command long after its opening failed. A name that comes back
         // gives such a tab the start of another one.
         let mut name = tempfile::Builder::new();
@@ -168,6 +173,7 @@ fn take(path: &Path) -> Result<Content, String> {
     if name.to_str() != Some(&written.file) {
         return Err(nothing());
     }
+    let is_late = is_late(&data);
     // Only one caller can remove it, and the service can do so at each moment.
     fs::remove_file(&path).map_err(|error| {
         if files::is_nothing(&error) {
@@ -176,11 +182,28 @@ fn take(path: &Path) -> Result<Content, String> {
             failed(error)
         }
     })?;
+    if is_late {
+        return Err(nothing());
+    }
     Ok(written.content)
+}
+
+fn is_late(file: &fs::Metadata) -> bool {
+    let age = file.modified().ok().and_then(|time| time.elapsed().ok());
+    age.is_some_and(|age| age > LONGEST)
 }
 
 /// Remove each file of an earlier start, at the start of the service.
 pub fn remove_each() {
+    remove(|_| true);
+}
+
+/// Remove each file whose tab did not come in time.
+pub fn remove_the_late() {
+    remove(is_late);
+}
+
+fn remove(goes: impl Fn(&fs::Metadata) -> bool) {
     let Some(folder) = folder() else {
         return;
     };
@@ -193,6 +216,10 @@ pub fn remove_each() {
     }
     let folder = files::path_of(&folder);
     for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+        // It can go away between the two steps.
+        if !entry.metadata().is_ok_and(|data| goes(&data)) {
+            continue;
+        }
         if let Err(error) = files::remove_if_any(&folder.join(entry.file_name())) {
             tracing::warn!("the start of a tab stays: {error}");
         }

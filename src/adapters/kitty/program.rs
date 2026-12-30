@@ -1,6 +1,5 @@
 //! The start of one kitty process for one window.
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read as _, Seek as _};
 use std::os::unix::net::UnixStream;
@@ -14,6 +13,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 
 use super::Answer;
 use super::remote::{self, Instance};
+use super::start::Start;
 use crate::adapters::ewmh::Display;
 use crate::adapters::terminal::Open;
 use crate::adapters::{files, process};
@@ -39,6 +39,9 @@ pub struct Program {
     child: Child,
     errors: File,
     is_left: bool,
+    /// The start of each program in it. No tab comes after the end of kitty, so each file
+    /// goes away with it.
+    starts: Vec<Start>,
 }
 
 /// The file of kitty, where it can open a window here.
@@ -63,7 +66,7 @@ fn waits_on_wayland() -> bool {
 
 impl Program {
     /// Start kitty with the program of its first tab.
-    pub fn start(input: &Open, command: &[impl AsRef<OsStr>]) -> Answer<Self> {
+    pub fn start(input: &Open, first: Start) -> Answer<Self> {
         // The `PATH` of the new tab can lack it.
         let kitty = kitty()?;
         let failed = |error: std::io::Error| format!("kitty cannot start: {error}");
@@ -87,7 +90,7 @@ impl Program {
             .args(["--override", "allow_remote_control=socket-only"])
             .arg("--listen-on")
             .arg(address)
-            .args(command)
+            .args(&first.command)
             .current_dir(&input.dir)
             .env_clear()
             .envs(env)
@@ -103,6 +106,7 @@ impl Program {
             child: child.map_err(failed)?,
             errors,
             is_left: false,
+            starts: vec![first],
         })
     }
 
@@ -143,9 +147,15 @@ impl Program {
         String::from_utf8_lossy(&text).trim().to_owned()
     }
 
+    /// Keep the start of one more program in this kitty.
+    pub fn keep(&mut self, start: Start) {
+        self.starts.push(start);
+    }
+
     /// kitty goes on after the action.
     pub fn leave(mut self) -> Instance {
         self.is_left = true;
+        self.starts.drain(..).for_each(Start::leave);
         self.instance.clone()
     }
 }

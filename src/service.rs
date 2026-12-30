@@ -275,6 +275,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     spawn_local(at_prompt::watch(service.clone()));
     spawn_local(failures::watch(service.clone()));
     spawn_local(open::watch_the_failed(service.clone()));
+    spawn_local(each_minute(starts::remove_the_late));
     spawn_local(messages::watch(service.clone()));
     spawn_local(messages::find_the_numbers(service.clone()));
     spawn_local(waits::find_the_number(service.clone()));
@@ -307,6 +308,13 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     }
     close(&service, listener, socket, callers).await;
     Ok(())
+}
+
+async fn each_minute(act: impl Fn()) {
+    loop {
+        sleep(Duration::from_secs(60)).await;
+        act();
+    }
 }
 
 /// Look at the start for the last number of the questions, where it is lost.
@@ -514,4 +522,20 @@ fn context_of(service: &Service, caller: &Caller, context: Context) -> Context {
         checkout_of(Path::new(folder)).ok()??.root(&[known])
     };
     root().map_or(context, |root| Context::Root(root.display().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    // VERIFIES service:state-is-private
+    #[tokio::test(start_paused = true)]
+    async fn a_look_comes_once_a_minute() {
+        let looks = Cell::new(0);
+        let each = each_minute(|| looks.set(looks.get() + 1));
+        let _ = timeout(Duration::from_secs(605), each).await;
+        assert_eq!(looks.get(), 10);
+    }
 }

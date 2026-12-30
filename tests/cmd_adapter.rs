@@ -6,13 +6,14 @@
 mod support;
 
 use std::borrow::Borrow;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, Timespec, Timestamps, mknodat, utimensat};
 use serde_json::{Value, json};
@@ -852,32 +853,111 @@ fn a_tab_opens_no_file_that_is_no_start() {
 
 // VERIFIES service:state-is-private
 #[test]
-fn a_kitty_that_opens_no_tab_leaves_no_start() {
+fn a_start_waits_for_the_late_tab_of_a_kitty_that_runs() {
     let desk = Desk::new("exit 1\n");
+    let world = &desk.world;
     let folder = desk.sockets();
     fs::create_dir(&folder).unwrap();
-    let mut tabs = Tabs {
-        ids: vec![1],
-        active: 0,
-    };
-    let seen = Arc::new(Mutex::new(0));
-    let count = seen.clone();
-    let runtime = desk.world.runtime_dir().join("starts");
-    let remote = Remote::with_answers(&folder.join("one"), move |command, input| {
-        if command == "launch" {
-            *count.lock().unwrap() = fs::read_dir(&runtime).unwrap().count();
-            return Answer::Now(json!({ "ok": false, "error": "no tab here" }));
-        }
-        tabs.answer(command, input)
-    });
+    let remote = Remote::with_answers(&folder.join("one"), no_tab_comes(vec![1]));
+    let env = json!({ "PATH": world.env()["PATH"], "KEY": HIDDEN });
     let input = json!({
         "window": remote.window(), "position": null, "title": "shop", "session": null,
-        "dir": desk.world.path("~"), "commands": [["lark"]], "env": { "KEY": HIDDEN },
+        "dir": world.path("~"), "commands": [["sh", "-c", COUNTS]], "env": env,
     });
     let refused = desk.run("open", &input).failed().error_says("no tab here");
     assert!(!refused.text().contains(HIDDEN), "{refused}");
-    assert_eq!(*seen.lock().unwrap(), 1);
-    assert_eq!(starts(&desk.world), Vec::<PathBuf>::new());
+    assert_eq!(starts(world).len(), 1);
+    let orders = remote.orders();
+    let (_, launch) = orders.iter().find(|(order, _)| order == "launch").unwrap();
+    let command: Vec<String> = serde_json::from_value(launch["args"].clone()).unwrap();
+    let _ = become_it(world, &command).ok();
+    assert_eq!(world.read("~/ran"), "x\n");
+    assert_eq!(starts(world), Vec::<PathBuf>::new());
+}
+
+/// The answers of a kitty with these tabs, which opens no other one.
+fn no_tab_comes(ids: Vec<u64>) -> impl FnMut(&str, &Value) -> Answer + Send + 'static {
+    let mut tabs = Tabs { ids, active: 0 };
+    move |command, input| {
+        if command == "launch" {
+            return Answer::Now(json!({ "ok": false, "error": "no tab here" }));
+        }
+        tabs.answer(command, input)
+    }
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_start_goes_after_its_longest_wait() {
+    let desk = Desk::new("exit 1\n");
+    let world = &desk.world;
+    let written = |file: &Path, minutes: u64| {
+        let time = SystemTime::now() - Duration::from_mins(minutes);
+        File::open(file).unwrap().set_modified(time).unwrap();
+    };
+    let late = that_counts(&desk, "late");
+    let of_late = PathBuf::from(late.last().unwrap());
+    written(&of_late, 9);
+    let in_time = that_counts(&desk, "in-time");
+    assert!(of_late.exists());
+    written(&of_late, 11);
+    let _ = that_counts(&desk, "next");
+    assert!(!of_late.exists());
+    assert_eq!(starts(world).len(), 2);
+
+    // The tab itself comes too late, before each other look.
+    let too_late = that_counts(&desk, "too-late");
+    let of_too_late = PathBuf::from(too_late.last().unwrap());
+    written(&of_too_late, 11);
+    for command in [&late, &too_late] {
+        let _ = become_it(world, command).failed().error_says(NOTHING_WAITS);
+    }
+    assert!(!of_too_late.exists() && !world.path("~/ran").exists());
+    written(Path::new(in_time.last().unwrap()), 9);
+    let _ = become_it(world, &in_time).ok();
+    assert_eq!(world.read("~/ran"), "x\n");
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_first_tab_keeps_its_start_when_the_session_gets_no_tab() {
+    let world = World::new();
+    world.install_command("monitor");
+    world.configure("[places]\nterminal = \"kitty\"\nfirst_tab = [\"monitor\"]\n");
+    let shop = world.project("shop");
+    let kitty = "printf '%s\\n' \"$@\" > ~/new\nmv ~/new ~/words\nexec sleep 600\n";
+    let desk = Desk::of(&world, kitty);
+    // The service looks for its own window system there.
+    let screen = desk
+        .sockets()
+        .with_file_name(&world.env()["WAYLAND_DISPLAY"]);
+    let _screen = UnixListener::bind(screen).unwrap();
+    let call = world.command(&["open", "captain"]).dir(&shop.dir).start();
+    let words = wait_for("the start of kitty", || {
+        fs::read_to_string(world.path("~/words")).ok()
+    });
+    let words: Vec<&str> = words.lines().collect();
+    let at = words
+        .iter()
+        .position(|word| *word == "--listen-on")
+        .unwrap();
+    let socket = words[at + 1].strip_prefix("unix:").unwrap();
+    let remote = Remote::with_answers(Path::new(socket), no_tab_comes(vec![1]));
+    let _ = call.wait().refused();
+    assert!(remote.orders().iter().any(|(order, _)| order == "launch"));
+
+    // Only the start of the first tab waits, and its tab still comes.
+    let own = starts(&world);
+    let [file] = &own[..] else {
+        panic!("{own:?}");
+    };
+    let first = words.iter().position(|word| word.ends_with("/agents-army"));
+    let command = &words[first.unwrap()..];
+    assert_eq!(command.last().map(Path::new), Some(&**file));
+    let _tab = world.in_terminal(command);
+    assert_eq!(world.running_command("monitor").dir(), shop.dir);
+    assert_eq!(starts(&world), Vec::<PathBuf>::new());
+    drop(desk);
 }
 
 /// The command of the tab that `lark` opens last, from its request.

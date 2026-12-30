@@ -5,8 +5,8 @@ use super::Answer;
 use crate::adapters::starts::{self, Content, Prepared};
 use crate::adapters::terminal::Open;
 
-/// The start of the program in a new tab. A file that it wrote goes away with this value,
-/// unless the program takes it.
+/// The start of a program in a new tab. A file that it wrote goes away with this value,
+/// unless its tab can still come.
 pub struct Start {
     /// `None` where the service wrote the file.
     prepared: Option<Prepared>,
@@ -37,7 +37,7 @@ impl Start {
         })
     }
 
-    /// kitty started the program, which takes the file.
+    /// The tab is there or can still come, and it takes the file.
     pub fn leave(self) {
         if let Some(prepared) = self.prepared {
             prepared.leave();

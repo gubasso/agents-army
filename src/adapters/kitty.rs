@@ -100,9 +100,9 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
     let before = display.as_ref().and_then(|display| display.active().ok()?);
     let command = input.commands.first().ok_or("`commands` is empty")?;
     let start = Start::write(command, input)?;
-    let mut program = Program::start(input, &start.command)?;
+    let mut program = Program::start(input, start)?;
     let pane = program.first_pane()?;
-    let instance = &program.instance;
+    let instance = &program.instance.clone();
     let the_pane = |field: &str| format!("{field}:{pane}");
     if let Some(name) = &input.session {
         let var = [format!("{SESSION}={name}")];
@@ -111,7 +111,7 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
     }
     let title = json!({ "match": the_pane("window_id"), "title": input.title });
     instance.call("set-tab-title", title)?;
-    more_panes(instance, input, pane)?;
+    more_panes(instance, input, pane, &mut |start| program.keep(start))?;
     if let (Some(display), Some(before)) = (display, before) {
         let new = instance.windows()?.into_iter().next();
         let new = new.and_then(|window| u32::try_from(window.platform_window_id?).ok());
@@ -122,7 +122,6 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
             let _ = display.activate(before);
         }
     }
-    start.leave();
     Ok((program.leave(), pane))
 }
 
@@ -154,7 +153,7 @@ fn new_tab(input: &Open, window: &str) -> Answer<(Instance, u64)> {
     {
         // An action on a part of a tab works in the active one.
         done = show(position.unwrap_or(window.tabs.len()));
-        done = done.and_then(|()| more_panes(&instance, input, *pane));
+        done = done.and_then(|()| more_panes(&instance, input, *pane, &mut Start::leave));
     }
     // kitty keeps the active tab only in the window with the focus.
     let is_behind = pane.is_ok() && position.is_some_and(|place| place <= active);
@@ -171,11 +170,16 @@ fn first_pane(instance: &Instance, input: &Open, place: Value) -> Answer<u64> {
     let session = input.session.iter();
     let session = session.map(|name| format!("{SESSION}={name}"));
     launch["var"] = session.collect();
-    start_in(instance, input, command, launch)
+    start_in(instance, input, command, launch, &mut Start::leave)
 }
 
 /// Start each other program beside the main one, which stays the active one.
-fn more_panes(instance: &Instance, input: &Open, first: u64) -> Answer<()> {
+fn more_panes(
+    instance: &Instance,
+    input: &Open,
+    first: u64,
+    keep: &mut impl FnMut(Start),
+) -> Answer<()> {
     let more = input.commands.get(1..).unwrap_or_default();
     for command in more {
         let place = json!({
@@ -183,7 +187,7 @@ fn more_panes(instance: &Instance, input: &Open, first: u64) -> Answer<()> {
             "match": format!("window_id:{first}"),
             "location": "last",
         });
-        start_in(instance, input, command, place)?;
+        start_in(instance, input, command, place, keep)?;
     }
     if more.is_empty() {
         Ok(())
@@ -192,19 +196,21 @@ fn more_panes(instance: &Instance, input: &Open, first: u64) -> Answer<()> {
     }
 }
 
+/// Start a program at this place. Its tab can come also after an error, so `keep` gets the
+/// start before kitty does.
 fn start_in(
     instance: &Instance,
     input: &Open,
     command: &[String],
     mut launch: Value,
+    keep: &mut impl FnMut(Start),
 ) -> Answer<u64> {
     let start = Start::write(command, input)?;
     launch["args"] = json!(start.command);
     launch["cwd"] = json!(input.dir);
     launch["keep_focus"] = json!(true);
-    let pane = instance.launch(launch)?;
-    start.leave();
-    Ok(pane)
+    keep(start);
+    instance.launch(launch)
 }
 
 pub fn focus(input: &Place) -> Answer<()> {
