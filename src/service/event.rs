@@ -297,7 +297,13 @@ fn own_conversation(
             Birth::Unknown => Made::Unknown,
         }
     };
-    let why = match own_conversation::check(session, sessions, &id, made) {
+    let own = start;
+    let by_hand = || {
+        // Only an agent that still runs has one.
+        let _ = service.by_hand.look(service, sessions);
+        service.by_hand.others_with(own, &id).into_iter().next()
+    };
+    let why = match own_conversation::check(session, sessions, &id, by_hand, made) {
         Ok(()) => return Ok(id),
         Err(why) => why,
     };
@@ -314,6 +320,10 @@ fn own_conversation(
         NotOwn::Of(other) => (
             format!("belongs to `{other}`"),
             format!("agents-army resume {other}"),
+        ),
+        NotOwn::OfAnAgent(name) => (
+            format!("belongs to `{name}`"),
+            format!("agents-army focus {name}"),
         ),
         NotOwn::Old => ("is older than the agent".to_owned(), adopt),
         NotOwn::Unsure => ("has a start that nobody can tell".to_owned(), adopt),

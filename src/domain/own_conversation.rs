@@ -17,16 +17,20 @@ pub enum Made {
 pub enum NotOwn {
     /// The session with this name has it or had it.
     Of(String),
+    /// The agent with this name, which the user started by hand, has it or had it.
+    OfAnAgent(String),
     Old,
     Unsure,
 }
 
 /// Look whether this conversation is the own one of a session, before the event that
-/// names it counts. `made` looks at the file, and only where that decides.
+/// names it counts. `by_hand` names an agent of the user that has it, and `made` looks at
+/// the file. Each one looks only where it decides.
 pub fn check(
     session: &Session,
     sessions: &[Session],
     conversation: &str,
+    by_hand: impl FnOnce() -> Option<String>,
     made: impl FnOnce() -> Made,
 ) -> Result<(), NotOwn> {
     let had = |one: &Session| one.conversations.iter().any(|own| own == conversation);
@@ -35,6 +39,9 @@ pub fn check(
     }
     if let Some(other) = sessions.iter().find(|one| had(one)) {
         return Err(NotOwn::Of(other.name.to_string()));
+    }
+    if let Some(name) = by_hand() {
+        return Err(NotOwn::OfAnAgent(name));
     }
     // The first event of a process gives the conversation that it started.
     let started_one = !session.has_events && session.conversation.is_none();
@@ -71,7 +78,7 @@ mod tests {
             session("one", &["a-1", "a-2"]),
             session("two", &["b-1", "b-2"]),
         ];
-        let one = |id: &str, made: Made| check(&sessions[0], &sessions, id, || made);
+        let one = |id: &str, made: Made| check(&sessions[0], &sessions, id, || None, || made);
         // Each one that the session had counts, also an old one.
         for id in ["a-1", "a-2"] {
             assert_eq!(one(id, Made::BeforeTheStart), Ok(()));
@@ -90,9 +97,24 @@ mod tests {
     #[test]
     fn the_first_event_gives_a_conversation_of_unknown_age() {
         let sessions = [session("one", &[]), session("two", &["b"])];
-        let first = |id: &str, made: Made| check(&sessions[0], &sessions, id, || made);
+        let first = |id: &str, made: Made| check(&sessions[0], &sessions, id, || None, || made);
         assert_eq!(first("c", Made::Unknown), Ok(()));
         assert_eq!(first("c", Made::BeforeTheStart), Err(NotOwn::Old));
         assert_eq!(first("b", Made::Unknown), Err(NotOwn::Of("two".to_owned())));
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[test]
+    fn the_one_of_an_agent_of_the_user_is_not_free() {
+        let sessions = [session("one", &["a"]), session("two", &[])];
+        let agent = || Some("agent-shop".to_owned());
+        let of = |own: usize, id: &str| {
+            check(&sessions[own], &sessions, id, agent, || Made::AfterTheStart)
+        };
+        let refused = Err(NotOwn::OfAnAgent("agent-shop".to_owned()));
+        assert_eq!(of(0, "c"), refused);
+        assert_eq!(of(1, "c"), refused);
+        // The user can go on with the conversation of a session in a second terminal.
+        assert_eq!(of(0, "a"), Ok(()));
     }
 }

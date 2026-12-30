@@ -10,7 +10,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use support::{AgentProfile, Wait, World, never_within, wait_for, wait_up_to};
+use support::{AgentProfile, Wait, Way, World, never_within, wait_for, wait_up_to};
 
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
@@ -150,6 +150,66 @@ fn a_conversation_of_another_session_stays_there() {
             }
         }
     }
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_conversation_of_an_agent_of_the_user_stays_there() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let own = one.conversation();
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    // The file of a conversation tells which of two profiles counts.
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
+    world.write("~/.claude/sessions/later-1.jsonl", "{}\n");
+    let name = world.unknown_session(&shop.dir);
+    let has = |id: &str| {
+        let sessions = world.sessions();
+        let mut all = sessions.iter();
+        all.find(|one| one["name"] == *name).unwrap()["conversation"] == id
+    };
+    let send = |agent: &support::Agent, id: &str| {
+        let text = serde_json::json!({ "session_id": id }).to_string();
+        agent.run_with_stdin(&["event", "started"], &text).ok()
+    };
+    // Its own events give it each conversation.
+    for id in [&*by_hand.conversation(), "later-1"] {
+        assert_eq!(send(&by_hand, id).stderr, "");
+        assert!(has(id), "{id}");
+        let refused = send(&one, id);
+        assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
+        let _ = refused.error_says(&format!("agents-army focus {name}"));
+        assert_eq!(world.session("one")["conversation"], own);
+        assert!(has(id), "{id}");
+    }
+    by_hand.end();
+    wait_for("end of the agent", || {
+        (!world.session_names().contains(&name)).then_some(())
+    });
+    assert_eq!(send(&one, "later-1").stderr, "");
+    assert_eq!(world.session("one")["conversation"], "later-1");
+}
+
+/// The agent gets its text on stdout, and the user the line on stderr.
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_refused_conversation_takes_no_text_from_the_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("robin").way(Way::Event));
+    let words = ["open", "worker", "--name=one", "--agent=robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("one", "state", "idle");
+    let _ = world.user(&["message", "one", "Look at the shelf."]).ok();
+    let agent = world.agent("one");
+    let text = serde_json::json!({ "session_id": "../one" }).to_string();
+    let output = agent.run_with_stdin(&["event", "prompt"], &text).ok();
+    assert!(output.stdout.contains("Look at the shelf."), "{output}");
+    assert_eq!(output.stderr.lines().count(), 1, "{output}");
+    let _ = output.error_says("`../one` is no id");
 }
 
 /// The agent goes on with another conversation, such as after a command that clears it.
