@@ -392,6 +392,39 @@ fn a_number_of_an_ended_item_never_comes_back() {
     );
 }
 
+/// The record is right, and it is lower than an item that still waits.
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_new_number_is_above_each_item_that_waits() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let (one, two) = (
+        world.open("one", "worker", &shop.dir),
+        world.open("two", "worker", &shop.dir),
+    );
+    let fails = |agent: &Agent, session: &str, id: &str| {
+        let _ = agent.run(&["event", "a failure"]).ok();
+        assert_eq!(world.wait_for_item("stuck", Some(session))["id"], id);
+    };
+    let state = world.state_dir();
+    let lower = |number: u8| {
+        world.service.stop();
+        fs::write(state.join("waits/last-number"), "0\n").unwrap();
+        fs::remove_file(state.join(format!("items/w{number}.md"))).unwrap();
+        world.start_service();
+    };
+    // Only the list of the failures knows the first one now.
+    fails(&one, "one", "w1");
+    lower(1);
+    two.start_turn("Go on.");
+    two.wait_for_the_user(Wait::Menu);
+    assert_eq!(world.wait_for_item("stuck", Some("two"))["id"], "w2");
+    // And only the record of the session knows the second one.
+    lower(2);
+    let three = world.open("three", "worker", &shop.dir);
+    fails(&three, "three", "w3");
+}
+
 // VERIFIES service:damaged-file-stops-only-itself
 // VERIFIES doctor:each-problem-has-a-next-step
 #[test]

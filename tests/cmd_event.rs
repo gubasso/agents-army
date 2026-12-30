@@ -8,7 +8,7 @@ mod support;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use support::{AgentProfile, WIDE, Wait, Way, World, never_within, wait_for, wait_up_to};
@@ -380,10 +380,13 @@ fn a_terminal_that_hangs_stops_no_event() {
     assert_eq!(told(&by_hand, "started", "later-1"), "");
     world.write("~/hangs", "");
     let text = serde_json::json!({ "session_id": "later-1" }).to_string();
+    let start = Instant::now();
     let running = one.start(&["event", "prompt"], &text);
     world.wait_for_session("one", "state", "working");
     assert!(!running.ended());
     let done = running.wait().ok();
+    // The look has 10 seconds, and the action of a terminal has 20.
+    assert!(start.elapsed() < Duration::from_secs(15));
     let process = format!("process {}", by_hand.pid());
     let _ = done.error_says(&process).never_says("agents-army focus");
 }
@@ -863,6 +866,25 @@ fn an_event_with_a_broken_text_is_a_failure() {
         assert_eq!(shown.stderr, "", "{text}");
     }
     assert_eq!(counts(&world), [2]);
+}
+
+/// The answer of such an event carries no text, so the text goes on to wait.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_broken_text_loses_no_message() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&AgentProfile::new("robin").way(Way::Event));
+    let words = ["open", "worker", "--name=one", "--agent=robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("one", "state", "idle");
+    let _ = world.user(&["message", "one", "Look at the shelf."]).ok();
+    let agent = world.agent("one");
+    let broken = agent.run_with_stdin(&["event", "prompt"], "{ half").ok();
+    assert_eq!(broken.stdout, "");
+    let _ = broken.error_says("no JSON object");
+    let right = agent.run_with_stdin(&["event", "prompt"], "{}").ok();
+    assert!(right.stdout.contains("Look at the shelf."), "{right}");
 }
 
 /// Their callers stand in the item, because no session does.
