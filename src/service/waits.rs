@@ -221,11 +221,11 @@ pub async fn find_the_number(service: Rc<Service>) {
     look_again(still_waits, &own.need, &own.numbers.is_back).await;
 }
 
-/// Follow the items to their ends. An agent by hand can end with no change of the state.
+/// Follow the items to their ends. An agent by hand can end with no change of the state,
+/// and the questions to the agents at a prompt find that.
 pub async fn watch_the_ends(service: Rc<Service>) {
     loop {
         sleep(LOOK_AT_THE_ENDS).await;
-        service.by_hand.forget_the_ended();
         if let Err(error) = remove_the_ended(&service) {
             tracing::error!("the file of an item that ended stays: {error}");
             sleep(AFTER_A_FAILURE).await;

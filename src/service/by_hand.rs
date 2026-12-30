@@ -407,11 +407,6 @@ impl AllByHand {
         }
     }
 
-    /// Forget each agent whose process is gone, with its items.
-    pub fn forget_the_ended(&self) {
-        self.0.borrow_mut().retain(|id, _| processes::runs(*id));
-    }
-
     /// The number of each item.
     pub fn numbers(&self) -> Vec<u64> {
         let all = self.0.borrow();
