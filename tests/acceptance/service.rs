@@ -6,17 +6,18 @@ use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rustix::fs::Mode;
 use serde_json::{Value, json};
 
 use crate::dashboard::{self, script, wait_for_the_script};
 use crate::handoff;
+use crate::places::{LATE, the_late_tab_comes};
 use crate::sessions;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, family, is_running,
-    never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, UserRun, WIDE, World, family,
+    is_running, never_within, wait_for,
 };
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
@@ -1127,6 +1128,128 @@ fn a_start_goes_with_its_opening() {
     assert!(captain.runs());
     open.kill();
     no_record_holds_the_key(&world);
+}
+
+/// A `kitty` that opens its window only when the test removes `~/hold`. With
+/// `~/broken`, it ends then with no window. Else it runs the command of its first
+/// tab and writes the exit code to `~/end`. It answers no remote control.
+const SLOW_KITTY: &str = "case $1 in --version) echo 'kitty 0.43.1'; exit 0;; @|+*) exit 1;; esac\n\
+    echo 1 > ~/asked\n\
+    while [ -e ~/hold ]; do sleep 0.05; done\n\
+    [ -e ~/broken ] && exit 1\n\
+    while [ $# -gt 0 ]; do\n\
+    case $1 in */agents-army) break;; esac\n\
+    shift\n\
+    done\n\
+    \"$@\"\n\
+    echo $? > ~/end\n";
+
+/// The first tab of a project in `kitty` is still to come, and its start waits in
+/// this file. Its program is `monitor`.
+#[track_caller]
+fn a_first_tab_that_waits() -> (World, Project, UserRun, PathBuf) {
+    // The host lets others read a new file, so the program has to close it.
+    rustix::process::umask(Mode::from_raw_mode(0o022));
+    let world = World::new();
+    the_login_shell_sets_the_key(&world);
+    world.install_command("monitor");
+    world.install_command_that_ends("kitten", 1);
+    world.install_shell_program("kitty", SLOW_KITTY);
+    world.configure("[places]\nterminal = \"kitty\"\nfirst_tab = [\"monitor\"]\n");
+    let shop = world.project("shop");
+    world.write("~/hold", "");
+    let open = world.command(&["open", "captain"]).dir(&shop.dir).start();
+    wait_for("start of `kitty`", || {
+        world.path("~/asked").exists().then_some(())
+    });
+    let waiting = starts(&world);
+    let file = waiting.into_keys().next().expect("no file of the start");
+    assert_eq!(open_to_others(&world.runtime_dir()), Vec::<PathBuf>::new());
+    (world, shop, open, file)
+}
+
+/// The window comes now, and its first tab ends at once with no program.
+#[track_caller]
+fn the_first_tab_ends_at_once(world: &World) {
+    fs::remove_file(world.path("~/hold")).unwrap();
+    let code = wait_for("end of the first tab", || {
+        let code = fs::read_to_string(world.path("~/end")).ok()?;
+        code.ends_with('\n').then_some(code)
+    });
+    assert_eq!(code.trim(), "1");
+    assert!(world.command_starts("monitor").is_empty());
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_first_tab_takes_its_start() {
+    let (world, shop, open, file) = a_first_tab_that_waits();
+    fs::remove_file(world.path("~/hold")).unwrap();
+    let monitor = world.running_command("monitor");
+    // The tab deletes the file before its programs run.
+    assert!(!file.exists(), "{} stays", file.display());
+    assert_eq!(monitor.env("SHOP_KEY"), Some(KEY));
+    assert_eq!(monitor.dir(), shop.dir);
+    no_record_holds_the_key(&world);
+    open.kill();
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_start_goes_with_the_end_of_its_terminal() {
+    let (world, _shop, open, _file) = a_first_tab_that_waits();
+    world.write("~/broken", "");
+    fs::remove_file(world.path("~/hold")).unwrap();
+    let output = open.wait().refused();
+    assert!(!output.text().contains(KEY), "{output}");
+    assert_eq!(starts(&world), BTreeMap::new());
+    assert!(world.command_starts("monitor").is_empty());
+    no_record_holds_the_key(&world);
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_first_tab_that_comes_too_late_ends() {
+    // More than 10 minutes after the writing of the file.
+    let (world, _shop, open, file) = a_first_tab_that_waits();
+    let old = SystemTime::now() - Duration::from_mins(11);
+    let start = fs::File::open(&file).unwrap();
+    start.set_modified(old).unwrap();
+    the_first_tab_ends_at_once(&world);
+    let _ = open.wait().refused();
+    assert_eq!(starts(&world), BTreeMap::new());
+
+    // After the service ran again.
+    let (world, _shop, open, file) = a_first_tab_that_waits();
+    world.service.crash();
+    world.service.wait_until_ready();
+    wait_for("end of the earlier start", || {
+        (!file.exists()).then_some(())
+    });
+    the_first_tab_ends_at_once(&world);
+    open.kill();
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_late_first_tab_of_another_terminal_keeps_its_programs() {
+    let world = World::new();
+    the_login_shell_sets_the_key(&world);
+    world.install_command("monitor");
+    world.configure("[places]\nfirst_tab = [\"monitor\"]\n");
+    world.script_the_actions();
+    let shop = world.project("shop");
+    world.write("~/late", "");
+    world.before_the_action("lark-open", LATE);
+    let output = world.user_in(&shop.dir, &["open", "captain"]).refused();
+    assert!(!output.text().contains(KEY), "{output}");
+    // No file holds the programs, so no time ends the wait for their tab.
+    assert_eq!(starts(&world), BTreeMap::new());
+    the_late_tab_comes(&world);
+    let monitor = world.running_command("monitor");
+    assert_eq!(monitor.env("SHOP_KEY"), Some(KEY));
+    assert_eq!(monitor.dir(), shop.dir);
+    assert!(world.agents().is_empty());
 }
 
 // VERIFIES service:session-has-a-fixed-list

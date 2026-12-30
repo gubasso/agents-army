@@ -1176,7 +1176,7 @@ fn a_failed_focus_possibly_worked() {
 
 /// The action `open` fails, and its tab opens when the test removes `~/late`. Then
 /// the file `~/came` is there.
-const LATE: &str = "input=$(</dev/stdin)\n\
+pub const LATE: &str = "input=$(</dev/stdin)\n\
     (while [ -e ~/late ]; do sleep 0.05; done\n\
     printf '%s' \"$input\" | lark open && echo 1 > ~/came\n\
     ) < /dev/null > /dev/null 2>&1 &\n\
@@ -1184,7 +1184,7 @@ const LATE: &str = "input=$(</dev/stdin)\n\
 
 /// The tab that the terminal still had to open is there now.
 #[track_caller]
-fn the_late_tab_comes(world: &World) {
+pub fn the_late_tab_comes(world: &World) {
     world.mend_the_action("lark-open");
     fs::remove_file(world.path("~/late")).unwrap();
     wait_for("late tab", || world.path("~/came").exists().then_some(()));
