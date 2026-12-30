@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
@@ -17,6 +18,8 @@ use serde_json::Value;
 use support::{AgentProfile, WIDE, World};
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
+/// A key names the agent, so its problems are failures.
+const CLAUDE: &str = "[agents]\ndefault = \"claude\"\n";
 const NOTHING_NEW: &str = "Nothing new uses these values until the mistake is gone.";
 
 /// A token whose parts stand apart, so that this file holds none.
@@ -223,7 +226,7 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
     let _ = world.user(&["doctor", "agents"]).ok();
     assert_eq!(about(&world, "robin").len(), 1);
     let unused = one(&world, "robin", "in-use", "note");
-    assert!(unused.contains("no live session"), "{unused}");
+    assert!(unused.contains("no session"), "{unused}");
     for name in ["program", "version", "settings"] {
         let _ = one(&world, "claude", name, "ok");
     }
@@ -253,6 +256,7 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
 #[test]
 fn a_problem_of_an_agent_names_its_next_step() {
     let world = World::new();
+    world.configure(CLAUDE);
     let file = "~/.config/agents-army/agents/claude.toml";
     let failed = |name: &str, next: &str| {
         let text = one(&world, "claude", name, "failed");
@@ -291,6 +295,7 @@ fn a_problem_of_an_agent_names_its_next_step() {
 #[test]
 fn the_check_of_a_version_shows_what_its_command_printed() {
     let world = World::new();
+    world.configure(CLAUDE);
     let file = "~/.config/agents-army/agents/claude.toml";
     world.install_shell_program("robin-version", "exec sh ~/version.sh");
     let right = AgentProfile::new("claude").toml();
@@ -459,6 +464,7 @@ fn the_command_of_a_version_runs_in_one_new_empty_folder() {
 #[test]
 fn the_next_step_of_a_version_is_a_command_that_runs() {
     let world = World::new();
+    world.configure(CLAUDE);
     world.install_shell_program("around", "exit 3\n");
     let next = || {
         let checks = agents(&world);
@@ -511,6 +517,144 @@ fn an_unknown_agent_of_a_project_has_the_place_of_its_key() {
     let _ = shown.says("config.toml:8");
 }
 
+/// The check of the login shell.
+#[track_caller]
+fn login_shell(world: &World) -> [String; 3] {
+    let shown = world.user(&DOCTOR).json();
+    let mut own = part(&shown, "login-shell");
+    assert_eq!(own.len(), 1, "{shown:#}");
+    own.remove(0).into()
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_login_shell_must_find_the_program_of_the_service() {
+    let world = World::new();
+    let file = "~/.bash_profile";
+    let whole = world.read(file);
+    let login = |line: &str| world.write(file, &format!("{whole}\n{line}\n"));
+    assert_eq!(login_shell(&world)[0], "ok");
+    let own = world
+        .path("~")
+        .with_file_name("bin/agents-army")
+        .canonicalize()
+        .unwrap();
+    let own = own.display().to_string();
+
+    login("export PATH=/nowhere");
+    let [result, text, next] = login_shell(&world);
+    assert_eq!(result, "failed", "{text}");
+    assert!(next.contains("`PATH`"), "{next}");
+
+    let other = world.path("~/other/agents-army");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&own, &other).unwrap();
+    login("export PATH=\"$HOME/other:$PATH\"");
+    assert_eq!(login_shell(&world)[0], "ok");
+    fs::remove_file(&other).unwrap();
+    fs::write(&other, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
+    let [result, _, next] = login_shell(&world);
+    assert_eq!(result, "failed");
+    assert!(
+        next.contains(&other.display().to_string()) && next.contains(&own),
+        "{next}"
+    );
+    let _ = world.user(&["doctor", "service"]).ends_with(1);
+
+    // With no service, nobody knows its program.
+    world.service.stop();
+    assert_eq!(login_shell(&world)[0], "skipped");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_look_that_takes_too_long_tells_nothing() {
+    let world = World::new();
+    world.configure(CLAUDE);
+    world.install_shell_program("slow", "exec sleep 60");
+    world.enable_agent("claude", &["slow"], "claude");
+    let shown = world.user(&["doctor", "agents"]).ok();
+    let _ = shown.says("within 10 seconds").error_says("waits for");
+    let _ = one(&world, "claude", "version", "note");
+
+    world.write("~/.bash_profile", "exec sleep 60\n");
+    let shown = world.user(&["doctor", "agents"]).ok();
+    let lines = shown.stdout.lines();
+    let notes =
+        lines.filter(|line| line.starts_with("agents\tnote\t") && line.contains("login shell"));
+    assert_eq!(notes.count(), 1, "{shown}");
+    assert_eq!(login_shell(&world)[0], "note");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn an_agent_that_only_a_default_names_has_notes() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let settings = "~/.claude/hooks.json";
+    let whole = world.read(settings);
+    fs::remove_file(world.path(settings)).unwrap();
+    let check = |result: &str| {
+        let text = one(&world, "claude", "settings", result);
+        assert!(text.contains("is missing"), "{text}");
+        let shown = world.user(&["doctor", "agents"]);
+        let _ = shown.says("Run `agents-army agent settings claude`");
+    };
+    check("note");
+    let _ = world.user(&["doctor", "agents"]).ok();
+    for text in [
+        CLAUDE.to_owned(),
+        "[ranks.aide]\nagent = \"claude\"\n".to_owned(),
+        format!(
+            "[projects.\"{}\"]\nagent = \"claude\"\n",
+            shop.dir.display()
+        ),
+    ] {
+        world.configure(&text);
+        check("failed");
+    }
+
+    // A session that ended still has the agent.
+    world.configure("");
+    world.write(settings, &whole);
+    let worker = world.open("one", "worker", &shop.dir);
+    world.uninstall("claude");
+    let _ = one(&world, "claude", "program", "failed");
+    worker.end();
+    let _ = one(&world, "claude", "program", "failed");
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn the_service_looks_for_a_session_too() {
+    let world = World::new();
+    world.configure(CLAUDE);
+    let shop = world.project("shop");
+    let worker = world.open("one", "worker", &shop.dir);
+    let empty = world.path("~/empty");
+    fs::create_dir(&empty).unwrap();
+    // The session has another home and another login shell, as in a sandbox.
+    let home = format!("HOME={}", empty.display());
+    let env = ["env", &home, "SHELL=/bin/false", "agents-army"];
+    let result = |category: &str, name: &str| {
+        let words = [&env[..], &["doctor", category, "--json"]].concat();
+        let shown = worker.run_program(&words).json();
+        part(&shown, name)[0].0.clone()
+    };
+    let checks = || {
+        [
+            result("agents", "program"),
+            result("agents", "settings"),
+            result("service", "login-shell"),
+        ]
+    };
+    assert_eq!(checks(), ["ok", "ok", "ok"]);
+    // What a session itself does not find can be there.
+    world.service.stop();
+    assert_eq!(checks(), ["skipped", "skipped", "skipped"]);
+}
+
 /// The name and the result of each check of the service.
 fn results(json: &Value) -> Vec<(&str, &str)> {
     let checks = json["checks"].as_array().unwrap().iter();
@@ -553,12 +697,13 @@ fn each_part_of_the_service_has_a_check() {
         ("version", "ok"),
         ("files", "ok"),
         ("notifications", "note"),
+        ("login-shell", "ok"),
     ];
     let shown = world.user(&DOCTOR).ok().json();
     assert_eq!(results(&shown), well);
     assert_eq!(results(&robin.run(&DOCTOR).ok().json()), well);
     let text = world.user(&["doctor", "service"]).ok();
-    assert_eq!(text.stdout.lines().count(), 5, "{text}");
+    assert_eq!(text.stdout.lines().count(), 6, "{text}");
     assert_eq!(state(), before);
 
     world.service.stop();
@@ -569,6 +714,7 @@ fn each_part_of_the_service_has_a_check() {
         ("version", "skipped"),
         ("files", "ok"),
         ("notifications", "skipped"),
+        ("login-shell", "skipped"),
     ];
     assert_eq!(results(&shown), stopped);
     let next = shown["checks"][1]["next"].as_str().unwrap();
@@ -611,6 +757,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
     let damaged = [
         world.state_dir().join("windows.json"),
         world.state_dir().join("waits.json"),
+        world.state_dir().join("failures.json"),
         folder.join("tasks.yaml"),
         folder.join("task-history.json"),
         folder.join("task-restarts.json"),
@@ -635,7 +782,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
                 .any(|one| has(one, "text", path) && has(one, "next", word));
             assert!(found, "{path}: {shown:#}");
         };
-        for file in &damaged[..2] {
+        for file in &damaged[..3] {
             has(&file.display().to_string(), "backup");
         }
         has("tasks.yaml:", "task validate --owner captain-shop");
@@ -741,6 +888,45 @@ fn a_history_that_nobody_can_read_is_damaged() {
         }
         let shown = world.user(&DOCTOR).json();
         assert_eq!(part(&shown, "files")[0].0, "ok");
+    }
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_closed_folder_of_the_items_is_no_damaged_history() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let _ = robin.ask("Which way?");
+    let version = world.state_dir().join("item-versions/1.json");
+    support::wait_for("history", || (!version.exists()).then_some(()));
+    let items = world.state_dir().join("items");
+    let history = items.join(".git");
+    let set = |folder: &Path, mode| {
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let files = || {
+        set(&items, 0o300);
+        let shown = world.user(&DOCTOR);
+        set(&items, 0o700);
+        part(&shown.ends_with(1).json(), "files")
+    };
+    for runs in [true, false] {
+        if !runs {
+            world.service.stop();
+        }
+        let found = files();
+        let [(result, text, _)] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(result, "failed");
+        assert!(text.contains(&format!("`{}`", items.display())), "{text}");
+        // A history that is closed too has its own line.
+        set(&history, 0o300);
+        let found = files();
+        set(&history, 0o700);
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 }
 

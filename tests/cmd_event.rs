@@ -5,7 +5,12 @@
 #[path = "support/support.rs"]
 mod support;
 
-use support::{AgentProfile, Wait, World, wait_for};
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use support::{AgentProfile, Wait, World, never_within, wait_for, wait_up_to};
 
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
@@ -57,6 +62,31 @@ fn an_event_changes_only_the_session_of_its_socket() {
     // A text that nobody can read still counts as the event.
     let _ = one.run_with_stdin(&["event", "turn_ended"], "no JSON").ok();
     world.wait_for_session("one", "state", "idle");
+}
+
+/// The agent goes on with another conversation, such as after a command that clears it.
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn a_new_conversation_takes_the_place_of_the_old_one() {
+    let world = World::new();
+    // The profile sends a message with `queue <conversation> <message>`.
+    let tool = "if [ \"$1\" = queue ]; then echo \"$2\" >> ~/queued; fi; exec claude \"$@\"";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let _ = agent.run_with_stdin(&["event", "turn_ended"], "{\"session_id\": \"new-1\"}");
+    // An event with no id leaves the last one.
+    let _ = agent.run_with_stdin(&["event", "turn_ended"], "{}").ok();
+    // Another agent inside the session has its own conversation.
+    let _ = agent
+        .run_program(&["claude", "--once", "--", "A question."])
+        .ok();
+    let _ = world.user(&["message", "one", "Go on."]).ok();
+    let queued = wait_for("message for the agent", || {
+        std::fs::read_to_string(world.path("~/queued")).ok()
+    });
+    assert_eq!(queued.lines().next(), Some("new-1"), "{queued}");
 }
 
 /// An agent can stop when one of its commands fails.
@@ -199,10 +229,11 @@ fn an_agent_in_the_background_counts_only_after_the_end_of_the_first_one() {
     assert_eq!(world.session("one")["state"], "working");
 
     agent.kill();
-    assert_eq!(world.session("one")["state"], "working");
+    world.wait_for_session("one", "state", "ended");
+    // The turn of the second one goes on, so the session works again with its events.
+    world.long_turns_from_the_start("claude");
     write("go-two");
-    wait_for("end of the second question", || is_there("done-two"));
-    assert_eq!(world.session("one")["state"], "ended");
+    world.wait_for_session("one", "state", "working");
 }
 
 // VERIFIES agents:event-counts-for-its-own-session
@@ -245,4 +276,370 @@ fn a_shorter_context_changes_no_state() {
     agent.start_turn("Go on.");
     agent.compact();
     assert_eq!(world.session("one")["state"], "working");
+}
+
+/// The file of a session with the failures that the log did not take.
+fn failures(world: &World, session: &str) -> PathBuf {
+    let scratch = world.state_dir().join("scratch");
+    scratch.join(session).join("failures.log")
+}
+
+/// The id of the only session.
+fn id_of_the_session(world: &World) -> String {
+    let folder = fs::read_dir(world.state_dir().join("sessions")).unwrap();
+    let names = folder.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let names: Vec<String> = names.collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    names[0].clone()
+}
+
+fn titles(world: &World) -> Vec<String> {
+    let items = world.pending().into_iter();
+    items
+        .map(|item| item["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failed_event_is_one_item_of_its_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let _ = agent.run(&["event", "no-such-event"]).ok();
+    let item = world.wait_for_item("stuck", Some("one"));
+    let title = item["title"].as_str().unwrap();
+    let start = "failure: agents-army event no-such-event: ";
+    assert!(title.starts_with(start), "{title}");
+    let _ = agent.run(&["event", "no-such-event"]).ok();
+    assert_eq!(world.pending(), std::slice::from_ref(&item));
+
+    // No service runs, so the command writes the line, and shows it once.
+    world.service.stop();
+    for _ in 0..2 {
+        let _ = agent.run(&["event", "tool"]).ok();
+        let _ = agent.run(&["focus", "two"]).refused();
+        let alone = world.command(&["focus", "two"]).with_no_terminal();
+        let _ = alone.run().refused();
+    }
+    world.start_service();
+    let items = world.pending();
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0], item);
+    assert_eq!(items[1]["session"], "one");
+    let title = items[1]["title"].as_str().unwrap();
+    assert!(title.contains("agents-army event tool: "), "{title}");
+    assert!(title.contains("does not run"), "{title}");
+    assert_ne!(items[0]["id"], items[1]["id"]);
+    // A later start reads no line again.
+    world.service.stop();
+    world.start_service();
+    assert_eq!(world.pending(), items);
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_closed_log_leaves_the_line_to_the_scratch_folder() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let log = world.state_dir().join("log/service.log");
+    world.service.stop();
+    let mode = |mode| fs::set_permissions(&log, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o400);
+    let _ = agent.run(&["event", "tool"]).ok();
+    // The path of the socket names the folder where the variable is missing.
+    let without = [
+        "env",
+        "-u",
+        "AGENTS_ARMY_SCRATCH",
+        "agents-army",
+        "event",
+        "prompt",
+    ];
+    let _ = agent.run_program(&without).ok();
+    let other = world.path("~/other");
+    fs::create_dir(&other).unwrap();
+    let named = format!("AGENTS_ARMY_SCRATCH={}", other.display());
+    let _ = agent
+        .run_program(&["env", &named, "agents-army", "event", "ended"])
+        .ok();
+    // Only an event leaves a line there.
+    let _ = agent.run(&["focus", "two"]).refused();
+    mode(0o600);
+    let own = fs::read_to_string(failures(&world, "one")).unwrap();
+    assert_eq!(own.lines().count(), 2, "{own}");
+    let elsewhere = fs::read_to_string(other.join("failures.log")).unwrap();
+    assert!(elsewhere.contains("event ended"), "{elsewhere}");
+
+    world.start_service();
+    let titles = titles(&world);
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert!(titles[0].contains("agents-army event tool: "), "{titles:?}");
+    assert!(
+        titles[1].contains("agents-army event prompt: "),
+        "{titles:?}"
+    );
+    assert!(!failures(&world, "one").exists());
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(log.contains("agents-army event prompt"), "{log}");
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_session_writes_only_data_about_itself() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let _ = world.open("two", "worker", &shop.dir);
+    let _ = world.open("three", "worker", &shop.dir);
+    world.service.stop();
+    let secret = world.path("~/secret");
+    fs::write(&secret, "secret").unwrap();
+    symlink(&secret, failures(&world, "two")).unwrap();
+    let time = "2999-01-01T00:00:00Z";
+    let line = format!("{time}\tfailed\ttwo\tagents-army open\t\u{1b}[2Jgone");
+    fs::write(
+        failures(&world, "one"),
+        format!("{line}\nany\ttext\u{9b}\n"),
+    )
+    .unwrap();
+    // A line that the limit cuts is missing, and the item says it.
+    let large = format!("short\n{}\n", "x".repeat(64 * 1024));
+    fs::write(failures(&world, "three"), large).unwrap();
+    world.start_service();
+
+    let items = world.pending();
+    assert_eq!(items.len(), 4, "{items:?}");
+    assert!(items.iter().all(|item| item["session"] != "two"));
+    let of = |session: &str| -> Vec<&str> {
+        let own = items.iter().filter(|item| item["session"] == session);
+        own.map(|item| item["title"].as_str().unwrap()).collect()
+    };
+    assert_eq!(
+        of("one"),
+        [
+            "failure: agents-army open: \\u001b[2Jgone",
+            "failure: agents-army event: any\\ttext\\u009b"
+        ]
+    );
+    let three = of("three");
+    assert_eq!(three[0], "failure: agents-army event: short");
+    assert!(
+        three[1].contains("three") && three[1].contains("missing"),
+        "{three:?}"
+    );
+    // No line tells a time that did not come yet.
+    assert!(
+        items
+            .iter()
+            .all(|item| item["since"].as_str().unwrap() < time)
+    );
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "secret");
+    let log = world.read("~/.local/state/agents-army/log/service.log");
+    assert!(
+        !log.contains(['\u{1b}', '\u{9b}']) && !log.contains("secret"),
+        "{log}"
+    );
+    assert!(log.contains("larger than 64 KiB"), "{log}");
+}
+
+/// The service can end between the move of a file, its items, and its removal.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_crash_between_two_steps_makes_no_second_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let folder = world.state_dir().join("failures");
+    let moved = folder.join(format!("{}.one", id_of_the_session(&world)));
+    let line = |error: &str| {
+        format!(
+            "2026-12-29T09:12:00Z\tfailed-with-no-service\tone\tagents-army event tool\t{error}\n"
+        )
+    };
+    let start = |expected: &[&str]| {
+        world.start_service();
+        let titles = titles(&world);
+        let wanted = expected.iter();
+        let wanted: Vec<String> = wanted
+            .map(|error| format!("failure: agents-army event tool: {error}"))
+            .collect();
+        assert_eq!(titles, wanted);
+        assert!(!moved.exists());
+        assert!(!failures(&world, "one").exists());
+        world.service.stop();
+    };
+    world.service.stop();
+
+    // It ended after the move, and the session wrote a new file.
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&moved, line("first")).unwrap();
+    fs::write(failures(&world, "one"), line("second")).unwrap();
+    start(&["first", "second"]);
+
+    // It ended in the middle of the change that has the items and the removal. The old
+    // state is back, and the file with it.
+    let state = |name: &str| world.state_dir().join(name);
+    let (kept, numbers) = (state("failures.json"), state("waits.json"));
+    let before = (fs::read(&kept).unwrap(), fs::read(&numbers).unwrap());
+    fs::write(&moved, line("third")).unwrap();
+    start(&["first", "second", "third"]);
+    fs::write(&kept, &before.0).unwrap();
+    fs::write(&numbers, &before.1).unwrap();
+    fs::write(&moved, line("third")).unwrap();
+    start(&["first", "second", "third"]);
+
+    // The items are there, and the file came back.
+    fs::write(&moved, line("third")).unwrap();
+    start(&["first", "second", "third"]);
+    start(&["first", "second", "third"]);
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_moved_file_that_waits_loses_no_line() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let folder = world.state_dir().join("failures");
+    let moved = folder.join(format!("{}.one", id_of_the_session(&world)));
+    world.service.stop();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&moved, "first\n").unwrap();
+    let mode = |mode| fs::set_permissions(&moved, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    let long = "x".repeat(5000);
+    fs::write(failures(&world, "one"), format!("{long}\n")).unwrap();
+    world.start_service();
+    assert_eq!(titles(&world), [] as [&str; 0]);
+    assert!(failures(&world, "one").exists());
+
+    world.service.stop();
+    mode(0o600);
+    world.start_service();
+    let titles = titles(&world);
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert_eq!(titles[0], "failure: agents-army event: first");
+    // No session makes an item of any length.
+    assert!(titles[1].len() < 2100, "{}", titles[1].len());
+    assert!(titles[1].ends_with("(5000 bytes)"), "{}", titles[1]);
+}
+
+/// The service knows how far it read its log, also after an item is gone.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_line_of_the_log_makes_no_item_after_its_own_is_gone() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let _ = agent.run(&["event", "tool"]).ok();
+    world.start_service();
+    assert_eq!(titles(&world).len(), 1);
+    world.service.stop();
+
+    // The list no longer has the item, and each other value of the file stays.
+    let kept = world.state_dir().join("failures.json");
+    let text = fs::read_to_string(&kept).unwrap();
+    let mut list: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(list["waiting"].as_array().unwrap().len(), 1, "{text}");
+    list["waiting"] = serde_json::json!([]);
+    fs::write(&kept, list.to_string()).unwrap();
+    world.start_service();
+    assert_eq!(titles(&world), [] as [&str; 0]);
+    // A new failure of the same command is an item again.
+    world.service.stop();
+    let _ = agent.run(&["event", "tool"]).ok();
+    world.start_service();
+    assert_eq!(titles(&world).len(), 1);
+}
+
+/// The file goes away only together with the change that has its items.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_refused_change_leaves_the_moved_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let _ = agent.run(&["event", "first"]).ok();
+    let moved = world.state_dir().join("failures");
+    let moved = moved.join(format!("{}.one", id_of_the_session(&world)));
+    // The service has the list in memory, and a folder in its place refuses each change.
+    let kept = world.state_dir().join("failures.json");
+    let aside = world.path("~/failures.json");
+    fs::rename(&kept, &aside).unwrap();
+    fs::create_dir(&kept).unwrap();
+    fs::write(failures(&world, "one"), "second\n").unwrap();
+    let log = "~/.local/state/agents-army/log/service.log";
+    let is_refused = |text: &str| {
+        let mut lines = text.lines();
+        lines.any(|line| line.contains("the failures in `failures/") && line.contains("wait"))
+    };
+    wait_up_to(Duration::from_secs(20), "the refused change", || {
+        is_refused(&world.read(log)).then_some(())
+    });
+    assert!(!failures(&world, "one").exists());
+    assert_eq!(fs::read_to_string(&moved).unwrap(), "second\n");
+
+    // The service ends there, and the next one takes the file.
+    world.service.crash();
+    fs::remove_dir(&kept).unwrap();
+    fs::rename(&aside, &kept).unwrap();
+    world.start_service();
+    let titles = titles(&world);
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert_eq!(titles[1], "failure: agents-army event: second");
+    assert!(!moved.exists());
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_that_the_service_took_is_not_read_again() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    let _ = by_hand.run(&["event", "no-such-event"]).ok();
+    let _ = world.wait_for_item("stuck", None);
+    let items = world.pending();
+    assert_eq!(items.len(), 1, "{items:?}");
+    world.service.stop();
+    world.start_service();
+    assert_eq!(world.pending(), items);
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_file_that_stays_has_one_warning() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let own = failures(&world, "one");
+    let log = "~/.local/state/agents-army/log/service.log";
+    let warnings = || {
+        let text = world.read(log);
+        let lines = text.lines();
+        lines
+            .filter(|line| line.contains("the failures of `one` stay"))
+            .count()
+    };
+    let has_one_more = |count: usize| {
+        let limit = Duration::from_secs(20);
+        wait_up_to(limit, "a warning", || (warnings() == count).then_some(()));
+    };
+    symlink("/nowhere", &own).unwrap();
+    has_one_more(1);
+    // The service looks again every 10 seconds.
+    never_within(Duration::from_secs(21), "a second warning", || {
+        (warnings() > 1).then_some(())
+    });
+    // A new link after a plain file is a new problem.
+    fs::remove_file(&own).unwrap();
+    fs::write(&own, "any\n").unwrap();
+    wait_up_to(Duration::from_secs(20), "the file is taken", || {
+        (!own.exists()).then_some(())
+    });
+    symlink("/nowhere", &own).unwrap();
+    has_one_more(2);
 }

@@ -237,6 +237,20 @@ struct Project {
     agent: Option<Id>,
     #[cfg_attr(test, schemars(with = "BTreeMap<String, RankTable>", extend("x-word" = "<rank>")))]
     ranks: BTreeMap<Rank, RankTable>,
+    run: RunOfAProject,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+struct RunOfAProject {
+    /// The files of this project whose changes show before a script starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(extend(
+        "x-accepted" = "patterns in the syntax of gitignore",
+        "x-default" = "run.watch",
+    )))]
+    watch: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -384,14 +398,7 @@ impl Default for Run {
         Self {
             jobs: JOBS,
             command_timeout: Duration::from_minutes(TIMEOUT),
-            watch: words(&[
-                "justfile",
-                "flake.nix",
-                ".envrc",
-                "Makefile",
-                "package.json",
-                "scripts/",
-            ]),
+            watch: Vec::new(),
             variables: variables.map(|name| Variable(name.to_owned())).into(),
         }
     }

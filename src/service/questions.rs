@@ -16,7 +16,7 @@ use crate::domain::question::{
 };
 use crate::domain::rank::Rank;
 use crate::domain::text::{in_a_shell, visible};
-use crate::protocol::{Answer, Asked, Exit, Failure, Reply, Sent};
+use crate::protocol::{Answer, Answered, Asked, Exit, Failure, Reply, Sent};
 
 const NOT_ASKED: &str = "No question was asked.";
 const NOT_ANSWERED: &str = "The question was not answered.";
@@ -40,6 +40,14 @@ pub async fn ask(
             NOT_ASKED,
             why,
         ));
+    }
+    if asker.rank.is_none() {
+        let name = &asker.name;
+        let why = format!("`{name}` has no rank, and only a session with a rank asks");
+        let failure = Failure::new(Exit::Failed, "questions/no-rank", NOT_ASKED, why);
+        return Err(failure.next(format!(
+            "Ask the user to run `agents-army adopt {name}`, which gives it a rank."
+        )));
     }
     let (content, action) = match wanted {
         Asked::Question(content) => (content, None),
@@ -277,11 +285,19 @@ pub async fn answer(
         }
         Ok((people, user, find(service, id, NOT_ANSWERED)?))
     };
+    let decide = |question: &Question| {
+        question.decide(text, &clock::now()).map_err(|error| {
+            let why = error.to_string();
+            Failure::new(Exit::Failed, "questions/no-answer", NOT_ANSWERED, why)
+                .next("Give one of its numbers, or the text for an open question.")
+        })
+    };
     // An answer that nobody takes needs no number for its message.
     let (.., question) = look()?;
     if let Some(first) = question.decision {
         return Ok(Reply::AnsweredBefore(first));
     }
+    decide(&question)?;
     let numbers = service.messages.numbers();
     numbers.must_find(service, NOT_ANSWERED).await?;
     // Another answer can come in that time.
@@ -289,12 +305,8 @@ pub async fn answer(
     if let Some(first) = question.decision {
         return Ok(Reply::AnsweredBefore(first));
     }
-    let at = clock::now();
-    let decision = question.decide(text, &at).map_err(|error| {
-        let why = error.to_string();
-        Failure::new(Exit::Failed, "questions/no-answer", NOT_ANSWERED, why)
-            .next("Give one of its numbers, or the text for an open question.")
-    })?;
+    let decision = decide(&question)?;
+    let at = decision.at.clone();
     let asker = people.now(&question.asker);
     let message = Messages::draw_up(
         user.clone(),
@@ -307,7 +319,8 @@ pub async fn answer(
         at: at.clone(),
         text: format!("answer: {}", decision.text),
     });
-    question.decision = Some(decision);
+    question.decision = Some(decision.clone());
+    let text = question.content.question.clone();
     keep(
         service,
         question,
@@ -317,10 +330,14 @@ pub async fn answer(
     .map_err(|error| failed(NOT_ANSWERED, &error))?;
     tasks::tell_the_owners(service);
     let note = note(service, &people, &asker).await;
-    Ok(Reply::Answered(Sent {
-        id: id.to_owned(),
-        to: asker.name,
-        note,
+    Ok(Reply::Answered(Answered {
+        sent: Sent {
+            id: id.to_owned(),
+            to: asker.name,
+            note,
+        },
+        question: text,
+        decision,
     }))
 }
 
@@ -341,10 +358,6 @@ pub async fn assign(
             .find(aide)
             .ok_or_else(|| unknown(aide, &people.names(), NOT_ASSIGNED))?;
         let name = &aide.name;
-        if by.id != PartyId::User && !people.is_the_superior(&by.id, &aide.id) {
-            let why = format!("only the user and the superior of `{name}` give it a question");
-            return Err(refused(why));
-        }
         if aide.rank != Some(Rank::Aide) {
             let why = format!("`{name}` is no aide, and only an aide takes over a question");
             return Err(refused(why).next("Open an aide for it with `agents-army open aide`."));

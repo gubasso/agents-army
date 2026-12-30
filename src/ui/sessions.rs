@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use super::table::{Cell, Color, table};
+use super::table::{Cell, Color, facts, is_for_a_person, table};
 use crate::domain::rank::Rank;
 use crate::domain::rule::{Rule, as_one_text};
 use crate::domain::session::State;
@@ -21,7 +21,26 @@ pub fn opened(opened: &Opened) -> Result<(), Failure> {
         super::warn(&opened.warnings);
         return Ok(());
     }
+    let or_none = |fact: &Option<String>| fact.clone().unwrap_or_default();
+    let (conversation, desktop) = (or_none(&opened.conversation), or_none(&opened.desktop));
+    if !is_for_a_person() {
+        let home = opened.instead_of.as_ref();
+        let mut own: Vec<(&str, &str)> = home.map(|_| ("home", &*opened.dir)).into_iter().collect();
+        own.extend([
+            ("name", &**name),
+            ("conversation", &conversation),
+            ("desktop", &desktop),
+        ]);
+        super::text(&facts(&own))?;
+        super::warn(&opened.warnings);
+        return Ok(());
+    }
     let mut text = format!("`{name}` opened in `{dir}`.\n");
+    for (what, value) in [("conversation", &conversation), ("desktop", &desktop)] {
+        if !value.is_empty() {
+            let _ = writeln!(text, "Its {what} is `{}`.", visible(value));
+        }
+    }
     if let Some(given) = &opened.instead_of {
         let given = visible(given);
         let _ = writeln!(text, "This is the home of its rank, and not `{given}`.");

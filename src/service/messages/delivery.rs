@@ -11,12 +11,11 @@ use tokio::time::{Instant, sleep};
 
 use super::{End, texts, typing};
 use crate::adapters::environment::{self, Variables};
-use crate::adapters::{folders, process, processes};
+use crate::adapters::{process, processes};
 use crate::config::profile;
 use crate::config::profile::agent::{Agent, Way};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::session::State;
-use crate::service::event::SOCKET;
 use crate::service::focus::Target;
 use crate::service::open::LONGEST_ARGUMENT;
 use crate::service::people::{People, Receiver};
@@ -285,30 +284,19 @@ async fn run(command: Command, number: u64, limit: Duration) -> End {
     }
 }
 
-/// The process that gives a message. It works in the folder of the state, because in
-/// a project the agent would read the configuration of that project.
+/// The process that gives a message.
 fn start_of(
     service: &Service,
     people: &People,
     to: &PartyId,
     command: &[String],
-    mut env: Variables,
+    env: Variables,
 ) -> Option<Command> {
-    environment::remove_the_marks_of_a_wrapper(&mut env);
     let agent = people.receiver(to)?.agent?;
-    let program = agents::find_program(agent, &command[0], &env, NOT_GIVEN);
-    let program = program.map_err(|failure| tracing::warn!("{NOT_GIVEN} {}", failure.why));
-    // With a socket, the process is no agent that the user started by hand.
-    if let Some(session) = people.session(to) {
-        env.extend(agents::places_of(service, session));
-    } else {
-        let socket = folders::user_socket(&folders::runtime().unwrap_or_default());
-        env.insert(SOCKET.to_owned(), socket.display().to_string());
-    }
-    let mut start = Command::new(program.ok()?);
-    start.args(&command[1..]).env_clear().envs(env);
-    start.current_dir(&service.folders.state);
-    Some(start)
+    let start = agents::beside_a_session(service, agent, people.session(to), command, env);
+    start
+        .map_err(|failure| tracing::warn!("{NOT_GIVEN} {}", failure.why))
+        .ok()
 }
 
 #[cfg(test)]

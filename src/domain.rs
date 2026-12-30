@@ -1,10 +1,12 @@
 //! The pure rules of the program.
 
+pub mod agent_status;
 pub mod brief;
 pub mod check;
 pub mod conversation;
 pub mod duration;
 pub mod enabled;
+pub mod failure;
 pub mod gap;
 pub mod home;
 pub mod id;

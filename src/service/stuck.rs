@@ -8,6 +8,8 @@ use tokio::time::sleep;
 
 use super::Service;
 use super::by_hand::Profiles;
+use super::records::write;
+use crate::adapters::state::{Change, StateError};
 use crate::adapters::{clock, files, processes};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::{Form, Progress, progress};
@@ -36,22 +38,32 @@ const FIRST_TURN: u64 = 16 * 1024 * 1024;
 
 /// A number that no wait had before.
 pub fn next_number(service: &Service) -> u64 {
-    let last = service.sessions.read::<u64>(NUMBERS);
-    match last {
-        Ok(last) => {
-            let next = last.unwrap_or(0) + 1;
-            if let Err(error) = service.sessions.write(NUMBERS, &next) {
-                tracing::error!("the number of a wait was not kept: {error}");
-            }
-            next
-        }
+    let (next, kept) = new_numbers(service);
+    let kept = kept(next).and_then(|changes| service.sessions.commit(&changes));
+    if let Err(error) = kept {
+        tracing::error!("the number of a wait was not kept: {error}");
+    }
+    next
+}
+
+/// The first number that no wait had before, and the changes that keep the last number
+/// that the caller takes.
+pub fn new_numbers(service: &Service) -> (u64, impl Fn(u64) -> Result<Vec<Change>, StateError>) {
+    let (first, is_kept) = match service.sessions.read::<u64>(NUMBERS) {
+        Ok(last) => (last.unwrap_or(0) + 1, true),
         // The file stays as it is. The time gives a number that no other wait has.
         Err(error) => {
             tracing::error!("{error}");
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            now.map_or(0, |time| u64::try_from(time.as_micros()).unwrap_or(0))
+            let now = now.map_or(0, |time| u64::try_from(time.as_micros()).unwrap_or(0));
+            (now, false)
         }
-    }
+    };
+    let changes = move |last: u64| {
+        let change = is_kept.then(|| write(NUMBERS.into(), &last));
+        change.into_iter().collect()
+    };
+    (first, changes)
 }
 
 /// Mark each session whose agent is gone. Such an agent can end with no last event.

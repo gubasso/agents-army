@@ -1,8 +1,9 @@
 //! What a check of this host found.
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CheckResult {
     Ok,
     /// Worth a look, and no problem.
@@ -44,6 +45,106 @@ pub struct Check {
     pub waits_for_the_configuration: bool,
 }
 
+/// The looks at the host that the service makes for the command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostLook {
+    /// Each agent in use.
+    Agents,
+    /// The program that a new login shell finds.
+    LoginShell,
+}
+
+/// The fixed names of the checks that need such a look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCheckName {
+    InUse,
+    Profile,
+    Program,
+    Version,
+    Settings,
+    Gap,
+    LoginShell,
+}
+
+/// A check of the host, on its way from the service to the command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostCheck {
+    pub name: HostCheckName,
+    pub result: CheckResult,
+    pub text: String,
+    pub next: Option<String>,
+    pub waits_for_the_configuration: bool,
+}
+
+impl From<HostCheck> for Check {
+    fn from(own: HostCheck) -> Self {
+        Self {
+            category: match own.name {
+                HostCheckName::LoginShell => "service",
+                _ => "agents",
+            },
+            name: match own.name {
+                HostCheckName::InUse => "in-use",
+                HostCheckName::Profile => "profile",
+                HostCheckName::Program => "program",
+                HostCheckName::Version => "version",
+                HostCheckName::Settings => "settings",
+                HostCheckName::Gap => "gap",
+                HostCheckName::LoginShell => "login-shell",
+            },
+            result: own.result,
+            text: own.text,
+            next: own.next,
+            waits_for_the_configuration: own.waits_for_the_configuration,
+        }
+    }
+}
+
+/// What a look at the host found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finding {
+    Right,
+    Fact,
+    /// The look saw a problem.
+    Wrong,
+    /// Something is not there, or does not open or run. The limits of a session can
+    /// be the cause.
+    Absent,
+    /// Nobody can tell.
+    Unknown,
+    /// Another check has the cause.
+    Follows,
+    /// A mistake of the configuration keeps the check from its work.
+    Waits,
+}
+
+/// Who looks, and for which agent, where the look is for one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Look {
+    /// The look of a command inside a session.
+    pub is_inside: bool,
+    /// Only a default value names the agent.
+    pub is_by_default: bool,
+}
+
+impl Look {
+    pub const fn result_of(self, finding: Finding) -> CheckResult {
+        match finding {
+            Finding::Right => CheckResult::Ok,
+            Finding::Waits => CheckResult::Skipped,
+            Finding::Absent | Finding::Unknown | Finding::Follows if self.is_inside => {
+                CheckResult::Skipped
+            }
+            Finding::Fact | Finding::Unknown => CheckResult::Note,
+            _ if self.is_by_default => CheckResult::Note,
+            Finding::Follows => CheckResult::Skipped,
+            Finding::Wrong | Finding::Absent => CheckResult::Failed,
+        }
+    }
+}
+
 /// What all checks say together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -70,6 +171,36 @@ impl Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // VERIFIES doctor:category-runs-alone
+    #[test]
+    fn nobody_fails_for_what_nobody_saw() {
+        use CheckResult::{Failed, Note, Ok, Skipped};
+        let of = |is_inside, is_by_default| {
+            let look = Look {
+                is_inside,
+                is_by_default,
+            };
+            [
+                Finding::Right,
+                Finding::Fact,
+                Finding::Wrong,
+                Finding::Absent,
+                Finding::Unknown,
+                Finding::Follows,
+                Finding::Waits,
+            ]
+            .map(|finding| look.result_of(finding))
+        };
+        let outside = [Ok, Note, Failed, Failed, Note, Skipped, Skipped];
+        assert_eq!(of(false, false), outside);
+        let by_default = [Ok, Note, Note, Note, Note, Note, Skipped];
+        assert_eq!(of(false, true), by_default);
+        let inside = [Ok, Note, Failed, Skipped, Skipped, Skipped, Skipped];
+        assert_eq!(of(true, false), inside);
+        let both = [Ok, Note, Note, Skipped, Skipped, Skipped, Skipped];
+        assert_eq!(of(true, true), both);
+    }
 
     // VERIFIES doctor:failure-shows-in-the-exit-code
     #[test]

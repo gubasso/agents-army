@@ -11,7 +11,6 @@ cannot = [
   "conversation.context_tokens",
   "conversation.author",
   "conversation.skip",
-  "status",
 ]
 
 [version]
@@ -58,6 +57,14 @@ wait = "hook_event_name"
 [waits]
 permission = ["PermissionRequest"]
 dialog = ["Elicitation"]
+
+# After Esc at a prompt, no event tells that the wait ended.
+[status]
+args = ["agents", "--json"]
+conversation = "sessionId"
+state = "status"
+waiting = ["waiting"]
+idle = ["idle"]
 
 [settings]
 file = "~/.claude/settings.json"

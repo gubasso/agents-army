@@ -9,17 +9,20 @@ use super::config::context_of;
 use crate::adapters::folders::Folders;
 use crate::cli::config::ContextArgs;
 use crate::cli::doctor::DoctorCommand;
-use crate::domain::check::{Check, Verdict};
+use crate::domain::check::{Check, HostCheck, HostLook, Verdict};
 use crate::protocol::{Ask, Exit, Failure, Reply, Request};
-use crate::service::InUse;
 use crate::{service, ui};
 
 /// How long the check waits for a service that hangs.
 const LIMIT: Duration = Duration::from_secs(10);
 
+/// How long the service can take for its looks at the host. The login shell comes first,
+/// and then all agents at the same time, and each look has 10 seconds.
+const LIMIT_OF_THE_LOOKS: Duration = Duration::from_secs(30);
+
 const NOT_CHECKED: &str = "The configuration was not checked.";
 
-const NO_AGENTS: &str = "The agents were not checked.";
+const NO_LOOK: &str = "The host was not checked.";
 
 pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
     match command {
@@ -30,9 +33,23 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
 }
 
 fn agents(as_json: bool) -> Result<Exit, Failure> {
-    let folders = find_folders(NO_AGENTS)?;
-    let checks = service::check_agents(&folders, agents_of_the_sessions())?;
-    show(&checks, as_json)
+    let waits = "The command waits for your login shell and for the version of each agent.\n";
+    show(&look(HostLook::Agents, waits)?, as_json)
+}
+
+/// The checks of a look at the host. The service looks, and the command looks itself
+/// only where no service answers. `waits` tells the user what takes long.
+fn look(what: HostLook, waits: &str) -> Result<Vec<Check>, Failure> {
+    let checks = match checks_of_the_service(what, waits) {
+        Ok(checks) => checks,
+        Err(why) => {
+            let folders = find_folders(NO_LOOK)?;
+            let is_inside = client::own_socket().is_some();
+            let own = || service::check_the_host(&folders, what, why, is_inside);
+            client::after_the_silence(|| ui::message(waits), own)?
+        }
+    };
+    Ok(checks.into_iter().map(Check::from).collect())
 }
 
 fn show(checks: &[Check], as_json: bool) -> Result<Exit, Failure> {
@@ -44,31 +61,20 @@ fn show(checks: &[Check], as_json: bool) -> Result<Exit, Failure> {
     })
 }
 
-/// What the live sessions use, or why nobody knows it.
-fn agents_of_the_sessions() -> Result<InUse, String> {
-    let socket = client::socket_of_the_caller(NO_AGENTS).map_err(|failure| failure.why)?;
-    let request = Request::List {
-        live: true,
-        dir: None,
-    };
-    let ask = |request: &Request| {
-        let answer = client::call_once(&socket, request, Some(LIMIT), NO_AGENTS);
+/// The checks that the service made, or why it gave none. The first question needs no
+/// look at the host, so it finds a service that hangs.
+fn checks_of_the_service(what: HostLook, waits: &str) -> Result<Vec<HostCheck>, String> {
+    let socket = client::socket_of_the_caller(NO_LOOK).map_err(|failure| failure.why)?;
+    let ask = |request: &Request, limit| {
+        let answer = client::call_once(&socket, request, Some(limit), NO_LOOK);
         answer.map_err(|failure| failure.why)
     };
-    let (Reply::Sessions(sessions), Reply::Agents(agents)) =
-        (ask(&request)?, ask(&Request::Agents)?)
-    else {
-        return Err(client::wrong_answer(NO_AGENTS).why);
-    };
-    // An agent without a rank belongs to no session.
-    let own = sessions.into_iter().filter(|one| one.rank.is_some());
-    let alone = agents
-        .into_iter()
-        .filter(|one| one.command.is_none() && one.in_use);
-    Ok(InUse {
-        ids: own.map(|session| session.agent).collect(),
-        profiles: alone.map(|one| one.profile).collect(),
-    })
+    let _ = ask(&Request::Agents, LIMIT)?;
+    let look = || ask(&Request::Look(what), LIMIT_OF_THE_LOOKS);
+    match client::after_the_silence(|| ui::message(waits), look)? {
+        Reply::HostChecks(checks) => Ok(checks),
+        _ => Err(client::wrong_answer(NO_LOOK).why),
+    }
 }
 
 fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {

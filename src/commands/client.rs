@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::runtime_folder;
 use crate::adapters::{folders, socket};
 use crate::protocol::{Answer, Exit, Failure, Reply, Request, decode, encode};
+use crate::service::too_large;
 use crate::ui;
 
 /// The code of a service that runs and gives no answer.
@@ -16,6 +17,8 @@ pub const NO_ANSWER: &str = "service/no-answer";
 
 /// The code of a service that does not run.
 const NOT_RUNNING: &str = "service/not-running";
+
+const NOT_ARRIVED: &str = "The answer did not arrive.";
 
 /// How long the command of a session waits for a service that ended and starts
 /// again.
@@ -32,6 +35,8 @@ enum Tried {
     Answered(Answer),
     /// Nobody listens on the socket.
     NoListener,
+    /// The connection ended before the service had the whole request.
+    Cut(Failure),
     /// The service took the request, and ended before its answer was whole.
     Lost(Failure),
 }
@@ -45,28 +50,37 @@ fn try_once(socket: &Path, request: &Request, limit: Option<Duration>, what: &st
         Ok(line) => line,
         Err(error) => return Tried::Answered(Err(failed(error.to_string()))),
     };
+    let size = line.len() - 1;
+    if u64::try_from(size).is_ok_and(|size| size > socket::LARGEST_REQUEST) {
+        return Tried::Answered(Err(too_large(Some(size))));
+    }
     let answer = match socket::ask(socket, &line, limit) {
         Ok(answer) => answer,
         Err(error) => {
-            let failure = |error| failed(format!("the service did not answer: {error}"));
             return match error.kind() {
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused => Tried::NoListener,
-                ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => Tried::Lost(failure(error)),
-                _ => Tried::Answered(Err(failure(error))),
+                ErrorKind::UnexpectedEof => {
+                    let why = "the service closed the connection before its whole answer arrived";
+                    let failure = Failure::new(Exit::Failed, NO_ANSWER, NOT_ARRIVED, why);
+                    Tried::Lost(failure.next(
+                        "The request arrived whole. It runs to its end, unless the service itself \
+                         ended. Look at the result before you run the command again.",
+                    ))
+                }
+                _ if socket::is_cut(&error) => {
+                    let why = "the service closed the connection before the whole request arrived";
+                    let failure = Failure::new(Exit::Failed, NO_ANSWER, what, why);
+                    Tried::Cut(failure.next("Nothing changed. Run the command again."))
+                }
+                _ => Tried::Answered(Err(failed(format!("the service did not answer: {error}")))),
             };
         }
     };
-    decode::<Answer>(&answer).map_or_else(
-        |error| {
-            let failure = failed(format!("the answer of the service cannot be read: {error}"));
-            if answer.ends_with(b"\n") {
-                Tried::Answered(Err(failure))
-            } else {
-                Tried::Lost(failure)
-            }
-        },
-        Tried::Answered,
-    )
+    Tried::Answered(decode::<Answer>(&answer).unwrap_or_else(|error| {
+        Err(failed(format!(
+            "the answer of the service cannot be read: {error}"
+        )))
+    }))
 }
 
 /// Ask the service once. The result is `None` where no service runs.
@@ -79,7 +93,7 @@ pub fn ask(
     match try_once(socket, request, limit, what) {
         Tried::Answered(answer) => Some(answer),
         Tried::NoListener => None,
-        Tried::Lost(failure) => Some(Err(failure)),
+        Tried::Cut(failure) | Tried::Lost(failure) => Some(Err(failure)),
     }
 }
 
@@ -184,7 +198,7 @@ fn call_with_patience(
             Tried::NoListener => None,
             // The request can be done, and a second one does its work twice.
             Tried::Lost(failure) if !request.can_run_twice() => return Err(failure),
-            Tried::Lost(failure) => Some(failure),
+            Tried::Cut(failure) | Tried::Lost(failure) => Some(failure),
         };
         if start.elapsed() >= RESTART {
             return Err(failure.unwrap_or_else(|| no_service(socket, what)));
@@ -210,7 +224,7 @@ pub fn call_once(
     match try_as_the_caller(socket, request, limit, what) {
         Tried::Answered(answer) => answer,
         Tried::NoListener => Err(no_service(socket, what)),
-        Tried::Lost(failure) => Err(failure),
+        Tried::Cut(failure) | Tried::Lost(failure) => Err(failure),
     }
 }
 

@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 use serde_json::Value;
-use support::{Agent, AgentProfile, Wait, World, never_within, wait_for};
+use support::{Agent, AgentProfile, Wait, World, never_within, wait_for, wait_up_to};
 
 /// The user opens a session with this agent, and it is idle.
 fn open(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
@@ -47,10 +47,10 @@ fn each_reader_gets_its_form() {
     let since = first["since"].as_str().unwrap();
     assert_eq!(since.len(), "2026-12-28T09:12:00Z".len(), "{since}");
     assert_ne!(first["id"], second["id"]);
-    // The oldest item comes first, and a session sees the same ones.
-    assert_eq!(world.pending(), [first.clone(), second]);
+    // The oldest item comes first, and a session sees its own ones.
+    assert_eq!(world.pending(), [first.clone(), second.clone()]);
     let own = two.run(&["pending", "--json"]).ok().json();
-    assert_eq!(own["items"].as_array().unwrap().len(), 2);
+    assert_eq!(own["items"], Value::from(vec![second]));
 
     // A person reads the time of the own time zone, which is a day ahead here.
     let list = world.command(&["pending"]).env("TZ", "ZONE-24").run().ok();
@@ -59,6 +59,37 @@ fn each_reader_gets_its_form() {
     let line: Vec<&str> = list.stdout.lines().next().unwrap().split('\t').collect();
     let id = first["id"].as_str().unwrap();
     assert_eq!(line, [id, "stuck", "one", "dialog: one", "-", &time]);
+}
+
+// VERIFIES questions:reminder-is-short
+#[test]
+fn a_session_sees_the_items_that_its_reminder_counts() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("chief", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "hand", "worker", &shop.dir);
+    let aide = world.open_under(&captain, "aide-chief-one", "aide", &shop.dir);
+    let free = world.open("free", "worker", &shop.dir);
+    let of_the_worker = worker.ask("Which way?");
+    let of_the_free_one = free.ask("Which door?");
+    let answered = captain.ask("Which color?");
+    let _ = world.user(&["answer", &answered, "1"]).ok();
+    let seen = |agent: &Agent| -> Vec<String> {
+        let list = agent.run(&["pending", "--json"]).ok().json();
+        let items = list["items"].as_array().unwrap().iter();
+        items
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(seen(&captain), [&*of_the_worker]);
+    assert_eq!(seen(&worker), [&*of_the_worker]);
+    assert_eq!(seen(&free), [&*of_the_free_one]);
+    assert_eq!(seen(&aide), [] as [&str; 0]);
+    let _ = free
+        .run(&["assign", &of_the_free_one, "aide-chief-one"])
+        .ok();
+    assert_eq!(seen(&aide), [&*of_the_free_one]);
+    assert_eq!(world.pending().len(), 3);
 }
 
 // VERIFIES agents:stuck-session-is-noticed
@@ -150,6 +181,67 @@ fn an_agent_of_the_user_is_stuck_too() {
     wait_for_no_item(&world);
 }
 
+/// The user can leave a prompt, and no event tells it.
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn an_agent_tells_that_it_waits_no_more() {
+    let world = World::new();
+    let profile = "~/.config/agents-army/agents/claude.toml";
+    let status = "\n[status]\nargs = [\"agents\", \"--json\"]\nlist = \"all\"\n\
+                  conversation = \"id\"\nstate = \"now.state\"\nwaiting = [\"waiting\"]\n\
+                  live = { runs = true }\n";
+    world.write(profile, &(world.read(profile) + status));
+    // The question goes through the tool that starts the agent.
+    let tool = "if [ \"$1\" = agents ]; then echo \"$*\" >> ~/asked; cat ~/states.json; \
+                else exec claude \"$@\"; fi";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let agents: Vec<Agent> = ["one", "two", "three"]
+        .iter()
+        .map(|name| world.open(name, "worker", &shop.dir))
+        .collect();
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.start_turn("Go on.");
+    let tell = |states: [&str; 3]| {
+        let own = [&agents[0], &agents[1], &by_hand].into_iter().zip(states);
+        let own: Vec<Value> = own
+            .map(|(agent, state)| {
+                let now = serde_json::json!({ "state": state });
+                serde_json::json!({ "id": agent.conversation(), "now": now, "runs": true })
+            })
+            .collect();
+        world.write(
+            "~/states.json",
+            &serde_json::json!({ "all": own }).to_string(),
+        );
+    };
+    // An early answer can tell the state from before the prompt.
+    tell(["busy", "waiting", "waiting"]);
+    for agent in agents.iter().chain([&by_hand]) {
+        agent.start_turn("Go on.");
+        agent.wait_for_the_user(Wait::Permission);
+    }
+    wait_for("each item", || (world.pending().len() == 4).then_some(()));
+    never_within(Duration::from_secs(3), "end of an item", || {
+        (world.pending().len() != 4).then_some(())
+    });
+    let left = |count: usize| {
+        wait_up_to(Duration::from_secs(20), "end of an item", || {
+            (world.pending().len() == count).then_some(())
+        });
+    };
+    left(3);
+    assert_eq!(world.session("one")["state"], "working");
+    assert_eq!(world.session("two")["state"], "stuck");
+    tell(["busy", "idle", "idle"]);
+    left(1);
+    // Without a clear answer, the item stays.
+    assert_eq!(world.pending()[0]["session"], "three");
+    let asked = world.read("~/asked");
+    assert!(asked.lines().all(|line| line == "agents --json"), "{asked}");
+}
+
 // VERIFIES agents:missing-events-are-found
 #[test]
 fn an_event_ends_the_item_about_missing_ones() {
@@ -162,7 +254,8 @@ fn an_event_ends_the_item_about_missing_ones() {
     agent.start_turn("Go on.");
     agent.end_turn();
     let item = world.wait_for_item("stuck", Some("one"));
-    assert_eq!(item["title"], "events: agents-army agent settings robin");
+    let title = "events: agents-army agent settings robin, and then agents-army restart one";
+    assert_eq!(item["title"], title);
     assert_eq!(world.session("one")["state"], "stuck");
     // Nothing tells that the first turn of the other one is over.
     let time = Duration::from_secs(5);
@@ -187,7 +280,8 @@ fn an_agent_with_another_id_than_its_profile_is_silent_too() {
     agent.start_turn("Go on.");
     agent.end_turn();
     let item = world.wait_for_item("stuck", Some("one"));
-    assert_eq!(item["title"], "events: agents-army agent settings mine");
+    let title = "events: agents-army agent settings mine, and then agents-army restart one";
+    assert_eq!(item["title"], title);
 }
 
 // VERIFIES agents:missing-events-are-found
@@ -278,4 +372,250 @@ fn an_older_conversation_tells_nothing_about_a_new_session() {
     never_within(Duration::from_secs(4), "item of a first turn", || {
         world.pending().first().cloned()
     });
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_of_the_user_without_a_terminal_is_one_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let alone = |words: &[&str]| world.command(words).with_no_terminal().run();
+    let _ = alone(&["focus", "two"]).refused();
+    let first = world.wait_for_item("stuck", None);
+    let title = first["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("failure: agents-army focus two: "),
+        "{title}"
+    );
+    assert!(title.contains("no session has the name `two`"), "{title}");
+    assert!(first["id"].as_str().unwrap().starts_with('w'));
+    let _ = alone(&["focus", "two"]).refused();
+    assert_eq!(world.pending(), std::slice::from_ref(&first));
+    // Another command, another mistake, and a wrong use are other failures.
+    let _ = alone(&["focus", "three"]).refused();
+    let _ = alone(&["no-such-command"]).ends_with(2);
+    let items = world.pending();
+    assert_eq!(items.len(), 3, "{items:?}");
+    // A crash of the service keeps each item.
+    world.service.crash();
+    world.service.wait_until_ready();
+    assert_eq!(world.pending(), items);
+
+    // An agent reads the error of its command, and a person the one in a terminal.
+    let _ = agent.run(&["focus", "\u{1b}[31mfour"]).ends_with(2);
+    let terminal = world.in_terminal(&["agents-army", "focus", "five"]);
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    assert_eq!(world.pending(), items);
+    let log = world.read("~/.local/state/agents-army/log/service.log");
+    let counts = |text: &str| log.lines().filter(|line| line.contains(text)).count();
+    assert_eq!(counts("agents-army focus two"), 2, "{log}");
+    let own = log.lines().find(|line| line.contains("four")).unwrap();
+    let parts: Vec<&str> = own.split('\t').collect();
+    assert_eq!(parts[2], "one", "{own}");
+    assert!(!own.contains('\u{1b}'), "{own}");
+    assert_eq!(counts("focus five"), 0, "{log}");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_list_of_failures_stops_nothing() {
+    let world = World::new();
+    world.service.stop();
+    let file = world.state_dir().join("failures.json");
+    std::fs::write(&file, "[{").unwrap();
+    world.start_service();
+    let command = world.command(&["focus", "robin"]).with_no_terminal();
+    let _ = command.run().refused();
+    let items = world.pending();
+    let title = items[0]["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("failure: agents-army focus robin"),
+        "{items:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[{");
+}
+
+/// The list cannot be kept, so each source of a failure waits for its repair.
+// VERIFIES program:failure-without-a-screen-is-seen
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_list_of_failures_loses_none() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let file = world.state_dir().join("failures.json");
+    let own = world.state_dir().join("scratch/one/failures.log");
+    let titles = || -> Vec<String> {
+        let items = world.pending().into_iter();
+        items
+            .map(|item| item["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let _ = agent.run(&["event", "first"]).ok();
+    world.service.stop();
+    let whole = std::fs::read(&file).unwrap();
+    let _ = agent.run(&["event", "tool"]).ok();
+    std::fs::write(&own, "of the session\n").unwrap();
+    std::fs::write(&file, "[{").unwrap();
+    for _ in 0..2 {
+        world.start_service();
+        assert_eq!(titles(), [] as [&str; 0]);
+        assert!(own.exists());
+        world.service.stop();
+    }
+    world.start_service();
+    let _ = agent.run(&["event", "second"]).ok();
+    let alone = world.command(&["focus", "robin"]).with_no_terminal();
+    let _ = alone.run().refused();
+    assert_eq!(titles().len(), 2);
+    world.service.stop();
+
+    std::fs::write(&file, whole).unwrap();
+    for _ in 0..2 {
+        world.start_service();
+        let shown = titles();
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        for part in [
+            "event first:",
+            "event tool:",
+            "event second:",
+            "focus robin:",
+            "of the session",
+        ] {
+            assert!(shown.iter().any(|title| title.contains(part)), "{shown:?}");
+        }
+        assert!(!own.exists());
+        world.service.stop();
+    }
+}
+
+/// The time of the login shell does not count for each question.
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_slow_login_shell_does_not_keep_an_item() {
+    let world = World::new();
+    let profile = "~/.config/agents-army/agents/claude.toml";
+    let status = "\n[status]\nargs = [\"agents\"]\nconversation = \"id\"\n\
+                  state = \"state\"\nwaiting = [\"waiting\"]\n";
+    world.write(profile, &(world.read(profile) + status));
+    let tool = "if [ \"$1\" = agents ]; then cat ~/states.json; echo >> ~/asked; \
+                else exec claude \"$@\"; fi";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let tell = |state: &str| {
+        let own = serde_json::json!([{ "id": agent.conversation(), "state": state }]);
+        world.write("~/states.json", &own.to_string());
+    };
+    tell("waiting");
+    world.write("~/asked", "");
+    let login = "~/.bash_profile";
+    world.write(login, &format!("sleep 16\n{}", world.read(login)));
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Permission);
+    let _ = world.wait_for_item("stuck", Some("one"));
+    wait_up_to(Duration::from_secs(40), "first question", || {
+        (!world.read("~/asked").is_empty()).then_some(())
+    });
+    // The user leaves the prompt just after an answer.
+    tell("busy");
+    wait_up_to(Duration::from_secs(20), "end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+}
+
+/// Another prompt can open while the agent answers, and the answer is about the first one.
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_late_answer_does_not_end_the_next_prompt() {
+    let world = World::new();
+    let profile = "~/.config/agents-army/agents/claude.toml";
+    let status = "\n[status]\nargs = [\"agents\"]\nconversation = \"id\"\n\
+                  state = \"state\"\nwaiting = [\"waiting\"]\n";
+    world.write(profile, &(world.read(profile) + status));
+    // The answer is fixed at the question, and arrives when the gate opens.
+    let tool = "if [ \"$1\" = agents ]; then own=$(cat ~/states.json); echo >> ~/asked; \
+                while [ ! -e ~/gate ]; do sleep 0.05; done; echo \"$own\"; \
+                else exec claude \"$@\"; fi";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let tell = |state: &str| {
+        let own = serde_json::json!([{ "id": agent.conversation(), "state": state }]);
+        world.write("~/states.json", &own.to_string());
+    };
+    tell("busy");
+    world.write("~/asked", "");
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Permission);
+    let item = world.wait_for_item("stuck", Some("one"));
+    wait_up_to(Duration::from_secs(20), "the question", || {
+        (!world.read("~/asked").is_empty()).then_some(())
+    });
+    tell("waiting");
+    agent.wait_for_the_user(Wait::Permission);
+    world.write("~/gate", "");
+    never_within(Duration::from_secs(3), "end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    assert_eq!(world.pending(), [item]);
+    // An answer about this prompt counts.
+    tell("busy");
+    wait_up_to(Duration::from_secs(20), "end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+}
+
+/// The environment of the login shell serves each question until one fails.
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn the_login_shell_starts_again_only_after_a_failed_question() {
+    let world = World::new();
+    let profile = "~/.config/agents-army/agents/claude.toml";
+    let status = "\n[status]\nargs = [\"agents\"]\nconversation = \"id\"\n\
+                  state = \"state\"\nwaiting = [\"waiting\"]\n";
+    world.write(profile, &(world.read(profile) + status));
+    // Each question opens the file once, so it sees the word and the state of one moment.
+    let tool = "if [ \"$1\" = agents ]; then { read -r word; own=$(cat); } < ~/now; \
+                echo \"$WORD\" >> ~/asked; [ \"$WORD\" = \"$word\" ] || exit 1; echo \"$own\"; \
+                else exec claude \"$@\"; fi";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let tell = |word: &str, state: &str| {
+        let own = serde_json::json!([{ "id": agent.conversation(), "state": state }]);
+        world.write("~/next", &format!("{word}\n{own}\n"));
+        fs::rename(world.path("~/next"), world.path("~/now")).unwrap();
+    };
+    let login = "~/.bash_profile";
+    let whole = world.read(login);
+    let log_in_with = |word: &str| {
+        let own = format!("echo >> ~/logins\nexport WORD={word}\n");
+        world.write(login, &(own + &whole));
+    };
+    let lines = |file: &str| world.read(file).lines().count();
+    tell("one", "waiting");
+    world.write("~/asked", "");
+    world.write("~/logins", "");
+    log_in_with("one");
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Permission);
+    wait_up_to(Duration::from_secs(40), "three questions", || {
+        (lines("~/asked") >= 3).then_some(())
+    });
+    assert_eq!(lines("~/logins"), 1);
+
+    // The user changes the files of the shell, and the old value works no more.
+    log_in_with("two");
+    tell("two", "busy");
+    wait_up_to(Duration::from_secs(40), "end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    assert_eq!(lines("~/logins"), 2);
+    let asked = world.read("~/asked");
+    assert_eq!(asked.lines().last(), Some("two"), "{asked}");
 }

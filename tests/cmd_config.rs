@@ -570,7 +570,66 @@ fn the_checkout_in_the_configuration_of_git_counts_first() {
         all_have_the_root(&world, &above, &folders);
     }
     fs::write(&git, "gitdir: ../above/.bare\n").unwrap();
-    all_have_the_root(&world, &other, &folders);
+    all_have_the_root(&world, &other, &[&other, &one, &hidden]);
+    // The repository names the other folder now, and this one no more.
+    all_have_the_root(&world, &above, &[&above]);
+}
+
+/// What the program says about a pointer that does not count.
+const NO_POINTER: &str = "does not count, because its repository does not name this folder";
+
+// VERIFIES config:highest-level-wins
+#[test]
+fn a_pointer_that_nobody_answers_gives_no_keys() {
+    let world = World::new();
+    world.enable_agent("codex", &["codex"], "codex");
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    world.configure("[projects.\"~/Projects/shop\"]\nagent = \"codex\"\n");
+    let to_the_worktree = fs::read_to_string(login.join(".git")).unwrap();
+    let to_the_project = format!("gitdir: {}\n", shop.dir.join(".git").display());
+    let foreign = |name: &str| {
+        let folder = world.path("~").join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::canonicalize(folder).unwrap()
+    };
+    let (one, two, linked) = (foreign("one"), foreign("two"), foreign("linked"));
+    fs::write(one.join(".git"), to_the_project).unwrap();
+    fs::write(two.join(".git"), to_the_worktree).unwrap();
+    std::os::unix::fs::symlink(shop.dir.join(".git"), linked.join(".git")).unwrap();
+    for folder in [&one, &two, &linked] {
+        all_have_the_root(&world, folder, &[folder]);
+        assert_eq!(value_in(&world, folder, "agents.default").0, "claude");
+        for words in [
+            &["config", "list"][..],
+            &["config", "get", "agents.default", "--json"],
+            &["doctor", "config"],
+            &["rules", "show", "captain"],
+            &["open", "captain"],
+        ] {
+            let output = world.user_in(folder, words).ok().error_says(NO_POINTER);
+            assert_eq!(output.stderr.matches(NO_POINTER).count(), 1, "{output}");
+        }
+    }
+    for folder in [&shop.dir, &login] {
+        assert_eq!(value_in(&world, folder, "agents.default").0, "codex");
+        let list = world.user_in(folder, &["config", "list"]).ok();
+        assert!(!list.stderr.contains(NO_POINTER), "{list}");
+    }
+}
+
+// VERIFIES config:highest-level-wins
+#[test]
+fn the_watched_files_of_a_project_count_alone() {
+    let world = World::new();
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    let watch = |folder: &Path| value_in(&world, folder, "run.watch");
+    assert_eq!(watch(&shop.dir), (json!([]), json!("default")));
+    world.configure(
+        "[run]\nwatch = [\"a\", \"b\"]\n[projects.\"~/Projects/shop\".run]\nwatch = [\"c\"]\n",
+    );
+    assert_eq!(watch(&shop.dir), (json!(["c"]), json!("project")));
+    assert_eq!(watch(&blog.dir), (json!(["a", "b"]), json!("user")));
 }
 
 /// The agent of a project and the options of its ranks belong to that project alone.

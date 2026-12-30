@@ -6,6 +6,7 @@ mod agent;
 mod client;
 mod config;
 mod doctor;
+mod failure;
 mod messages;
 mod pending;
 mod rules;
@@ -16,6 +17,7 @@ mod usage;
 mod wait;
 
 use std::ffi::OsString;
+use std::io::{self, IsTerminal as _};
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
@@ -33,15 +35,43 @@ pub fn run(args: Vec<OsString>) -> Exit {
         .any(|arg| arg == "--json");
     // Another code can stop the agent that reports the event.
     let is_event = args.get(1).is_some_and(|word| word == "event");
+    let words: Vec<String> = args
+        .iter()
+        .skip(1)
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
     let result = match Cli::try_parse_from(args) {
+        // The words of an agent that starts here are no part of a request.
+        Ok(_) if words.len() > MOST_WORDS && !is_a_start(&words) => {
+            Err(too_many_words(words.len()))
+        }
         Ok(cli) => cli.command.map_or_else(alone, dispatch),
         Err(error) => usage::explain(&error),
     };
     let exit = result.unwrap_or_else(|failure| {
         ui::failure(&failure, as_json);
+        // The agent does not show the error of an event.
+        if is_event || !io::stderr().is_terminal() {
+            failure::report(&words, &failure);
+        }
         failure.exit
     });
     if is_event { Exit::Done } else { exit }
+}
+
+/// The most words of a command with its own name.
+const MOST_WORDS: usize = 256;
+
+fn is_a_start(words: &[String]) -> bool {
+    words.first().is_some_and(|word| word == "start")
+}
+
+fn too_many_words(count: usize) -> Failure {
+    let why =
+        format!("the command has {count} arguments with its name, and the limit is {MOST_WORDS}");
+    let what = "The request changed nothing.";
+    Failure::new(Exit::WrongUse, "program/too-many-arguments", what, why)
+        .next("Give fewer arguments.")
 }
 
 /// The name of the program with no command.

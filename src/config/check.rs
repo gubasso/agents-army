@@ -482,7 +482,7 @@ ranks.captain.edits = true
         has_one_problem("ranks.worker.edits = true", 1, "ranks.worker.edits");
         has_one_problem("inbox.keys.fly = \"f\"", 1, "edit");
         has_one_problem("projects.shop.agent = \"pi\"", 1, "`/`, `~/`, or `*`");
-        has_one_problem("projects.\"~/shop\".run.jobs = 1", 1, "ranks");
+        has_one_problem("projects.\"~/shop\".run.jobs = 1", 1, "watch");
     }
 
     #[test]

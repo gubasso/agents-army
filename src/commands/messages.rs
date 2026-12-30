@@ -110,9 +110,9 @@ pub fn ask(args: AskArgs) -> Result<Exit, Failure> {
 pub fn answer(args: AnswerArgs) -> Result<Exit, Failure> {
     let (id, text) = (args.id, args.answer);
     match call(&Request::Answer { id, text }, NOT_ANSWERED)? {
-        Reply::Answered(sent) => {
-            let what = format!("The answer to {} goes to `{}`.", sent.id, sent.to);
-            tell(&what, &sent)
+        Reply::Answered(answered) => {
+            ui::messages::answered(&answered, clock::local)?;
+            Ok(Exit::Done)
         }
         Reply::AnsweredBefore(first) => {
             let at = clock::local(&first.at);

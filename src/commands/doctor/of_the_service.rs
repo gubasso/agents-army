@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use super::{LIMIT, find_folders, show};
+use super::{LIMIT, find_folders, look, show};
 use crate::adapters::history::LIMIT_OF_A_CHECK;
 use crate::commands::client;
-use crate::domain::check::{Check, CheckResult};
+use crate::domain::check::{Check, CheckResult, HostLook};
 use crate::protocol::{
     Damaged, Desktop, Exit, Failure, Health, Host, LostNumber, Reply, Request, StateFiles, Unit,
     Unknown,
@@ -44,6 +44,8 @@ pub fn run(as_json: bool) -> Result<Exit, Failure> {
     checks.push(of_the_version(&health));
     checks.extend(of_the_files(&health)?);
     checks.push(of_the_desktop(&host.desktop, &looker, &wants(&health)));
+    let waits = "The command waits for your login shell.\n";
+    checks.extend(look(HostLook::LoginShell, waits)?);
     show(&checks, as_json)
 }
 

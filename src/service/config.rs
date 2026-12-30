@@ -1,9 +1,10 @@
 //! What the configuration says in one context.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{agents, places};
 use crate::adapters::folders::Folders;
+use crate::adapters::project::wrong_pointer;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
 use crate::config::{
     Configuration, Context, Key, Problem, Reading, conflicts_in_named_projects, unknown_key,
@@ -195,7 +196,9 @@ fn known_key(text: &str) -> Result<Key, Failure> {
 }
 
 fn reply(configuration: Configuration, values: Vec<Reading>) -> Reply {
+    let warning = wrong_pointer(configuration.project.as_deref().map(Path::new));
     Reply::Config(Configured {
+        warnings: warning.into_iter().collect(),
         project: configuration.project,
         values,
         problems: configuration.problems,

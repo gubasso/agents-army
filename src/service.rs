@@ -5,10 +5,13 @@
 //! use case reads and changes the state with no wait between them.
 
 mod agents;
+mod at_prompt;
 mod by_hand;
 mod config;
+mod connections;
 mod doctor;
 mod event;
+mod failures;
 mod focus;
 mod health;
 mod host;
@@ -28,15 +31,15 @@ mod sessions;
 mod stuck;
 mod tasks;
 
-pub use doctor::InUse;
 pub use host::LIMIT_OF_A_LOOK;
 
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
@@ -47,16 +50,19 @@ use tokio::time::{sleep, timeout};
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::patience::Patience;
 use crate::adapters::project::checkout_of;
+use crate::adapters::socket::{Arrived, Waiting};
 use crate::adapters::state::{self, State, StateError};
-use crate::adapters::{files, log, socket};
+use crate::adapters::{files, log, signals, socket};
 use crate::config::Context;
-use crate::domain::check::Check;
+use crate::domain::check::{HostCheck, HostLook};
 use crate::domain::question::Question;
 use crate::domain::session::SessionId;
 use crate::protocol::{
-    Answer, Ask, Exit, Failure, Host, Reply, Request, StateFiles, decode, encode,
+    Answer, Ask, Exit, Failure, Host, Reply, Request, StateFiles, decode, encode, encode_into,
 };
 use by_hand::{AllByHand, LastPrograms, Profiles};
+use connections::Connections;
+use failures::Failures;
 use items::Items;
 use messages::{End, Handed, Messages};
 use open::{OpeningOfTheGeneral, Openings};
@@ -108,6 +114,7 @@ struct Service {
     messages: Messages,
     questions: Records<Question>,
     items: Items,
+    failures: Failures,
     openings: Openings,
     general: OpeningOfTheGeneral,
 }
@@ -162,17 +169,16 @@ pub fn check_configuration(folders: &Folders, context: &Context) -> Answer {
     tasks.block_on(config::check(folders, context))
 }
 
-/// Check each agent in use. `of_the_sessions` holds the agent of each live
-/// session, or why nobody knows them.
-pub fn check_agents(
+/// Look at the host with no answer of a service, for the cause `why`.
+pub fn check_the_host(
     folders: &Folders,
-    of_the_sessions: Result<InUse, String>,
-) -> Result<Vec<Check>, Failure> {
-    let what = "The agents were not checked.";
-    let failed = |why: String| Failure::new(Exit::Failed, "service/runtime", what, why);
-    let tasks = tasks().map_err(|error| failed(error.to_string()))?;
-    let checks = tasks.block_on(doctor::agents(folders, of_the_sessions));
-    checks.map_err(|error| failed(error.to_string()))
+    what: HostLook,
+    why: String,
+    is_inside: bool,
+) -> Result<Vec<HostCheck>, Failure> {
+    let tasks = tasks().map_err(|error| doctor::not_checked(&error))?;
+    let checks = tasks.block_on(doctor::of_the_command(folders, what, why, is_inside));
+    checks.map_err(|error| doctor::not_checked(&error))
 }
 
 /// Each damaged file of the state, for a host where no service runs.
@@ -212,6 +218,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| not_started("service/signal", error.to_string()))?;
+    signals::catch_the_ignored()
+        .map_err(|error| not_started("service/signal", error.to_string()))?;
     let (interrupt, terminate) = (stops.pop(), stops.pop());
     let (Some(mut interrupt), Some(mut terminate)) = (interrupt, terminate) else {
         return Ok(());
@@ -231,6 +239,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         messages: Messages::load(&sessions).map_err(not_read)?,
         questions: Records::of_a_letter(&sessions, "questions", 'd').map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,
+        failures: Failures::load(&sessions),
         seen: SeenAgents::load(&sessions),
         sessions,
         by_hand: AllByHand::default(),
@@ -242,6 +251,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     tasks::tell_the_owners(&service);
     // A mistake that comes later finds the programs of each profile.
     let _ = Profiles::load(&service);
+    failures::take_the_lines(&service);
     let patience = Patience::start();
     service.sessions.listen_for_each(patience);
     // It comes last, so who reaches it finds the socket of each session too.
@@ -249,6 +259,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let listener = listener.map_err(no_socket)?;
     spawn_local(stuck::watch_the_ends(service.clone()));
     spawn_local(stuck::watch_the_silent(service.clone()));
+    spawn_local(at_prompt::watch(service.clone()));
+    spawn_local(failures::watch(service.clone()));
     spawn_local(open::watch_the_failed(service.clone()));
     spawn_local(messages::watch(service.clone()));
     spawn_local(messages::find_the_numbers(service.clone()));
@@ -256,6 +268,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     spawn_local(items::keep_the_history(service.clone()));
     tracing::info!("the service listens on {}", socket.display());
     let mut callers = JoinSet::new();
+    let held = Connections::default();
     loop {
         tokio::select! {
             caller = listener.accept() => match caller {
@@ -269,7 +282,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
                 }
             },
             Some(connection) = of_sessions.recv() => {
-                callers.spawn_local(answer(connection, service.clone()));
+                let own = answer_a_session(connection, service.clone(), held.clone());
+                callers.spawn_local(own);
             }
             Some(_) = callers.join_next() => {}
             _ = terminate.recv() => break,
@@ -307,12 +321,18 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
     let caller_pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
     let caller_pid = caller_pid.and_then(|pid| u32::try_from(pid).ok());
     let mut stream = BufReader::new(stream);
-    let mut line = Vec::new();
-    match stream.read_until(b'\n', &mut line).await {
-        Ok(_) if line.ends_with(b"\n") => {}
-        // The caller went away before its request was whole.
-        _ => return,
-    }
+    let line = match socket::arrive(&mut stream, &service.folders.state).await {
+        Ok(Arrived::Whole(line)) => line,
+        Ok(Arrived::Cut) => return,
+        Ok(Arrived::TooSlow) => return tracing::warn!("a request did not arrive in time"),
+        Ok(Arrived::TooLarge) => return refuse(&service, &mut stream, too_large(None)).await,
+        Err(error) => {
+            let why = format!("the request has no place in the folder of the state: {error}");
+            let failure = Failure::new(Exit::Failed, "service/request", UNCHANGED, why)
+                .next("Make sure that the disk has space.");
+            return refuse(&service, &mut stream, failure).await;
+        }
+    };
     let given = match decode::<Request>(&line) {
         Ok(Request::Wait) => return messages::wait(&service, &caller, caller_pid, stream).await,
         Ok(request) => handle(&service, &caller, caller_pid, request).await,
@@ -328,16 +348,71 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
         Ok(given) => (Ok(given.reply), given.handed),
         Err(failure) => (Err(failure), Handed::new()),
     };
-    let sent = match encode(&answer) {
-        Ok(line) => stream.write_all(&line).await,
-        Err(error) => Err(error.into()),
-    };
+    let sent = send(&service, &mut stream, answer).await;
     // A command prints nothing of an answer that is not whole.
     let end = if sent.is_ok() { End::Arrived } else { End::Not };
     service.messages.end(&service.sessions, &handed, end);
     if let Err(error) = sent {
         tracing::warn!("an answer did not reach its caller: {error}");
     }
+}
+
+async fn send(
+    service: &Service,
+    stream: &mut BufReader<UnixStream>,
+    answer: Answer,
+) -> io::Result<()> {
+    let line = Waiting::new(&service.folders.state, |file| encode_into(file, &answer));
+    // From here, only the parts on their way are in memory.
+    drop(answer);
+    match line {
+        Ok(line) => line.send(stream).await,
+        Err(error) => {
+            let why = format!("the answer has no place in the folder of the state: {error}");
+            let failure = Failure::new(Exit::Failed, "service/answer", NO_ANSWER, why)
+                .next("Make sure that the disk has space. The request itself ran to its end.");
+            stream.write_all(&encode(&Answer::Err(failure))?).await
+        }
+    }
+}
+
+const NO_ANSWER: &str = "The answer did not arrive.";
+const UNCHANGED: &str = "The request changed nothing.";
+
+/// Give only an error to a caller, whose request changes nothing.
+async fn refuse(service: &Service, stream: &mut BufReader<UnixStream>, failure: Failure) {
+    if let Err(error) = send(service, stream, Err(failure)).await {
+        tracing::warn!("a refusal did not reach its caller: {error}");
+    }
+}
+
+/// The failure of a request above the limit. The size is known only before it goes out.
+pub fn too_large(size: Option<usize>) -> Failure {
+    let limit = socket::LARGEST_REQUEST;
+    let size = size.map_or_else(|| "more".to_owned(), |size| format!("{size} bytes"));
+    let mib = limit / (1024 * 1024);
+    let why = format!(
+        "the request has {size}, and the service takes at most {mib} MiB, which are {limit} bytes"
+    );
+    Failure::new(Exit::Failed, "service/too-large", UNCHANGED, why).next("Give a shorter text.")
+}
+
+/// Answer the connection of a session within its limit.
+async fn answer_a_session(connection: Connection, service: Rc<Service>, held: Connections) {
+    let Caller::Session(id) = &connection.0 else {
+        return answer(connection, service).await;
+    };
+    let Some(_held) = held.hold(id) else {
+        let why = format!(
+            "this session has {} open connections, and the service takes no other one",
+            connections::MOST
+        );
+        let failure = Failure::new(Exit::Failed, "service/too-many-connections", UNCHANGED, why);
+        let failure = failure.next("Wait until another command of this session ends.");
+        let mut stream = BufReader::new(connection.1);
+        return refuse(&service, &mut stream, failure).await;
+    };
+    answer(connection, service).await;
 }
 
 async fn handle(
@@ -377,9 +452,13 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
         Request::Start { id } => open::still_counts(service, caller, pid, &id),
         Request::List { live, dir } => list::list(service, caller, live, dir.as_deref()),
         Request::Agents => agents::list(service),
+        Request::Look(what) => doctor::of_the_service(service, what).await,
         Request::Settings { agent } => agents::settings(folders, &agent),
         Request::Me => list::me(service, caller, pid),
-        Request::Pending => pending::list(service),
+        Request::Failed { command, error } => {
+            failures::take(service, caller, pid, &command, &error)
+        }
+        Request::Pending => pending::list(service, caller, pid),
         Request::Rules { rank, context } => {
             rules::show(folders, rank, &context_of(service, caller, context))
         }

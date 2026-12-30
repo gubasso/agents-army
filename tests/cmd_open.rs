@@ -816,12 +816,12 @@ fn an_aide_of_a_captain_stays_in_the_project() {
     let words = ["open", "aide", &text(&blog.dir), "--scope=x", "--brief=-"];
     let output = captain.run_with_stdin(&words, BRIEF).ok();
     assert_eq!(world.agent("aide-captain-shop-x").dir(), shop.dir);
-    assert!(output.text().contains(&text(&shop.dir)), "{output}");
+    assert_eq!(facts(&output.stdout)[0], ("home", &*text(&shop.dir)));
     // The home of an aide is the main checkout, also from a worktree.
     let words = ["open", "aide", &text(&login), "--scope=y", "--brief=-"];
     let output = captain.run_with_stdin(&words, BRIEF).ok();
     assert_eq!(world.agent("aide-captain-shop-y").dir(), shop.dir);
-    assert!(output.text().contains(&text(&login)), "{output}");
+    assert_eq!(facts(&output.stdout)[0], ("home", &*text(&shop.dir)));
 }
 
 // VERIFIES sessions:session-works-at-its-home
@@ -3006,4 +3006,90 @@ fn the_folders_of_a_session_stay_the_same_over_a_restart_of_the_service() {
     let _ = world.user(&["list"]).ok();
     assert_eq!(identities(), before);
     let _ = worker.run(&["whoami"]).ok().says("worker-shop");
+}
+
+/// The lines `key=value` of an output.
+fn facts(text: &str) -> Vec<(&str, &str)> {
+    let lines = text.lines().map(str::trim_end);
+    let facts = lines.filter_map(|line| line.split_once('='));
+    facts.filter(|(key, _)| !key.contains(' ')).collect()
+}
+
+// VERIFIES program:output-fits-its-reader
+#[test]
+fn an_opening_tells_its_facts_to_a_program() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let main = shop.dir.display().to_string();
+    let open = ["open", "captain", "--name", "one"];
+    let output = world.user_in(&fix, &open).ok();
+    let own = facts(&output.stdout);
+    let keys: Vec<&str> = own.iter().map(|(key, _)| *key).collect();
+    assert_eq!(
+        keys,
+        ["home", "name", "conversation", "desktop"],
+        "{output}"
+    );
+    assert_eq!((own[0].1, own[1].1, own[3].1), (&*main, "one", ""));
+    let told = own[2].1;
+    let conversation = world.agent("one").conversation();
+    assert!(told.is_empty() || told == conversation, "{output}");
+    // Nothing starts, so nothing has a fact.
+    let output = world.user_in(&fix, &["open", "captain"]).ok();
+    assert_eq!(facts(&output.stdout), [], "{output}");
+
+    // The window stands on a desktop.
+    world.configure(ROOST);
+    let words = ["open", "worker", "--new", "--name", "two", "--desktop", "2"];
+    let output = world.user_in(&shop.dir, &words).ok();
+    let own = facts(&output.stdout);
+    assert_eq!(
+        (own[0], own[2]),
+        (("name", "two"), ("desktop", "2")),
+        "{output}"
+    );
+    // A person gets the same facts in the layout.
+    let words = [
+        "agents-army",
+        "open",
+        "worker",
+        "--new",
+        "--tab",
+        "--name",
+        "three",
+        "--desktop",
+        "2",
+    ];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    let screen = terminal
+        .shows("`three` opened")
+        .shows("desktop is `2`")
+        .screen();
+    assert!(!screen.contains("name="), "{screen}");
+}
+
+// VERIFIES program:output-fits-its-reader
+#[test]
+fn a_program_beside_the_agent_gets_the_facts_first() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--here", "--name", "one"];
+    let run = world.command(&words).dir(&shop.dir).start();
+    let agent = wait_for("agent", || {
+        world
+            .agents()
+            .into_iter()
+            .find(|agent| agent.session() == Some("one"))
+    });
+    agent.end();
+    let output = run.wait();
+    let own = facts(&output.stdout);
+    let own = [own[0], own[1], own[2]];
+    assert_eq!(
+        own,
+        [("name", "one"), ("conversation", ""), ("desktop", "")],
+        "{output}"
+    );
 }

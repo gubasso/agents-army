@@ -54,7 +54,6 @@ fn settings(agent: String) -> Result<Exit, Failure> {
 }
 
 pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
-    let is_by_hand = client::own_socket().is_none();
     let socket = client::socket_of_the_caller(NOT_KEPT)?;
     // The event counts also where nobody can read its text.
     let text = if io::stdin().is_terminal() {
@@ -66,14 +65,8 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         kind: args.kind,
         text: String::from_utf8_lossy(&text).into_owned(),
     };
-    let reply = if is_by_hand {
-        // The same settings serve an agent that no session started. It works also
-        // without the service.
-        client::ask(&socket, &request, Some(LIMIT), NOT_KEPT).transpose()?
-    } else {
-        Some(client::call(&socket, &request, Some(LIMIT), NOT_KEPT)?)
-    };
-    if let Some(Reply::ForTheAgent(answer)) = reply {
+    let reply = client::call(&socket, &request, Some(LIMIT), NOT_KEPT)?;
+    if let Reply::ForTheAgent(answer) = reply {
         ui::text(&format!("{answer}\n"))?;
     }
     Ok(Exit::Done)

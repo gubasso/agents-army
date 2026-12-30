@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::Profile;
 use super::fields::{Field, Given, Takes};
+use crate::domain::agent_status::Form as StatusForm;
 use crate::domain::conversation::{Form, field as field_of};
 use crate::domain::gap::{Gap, gaps};
 use crate::domain::session::Event;
@@ -17,7 +18,7 @@ use crate::domain::wait::WaitKind;
 
 /// The fields of a profile that the program uses. The check knows each field of
 /// the contract.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Agent {
     /// The arguments that start a session.
     pub start: Vec<String>,
@@ -44,6 +45,7 @@ pub struct Agent {
     pub version: Option<Version>,
     message: Message,
     input_line: Option<String>,
+    status: Option<Status>,
     skills: Option<String>,
 }
 
@@ -113,6 +115,17 @@ struct Waits {
     permission: Vec<String>,
     dialog: Vec<String>,
     menu: Vec<String>,
+}
+
+/// How the program asks the agent for the state of its sessions.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct Status {
+    args: Vec<String>,
+    list: Option<String>,
+    conversation: String,
+    state: String,
+    waiting: Vec<String>,
+    live: Option<toml::Table>,
 }
 
 /// The text that the agent needs, and its file.
@@ -234,6 +247,23 @@ impl Agent {
         })
     }
 
+    /// The arguments that print the state of the running sessions, and how to read it.
+    pub fn status(&self) -> Option<(&[String], StatusForm)> {
+        let own = self.status.as_ref()?;
+        let mut live = own.live.iter().flatten();
+        let live = live
+            .next()
+            .map(|(name, value)| (name.clone(), value.clone()));
+        let form = StatusForm {
+            list: own.list.clone(),
+            conversation: own.conversation.clone(),
+            state: own.state.clone(),
+            waiting: own.waiting.clone(),
+            live,
+        };
+        Some((&own.args, form))
+    }
+
     /// The path of the files with a conversation.
     pub fn conversation_files(&self) -> Option<&str> {
         self.conversation.files.as_deref()
@@ -271,8 +301,7 @@ impl Agent {
             // A tool of the agent tells a menu too.
             "waits.menu" => !self.waits.menu.is_empty() || !self.tools.menu.is_empty(),
             "skills" => self.skills.is_some(),
-            // The program reads the table, and it asks no agent for its state yet.
-            "status" => false,
+            "status" => self.status.is_some(),
             event => self.events.contains_key(event),
         }
     }
@@ -639,13 +668,14 @@ mod tests {
             ("message.longest = \"9000\"", "a whole number from 1"),
             ("cannot = [\"fly\"]", "`fly`"),
             ("conversation = 1", "a table"),
-            ("status.live = \"yes\"", "one field and its text"),
-            ("status.live = {}", "one field and its text"),
+            ("status.live = \"yes\"", "one field and its value"),
+            ("status.live = {}", "one field and its value"),
             (
                 "status.live = { a = \"x\", b = \"y\" }",
-                "one field and its text",
+                "one field and its value",
             ),
-            ("status.live = { a = true }", "one field and its text"),
+            ("status.live = { a = [true] }", "one field and its value"),
+            ("status.live = { a = nan }", "one field and its value"),
         ] {
             let found = problems(&format!("{SMALL}{more}\n"));
             assert_eq!(found.len(), 1, "{more}: {found:?}");
@@ -655,6 +685,33 @@ mod tests {
         assert!(problems(&with_no_value)[0].1.contains("{conversation}"));
         let each = "cannot = [\"resume\", \"waits\", \"tool\", \"conversation.skip\"]";
         assert_eq!(problems(&format!("{SMALL}{each}")), []);
+    }
+
+    // VERIFIES agents:profile-adds-an-agent
+    #[test]
+    fn the_value_of_a_running_entry_keeps_its_type() {
+        let table = "status.args = [\"list\"]\nstatus.conversation = \"id\"\n\
+                     status.state = \"state\"\nstatus.waiting = [\"asks\"]\n";
+        let live = |value: &str| {
+            let agent = agent(&format!(
+                "{SMALL}{table}status.live = {{ run = {value} }}\n"
+            ));
+            let (args, form) = agent.status().unwrap();
+            assert_eq!(args, ["list"]);
+            form.live.unwrap()
+        };
+        let own = |value: toml::Value| ("run".to_owned(), value);
+        assert_eq!(live("\"yes\""), own("yes".into()));
+        assert_eq!(live("\"true\""), own("true".into()));
+        assert_eq!(live("true"), own(true.into()));
+        assert_eq!(live("false"), own(false.into()));
+        assert_eq!(live("1"), own(1.into()));
+        assert_eq!(live("0.5"), own(0.5.into()));
+        assert_eq!(
+            agent(&format!("{SMALL}{table}")).status().unwrap().1.live,
+            None
+        );
+        assert_eq!(agent(SMALL).status(), None);
     }
 
     #[test]

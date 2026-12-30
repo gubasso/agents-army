@@ -234,7 +234,7 @@ fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
     };
     let has_a_note = || {
         let doctor = world.user(&["doctor", "agents"]);
-        doctor.stdout.contains("robin: no key and no live session")
+        doctor.stdout.contains("robin: no key and no session")
     };
     world.enable_agent("mine", &["claude"], "claude");
     assert!(is_in_use("mine") && is_in_use("robin") && !is_in_use("pi"));
@@ -243,5 +243,6 @@ fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
     worker.wait_for_the_end();
     world.wait_for_session("worker-shop", "state", "ended");
     assert!(!is_in_use("mine") && !is_in_use("robin"));
-    assert!(has_a_note());
+    // The session is there after its end too, and it can start again.
+    assert!(!has_a_note());
 }

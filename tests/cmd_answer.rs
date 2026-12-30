@@ -53,7 +53,7 @@ fn the_answer_goes_whole_and_once_to_the_asker_alone() {
     let output = worker.run(&words).ok();
     let id = output.stdout.trim().strip_prefix("id=").unwrap().to_owned();
     let text = format!("--a heron\n{}\nat the pond", "x".repeat(500));
-    let _ = world.user(&["answer", &id, &text]).ok().says("`hand`");
+    let _ = world.user(&["answer", &id, &text]).ok();
     let expected = format!("[answer to {id} from the user]\nquestion: Which bird?\nanswer: {text}");
     assert_eq!(worker.wait_for_message("at the pond"), expected);
     never_within(A_MOMENT, "the answer again", || {
@@ -141,6 +141,10 @@ fn a_refused_answer_needs_no_number_of_a_message() {
     refused(
         world.user(&["answer", "d99", "1"]),
         "no question has the id",
+    );
+    refused(
+        world.user(&["answer", &open, " "]),
+        "the answer holds no text",
     );
     // This answer needs a number.
     let _ = world
@@ -383,4 +387,37 @@ fn an_authorization_takes_only_its_two_options() {
     let _ = world.user(&["answer", &id, "2"]).ok();
     let answer = one.wait_for_message("[answer to");
     assert!(answer.ends_with("\nanswer: 2, no"), "{answer}");
+}
+
+// VERIFIES program:output-fits-its-reader
+#[test]
+fn an_answer_tells_its_facts() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let id = agent.ask("Which way? id=d9");
+    let output = world.user(&["answer", &id, "1"]).ok();
+    let facts = output.stdout.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (!key.contains(' ')).then_some((key, value))
+    });
+    let facts: Vec<(&str, &str)> = facts.collect();
+    let keys: Vec<&str> = facts.iter().map(|(key, _)| *key).collect();
+    assert_eq!(
+        keys,
+        ["id", "question", "answer", "answered_at"],
+        "{output}"
+    );
+    assert_eq!(facts[0].1, id);
+    assert_eq!(facts[1].1, "Which way? id=d9");
+    assert!(facts[2].1.starts_with('1'), "{output}");
+    let form = "2026-12-28T09:12:00Z";
+    assert_eq!(facts[3].1.len(), form.len(), "{output}");
+
+    // A person gets the same facts in a layout, with the local time.
+    let id = agent.ask("Which door?");
+    let terminal = world.in_terminal(&["agents-army", "answer", &id, "2"]);
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    let shown = terminal.shows(&id).shows("`one`").shows("Which door?");
+    assert!(!shown.screen().contains("id="), "{}", shown.screen());
 }

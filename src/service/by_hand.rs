@@ -359,6 +359,25 @@ impl AllByHand {
         own.map(|(id, _)| *id).collect()
     }
 
+    /// The agents that wait for the user.
+    pub fn waiting(&self) -> Vec<(ProcessId, Wait)> {
+        let all = self.0.borrow();
+        let own = all
+            .iter()
+            .filter_map(|(id, kept)| Some((*id, kept.wait.clone()?)));
+        own.collect()
+    }
+
+    /// End the wait with this number. `state` follows it.
+    pub fn end_the_wait(&self, id: ProcessId, number: u64, state: State) {
+        if let Some(kept) = self.0.borrow_mut().get_mut(&id)
+            && kept.wait.as_ref().is_some_and(|wait| wait.number == number)
+        {
+            kept.wait = None;
+            kept.state = state;
+        }
+    }
+
     /// Take an event of the agent above a process, whatever else the report says. The
     /// result is that agent, where the event counts.
     pub fn take(

@@ -84,3 +84,27 @@ pub fn session_sockets(runtime: &Path) -> PathBuf {
 pub fn session_socket(runtime: &Path, session: &str) -> PathBuf {
     session_sockets(runtime).join(session).join("sock")
 }
+
+/// The name of the session that a socket belongs to.
+pub fn session_of_a_socket(socket: &Path) -> Option<&str> {
+    let is_one = socket.file_name()? == "sock";
+    let folder = socket.parent()?;
+    let above = folder.parent()?.file_name()?;
+    let name = folder.file_name()?.to_str()?;
+    (is_one && above == "sessions").then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_names_its_session() {
+        let runtime = Path::new("/run/user/1000/agents-army");
+        let own = session_socket(runtime, "worker-shop");
+        assert_eq!(session_of_a_socket(&own), Some("worker-shop"));
+        for other in ["/run/user.sock", "/run/one/sock", "sock", "/"] {
+            assert_eq!(session_of_a_socket(Path::new(other)), None, "{other}");
+        }
+    }
+}

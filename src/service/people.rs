@@ -8,7 +8,7 @@ use crate::adapters::state::StateError;
 use crate::domain::name::USER;
 use crate::domain::party::{Party, PartyId};
 use crate::domain::process::ProcessId;
-use crate::domain::session::{Session, State, Superior};
+use crate::domain::session::{Session, SessionId, State, Superior};
 
 pub struct People {
     pub sessions: Vec<Session>,
@@ -111,6 +111,11 @@ impl People {
     /// A party with its present name and rank. One that is gone keeps the last ones.
     pub fn now(&self, party: &Party) -> Party {
         self.present(&party.id).unwrap_or_else(|| party.clone())
+    }
+
+    /// The party of a session that is still in the records.
+    pub fn now_of(&self, id: &SessionId) -> Option<Party> {
+        self.present(&PartyId::Session(id.clone()))
     }
 
     pub fn session(&self, id: &PartyId) -> Option<&Session> {

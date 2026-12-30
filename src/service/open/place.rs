@@ -293,6 +293,14 @@ impl Screen {
         Ok((opened, warnings))
     }
 
+    /// The desktop where the window of a new tab stands now.
+    pub async fn desktop_of(&self, tab: &Opened) -> Option<String> {
+        let window = tab.desktop_window.as_ref()?;
+        let now = places::desktops(self.desktop.as_ref()).await.ok()??;
+        let own = now.windows.into_iter().find(|one| one.window == *window)?;
+        own.desktop
+    }
+
     async fn act(&self, tab: &Open) -> Result<Opened, Failure> {
         let opened = terminal::open(&self.open, tab).await;
         opened.map_err(|error| failed("terminal", &self.terminal.name, &error, NOT_OPENED))

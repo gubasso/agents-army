@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use super::process;
+use crate::domain::text::in_a_shell;
 
 /// The variables of a session, in the order of the alphabet.
 pub type Variables = BTreeMap<String, String>;
@@ -48,6 +49,11 @@ pub fn remove_the_marks_of_a_wrapper(variables: &mut Variables) {
 /// Start the login shell of the user, and take the variables that it gives to a
 /// program. A variable that is no UTF-8 is left out.
 pub async fn of_a_login() -> io::Result<Variables> {
+    of_a_login_within(LIMIT).await
+}
+
+/// The same with a limit of its own.
+pub async fn of_a_login_within(limit: Duration) -> io::Result<Variables> {
     let shell = env::var("SHELL")
         .ok()
         .filter(|shell| shell.starts_with('/'));
@@ -61,10 +67,15 @@ pub async fn of_a_login() -> io::Result<Variables> {
     }
     let home = env::var_os("HOME").filter(|home| !home.is_empty());
     command.current_dir(home.unwrap_or_else(|| "/".into()));
+    // The files of the shell can leave a `PATH` that finds no program at all.
+    let own = env::var("PATH").unwrap_or_default();
+    let cat = process::find_program("cat", &format!("{PATH}:{own}"));
+    let cat = cat.map_or_else(|| "cat".to_owned(), |file| file.display().to_string());
     // Each shell knows these two commands, and no value goes into the text.
-    let text = format!("echo '{MARK}'; exec cat /proc/self/environ");
+    let cat = in_a_shell(&[cat]);
+    let text = format!("echo '{MARK}'; exec {cat} /proc/self/environ");
     command.args(["-l", "-c", &text]);
-    let done = process::run(command, b"", LIMIT).await;
+    let done = process::run(command, b"", limit).await;
     let done = done.map_err(|error| {
         let why = format!("the login shell `{shell}` did not work: {error}");
         io::Error::new(error.kind(), why)

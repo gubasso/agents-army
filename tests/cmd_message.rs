@@ -864,7 +864,7 @@ fn only_a_text_of_the_user_brings_the_reminder() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "captain", &shop.dir);
-    let two = world.open("two", "worker", &shop.dir);
+    let two = world.open_under(&one, "two", "worker", &shop.dir);
     let _ = two.ask("Which way?");
     let _ = two.run(&["message", "one", "info: hello."]).ok();
     let _ = one.wait_for_message("info: hello.");
@@ -876,6 +876,25 @@ fn only_a_text_of_the_user_brings_the_reminder() {
     // An event with no text of the user has none either.
     one.wait_for_the_user(Wait::Permission);
     assert_eq!(count(&one, "agents-army inbox"), 1);
+}
+
+// VERIFIES questions:reminder-is-short
+#[test]
+fn a_captain_and_its_aide_get_the_reminder_and_a_worker_does_not() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "one", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "two", "worker", &shop.dir);
+    let aide = world.open_under(&captain, "aide-one-door", "aide", &shop.dir);
+    let id = worker.ask("Which way?");
+    let _ = world.user(&["assign", &id, "aide-one-door"]).ok();
+    let _ = aide.wait_for_message("Which way?");
+    aide.wait_until_idle();
+    for (agent, lines) in [(&captain, 1), (&aide, 1), (&worker, 0)] {
+        agent.start_turn("Go on.");
+        assert_eq!(count(agent, "1 item waits"), lines, "{:?}", agent.session());
+    }
 }
 
 // VERIFIES questions:reminder-is-short

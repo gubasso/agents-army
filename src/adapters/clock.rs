@@ -10,6 +10,12 @@ pub fn now() -> String {
     format!("{:.0}", Timestamp::now())
 }
 
+/// Whether a text is a time in the form of [`now`].
+pub fn is_a_time(text: &str) -> bool {
+    let own = text.parse::<Timestamp>();
+    own.is_ok_and(|own| format!("{own:.0}") == text)
+}
+
 /// A time of the file system in the form of [`now`], or `None` for one that no
 /// calendar holds.
 pub fn of(time: SystemTime) -> Option<String> {
@@ -33,4 +39,23 @@ pub fn local(time: &str) -> String {
             own.strftime("%Y-%m-%d %H:%M").to_string()
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_form_is_a_time() {
+        assert!(is_a_time(&now()));
+        assert!(is_a_time("2026-12-29T09:12:00Z"));
+        for other in [
+            "",
+            "2026-12-29",
+            "2026-12-29T09:12:00.5Z",
+            "2026-13-29T09:12:00Z",
+        ] {
+            assert!(!is_a_time(other), "{other}");
+        }
+    }
 }

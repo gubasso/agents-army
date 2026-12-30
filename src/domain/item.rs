@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::failure::{Failed, What};
 use super::question::Question;
 use super::text::visible;
 use super::wait::{Draft, Wait, WaitKind};
@@ -51,7 +52,10 @@ impl Item {
     /// The item of a session that waits.
     pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Self {
         let text = match wait.kind {
-            WaitKind::Events => format!("agents-army agent settings {agent}"),
+            // The agent takes new settings only at a start.
+            WaitKind::Events => format!(
+                "agents-army agent settings {agent}, and then agents-army restart {session}"
+            ),
             _ => session.to_owned(),
         };
         Self {
@@ -75,6 +79,25 @@ impl Item {
             title: visible(&format!("draft: {}", draft.text)),
             mark: None,
             since: draft.since.clone(),
+        }
+    }
+
+    /// The item of a failure. `session` is the present name.
+    pub fn failure(session: Option<String>, failed: &Failed) -> Self {
+        let What { command, error, .. } = &failed.what;
+        let command = if command.is_empty() {
+            String::new()
+        } else {
+            format!("{command}: ")
+        };
+        Self {
+            id: format!("w{}", failed.number),
+            kind: ItemKind::Stuck,
+            r#box: ItemBox::Inbox,
+            session,
+            title: visible(&format!("failure: {command}{error}")),
+            mark: None,
+            since: failed.first.clone(),
         }
     }
 
@@ -131,7 +154,8 @@ mod tests {
     fn a_wait_names_its_kind_and_its_text() {
         let title = |kind| Item::stuck("one", "ro\nbin", &wait(3, kind, "")).title;
         assert_eq!(title(WaitKind::Dialog), "dialog: one");
-        let settings = "events: agents-army agent settings ro\\nbin";
+        let settings = "events: agents-army agent settings ro\\nbin, \
+            and then agents-army restart one";
         assert_eq!(title(WaitKind::Events), settings);
     }
 

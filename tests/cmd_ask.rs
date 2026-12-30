@@ -422,6 +422,22 @@ fn a_question_with_a_missing_part_asks_nobody() {
     assert_eq!(world.pending(), [] as [Value; 0]);
 }
 
+// VERIFIES questions:question-carries-its-context
+#[test]
+fn an_agent_without_its_rank_asks_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let words = [&["ask", "Which way?", "--open"][..], &CONTEXT].concat();
+    let _ = world.user_in(&shop.dir, &words).refused();
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let name = world.unknown_session(&shop.dir);
+    let _ = agent
+        .run(&words)
+        .refused()
+        .error_says(&format!("agents-army adopt {name}"));
+    assert_eq!(world.pending(), [] as [Value; 0]);
+}
+
 // VERIFIES questions:authorization-names-one-action
 #[test]
 fn an_authorization_names_the_action_and_the_reason() {

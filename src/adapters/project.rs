@@ -18,6 +18,7 @@ pub struct Checkout {
     /// Whether `top` is a git folder, or the folder that holds a bare one. No
     /// session can work there.
     pub has_no_files: bool,
+    has_a_wrong_pointer: bool,
 }
 
 /// Where the main checkout of a repository is.
@@ -64,8 +65,21 @@ fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
     if !own.join("HEAD").is_file() {
         return Ok(None);
     }
-    let (shared, is_linked_worktree) = shared_by(&own)?;
-    let main = main_of(&shared)?;
+    let (mut shared, mut is_linked_worktree) = shared_by(&own)?;
+    let mut main = main_of(&shared)?;
+    let is_pointer = !is_git_folder && fs::canonicalize(&own)? != top.join(".git");
+    let named = read(&own.join("gitdir"))?.map(|named| own.join(named.trim()));
+    let named = named.and_then(|named| fs::canonicalize(named.parent()?).ok());
+    let counts = match &main {
+        _ if !is_pointer => true,
+        _ if is_linked_worktree => named.as_deref() == Some(top),
+        Main::At(main) => main == top,
+        Main::Nowhere | Main::Unknown => true,
+    };
+    if !counts {
+        (shared, is_linked_worktree) = (top.join(".git"), false);
+        main = Main::At(top.to_owned());
+    }
     let has_no_files = is_git_folder || (!is_linked_worktree && main == Main::Nowhere);
     Ok(Some(Checkout {
         top: top.to_owned(),
@@ -73,7 +87,18 @@ fn checkout_at(top: &Path) -> io::Result<Option<Checkout>> {
         shared,
         is_linked_worktree,
         has_no_files,
+        has_a_wrong_pointer: !counts,
     }))
+}
+
+/// The line about a project whose `.git` leads to a repository of another folder.
+pub fn wrong_pointer(root: Option<&Path>) -> Option<String> {
+    let checkout = checkout_at(root?).ok()??;
+    let git = checkout.top.join(".git").display().to_string();
+    let why = "its repository does not name this folder";
+    checkout
+        .has_a_wrong_pointer
+        .then(|| format!("the pointer `{git}` does not count, because {why}"))
 }
 
 /// The folder that all worktrees share, from the git folder of one checkout, and

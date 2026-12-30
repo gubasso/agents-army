@@ -1,6 +1,7 @@
 //! Rows for a person in a terminal, or for a program that reads lines.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal as _};
 
@@ -61,8 +62,27 @@ pub fn table(rows: &[Vec<Cell>]) -> String {
     if !is_for_a_person() {
         return lines(rows);
     }
-    let no_color = env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
-    columns(rows, !no_color)
+    columns(
+        rows,
+        has_color(
+            env::var_os("NO_COLOR").as_deref(),
+            env::var_os("TERM").as_deref(),
+        ),
+    )
+}
+
+/// Whether a terminal gets color. Without a name in `TERM`, nobody knows what it can
+/// show.
+fn has_color(no_color: Option<&OsStr>, term: Option<&OsStr>) -> bool {
+    no_color.is_none_or(OsStr::is_empty)
+        && term.is_some_and(|term| !term.is_empty() && term != "dumb")
+}
+
+/// The facts of a command for a program: one line `key=value` for each one. A fact that
+/// nobody knows has an empty value.
+pub fn facts(facts: &[(&str, &str)]) -> String {
+    let line = |(key, value): &(&str, &str)| format!("{key}={}\n", visible(value));
+    facts.iter().map(line).collect()
 }
 
 fn lines(rows: &[Vec<Cell>]) -> String {
@@ -105,6 +125,27 @@ fn columns(rows: &[Vec<Cell>], with_color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // VERIFIES program:output-fits-its-reader
+    #[test]
+    fn a_plain_console_gets_no_color() {
+        let has = |no_color: Option<&str>, term: Option<&str>| {
+            has_color(no_color.map(OsStr::new), term.map(OsStr::new))
+        };
+        assert!(has(None, Some("xterm")));
+        assert!(has(Some(""), Some("xterm")));
+        assert!(!has(Some("1"), Some("xterm")));
+        for term in [None, Some(""), Some("dumb")] {
+            assert!(!has(None, term), "{term:?}");
+        }
+    }
+
+    // VERIFIES program:output-fits-its-reader
+    #[test]
+    fn a_fact_is_one_line() {
+        let text = facts(&[("name", "one"), ("desktop", ""), ("answer", "a=b\nname=x")]);
+        assert_eq!(text, "name=one\ndesktop=\nanswer=a=b\\nname=x\n");
+    }
 
     #[test]
     fn a_table_has_columns_or_tabs() {

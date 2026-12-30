@@ -246,7 +246,8 @@ impl Messages {
         self.wake.notify_one();
     }
 
-    fn events_of(&self, id: &PartyId) -> u64 {
+    /// How many events of this agent arrived.
+    pub fn events_of(&self, id: &PartyId) -> u64 {
         self.events.borrow().get(id).copied().unwrap_or_default()
     }
 

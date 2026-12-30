@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use tokio::process::Command;
+
 use super::Service;
 use super::event::SOCKET;
 use super::sessions::failed;
 use crate::adapters::action::own_file;
-use crate::adapters::environment::Variables;
-use crate::adapters::folders::Folders;
+use crate::adapters::environment::{self, Variables};
+use crate::adapters::folders::{self, Folders};
 use crate::adapters::process;
 use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context, Key, Problem, nearest};
@@ -294,6 +296,31 @@ pub fn places_of(service: &Service, session: &Session) -> [(String, String); 3] 
         ("AGENTS_ARMY_SCRATCH", &scratch),
     ]
     .map(|(name, path)| (name.to_owned(), path.display().to_string()))
+}
+
+/// The process of a command that asks an agent or tells it something, beside its
+/// session. It works in the folder of the state, because in a project the agent would
+/// read the configuration of that project.
+pub fn beside_a_session(
+    service: &Service,
+    agent: &str,
+    session: Option<&Session>,
+    command: &[String],
+    mut env: Variables,
+) -> Result<Command, Failure> {
+    environment::remove_the_marks_of_a_wrapper(&mut env);
+    let program = find_program(agent, &command[0], &env, "The command did not start.")?;
+    // With a socket, the process is no agent that the user started by hand.
+    if let Some(session) = session {
+        env.extend(places_of(service, session));
+    } else {
+        let socket = folders::user_socket(&folders::runtime().unwrap_or_default());
+        env.insert(SOCKET.to_owned(), socket.display().to_string());
+    }
+    let mut start = Command::new(program);
+    start.args(&command[1..]).env_clear().envs(env);
+    start.current_dir(&service.folders.state);
+    Ok(start)
 }
 
 /// The file of the program that starts an agent, as a login shell finds it.

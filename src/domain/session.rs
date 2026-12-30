@@ -228,9 +228,19 @@ impl Session {
         self.process == Some(id) || self.first == Some(id)
     }
 
-    /// Whether the user works in this session: with the general, with its aides and
-    /// its colonels, and with each session directly under the user.
-    pub fn is_with_the_user(&self, sessions: &[Self]) -> bool {
+    /// Whether the user works with this session: with each one that leads or helps, and
+    /// with each session directly under the user.
+    pub const fn is_with_the_user(&self) -> bool {
+        matches!(self.superior, Superior::User)
+            || matches!(
+                self.rank,
+                Rank::General | Rank::Colonel | Rank::Captain | Rank::Aide
+            )
+    }
+
+    /// Whether the user sees a menu of this session: of the general, of its aides and
+    /// its colonels, and of each session directly under the user.
+    pub fn shows_its_menus(&self, sessions: &[Self]) -> bool {
         match &self.superior {
             Superior::User => true,
             Superior::Session(id) => {
@@ -396,7 +406,7 @@ mod tests {
 
     // VERIFIES questions:menus-only-where-the-user-works
     #[test]
-    fn the_user_works_only_with_the_top_and_its_helpers() {
+    fn a_menu_opens_only_at_the_top_and_at_its_helpers() {
         let sessions = [
             session("1", Rank::General, Superior::User, "/home"),
             session("2", Rank::Captain, under("1"), "/shop"),
@@ -407,11 +417,50 @@ mod tests {
             session("7", Rank::Worker, Superior::User, "/shop"),
             session("8", Rank::Aide, under("0"), "/shop"),
         ];
-        let with_the_user = sessions
-            .iter()
-            .filter(|one| one.is_with_the_user(&sessions));
-        let ids: Vec<&str> = with_the_user.map(|one| one.id.0.as_str()).collect();
+        let menus = sessions.iter().filter(|one| one.shows_its_menus(&sessions));
+        let ids: Vec<&str> = menus.map(|one| one.id.0.as_str()).collect();
         assert_eq!(ids, ["1", "3", "4", "7"]);
+    }
+
+    // VERIFIES questions:reminder-is-short
+    #[test]
+    fn the_user_works_with_each_one_that_leads_or_helps() {
+        let sessions = [
+            session("1", Rank::General, Superior::User, "/home"),
+            session("2", Rank::Captain, under("1"), "/shop"),
+            session("3", Rank::Colonel, under("1"), "/home"),
+            session("4", Rank::Aide, under("2"), "/shop"),
+            session("5", Rank::Lieutenant, under("2"), "/shop"),
+            session("6", Rank::Worker, under("2"), "/shop"),
+            session("7", Rank::Lieutenant, Superior::User, "/shop"),
+            session("8", Rank::Worker, Superior::User, "/shop"),
+        ];
+        let with_the_user = sessions.iter().filter(|one| one.is_with_the_user());
+        let ids: Vec<&str> = with_the_user.map(|one| one.id.0.as_str()).collect();
+        assert_eq!(ids, ["1", "2", "3", "4", "7", "8"]);
+    }
+
+    // VERIFIES questions:reminder-is-short
+    #[test]
+    fn a_session_is_below_each_one_on_its_way_up() {
+        let sessions = [
+            session("1", Rank::Captain, Superior::User, "/shop"),
+            session("2", Rank::Lieutenant, under("1"), "/shop"),
+            session("3", Rank::Worker, under("2"), "/shop"),
+            session("4", Rank::Worker, under("0"), "/shop"),
+            session("5", Rank::Worker, under("6"), "/shop"),
+            session("6", Rank::Lieutenant, under("5"), "/shop"),
+        ];
+        let below = |above: &str| -> Vec<&str> {
+            let above = SessionId(above.to_owned());
+            let below = sessions
+                .iter()
+                .filter(|one| is_below(&sessions, one, &above));
+            below.map(|one| one.id.0.as_str()).collect()
+        };
+        assert_eq!(below("1"), ["2", "3"]);
+        assert_eq!(below("2"), ["3"]);
+        assert_eq!(below("3"), [] as [&str; 0]);
     }
 
     // VERIFIES sessions:list-shows-the-real-state

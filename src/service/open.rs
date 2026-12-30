@@ -22,6 +22,7 @@ use super::{Caller, Service, agents, messages, questions};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
 use crate::adapters::processes::{self, Process, is_running};
+use crate::adapters::project::wrong_pointer;
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::message::{Delivery, Form, with_no_false_heading};
@@ -111,14 +112,14 @@ pub async fn open(
 
 /// How an opening ended without a failure.
 enum Ended {
-    Opened(Opened),
+    Opened(Box<Opened>),
     /// This session can take the order, and nothing opened.
     Fits(Box<Session>),
 }
 
 async fn answer(service: &Service, draft: &Draft<'_>, ended: Ended) -> Answer {
     match ended {
-        Ended::Opened(opened) => Ok(Reply::Opened(opened)),
+        Ended::Opened(opened) => Ok(Reply::Opened(*opened)),
         Ended::Fits(session) => fits(service, draft, &session).await,
     }
 }
@@ -184,6 +185,8 @@ fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
         instead_of: None,
         was_there: true,
         start: None,
+        conversation: None,
+        desktop: None,
         warnings,
     })
 }
@@ -205,10 +208,10 @@ fn open_here(
     // The caller keeps its process when it becomes the agent.
     let first = process_of(caller_pid, NOT_OPENED)?;
     let (session, start) = create(service, draft, &new, variables, Some(first))?;
-    Ok(Ended::Opened(Opened {
+    Ok(Ended::Opened(Box::new(Opened {
         start: Some(start),
         ..opened(&session, &new)
-    }))
+    })))
 }
 
 /// Make the session, and start its agent in a tab. `planned` tells which programs
@@ -233,20 +236,24 @@ async fn open_in_a_tab(
         service.sessions.change(&session.id, |session| {
             session.tab = Some(Tab {
                 terminal: screen.terminal().to_owned(),
-                window: tab.window,
-                id: tab.tab,
+                window: tab.window.clone(),
+                id: tab.tab.clone(),
             });
         })?;
-        Ok(warnings)
+        Ok((tab, warnings))
     });
-    drop(screen);
     match kept {
-        Ok(warnings) => {
+        Ok((tab, warnings)) => {
             let mut opened = opened(&session, &new);
+            opened.desktop = screen.desktop_of(&tab).await;
+            // The agent can start before the answer.
+            let now = service.sessions.one(&session.id).ok().flatten();
+            opened.conversation = now.and_then(|now| now.conversation);
             opened.warnings.extend(warnings);
-            Ok(Ended::Opened(opened))
+            Ok(Ended::Opened(Box::new(opened)))
         }
         Err(failure) => {
+            drop(screen);
             failed::give_up(service, &session).await;
             Err(failure)
         }
@@ -261,13 +268,16 @@ fn give_the_desktop(variables: &mut Variables, new: &New) {
 }
 
 fn opened(session: &Session, new: &New) -> Opened {
+    let pointer = wrong_pointer(new.home.project.as_deref());
     Opened {
         name: session.name.to_string(),
         dir: session.dir.display().to_string(),
         instead_of: new.home.instead_of.clone(),
         was_there: false,
         start: None,
-        warnings: new.warnings.clone(),
+        conversation: None,
+        desktop: None,
+        warnings: new.warnings.iter().cloned().chain(pointer).collect(),
     }
 }
 

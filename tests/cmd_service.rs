@@ -6,7 +6,7 @@
 mod support;
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use rustix::fs::Mode;
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
 use serde_json::Value;
-use support::{UserCommand, World, never_within, wait_for, wait_up_to};
+use support::{UserCommand, World, ignored_signals, never_within, wait_for, wait_up_to};
 
 /// Each file and folder that another user of the host can open.
 fn open_to_others(top: &Path) -> Vec<PathBuf> {
@@ -271,6 +271,141 @@ fn each_cause_that_stops_the_start_has_a_next_step() {
     start("agents-army");
 }
 
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_limit_of_time_ends_only_a_connection() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    // No socket takes this text at once.
+    let text = format!("{}the end", "x".repeat(900 * 1024));
+    let words = ["message", "one", "-"];
+    let _ = world.command(&words).stdin(&text).run().ok().says("m2");
+    let socket = world.runtime_dir().join("user.sock");
+    let start = Instant::now();
+    let connect = |request: &[u8]| {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.write_all(request).unwrap();
+        let limit = Some(Duration::from_secs(45));
+        stream.set_read_timeout(limit).unwrap();
+        stream
+    };
+    let mut half = connect(b"{");
+    let mut silent = connect(b"{\"show_message\": {\"id\": \"m2\"}}\n");
+    // The reader of this command takes nothing for a time above the limit.
+    let command = "agents-army message show m2 | { sleep 32; cat; } > ~/slow; \
+                   echo ${PIPESTATUS[0]} > ~/code";
+    let slow = agent.start_program(&["bash", "-c", command]);
+    assert!(!slow.ended());
+
+    let mut rest = Vec::new();
+    let end = half.read_to_end(&mut rest);
+    let is_closed = |kind| kind == ErrorKind::ConnectionReset;
+    assert!(end.map_or_else(|error| is_closed(error.kind()), |_| true));
+    assert_eq!(rest, [] as [u8; 0]);
+    let time = start.elapsed();
+    assert!((29..40).contains(&time.as_secs()), "{time:?}");
+    std::thread::sleep(Duration::from_secs(35).saturating_sub(start.elapsed()));
+    // The caller took nothing, so the service closed the connection.
+    let _ = silent.read_to_end(&mut rest);
+    assert!(
+        !rest.is_empty() && !rest.ends_with(b"\n"),
+        "{}",
+        String::from_utf8_lossy(&rest)
+    );
+    let _ = slow.wait().ok();
+    assert_eq!(world.read("~/code").trim(), "0");
+    assert!(world.read("~/slow").trim_end().ends_with("the end"));
+    let _ = world.user(&["list"]).ok();
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_session_with_too_many_connections_stops_only_itself() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &shop.dir);
+    let socket = one.env("AGENTS_ARMY_SOCKET").unwrap();
+    let held: Vec<UnixStream> = (0..32)
+        .map(|_| UnixStream::connect(socket).unwrap())
+        .collect();
+    let refusal = one.run(&["whoami"]).refused();
+    let _ = refusal.error_says("32 open connections");
+    let _ = one.run_with_stdin(&["event", "tool"], "{}").ok();
+    let _ = two.run(&["whoami"]).ok();
+    assert_eq!(world.pending(), [] as [serde_json::Value; 0]);
+    drop(held);
+    wait_for("place for a connection", || {
+        (one.run(&["whoami"]).code == 0).then_some(())
+    });
+    // The error of the event reaches the service without a request.
+    let limit = Duration::from_secs(20);
+    let title = wait_up_to(limit, "item of the event", || {
+        world
+            .pending()
+            .first()
+            .map(|item| item["title"].to_string())
+    });
+    assert!(title.contains("agents-army event tool"), "{title}");
+    assert!(title.contains("32 open connections"), "{title}");
+    never_within(Duration::from_millis(200), "second item", || {
+        (world.pending().len() != 1).then_some(())
+    });
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_large_request_changes_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let ask = |count: usize| {
+        let options: Vec<String> = (0..count).map(|one| format!("--option={one}")).collect();
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        agent.run(&[&["ask", "Which?", "--context=Any."][..], &options].concat())
+    };
+    let _ = ask(253).never_says("arguments");
+    let before = world.pending();
+    let _ = ask(254).ends_with(2).error_says("257 arguments");
+    assert_eq!(world.pending(), before);
+
+    let large = "x".repeat(16 * 1024 * 1024);
+    let output = agent.run_with_stdin(&["event", "tool"], &large).ok();
+    let _ = output.error_says("16 MiB").error_says("bytes");
+    assert_eq!(world.session("one")["state"], "idle");
+    // A caller that sends it on its own way gets the same answer.
+    let mut stream = UnixStream::connect(world.runtime_dir().join("user.sock")).unwrap();
+    let _ = stream.write_all(format!("{large}xx\n").as_bytes());
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    assert!(answer.contains("16 MiB"), "{answer}");
+}
+
+// VERIFIES scripts:script-environment-is-stated
+#[test]
+fn no_ignored_signal_reaches_a_program_of_the_service() {
+    let world = World::without_service();
+    world.service_ignores_signals();
+    world.start_service();
+    let look = "cat /proc/self/status > ~/\"seen-$1\"; exec claude \"$@\"";
+    world.install_shell_program("tool", look);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let _ = world.user(&["message", "one", "Go on."]).ok();
+    let status = wait_for("program that gives the message", || {
+        let text = fs::read_to_string(world.path("~/seen-queue")).ok()?;
+        text.contains("SigIgn").then_some(text)
+    });
+    assert_eq!(ignored_signals(&status), 0, "{status}");
+    // The service itself ends only by the signals that stop it.
+    let service = world.service.pid().unwrap();
+    support::signal(service, rustix::process::Signal::HUP);
+    let _ = world.user(&["list"]).ok();
+    assert_eq!(world.service.pid(), Some(service));
+}
+
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
 fn no_damaged_file_stops_the_service() {
@@ -451,8 +586,43 @@ fn a_lost_answer_repeats_a_look_and_never_a_change() {
     ]);
     let _ = start.ok().says("it runs");
     assert_eq!(count, 2);
+    let _ = world.open("wren", "worker", &shop.dir);
     // The service can have done it already.
-    let (change, count) = run(&["message", "robin", "a word"]);
-    let _ = change.ends_with(1).error_says("cannot be read");
+    let (change, count) = run(&["message", "wren", "info: a word"]);
+    let _ = change.ends_with(1).error_says("The request arrived whole");
     assert_eq!(count, 1);
+    let list = world.command(&["message", "list"]);
+    let list = list.env("AGENTS_ARMY_SOCKET", &real.display().to_string());
+    let sent = list.run().ok();
+    assert_eq!(sent.stdout.matches("a word").count(), 1, "{sent}");
+}
+
+/// How much memory the service holds, in MiB.
+fn memory_of_the_service(world: &World) -> usize {
+    let status =
+        fs::read_to_string(format!("/proc/{}/status", world.service.pid().unwrap())).unwrap();
+    let line = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
+    let size = line.unwrap().trim().trim_end_matches(" kB");
+    size.parse::<usize>().unwrap() / 1024
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn large_requests_wait_outside_the_memory() {
+    let world = World::new();
+    let socket = world.runtime_dir().join("user.sock");
+    let before = memory_of_the_service(&world);
+    // No request is whole yet.
+    let part = vec![b'x'; 15 * 1024 * 1024];
+    let streams: Vec<UnixStream> = (0..8)
+        .map(|_| {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            stream.write_all(&part).unwrap();
+            stream
+        })
+        .collect();
+    let _ = world.user(&["list"]).ok();
+    let held = memory_of_the_service(&world).saturating_sub(before);
+    drop(streams);
+    assert!(held < 40, "{held} MiB");
 }

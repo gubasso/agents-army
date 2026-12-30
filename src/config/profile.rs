@@ -180,7 +180,10 @@ mod tests {
         let is_gap = |whole: &str| words(profile, "cannot").iter().any(|gap| gap == whole);
         let has_menu = profile.get("tools").and_then(|tools| tools.get("menu"));
         let way = profile["message"]["way"].as_str().unwrap();
+        // The rest of a table that tells the state needs no word.
+        let has_status = profile.get("status").is_some();
         no_ability.contains(&path)
+            || (has_status && ["status.list", "status.live"].contains(&path))
             || whole.is_some_and(|(_, whole)| is_gap(whole))
             // Only the way `event` does not reach an idle session.
             || (path == "message.when_idle" && way != "event")

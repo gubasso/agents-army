@@ -39,6 +39,7 @@ struct OptionObject<'a> {
 
 /// Print the values of `config list` and `config get`.
 pub fn values(values: &Configured, as_json: bool) -> Result<(), Failure> {
+    super::warn(&values.warnings);
     if as_json {
         super::json(&list(values, false))
     } else {
@@ -48,6 +49,7 @@ pub fn values(values: &Configured, as_json: bool) -> Result<(), Failure> {
 
 /// Print the context, the values, and each mistake with its next step.
 pub fn check(values: &Configured, as_json: bool) -> Result<(), Failure> {
+    super::warn(&values.warnings);
     if as_json {
         return super::json(&list(values, true));
     }

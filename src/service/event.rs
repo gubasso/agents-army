@@ -93,14 +93,12 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
     let Some(profile) = profile else {
         return Reply::Nothing.into();
     };
-    let is_with_the_user = people
-        .session(to)
-        .is_none_or(|session| session.is_with_the_user(&people.sessions));
+    let is_with_the_user = people.session(to).is_none_or(Session::is_with_the_user);
     // The turn of a message of the program is no text of the user.
     let shows_the_reminder = event == Event::Prompt
         && is_with_the_user
         && !service.messages.is_a_text_of_the_program(to, report);
-    let reminder = shows_the_reminder.then(|| reminder(pending::count(service, people)));
+    let reminder = shows_the_reminder.then(|| reminder(pending::count(service, people, to)));
     let reminder = reminder.flatten();
     let length = |text: &String| text.chars().count();
     let more = reminder.as_ref().map_or(0, length);
@@ -207,7 +205,7 @@ fn take_of_a_session(
         .and_then(|profile| profile.wait_in(event, report));
     let opens_a_menu = event == Event::Tool && told == Some(WaitKind::Menu);
     let denial = profile
-        .filter(|_| opens_a_menu && !session.is_with_the_user(sessions))
+        .filter(|_| opens_a_menu && !session.shows_its_menus(sessions))
         .and_then(|profile| profile.denial(HOW_TO_ASK));
     // The menu does not open, so nobody waits.
     let told = told.filter(|_| denial.is_none());

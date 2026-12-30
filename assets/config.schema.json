@@ -396,14 +396,7 @@
           "items": {
             "type": "string"
           },
-          "default": [
-            "justfile",
-            "flake.nix",
-            ".envrc",
-            "Makefile",
-            "package.json",
-            "scripts/"
-          ],
+          "default": [],
           "x-accepted": "patterns in the syntax of gitignore"
         },
         "variables": {
@@ -426,14 +419,7 @@
       "default": {
         "jobs": 4,
         "command_timeout": "10m",
-        "watch": [
-          "justfile",
-          "flake.nix",
-          ".envrc",
-          "Makefile",
-          "package.json",
-          "scripts/"
-        ],
+        "watch": [],
         "variables": [
           "SSH_AUTH_SOCK",
           "DISPLAY",
@@ -527,6 +513,25 @@
             },
             "default": {},
             "x-word": "<rank>"
+          },
+          "run": {
+            "type": "object",
+            "properties": {
+              "watch": {
+                "description": "The files of this project whose changes show before a script starts.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "x-accepted": "patterns in the syntax of gitignore",
+                "x-default": "run.watch"
+              }
+            },
+            "additionalProperties": false,
+            "default": {}
           }
         },
         "additionalProperties": false

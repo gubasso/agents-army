@@ -43,10 +43,9 @@ fn an_aide_gets_the_whole_question_once() {
         .run(&["assign", "d99", "aide-chief-shop"])
         .refused()
         .says("d99");
-    let _ = worker.run(&["assign", &id, "aide-chief-shop"]).refused();
-    let _ = aide.run(&["assign", &id, "aide-chief-shop"]).refused();
 
-    let _ = captain
+    // The asker is not the superior of the aide.
+    let _ = worker
         .run(&["assign", &id, "aide-chief-shop"])
         .ok()
         .says("`aide-chief-shop`");
@@ -88,6 +87,38 @@ fn an_aide_gets_the_whole_question_once() {
 }
 
 // VERIFIES questions:helper-takes-a-question
+// VERIFIES messages:ended-receiver-is-reported
+#[test]
+fn an_aide_that_does_not_run_keeps_the_question_for_its_next_start() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("chief", "captain", &shop.dir);
+    let first = world.open_under(&captain, "aide-chief-one", "aide", &shop.dir);
+    let second = world.open_under(&captain, "aide-chief-two", "aide", &shop.dir);
+    let id = captain.ask("Which way?");
+    let _ = captain.run(&["assign", &id, "aide-chief-one"]).ok();
+    let _ = first.wait_for_message("Which way?");
+    second.end();
+    world.wait_for_session("aide-chief-two", "state", "ended");
+    let _ = first
+        .run(&["assign", &id, "aide-chief-two"])
+        .ok()
+        .says("`aide-chief-two` does not run");
+    let file = world.state_dir().join(format!("items/{id}.md"));
+    let file = std::fs::read_to_string(file).unwrap();
+    for name in ["aide-chief-one", "aide-chief-two"] {
+        assert!(
+            file.contains(&format!("`{name}` has the question now")),
+            "{file}"
+        );
+    }
+    let _ = captain
+        .run(&["assign", &id, "aide-chief-two"])
+        .refused()
+        .says("already");
+}
+
+// VERIFIES questions:helper-takes-a-question
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
 fn a_refused_question_for_an_aide_needs_no_number_of_a_message() {
@@ -122,12 +153,6 @@ fn a_refused_question_for_an_aide_needs_no_number_of_a_message() {
             "no session has the name",
         ),
         (&captain, &open, "worker-shop", "is no aide"),
-        (
-            &worker,
-            &open,
-            "aide-captain-shop-two",
-            "the superior of `aide-captain-shop-two`",
-        ),
         (&captain, &ended, "aide-captain-shop-two", "answered"),
         (&captain, &open, "aide-captain-shop-one", "already"),
     ] {

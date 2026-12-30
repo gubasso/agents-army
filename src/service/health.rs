@@ -12,7 +12,7 @@ use super::messages::WITHOUT_A_NUMBER;
 use super::open::{REMEMBERED, Remembered};
 use super::records::counter;
 use super::sessions::{FOLDER as SESSIONS, failed};
-use super::{Service, seen, stuck, tasks};
+use super::{Service, failures, seen, stuck, tasks};
 use crate::adapters::folders::{Folders, SCRATCH};
 use crate::adapters::history::History as Versions;
 use crate::adapters::{files, state};
@@ -61,6 +61,7 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     look.log(&folders.log_file());
     look.value::<u64>(Path::new(stuck::NUMBERS));
     look.value::<seen::Kept>(Path::new(seen::FILE));
+    look.value::<failures::Kept>(Path::new(failures::FILE));
     look.value::<Vec<Remembered>>(Path::new(REMEMBERED));
     look.records::<Message>("messages");
     look.records::<Question>("questions");
@@ -195,7 +196,10 @@ impl Look<'_> {
     /// The items for the editor of the user, and their history.
     async fn items(&mut self) {
         let folder = Path::new(items::FOLDER);
-        for name in self.names(folder) {
+        let known = self.found.damaged.len();
+        let names = self.names(folder);
+        let is_named = self.found.damaged.len() != known;
+        for name in names {
             let file = self.root.join(folder).join(name);
             if file.extension().is_some_and(|end| end == "md")
                 && files::read(&file, u64::MAX).is_err()
@@ -205,6 +209,11 @@ impl Look<'_> {
         }
         let folder = self.root.join(folder);
         let versions = folder.join(".git");
+        // The lock for a look needs the folder of the items too. Its own line tells that
+        // nobody can open it, and it says nothing against the history.
+        if is_named && fs::read_dir(&versions).is_ok() {
+            return;
+        }
         match Versions::is_readable(folder).await {
             Ok(true) => {}
             Ok(false) => self.report(&versions, None),

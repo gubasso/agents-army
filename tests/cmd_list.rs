@@ -8,7 +8,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use support::{AgentProfile, WIDE, World, wait_for};
+use support::{AgentProfile, WIDE, Wait, World, wait_for};
 
 // VERIFIES program:output-fits-its-reader
 #[test]
@@ -43,6 +43,8 @@ fn each_reader_gets_its_form() {
     };
     assert!(has_color(&[]));
     assert!(!has_color(&[("NO_COLOR", "1")]));
+    assert!(!has_color(&[("TERM", "")]));
+    assert!(!has_color(&[("TERM", "dumb"), ("LC_ALL", "C")]));
 
     let worker = world.session("worker-login");
     assert_eq!(worker["chain"], "captain-shop");
@@ -453,8 +455,8 @@ fn an_agent_that_outlives_its_session_stands_under_the_user() {
     // It works on as each other agent with no rank.
     agent.start_turn("Go on.");
     world.wait_for_session("agent-shop", "state", "working");
-    let _ = agent.run(&["ask", "Which?", "--context", "Any.", "--open"]);
-    assert_eq!(world.pending()[0]["session"], "agent-shop");
+    agent.wait_for_the_user(Wait::Permission);
+    let _ = world.wait_for_item("stuck", Some("agent-shop"));
     agent.end();
     agent.wait_for_the_end();
     assert_eq!(world.sessions(), [] as [serde_json::Value; 0]);
@@ -473,9 +475,9 @@ fn an_agent_of_another_service_stands_under_the_user() {
     assert_eq!(world.session(&name)["superior"], "user");
     // It works as each other agent with no rank.
     let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army"];
-    let ask = ["ask", "Which?", "--context", "Any.", "--open"];
-    let _ = agent.run_program(&[&words[..], &ask].concat()).ok();
-    assert_eq!(world.pending()[0]["session"], name);
+    let event = ["event", "needs_user"];
+    let _ = agent.run_program(&[&words[..], &event].concat()).ok();
+    let _ = world.wait_for_item("stuck", Some(&name));
 }
 
 // VERIFIES chain:unknown-session-stands-under-user

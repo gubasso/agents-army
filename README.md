@@ -51,6 +51,8 @@ target/debug/agents-army doctor agents         # each agent in use: its program,
 target/debug/agents-army pending               # each question and each session that waits for you, with the oldest one first
 ```
 
+A command of the program can also fail in a hook, where nobody sees its error. `pending` then shows this failure, and `log/service.log` in the state folder keeps it.
+
 With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default the editor that `EDITOR` names in your login shell, and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
 
 `list` also shows each agent that you started by hand. It has no rank, and it stands under you.
@@ -115,6 +117,16 @@ The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program
 target/debug/agents-army config options   # each key with its type, values, default, and meaning
 target/debug/agents-army config list      # each value in use, with its level and its line
 target/debug/agents-army doctor config    # each mistake, with its next step
+```
+
+A section `[projects."<path>"]` gives one project its own agent, its own options of the ranks, and its own `run.watch`. A key that this section lacks never comes from the section of another path. For the project `shop`, a key that the section `~/Projects/shop` lacks never comes from the section `*`:
+
+```toml
+[projects."~/Projects/shop"]
+agent = "codex-safe"
+
+[projects."~/Projects/shop".run]
+watch = ["justfile", ".envrc"] # this list alone counts for the project
 ```
 
 Each session gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./_docs/specs/SPEC-rules/interface-contract.md) states its form:

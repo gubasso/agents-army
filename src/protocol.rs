@@ -3,6 +3,8 @@
 //! A connection carries one request and one answer. Each of them is one line of
 //! JSON. Only after the text of a [`Request::Wait`], the caller sends a second line.
 
+use std::io::{self, Write};
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +12,7 @@ use crate::adapters::environment::Variables;
 use crate::adapters::files::Source;
 use crate::config::profile::agent::Settings;
 use crate::config::{Context, Problem, Reading};
+use crate::domain::check::{HostCheck, HostLook};
 use crate::domain::item::Item;
 use crate::domain::message::Status;
 use crate::domain::question::{Content, Decision, WantedAction};
@@ -39,12 +42,16 @@ pub enum Request {
     List { live: bool, dir: Option<String> },
     /// The agent profiles.
     Agents,
+    /// The checks of `doctor` that look at the host.
+    Look(HostLook),
     /// The settings that an agent needs.
     Settings { agent: String },
     /// The session that calls.
     Me,
     /// The items that wait for the user.
     Pending,
+    /// A command of the caller failed, and it has no terminal for its error.
+    Failed { command: String, error: String },
     /// The rules of a rank in one context.
     Rules { rank: Rank, context: Context },
     /// A message from the caller. The text is there, and no path.
@@ -106,6 +113,7 @@ impl Request {
             Self::Config { .. }
                 | Self::List { .. }
                 | Self::Agents
+                | Self::Look(_)
                 | Self::Settings { .. }
                 | Self::Me
                 | Self::Start { .. }
@@ -198,6 +206,7 @@ pub enum Reply {
     Place(ShownPlace),
     Sessions(Vec<Listed>),
     Agents(Vec<ListedAgent>),
+    HostChecks(Vec<HostCheck>),
     Rules(ShownRules),
     Settings(Settings),
     Me(Me),
@@ -211,7 +220,7 @@ pub enum Reply {
         /// The comments that the task file lost.
         gone: Vec<FileProblem>,
     },
-    Answered(Sent),
+    Answered(Answered),
     /// The first answer, which counts.
     AnsweredBefore(Decision),
     Assigned(Sent),
@@ -345,6 +354,14 @@ pub struct Sent {
     pub note: Option<String>,
 }
 
+/// The answer of the user, on its way to the session that asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub sent: Sent,
+    pub question: String,
+    pub decision: Decision,
+}
+
 /// A message of `message list`, with its fields in their order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedMessage {
@@ -374,6 +391,10 @@ pub struct Opened {
     /// Whether it ran before.
     pub was_there: bool,
     pub start: Option<Start>,
+    /// The conversation of its agent, where the agent told it already.
+    pub conversation: Option<String>,
+    /// The desktop of its window, where one is known.
+    pub desktop: Option<String>,
     /// What the caller has to know about a session that opened.
     pub warnings: Vec<String>,
 }
@@ -459,6 +480,7 @@ pub struct Configured {
     pub project: Option<String>,
     pub values: Vec<Reading>,
     pub problems: Vec<Problem>,
+    pub warnings: Vec<String>,
 }
 
 /// Why a command did not do its work.
@@ -535,6 +557,12 @@ pub fn encode(message: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     Ok(line)
+}
+
+/// As [`encode`], for a message that needs no copy in memory.
+pub fn encode_into(mut out: &mut dyn Write, message: &impl Serialize) -> io::Result<()> {
+    serde_json::to_writer(&mut out, message)?;
+    out.write_all(b"\n")
 }
 
 pub fn decode<T: DeserializeOwned>(line: &[u8]) -> serde_json::Result<T> {
