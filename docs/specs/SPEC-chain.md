@@ -157,15 +157,25 @@ Verify: `cargo nextest run --test acceptance -E 'test(=chain::unknown_session_st
 
 ### `chain:caller-is-session-or-user` — A caller is a session or the user
 
-When a call arrives, the program MUST treat it as a call of a session if it comes on the socket of that session or from a process inside a known agent, and otherwise as a call of the user.
+When a call arrives, the program MUST treat it as a call of a session if it comes on the socket of that session or from a process inside a known agent, as a call of nobody if the program cannot look at a process above the caller, and otherwise as a call of the user.
 
 An agent that the user started by hand counts as a session with no rank. A process that hides its agent, outside a sandbox, still counts as the user, except for a message and an answer, by `messages:unsure-sender-is-named`. The rule prevents mistakes there, and no attack. An agent that outlives its session counts as a session with no rank, and so does an agent that belongs to no session of this service. An agent that the program knew stays one until its process ends, also when its profile goes.
+
+A call of nobody changes nothing. Each command that depends on the caller ends with 1. Its error says that the program could not look at a process above it, and names the cause that the program knows, such as too many open files. The next step is the same command again, and `agents-army doctor service` where that fails too. Only a message still arrives, by `messages:unsure-sender-is-named`, and `agents-army event` ends with 0 as always. A process that ended, or that the host hides, is no such case, and a call on the socket of a session never is. An open dashboard stays the one of the user. `agents-army doctor` does not depend on the caller, and `agents-army service restart` looks itself, so both work while the service cannot look.
 
 #### Scenario: An agent that the user started by hand
 
 - GIVEN an agent outside the chain, and a waiting script
 - WHEN the agent runs `agents-army run --yes`
 - THEN the command fails, because no session starts a script
+
+#### Scenario: The service cannot look at a process
+
+- GIVEN a waiting script, an agent that the user started by hand, and a service with too many open files to look at a process
+- WHEN the agent runs `agents-army run --yes`, and the user runs `agents-army list` and then `agents-army doctor`
+- THEN the first two commands end with 1 and name the cause, the same command again, and `agents-army doctor service`, the script still waits, and `doctor` shows its checks
+- WHEN the service can look again, and the user runs `agents-army run --yes` in a terminal
+- THEN the script starts
 
 #### Scenario: A session in a sandbox
 

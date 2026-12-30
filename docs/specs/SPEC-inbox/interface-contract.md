@@ -12,6 +12,8 @@ The public interface of `SPEC-inbox.md`. Each entry serves the rule that its `Ru
 
 For a session, `agents-army pending` lists the items that `questions:reminder-is-short` counts for it.
 
+With an `<id>`, `agents-army inbox` opens the box that holds this item, also `Done`, with the item selected. It opens the tab of `--tab` when that tab holds the item, else the tab `all`. When no item has the id, no dashboard opens, and the command ends with 1 and one line that names the id. For a message between sessions or a handoff for a refresh, this line also names the command that shows it, such as `agents-army message show m42`. An `<id>` that is not a letter of the ids of the items with a number is a wrong use, and ends with 2.
+
 ## Keys
 
 The keys of a list and of a decision:
@@ -37,13 +39,26 @@ The keys of a list and of a decision:
 
 The name is the `<action>` of `inbox.keys.<action>`. The arrows, the numbers of the tabs, and the mouse always work as in the table.
 
+The last line shows at least the main keys of the selected item, each with a word for its action, such as `a answer`. It shows the key that counts, also one that the user set.
+
+| Selected item       | Main keys, by their names                                          |
+| ------------------- | ------------------------------------------------------------------ |
+| a decision          | `answer`, `edit`, and `submit` while the item holds an unsent edit |
+| a script            | `start`                                                            |
+| a stuck session     | `go`                                                               |
+| a failure           | `end`                                                              |
+| work after a reboot | `recover`                                                          |
+| a message           | `message`, `end`                                                   |
+
+While the list has the focus, `help` stands in the line, also with no item. Where the line is too narrow, it leaves out whole keys, and `help` last. What the line says about the focus comes first, by `board:keys-reach-only-one-target`.
+
 | Input                           | Keys                                                                                                                                                              |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a confirmation of the dashboard | `y` confirms at once, with no Enter. `n`, `esc`, and Enter refuse. Each other key does nothing                                                                    |
 | the answer after `a`            | the number of an option, or the text for an open question, in one line. Enter sends it with no confirmation, and on an empty line it sends nothing. `esc` cancels |
 | the filter after `/`            | the list narrows with each letter. Enter goes back to the list and keeps the filter, and `esc` clears it, also later from the list                                |
 
-`m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing. On an item of a stuck session or of a failure, `m` sends the message to the session that the item names. With no such session, it sends nothing and says so in one line.
+`m` sends the unsent edit of the item with no confirmation. With no such edit, it opens the item in the editor first, and sends the edit when the editor ends. The message is the text that the user added. If the edit also changed or removed text of the session, the message is the exact difference. An edit with no change sends nothing. On an item of a stuck session or of a failure, `m` sends the message to the session that the item names. With no such session, it opens no editor, sends nothing, and says so in one line. The same holds on each item whose session is in the archive, by `messages:unknown-receiver-is-refused`, also for the reply to a message. The message never goes to another session that has the name now. The line says that the session is in the archive, and names `agents-army resume` with its name where this command brings back that session. It stands beside the list, where the item shows, and the user sees it with no scroll. An unsent edit stays with the item, also after the session came back. If the session goes into the archive while the editor is open, `m` sends nothing when the editor ends, and the text stays as the unsent edit. An answer still waits, by `closing:prune-archives-ended-sessions`. To a session that ended and is not in the archive, `m` sends the message, and one line says that it does not run, by `messages:ended-receiver-is-reported`.
 
 ## File formats
 

@@ -188,7 +188,7 @@ For the first two cases, the same command with the same error text adds no secon
 
 For the third case, each session has at most one open item for all its failures, whatever their texts say. All agents that are no session share one more. Each further failure joins the open item, and no new notification shows. The title stays the cause of the first failure. The item in full shows the number of the failures, the first and the last one with their times, and the path of the log for the others.
 
-When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself. `agents-army event` and `agents-army message wait` then write the line into the log themselves and show no notification. When the service starts again, each such failure since it last ran counts for the item of its session.
+When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself. `agents-army event` and `agents-army message wait` then write the line into the log themselves and show no notification. An event of an agent that is no session writes no line then, by `service:missing-service-is-named`. When the service starts again, each such failure since it last ran counts for the item of its session.
 
 Where a sandbox closes the log, the command writes the line into the scratch folder of the session, and the service takes it from there at its start. The service reads only a plain file there, and follows no link. Each line counts as a failure of that session, whatever it says, and `inbox:text-is-shown-safely` holds for its text.
 
@@ -209,6 +209,12 @@ Where a sandbox closes the log, the command writes the line into the scratch fol
 - GIVEN the item of that failure, whose notification the user closed
 - WHEN the user chooses the entry of the menu again
 - THEN the notification shows again, and there is still one item
+
+#### Scenario: The user works on with no service
+
+- GIVEN an agent that the user started by hand, with the settings of the program, and a service that the user stopped
+- WHEN the agent runs `agents-army event` at a prompt
+- THEN the command ends at once with 0, the log gets no line, and the next start of the service shows no item for it
 
 #### Scenario: An event that the service cannot read
 
@@ -234,11 +240,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::failure_without_
 
 While a command waits for more than one second, the program MUST print what it waits for.
 
+A wait for an agent names its session and the reason, such as a turn that runs, a prompt, or the question for its state.
+
 #### Scenario: A turn that takes long
 
 - GIVEN a worker in a long turn
 - WHEN the user retires it
-- THEN the terminal shows that the command waits for the end of the turn
+- THEN the terminal names the worker, and shows that the command waits for the end of the turn
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::wait_says_what_it_waits_for)'`
 

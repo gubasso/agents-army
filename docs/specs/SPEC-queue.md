@@ -81,13 +81,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::yes_holds_the_uncl
 
 When the user runs `agents-army run` in a terminal, the program MUST show the scripts, ask once, start them on a yes, and wait until they end.
 
-Enter means no, and a no starts nothing. Another answer asks again, and after three of them nothing starts. Each line of output carries the name of its script. When a script needs input, it alone gets the keys until the user answered, and the others wait for their turn. Ctrl-C goes to the script that has the keys. Without one, it leaves the view, and the scripts run on. The command ends with 1 when, at its end, one of the scripts that it started ended in another way than `ok`, also after Ctrl-C left the view. Otherwise it ends with 0, also after a no, and when each script stayed back. With no terminal and no `--yes`, it starts nothing, says why, names `--yes`, and ends with 0.
+Enter means no, and a no starts nothing. Another answer asks again, and after three of them nothing starts. Each line of output carries the name of its script. When a script needs input, it alone gets the keys until the user answered, and the others wait for their turn. Ctrl-C goes to the script that has the keys. Without one, it leaves the view, and the scripts run on. The command ends with 1 when, at its end, one of the scripts that it started ended in another way than `ok`, also after Ctrl-C left the view. With a `<slug>` and no `--list`, it also ends with 1 when a named script did not wait at the start of the command, or did not end as `ok`, also after a no. The output names that script with the reason. Otherwise it ends with 0, and with no `<slug>` also after a no, and when each script stayed back. With no terminal and no `--yes`, it starts nothing, says why, and names `--yes`. It then ends with 0, or with 1 for a named script.
 
 #### Scenario: Two scripts, one of which fails
 
 - GIVEN two waiting scripts on a remote host
 - WHEN the user runs `agents-army run`, answers `y`, and one script fails
 - THEN both outputs carry their names, the summary shows both results, and the exit code is 1
+
+#### Scenario: A named script does not run
+
+- GIVEN `deploy`, whose file changed after its check
+- WHEN a program runs `agents-army run deploy --yes`
+- THEN nothing of `deploy` ran, the output says why, and the exit code is 1
 
 Verify: `cargo nextest run --test acceptance -E 'test(=queue::plain_terminal_runs_the_queue)'`
 

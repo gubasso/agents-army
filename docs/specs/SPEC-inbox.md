@@ -127,11 +127,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::edit_can_be_the_an
 
 When the user sends an edit as a message, the program MUST send it to the session and leave the question unanswered.
 
+To a session in the archive, the key sends nothing and says so, by the contract.
+
 #### Scenario: The user needs a number first
 
 - GIVEN the decision `d12`
 - WHEN the user sends the message `What does option 1 cost?`
 - THEN the session gets it, the task that waits for `d12` stays blocked, and the item is in `Sent`
+
+#### Scenario: The session is in the archive
+
+- GIVEN the open question `d12` of `worker-shop-1`, which a prune archived, and an unsent edit of the user in it
+- WHEN the user presses the message key
+- THEN nothing is sent, one line beside the list names `agents-army resume worker-shop-1`, and the item is still in `Drafts` with the edit
+- WHEN the user resumes the session, and presses the message key on this item again
+- THEN the session gets the edit, no editor opens, and the item is in `Sent`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=inbox::message_keeps_the_item_open)'`
 
@@ -139,13 +149,25 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::message_keeps_the_
 
 When the user or a session changes an item, the program MUST record the change with its author and its time, and show the history on request.
 
-The items are files in a git repository that the program owns. They never hold a text from the input line of an agent, by the contract.
+The items are files in a git repository that the program owns. Each change by the user or a session is a commit of its own, with its author and its time. A command reports the change as done when the change, its author, and its time are safe on the disk. The commit can follow later, in the order of the changes, also after the next start of the service. Until then, the change counts in each place that shows or reads the history. So a git that fails or is missing stops no question, no answer, and no other change of an item. It counts as failed work of the service, by `program:failure-without-a-screen-is-seen`, and a damaged history stays as it is, by `service:damaged-file-stops-only-itself`. If the change does not reach the disk, the command or the key fails with the cause, and the item stays as it was. A text that the user wrote in the editor stays as the unsent edit. Changes that the program itself makes, such as a stuck item, can share a commit. The items never hold a text from the input line of an agent, by the contract.
 
 #### Scenario: Who changed the options
 
 - GIVEN an item that its session changed after a message of the user
 - WHEN the user opens the history
 - THEN it shows both versions, their authors, and their times
+
+#### Scenario: The service is killed after a reply
+
+- GIVEN a session whose `agents-army reply` ended with 0, and the service that is killed a moment later
+- WHEN the user opens the history of this item after the new start
+- THEN it shows the reply with its author and its time
+
+#### Scenario: The history is damaged
+
+- GIVEN the open question `d12`, and a history that git cannot write
+- WHEN the user answers `d12`, and git can write the history again later
+- THEN the session gets the answer at once, one item names the cause, and the history then holds a commit with the answer, its author, and its time
 
 #### Scenario: The item of an unsent text ends
 
