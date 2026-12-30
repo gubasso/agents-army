@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -134,6 +135,8 @@ pub struct World {
     env: BTreeMap<String, String>,
     configuration: Mutex<Configuration>,
     boots: u32,
+    /// The socket of the window system, while one runs.
+    window_system: Option<UnixListener>,
 }
 
 impl World {
@@ -231,6 +234,7 @@ impl World {
                 agents: vec![entry("claude", &["claude"], "claude")],
             }),
             boots: 0,
+            window_system: None,
         };
         world.fill();
         world
@@ -452,6 +456,18 @@ impl World {
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {
         self.path("~/.local/state/agents-army")
+    }
+
+    /// Start a window system, which a new world does not have. A terminal such as
+    /// `kitty` opens a window only while one runs. No window comes from this one.
+    #[track_caller]
+    pub fn start_a_window_system(&mut self) {
+        let socket = self
+            .root
+            .path()
+            .join("run")
+            .join(&self.env["WAYLAND_DISPLAY"]);
+        self.window_system = Some(UnixListener::bind(socket).unwrap());
     }
 
     /// The folder of the sockets of the program.

@@ -1150,7 +1150,8 @@ const SLOW_KITTY: &str = "case $1 in --version) echo 'kitty 0.43.1'; exit 0;; @|
 fn a_first_tab_that_waits() -> (World, Project, UserRun, PathBuf) {
     // The host lets others read a new file, so the program has to close it.
     rustix::process::umask(Mode::from_raw_mode(0o022));
-    let world = World::new();
+    let mut world = World::new();
+    world.start_a_window_system();
     the_login_shell_sets_the_key(&world);
     world.install_command("monitor");
     world.install_command_that_ends("kitten", 1);

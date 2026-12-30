@@ -585,7 +585,8 @@ fn doctor_runs_on_a_broken_host() {
 /// A crash of the terminal left its socket, and no program listens there.
 #[track_caller]
 fn a_left_socket_of_kitty_is_no_failure() {
-    let world = World::new();
+    let mut world = World::new();
+    world.start_a_window_system();
     for name in ["kitty", "kitten"] {
         world.install_command_that_ends(name, 1);
     }
