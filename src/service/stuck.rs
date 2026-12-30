@@ -49,7 +49,6 @@ pub async fn watch_the_ends(service: Rc<Service>) {
                     return;
                 }
                 now.wait = None;
-                now.draft = None;
                 now.stray = None;
                 now.state = State::Ended;
             });

@@ -33,13 +33,17 @@ const GAPS: &[Gap] = &[
     ),
     gap("quiet", "its own notifications stay on in each rank"),
     gap(
+        "message.way",
+        "each message waits until the session reads it with `agents-army message show`",
+    ),
+    gap(
         "message.when_idle",
         "a message to an idle session waits for its next event",
     ),
     gap(
         "input_line",
-        "the program does not see a text that nobody sent, so it types no message, and asks the \
-         user before each close",
+        "the program does not see a text that nobody sent, so it asks the user before each \
+         close",
     ),
     gap(
         "started",

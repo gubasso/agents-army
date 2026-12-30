@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,6 +42,7 @@ pub struct Agent {
     waits: Waits,
     pub settings: Option<Settings>,
     pub version: Option<Version>,
+    #[serde(default)]
     message: Message,
     input_line: Option<String>,
     status: Option<Status>,
@@ -64,16 +64,15 @@ pub enum Way {
     Event,
     /// Through a command of the agent.
     Command,
-    /// Typed into the terminal.
-    Terminal,
     /// Printed by a command that waits in the background, whose end wakes the agent.
     Wait,
 }
 
 /// How a message arrives.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct Message {
-    way: Way,
+    /// Without it, the session reads each message itself.
+    way: Option<Way>,
     args: Option<Vec<String>>,
     when_idle: Option<Way>,
     longest: Option<usize>,
@@ -192,10 +191,11 @@ impl Agent {
         }
     }
 
-    /// The way of a message now. `a_turn_runs` is false also where nobody knows it.
-    pub fn way(&self, a_turn_runs: bool) -> Way {
+    /// The way of a message now, or `None` where the session reads each one itself.
+    /// `a_turn_runs` is false also where nobody knows it.
+    pub fn way(&self, a_turn_runs: bool) -> Option<Way> {
         match self.message.when_idle {
-            Some(way) if self.message.way == Way::Event && !a_turn_runs => way,
+            Some(way) if self.message.way == Some(Way::Event) && !a_turn_runs => Some(way),
             _ => self.message.way,
         }
     }
@@ -221,18 +221,6 @@ impl Agent {
     /// The answer to an event that denies a tool.
     pub fn denial(&self, reason: &str) -> Option<String> {
         Some(fill_json(self.tools.deny.as_ref()?, ("reason", reason)))
-    }
-
-    /// The text of the input line on a screen, or `None` where no line shows it.
-    pub fn unsent_text(&self, screen: &str) -> Option<String> {
-        let line = Regex::new(self.input_line.as_ref()?).ok()?;
-        let found = screen.lines().rev().find_map(|one| line.captures(one))?;
-        Some(found.get(1).map_or("", |text| text.as_str()).to_owned())
-    }
-
-    /// Whether the profile shows a wait for the user and an unsent text.
-    pub fn shows_when_to_type(&self) -> bool {
-        self.input_line.is_some() && self.reports(Event::NeedsUser)
     }
 
     /// How to read a conversation, where the profile tells who wrote an entry.
@@ -280,9 +268,11 @@ impl Agent {
         match ability {
             "resume" => self.resume.is_some(),
             "quiet" => !self.quiet.is_empty(),
-            // Each other way reaches an idle session.
+            "message.way" => self.message.way.is_some(),
+            // Each other way reaches an idle session, and with no way this is no gap of its
+            // own.
             "message.when_idle" => {
-                self.message.way != Way::Event || self.message.when_idle.is_some()
+                self.message.way != Some(Way::Event) || self.message.when_idle.is_some()
             }
             "message.answers.prompt" => self.message.answers.contains_key("prompt"),
             "message.answers.compacted" => self.message.answers.contains_key("compacted"),
@@ -332,10 +322,7 @@ impl Profile for Agent {
         field("quiet", Takes::List),
         field("version.lowest", Takes::Version),
         field("version.args", Takes::Arguments),
-        field(
-            "message.way",
-            Takes::OneOf(&["event", "command", "terminal"]),
-        ),
+        field("message.way", Takes::OneOf(&["event", "command"])),
         field("message.args", Takes::Arguments),
         field("message.answers.started", Takes::Text),
         field("message.answers.prompt", Takes::Text),
@@ -344,10 +331,7 @@ impl Profile for Agent {
         field("message.answers.turn_ended", Takes::Text),
         field("message.answers.ended", Takes::Text),
         field("message.answers.compacted", Takes::Text),
-        field(
-            "message.when_idle",
-            Takes::OneOf(&["command", "terminal", "wait"]),
-        ),
+        field("message.when_idle", Takes::OneOf(&["command", "wait"])),
         field("message.longest", Takes::Count),
         field("conversation.files", Takes::Path),
         field("conversation.context_tokens", Takes::TextOrList),
@@ -392,7 +376,6 @@ impl Profile for Agent {
     fn check(given: &mut Given<'_>) {
         given.must_have("start");
         given.must_have("process");
-        given.must_have("message.way");
         if given.is("message.way", "command") {
             given.needs("message.way", "message.args");
         } else if given.is("message.way", "event") {
@@ -449,7 +432,7 @@ mod tests {
     use super::*;
 
     /// The smallest right profile.
-    const SMALL: &str = "start = []\nprocess = [\"robin\"]\nmessage.way = \"terminal\"\n";
+    const SMALL: &str = "start = []\nprocess = [\"robin\"]\n# Nothing more.\n";
 
     fn agent(text: &str) -> Agent {
         read("robin.toml", text.as_bytes()).unwrap_or_else(|error| panic!("{error:?}"))
@@ -461,7 +444,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].1.contains("lowest, args"), "{found:?}");
         // Nobody can guess the name of a running agent.
-        let found = problems("start = []\nmessage.way = \"terminal\"\n");
+        let found = problems("start = []\n");
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].1.contains("`process`"), "{found:?}");
     }
@@ -604,31 +587,17 @@ mod tests {
         };
         let answers = "message.answers.prompt = \"{message}\"\n";
         let event = format!("message.way = \"event\"\n{answers}");
-        assert_eq!(ways(&event), (Way::Event, Way::Event));
-        let typed = format!("{event}message.when_idle = \"terminal\"\n");
-        assert_eq!(ways(&typed), (Way::Event, Way::Terminal));
+        assert_eq!(ways(&event), (Some(Way::Event), Some(Way::Event)));
+        let wait = format!("{event}message.when_idle = \"wait\"\n");
+        assert_eq!(ways(&wait), (Some(Way::Event), Some(Way::Wait)));
         let command = "message.way = \"command\"\nmessage.args = []\n";
-        assert_eq!(ways(command), (Way::Command, Way::Command));
+        let same = (Some(Way::Command), Some(Way::Command));
+        assert_eq!(ways(command), same);
         // The field is for the way `event` alone.
-        let both = format!("{command}message.when_idle = \"terminal\"\n");
-        assert_eq!(ways(&both), (Way::Command, Way::Command));
-    }
-
-    // VERIFIES messages:message-never-answers-a-prompt
-    #[test]
-    fn the_last_input_line_of_the_screen_counts() {
-        let robin = agent(&format!("{SMALL}input_line = '^> ?(.*)$'\n"));
-        let text = |screen: &str| robin.unsent_text(screen);
-        assert_eq!(
-            text("> old\n\n> please also\nready"),
-            Some("please also".to_owned())
-        );
-        assert_eq!(text("> old\n>"), Some(String::new()));
-        assert_eq!(text("nothing here"), None);
-        assert_eq!(agent(SMALL).unsent_text("> a"), None);
-        assert!(!robin.shows_when_to_type());
-        let more = "input_line = '^> ?(.*)$'\nevents.needs_user = \"wait\"\n";
-        assert!(agent(&format!("{SMALL}{more}")).shows_when_to_type());
+        let both = format!("{command}message.when_idle = \"wait\"\n");
+        assert_eq!(ways(&both), same);
+        assert_eq!(ways(""), (None, None));
+        assert_eq!(ways(answers), (None, None));
     }
 
     // VERIFIES agents:agents-stay-quiet
@@ -663,7 +632,9 @@ mod tests {
             ("input_line = '(a)(b)'", "one group"),
             ("resume = \"--continue\"", "a list of texts"),
             ("resume = [1]", "a list of texts"),
-            ("message.when_idle = \"event\"", "command, terminal, wait"),
+            ("message.when_idle = \"event\"", "command, wait"),
+            ("message.when_idle = \"terminal\"", "command, wait"),
+            ("message.way = \"terminal\"", "event, command"),
             ("tools.path = []", "a list of texts"),
             ("message.longest = 0", "a whole number from 1"),
             ("message.longest = \"9000\"", "a whole number from 1"),

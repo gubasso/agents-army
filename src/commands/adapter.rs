@@ -37,7 +37,6 @@ pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
             Kitty::Focus => input().and_then(|input| kitty::focus(&input)),
             Kitty::Close => input().and_then(|input| kitty::close(&input)),
             Kitty::Screen => input().and_then(|input| print(kitty::screen(&input)?)),
-            Kitty::Type => input().and_then(|input| kitty::enter(&input)),
         },
         AdapterCommand::Dwm(action) => match action {
             Dwm::Desktops => dwm::desktops().and_then(print),

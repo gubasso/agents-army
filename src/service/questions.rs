@@ -384,7 +384,7 @@ pub async fn answer(
     )
     .map_err(|error| failed(NOT_ANSWERED, &error))?;
     tasks::tell_the_owners(service);
-    let note = note(service, &people, &asker).await;
+    let note = note(service, &people, &asker);
     Ok(Reply::Answered(Answered {
         sent: Sent {
             id: id.to_owned(),
@@ -445,7 +445,7 @@ pub async fn assign(
         (by.name, at, "an aide has it"),
     )
     .map_err(|error| failed(NOT_ASSIGNED, &error))?;
-    let note = note(service, &people, &aide).await;
+    let note = note(service, &people, &aide);
     Ok(Reply::Assigned(Sent {
         id: id.to_owned(),
         to: aide.name,

@@ -435,6 +435,40 @@ fn a_text_above_the_size_of_an_argument_comes_with_an_event() {
     arrives_once(&agent, "the end.");
 }
 
+// VERIFIES messages:message-never-answers-a-prompt
+#[test]
+fn a_session_with_no_way_reads_each_message_itself() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").way(Way::OnlyShow));
+    let shop = world.project("shop");
+    let robin = open(&world, &shop.dir, "one", "robin");
+    let tab = world.terminal.tab_of("one");
+    tab.main().keys("blue harbor");
+    tab.main().shows("> blue harbor");
+    let says = "until `one` runs `agents-army message show`";
+    let _ = world
+        .user(&["message", "one", "The heron."])
+        .ok()
+        .says(says);
+    // No event carries it, and also no command that waits.
+    let wait = robin.start(&["message", "wait"], "");
+    robin.start_turn("Go on.");
+    robin.end_turn();
+    never_within(A_MOMENT, "the message", || {
+        (count(&robin, "The heron.") > 0 || wait.ended()).then_some(())
+    });
+    assert!(!is_delivered(&world, "The heron."));
+    let id = messages_of_the_user(&world)[0]["id"].clone();
+    let words = ["message", "show", id.as_str().unwrap()];
+    let _ = robin.run(&words).ok().says("The heron.");
+    assert!(is_delivered(&world, "The heron."));
+
+    let doctor = world.user(&["doctor", "agents"]);
+    let mut lines = doctor.stdout.lines();
+    let gap = lines.any(|line| line.contains("robin") && line.contains("`message.way`"));
+    assert!(gap, "{doctor}");
+}
+
 // VERIFIES messages:message-arrives-once
 #[test]
 fn an_answer_that_nobody_reads_delivers_no_message() {

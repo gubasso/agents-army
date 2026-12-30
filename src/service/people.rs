@@ -24,8 +24,6 @@ pub struct Receiver<'a> {
     /// The profile of the agent, where only one counts.
     pub profile: Option<&'a str>,
     pub state: State,
-    /// Whether an event of the agent arrived.
-    pub has_events: bool,
     pub conversation: Option<&'a str>,
     /// The process of the agent, where one is known.
     pub process: Option<ProcessId>,
@@ -149,7 +147,6 @@ impl People {
                 agent: Some(&session.agent),
                 profile: Some(&session.profile),
                 state: session.state,
-                has_events: session.has_events,
                 conversation: session.conversation.as_deref(),
                 process: session.process,
             });
@@ -163,7 +160,6 @@ impl People {
             agent: agent.entry.as_deref(),
             profile: agent.profile.as_deref(),
             state: agent.state,
-            has_events: agent.has_events,
             conversation: agent.conversation.as_deref(),
             process: Some(agent.id),
         })

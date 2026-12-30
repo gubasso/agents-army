@@ -356,7 +356,7 @@ jobs = 1
 command_timeout = "90s"
 variables = ["LANG"]
 [scripts.checks]
-"scope/needs-check" = "off"
+"command/left-behind" = "off"
 [projects."~/Projects/shop"]
 agent = "pi"
 ranks.captain.edits = true

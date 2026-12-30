@@ -9,7 +9,7 @@ use tokio::process::Command;
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep};
 
-use super::{End, texts, typing};
+use super::{End, texts};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::{process, processes};
 use crate::config::profile;
@@ -44,29 +44,33 @@ pub struct Pause {
 enum Next {
     /// This command gives it to the agent.
     Command(Vec<String>),
-    Terminal,
-    /// The end of the wait for the user.
-    TheUser,
     /// An event that the running turn brings.
     ThisTurn,
     AnEvent,
+    /// The session reads it itself.
+    ItsReader,
     /// Nothing. The waiting command of the agent takes it now.
     TheWait,
     /// The agent does not run.
     AStart,
 }
 
-async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
+fn next(service: &Service, people: &People, to: &PartyId) -> Next {
     let Some(receiver) = people.receiver(to) else {
         return Next::AStart;
     };
+    let own = receiver.profile;
+    let loaded = own.and_then(|own| profile::load::<Agent>(&service.folders, own));
+    let profile = loaded.and_then(|loaded| loaded.content.ok());
+    // A new start brings it no message either.
+    if profile.as_ref().is_some_and(|own| own.way(true).is_none()) {
+        return Next::ItsReader;
+    }
     let is_gone = receiver.process.is_some_and(|own| !processes::runs(own));
     if receiver.state == State::Ended || is_gone {
         return Next::AStart;
     }
-    let own = receiver.profile;
-    let loaded = own.and_then(|own| profile::load::<Agent>(&service.folders, own));
-    let Some(profile) = loaded.and_then(|loaded| loaded.content.ok()) else {
+    let Some(profile) = profile else {
         return Next::AnEvent;
     };
     let turn_runs = matches!(
@@ -74,18 +78,14 @@ async fn next(service: &Service, people: &People, to: &PartyId) -> Next {
         State::Starting | State::Working | State::Stuck
     );
     match profile.way(turn_runs) {
-        Way::Event if turn_runs => Next::ThisTurn,
-        Way::Wait if service.messages.has_a_wait(to) => Next::TheWait,
-        Way::Event | Way::Wait => Next::AnEvent,
-        Way::Command => {
+        None => Next::ItsReader,
+        Some(Way::Event) if turn_runs => Next::ThisTurn,
+        Some(Way::Wait) if service.messages.has_a_wait(to) => Next::TheWait,
+        Some(Way::Event | Way::Wait) => Next::AnEvent,
+        Some(Way::Command) => {
             let command = command_of(service, people, to, receiver, &profile);
             command.map_or(Next::AnEvent, Next::Command)
         }
-        Way::Terminal if !typing::can_type(service, receiver, &profile).await => Next::AnEvent,
-        Way::Terminal if receiver.state == State::Stuck => Next::TheUser,
-        // A prompt can open at each moment of a turn.
-        Way::Terminal if turn_runs => Next::ThisTurn,
-        Way::Terminal => Next::Terminal,
     }
 }
 
@@ -124,12 +124,12 @@ fn command_of(
 }
 
 /// What the sender learns about a message that does not arrive at once.
-pub async fn note(service: &Service, people: &People, to: &Party) -> Option<String> {
+pub fn note(service: &Service, people: &People, to: &Party) -> Option<String> {
     let name = &to.name;
-    match next(service, people, &to.id).await {
-        Next::Command(_) | Next::Terminal | Next::TheWait => None,
-        Next::TheUser => Some(format!(
-            "It waits until the user answered the prompt of `{name}`."
+    match next(service, people, &to.id) {
+        Next::Command(_) | Next::TheWait => None,
+        Next::ItsReader => Some(format!(
+            "It waits until `{name}` runs `agents-army message show`."
         )),
         Next::ThisTurn => Some(format!("It waits for the next event of `{name}`.")),
         Next::AnEvent => Some(format!(
@@ -149,9 +149,7 @@ pub async fn watch(service: Rc<Service>) {
             () = service.messages.wake.notified() => {}
             () = sleep(LOOK) => {}
         }
-        let receivers = service.messages.receivers_that_wait();
-        typing::forget_the_drafts(&service, &receivers);
-        for to in receivers {
+        for to in service.messages.receivers_that_wait() {
             if service.messages.takes(&to) {
                 spawn_local(give(service.clone(), to));
             }
@@ -208,7 +206,7 @@ async fn give(service: Rc<Service>, to: PartyId) {
 }
 
 /// What follows one hand-over.
-pub enum Step {
+enum Step {
     /// Another message can follow at once.
     GoOn,
     /// Nothing can go on now.
@@ -220,7 +218,6 @@ async fn give_the_next(service: &Service, to: &PartyId, variables: &mut Option<V
     if messages.stops.get() || messages.waiting(to).is_empty() {
         return Step::Pause(Some(Duration::ZERO));
     }
-    let events = messages.events_of(to);
     let people = match People::look(service) {
         Ok(people) => people,
         Err(error) => {
@@ -228,13 +225,10 @@ async fn give_the_next(service: &Service, to: &PartyId, variables: &mut Option<V
             return Step::Pause(None);
         }
     };
-    let command = match next(service, &people, to).await {
+    let command = match next(service, &people, to) {
         Next::Command(command) => command,
-        Next::Terminal => return typing::give(service, &people, to, events).await,
-        Next::AStart | Next::TheWait => return Step::Pause(None),
         // An event of the agent ends this pause.
-        Next::TheUser | Next::ThisTurn | Next::AnEvent => {
-            typing::look_at_the_draft(service, &people, to).await;
+        Next::AStart | Next::TheWait | Next::ItsReader | Next::ThisTurn | Next::AnEvent => {
             return Step::Pause(None);
         }
     };

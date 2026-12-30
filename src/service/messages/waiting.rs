@@ -170,8 +170,12 @@ impl<'a> Waiting<'a> {
         // The agent takes no more from this output than from the answer to an event. The
         // rest waits for the next one.
         let profile = profile::load::<Agent>(&self.service.folders, &session.profile);
+        let profile = profile.and_then(|loaded| loaded.content.ok());
+        // Without a way, the session reads each message itself.
+        if profile.as_ref().is_some_and(|own| own.way(true).is_none()) {
+            return None;
+        }
         let longest = profile
-            .and_then(|loaded| loaded.content.ok())
             .and_then(|profile| profile.longest_answer())
             .map(|longest| longest.saturating_sub(1));
         let size = (0, longest);

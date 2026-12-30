@@ -88,9 +88,7 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
             .wait
             .as_ref()
             .and_then(|wait| Item::stuck(name, &one.agent, wait));
-        let draft = one.draft.as_ref();
-        let draft = draft.and_then(|draft| Item::draft(name, draft));
-        for item in stuck.into_iter().chain(draft) {
+        if let Some(item) = stuck {
             add(item, PartyId::Session(one.id.clone()), Vec::new());
         }
     }
@@ -100,9 +98,7 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
             .wait
             .as_ref()
             .and_then(|wait| Item::stuck(name, &one.agent, wait));
-        let draft = one.draft.as_ref();
-        let draft = draft.and_then(|draft| Item::draft(name, draft));
-        for item in stuck.into_iter().chain(draft) {
+        if let Some(item) = stuck {
             add(item, PartyId::ByHand(one.id), Vec::new());
         }
     }

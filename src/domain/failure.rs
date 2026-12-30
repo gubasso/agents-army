@@ -129,7 +129,7 @@ pub fn is_of_the_settings(command: &str) -> bool {
 /// An item of failures that waits for the user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failed {
-    /// No wait, no draft, and no other item of failures has it. It is `None` until the item
+    /// No wait and no other item of failures has it. It is `None` until the item
     /// gets one.
     pub number: Option<u64>,
     pub group: Group,

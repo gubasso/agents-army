@@ -10,7 +10,7 @@ use super::party::Party;
 use super::process::ProcessId;
 use super::rank::Rank;
 use super::rule::Rule;
-use super::wait::{Draft, Wait};
+use super::wait::Wait;
 
 /// The record of a session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,8 +51,6 @@ pub struct Session {
     pub first: Option<ProcessId>,
     /// Why it waits for the user, in the state `stuck`.
     pub wait: Option<Wait>,
-    /// The unsent text that stops a message.
-    pub draft: Option<Draft>,
     /// What its agent got last.
     pub instructions: Instructions,
     /// The desktop that the user asked for. A later start in a tab takes it.
@@ -402,7 +400,6 @@ mod tests {
             has_events: false,
             process: None,
             wait: None,
-            draft: None,
             instructions: Instructions::default(),
             desktop: None,
             first: None,

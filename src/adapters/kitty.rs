@@ -26,14 +26,6 @@ pub struct Look {
     pid: u32,
 }
 
-/// The text for a part of a tab.
-#[derive(Debug, serde::Deserialize)]
-pub struct Typing {
-    #[serde(flatten)]
-    at: Look,
-    text: String,
-}
-
 /// The text on a part of a tab.
 #[derive(Debug, serde::Serialize)]
 pub struct Screen {
@@ -250,20 +242,6 @@ pub fn screen(input: &Look) -> Answer<Screen> {
     let text = instance.call("get-text", the_pane)?;
     let text = text.as_str().ok_or("kitty gave no text")?.to_owned();
     Ok(Screen { text })
-}
-
-pub fn enter(input: &Typing) -> Answer<()> {
-    let (instance, pane) = pane(&input.at)?;
-    let send = |text: &str, as_a_paste: &str| {
-        let input = json!({
-            "match": format!("id:{}", pane.id),
-            "data": format!("text:{text}"),
-            "bracketed_paste": as_a_paste,
-        });
-        instance.call("send-text", input).map(drop)
-    };
-    send(&input.text, "enable")?;
-    send("\r", "disable")
 }
 
 fn tab(window: &str, id: &str) -> Answer<(Instance, remote::Tab)> {

@@ -80,7 +80,7 @@ fn a_broken_profile_shows_its_mistake_and_the_others_stay() {
     let place = format!("robin.toml:{}: ", way + 1);
     let line = text.lines().find(|line| line.contains(&place));
     let line = line.unwrap_or_else(|| panic!("no `{place}` in {text}"));
-    for part in ["message.way", "event", "command", "terminal"] {
+    for part in ["message.way", "event", "command"] {
         assert!(line.contains(part), "no `{part}` in {line}");
     }
     let shop = world.project("shop");

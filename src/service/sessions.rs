@@ -91,21 +91,15 @@ impl Sessions {
         number.transpose().map_err(StateError::NoNumber)
     }
 
-    /// Give a number to the first wait or unsent text of a session that has none.
+    /// Give a number to the first wait of a session that has none.
     pub fn number_one(&self, number: u64) -> Result<Option<Numbered>, StateError> {
         for mut session in self.all()? {
             let (name, agent) = (session.name.to_string(), session.agent.clone());
-            let item = if let Some(wait) = session.wait.as_mut().filter(|one| one.number.is_none())
-            {
+            let wait = session.wait.as_mut();
+            let item = wait.filter(|one| one.number.is_none()).and_then(|wait| {
                 wait.number = Some(number);
                 Item::stuck(&name, &agent, wait)
-            } else {
-                let draft = session.draft.as_mut();
-                draft.filter(|one| one.number.is_none()).and_then(|draft| {
-                    draft.number = Some(number);
-                    Item::draft(&name, draft)
-                })
-            };
+            });
             if let Some(item) = item {
                 let changes = vec![Self::change_of(&session)?];
                 return Ok(Some(Numbered {

@@ -399,7 +399,6 @@ fn create(
         has_events: false,
         process: None,
         wait: None,
-        draft: None,
         instructions,
         desktop: draft.order.desktop.clone(),
         first,

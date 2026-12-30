@@ -48,7 +48,6 @@ mod tests {
             has_events: false,
             process: None,
             wait: None,
-            draft: None,
             instructions: Instructions::default(),
             desktop: None,
             first: None,

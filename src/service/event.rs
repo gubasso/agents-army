@@ -168,7 +168,7 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
     }
     if event == Event::TurnEnded
         && !handed.is_empty()
-        && profile.way(false) == Way::Wait
+        && profile.way(false) == Some(Way::Wait)
         && let PartyId::Session(id) = to
     {
         // The agent goes on with the text, so a waiting command gives it no other one.
@@ -306,7 +306,6 @@ fn take_of_a_session(
         }
         session.stray = stray.or_else(|| session.stray.take());
         if event == Event::Ended {
-            session.draft = None;
             session.stray = None;
         }
     })?;

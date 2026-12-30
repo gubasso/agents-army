@@ -28,7 +28,6 @@ pub enum Kitty {
     Focus,
     Close,
     Screen,
-    Type,
 }
 
 #[derive(Debug, Subcommand)]

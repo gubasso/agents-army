@@ -39,22 +39,6 @@ pub enum ActionError {
     Missing(String),
     #[error("the action `{0}` failed: {1}")]
     Failed(&'static str, String),
-    /// The action ended with these words of its own.
-    #[error("the action `{0}` failed: {1}")]
-    Told(&'static str, String),
-}
-
-impl ActionError {
-    /// The same error for an action whose words can hold a secret of the user.
-    pub fn without_the_words(self) -> Self {
-        match self {
-            Self::Told(action, _) => {
-                let why = "its own words can hold a text of the screen, so they stand nowhere";
-                Self::Failed(action, why.to_owned())
-            }
-            other => other,
-        }
-    }
 }
 
 /// Start the command of an action, and take what it prints.
@@ -159,11 +143,11 @@ async fn run(
     }
     let cause = String::from_utf8_lossy(&done.stderr);
     let cause = cause.trim();
-    Err(if cause.is_empty() {
-        failed(format!("`{program}` gave no cause"))
+    Err(failed(if cause.is_empty() {
+        format!("`{program}` gave no cause")
     } else {
-        ActionError::Told(action, cause.to_owned())
-    })
+        cause.to_owned()
+    }))
 }
 
 pub fn parse<T: DeserializeOwned>(action: &'static str, printed: &[u8]) -> Result<T, ActionError> {

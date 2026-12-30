@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::failure::{Failed, OneFailure};
 use super::question::Question;
 use super::text::visible;
-use super::wait::{Draft, Wait, WaitKind};
+use super::wait::{Wait, WaitKind};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -50,9 +50,6 @@ pub enum ItemBox {
     Sent,
 }
 
-/// The title of an item for an unsent text. No output of a command holds the text.
-const UNSENT: &str = "draft: unsent text in the input line";
-
 impl Item {
     /// The item of a session that waits, or `None` before it has a number.
     pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Option<Self> {
@@ -72,22 +69,6 @@ impl Item {
             title: visible(&format!("{}: {text}", wait.kind.name())),
             mark: None,
             since: wait.since.clone(),
-            last: None,
-        })
-    }
-
-    /// The item of a session whose input line holds a text that stops a message, or `None`
-    /// before it has a number.
-    pub fn draft(session: &str, draft: &Draft) -> Option<Self> {
-        let number = draft.number?;
-        Some(Self {
-            id: format!("w{number}"),
-            kind: ItemKind::Stuck,
-            r#box: ItemBox::Inbox,
-            session: Some(session.to_owned()),
-            title: UNSENT.to_owned(),
-            mark: None,
-            since: draft.since.clone(),
             last: None,
         })
     }
@@ -175,21 +156,6 @@ mod tests {
         let settings = "events: agents-army agent settings ro\\nbin, \
             and then agents-army restart one";
         assert_eq!(title(WaitKind::Events), settings);
-    }
-
-    // VERIFIES inbox:go-to-a-stuck-session
-    #[test]
-    fn a_draft_has_a_fixed_title() {
-        let draft = Draft {
-            number: Some(4),
-            since: String::new(),
-        };
-        let item = Item::draft("one", &draft).unwrap();
-        assert_eq!(
-            (&*item.id, &*item.title),
-            ("w4", "draft: unsent text in the input line")
-        );
-        assert_eq!(item.kind, ItemKind::Stuck);
     }
 
     // VERIFIES inbox:one-place-for-everything

@@ -27,4 +27,4 @@ Enforced by `messages:message-never-answers-a-prompt`.
 
 ## Status
 
-Accepted
+Superseded by [The program types no message](ADR-program-types-no-message.md).

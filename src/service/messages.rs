@@ -6,7 +6,6 @@
 //! away without a word, and no text arrives two times.
 
 mod delivery;
-mod typing;
 mod waiting;
 
 use std::cell::{Cell, RefCell};
@@ -54,7 +53,7 @@ pub struct Messages {
     without_a_number: Records<Message>,
     /// A message waits for a number.
     one_waits: Notify,
-    /// Who gets a message through a command or the terminal now.
+    /// Who gets a message through a command now.
     busy: RefCell<BTreeSet<PartyId>>,
     /// When the next try can start, after one that ended without a hand-over.
     pauses: RefCell<BTreeMap<PartyId, delivery::Pause>>,
@@ -296,7 +295,9 @@ pub fn for_an_event(
 ) -> (Vec<String>, Handed) {
     let messages = &service.messages;
     let is_busy = messages.busy.borrow().contains(to);
-    if is_busy || messages.stops.get() || profile.answer(event, "").is_none() {
+    // Without a way, the answers of the profile carry only the texts of the program itself.
+    let carries_one = profile.way(true).is_some() && profile.answer(event, "").is_some();
+    if is_busy || messages.stops.get() || !carries_one {
         return Default::default();
     }
     let mut numbers = messages.waiting(to);
@@ -416,7 +417,7 @@ pub async fn send(
     let id = messages
         .send_now(&service.sessions, message, Vec::new())
         .map_err(|error| failed(NOT_SENT, &error))?;
-    let note = note(service, &people, &to).await;
+    let note = note(service, &people, &to);
     Ok(Reply::Sent(Sent {
         id,
         to: to.name,

@@ -46,12 +46,6 @@ const OF_THE_DESKTOP: [&str; 4] = ["PATH", "DISPLAY", "XAUTHORITY", "DBUS_SESSIO
 const PROFILE: &str = r#"
 start = ["{rules}", "{message}"]
 process = ["agent"]
-
-[message]
-way = "event"
-
-[message.answers]
-prompt = "{message}"
 "#;
 
 /// The tab of the session is the only one in its window.

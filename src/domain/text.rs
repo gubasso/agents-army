@@ -68,14 +68,6 @@ pub fn lines_of(text: &str) -> String {
         .collect()
 }
 
-/// A text for the keyboard of another program. Only a line end and a tab stay of
-/// its control characters.
-pub fn to_type(text: &str) -> String {
-    let mut typed = lines_of(text);
-    typed.truncate(typed.trim_end_matches('\n').len());
-    typed
-}
-
 /// JSON with each control character in its strings as an escape. A reader gets the
 /// same values. JSON itself allows the ones from U+007F on, and a terminal can take
 /// one as a command.
@@ -102,14 +94,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-
-    // VERIFIES messages:message-never-answers-a-prompt
-    #[test]
-    fn a_typed_text_holds_no_key() {
-        let text = "a\tb\u{1b}[201~\r\u{3}\u{9b}\u{7f}\r\nc\n\n";
-        let typed = "a\tb\\u001b[201~\\r\\u0003\\u009b\\u007f\nc";
-        assert_eq!(to_type(text), typed);
-    }
 
     #[test]
     fn json_keeps_its_values_and_shows_no_control_character() {

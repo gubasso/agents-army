@@ -1,5 +1,4 @@
-//! The ids of what waits for the user with no question: a prompt, an unsent text, and
-//! failures. The program makes each of these items itself.
+//! The ids of what waits for the user with no question: a prompt and failures. The program makes each of these items itself.
 //!
 //! Such an item begins with no number. It gets the number in one change with its file and
 //! its version in the history. So the look for a lost number finds each number that an item
@@ -180,7 +179,6 @@ fn in_use(service: &Service) -> Result<BTreeSet<u64>, StateError> {
     all.extend(service.failures.numbers());
     for session in service.sessions.all()? {
         all.extend(session.wait.and_then(|wait| wait.number));
-        all.extend(session.draft.and_then(|draft| draft.number));
     }
     Ok(all)
 }

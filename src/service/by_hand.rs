@@ -28,7 +28,7 @@ use crate::domain::process::{
     Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
 };
 use crate::domain::session::{Event, Session, State};
-use crate::domain::wait::{Draft, Wait};
+use crate::domain::wait::Wait;
 
 /// The name of an agent that several profiles fit.
 const UNKNOWN: &str = "unknown";
@@ -51,10 +51,6 @@ pub struct ByHand {
     pub profiles: Vec<String>,
     pub state: State,
     pub wait: Option<Wait>,
-    /// The unsent text that stops a message.
-    pub draft: Option<Draft>,
-    /// Whether an event of the agent arrived.
-    pub has_events: bool,
     /// The id of the conversation, as its profile reads it.
     pub conversation: Option<String>,
     pub dir: PathBuf,
@@ -75,7 +71,6 @@ struct Kept {
     name: SessionName,
     state: State,
     wait: Option<Wait>,
-    draft: Option<Draft>,
     /// The process of the agent that sent its last event.
     sender: Option<ProcessId>,
 }
@@ -335,7 +330,6 @@ impl AllByHand {
                 name,
                 state: State::Unknown,
                 wait: None,
-                draft: None,
                 sender: None,
             });
             found.push(ByHand {
@@ -350,8 +344,6 @@ impl AllByHand {
                 profiles: counting,
                 state: own.state,
                 wait: own.wait.clone(),
-                draft: own.draft.clone(),
-                has_events: own.sender.is_some(),
                 dir,
                 project,
             });
@@ -388,15 +380,10 @@ impl AllByHand {
         let item = all.values().find_map(|kept| {
             let name = kept.name.as_str();
             let wait = kept.wait.clone().filter(|one| one.number.is_none());
-            let wait = wait.and_then(|wait| {
+            wait.and_then(|wait| {
                 let number = Some(number);
                 // Only a wait for a missing event names the agent, and this one sent an event.
                 Item::stuck(name, UNKNOWN, &Wait { number, ..wait })
-            });
-            wait.or_else(|| {
-                let draft = kept.draft.clone().filter(|one| one.number.is_none())?;
-                let number = Some(number);
-                Item::draft(name, &Draft { number, ..draft })
             })
         });
         item.map(|item| Numbered {
@@ -411,8 +398,7 @@ impl AllByHand {
         let mut all = self.0.borrow_mut();
         let free = all.values_mut().find_map(|kept| {
             let wait = kept.wait.as_mut().map(|wait| &mut wait.number);
-            let draft = kept.draft.as_mut().map(|draft| &mut draft.number);
-            wait.into_iter().chain(draft).find(|one| one.is_none())
+            wait.filter(|one| one.is_none())
         });
         if let Some(free) = free {
             *free = Some(number);
@@ -422,25 +408,8 @@ impl AllByHand {
     /// The number of each item.
     pub fn numbers(&self) -> Vec<u64> {
         let all = self.0.borrow();
-        let own = all.values().flat_map(|kept| {
-            let wait = kept.wait.as_ref().and_then(|wait| wait.number);
-            [wait, kept.draft.as_ref().and_then(|draft| draft.number)]
-        });
-        own.flatten().collect()
-    }
-
-    /// Change the unsent text of an agent that still runs.
-    pub fn change_draft(&self, id: ProcessId, new: impl FnOnce(Option<&Draft>) -> Option<Draft>) {
-        if let Some(kept) = self.0.borrow_mut().get_mut(&id) {
-            kept.draft = new(kept.draft.as_ref());
-        }
-    }
-
-    /// The agents whose input line holds a text that stops a message.
-    pub fn with_a_draft(&self) -> Vec<ProcessId> {
-        let all = self.0.borrow();
-        let own = all.iter().filter(|(_, kept)| kept.draft.is_some());
-        own.map(|(id, _)| *id).collect()
+        let waits = all.values().filter_map(|kept| kept.wait.as_ref());
+        waits.filter_map(|wait| wait.number).collect()
     }
 
     /// The agents that wait for the user.
