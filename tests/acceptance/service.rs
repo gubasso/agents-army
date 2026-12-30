@@ -1007,6 +1007,20 @@ fn starts(world: &World) -> BTreeMap<PathBuf, String> {
         .collect()
 }
 
+/// The waiting file whose path stands in a command, with its content. Several starts
+/// can wait at one time, and the names of their files tell nothing.
+#[track_caller]
+fn start_in(world: &World, command: &[String]) -> (PathBuf, String) {
+    let waiting = starts(world);
+    let names: Vec<PathBuf> = waiting.keys().cloned().collect();
+    let mut waiting = waiting.into_iter();
+    let start = waiting.find(|(path, _)| {
+        let path = path.to_str().unwrap();
+        command.iter().any(|word| word.contains(path))
+    });
+    start.unwrap_or_else(|| panic!("no waiting file of {names:?} stands in {command:?}"))
+}
+
 /// Open the first captain of a project. Each start of this opening is over, also the
 /// one of the first tab with the programs of the user.
 #[track_caller]
@@ -1132,9 +1146,11 @@ fn a_start_goes_with_its_opening() {
 
 /// A `kitty` that opens its window only when the test removes `~/hold`. With
 /// `~/broken`, it ends then with no window. Else it runs the command of its first
-/// tab and writes the exit code to `~/end`. It answers no remote control.
+/// tab and writes the exit code to `~/end`. Its arguments stand in `~/asked`. It
+/// answers no remote control.
 const SLOW_KITTY: &str = "case $1 in --version) echo 'kitty 0.43.1'; exit 0;; @|+*) exit 1;; esac\n\
-    echo 1 > ~/asked\n\
+    printf '%s\\0' \"$@\" > ~/asked.new\n\
+    mv ~/asked.new ~/asked\n\
     while [ -e ~/hold ]; do sleep 0.05; done\n\
     [ -e ~/broken ] && exit 1\n\
     while [ $# -gt 0 ]; do\n\
@@ -1160,11 +1176,10 @@ fn a_first_tab_that_waits() -> (World, Project, UserRun, PathBuf) {
     let shop = world.project("shop");
     world.write("~/hold", "");
     let open = world.command(&["open", "captain"]).dir(&shop.dir).start();
-    wait_for("start of `kitty`", || {
-        world.path("~/asked").exists().then_some(())
-    });
-    let waiting = starts(&world);
-    let file = waiting.into_keys().next().expect("no file of the start");
+    let asked = world.path("~/asked");
+    let asked = wait_for("start of `kitty`", || fs::read_to_string(&asked).ok());
+    let command: Vec<String> = asked.split('\0').map(str::to_owned).collect();
+    let (file, _) = start_in(&world, &command);
     assert_eq!(open_to_others(&world.runtime_dir()), Vec::<PathBuf>::new());
     (world, shop, open, file)
 }
@@ -1262,16 +1277,14 @@ fn a_tab_takes_only_a_start_that_waits() {
     let opening = world.hold_the_next_opening(true);
     let open = world.command(&OPENS_A_WORKER).dir(&shop.dir).start();
     opening.wait_until_it_starts();
-    let waiting = starts(&world);
-    let (file, content) = waiting.first_key_value().expect("no file of the start");
-
     // The command of the tab, from the request to the terminal.
     let mut requests = world.actions_of("lark").into_iter();
     let (_, request) = requests.rfind(|(action, _)| action == "open").unwrap();
     let command: Vec<String> = serde_json::from_value(request["commands"][0].clone()).unwrap();
-    let names_it = |word: &String| Path::new(word).file_name() == file.file_name();
+    let (file, content) = &start_in(&world, &command);
+    let names_it = |word: &String| Path::new(word) == file.as_path();
     let place = command.iter().rposition(names_it);
-    let place = place.unwrap_or(command.len() - 1);
+    let place = place.unwrap_or_else(|| panic!("no word of its own for {file:?} in {command:?}"));
     // It works for each caller, so a session and the user get the same answer.
     let starts_nothing = |command: &[String]| {
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
