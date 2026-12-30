@@ -170,21 +170,20 @@ fn runs_exactly_as_checked() {
     nothing_ran();
 
     // The checks run again, so a stricter configuration holds the script.
-    let force: &[&str] = &["git", "push", "--force", "origin", "HEAD:refs/heads/login"];
-    world.configure("[scripts.checks]\n\"safety/force-push\" = \"off\"\n");
-    let _ = send(&worker, "push-by-force", &[], &steps(&[force])).ok();
+    let behind: &[&str] = &["setsid", "destroy"];
+    world.configure("[scripts.checks]\n\"command/left-behind\" = \"off\"\n");
+    let _ = send(&worker, "leave-it-behind", &[], &steps(&[behind])).ok();
     world.configure("");
-    let _ = run(&world, "push-by-force").refused();
-    let held = record(&world, "push-by-force");
+    let _ = run(&world, "leave-it-behind").refused();
+    let held = record(&world, "leave-it-behind");
     assert_eq!(held["state"], "held", "{held}");
     let reason = held["reason"].as_str().unwrap();
-    assert!(reason.contains("safety/force-push"), "{held}");
-    assert_eq!(shop.git(&["ls-remote", "origin", "refs/heads/login"]), "");
+    assert!(reason.contains("command/left-behind"), "{held}");
 
-    let _ = worker.wait_for_message("safety/force-push");
+    let _ = worker.wait_for_message("command/left-behind");
     let _ = run(&world, "push-login").refused();
     never_within(Duration::from_secs(1), "another message", || {
-        [("push-login", 1), ("push-by-force", 1), ("read-first", 0)]
+        [("push-login", 1), ("leave-it-behind", 1), ("read-first", 0)]
             .into_iter()
             .find(|(slug, count)| messages_with(&worker, slug) != *count)
     });
@@ -194,15 +193,23 @@ fn runs_exactly_as_checked() {
     // With `--yes`, the version that waits at the start of the command counts.
     let _ = send(&worker, "read-first", &[], &steps(&[&["push", "docs"]])).ok();
     let _ = run(&world, "read-first").ok();
-    // The program runs its copy of a file that is gone.
+    // A file that is gone holds the script, and the copy of the program does not
+    // take its place.
     fs::write(&file, steps(&[&["push", "a copy"]])).unwrap();
     let new = ["script", "new", "push-a-copy", "push.yaml"];
     let _ = worker.run(&new).ok();
     fs::remove_file(&file).unwrap();
-    let _ = run(&world, "push-a-copy").ok();
+    let _ = run(&world, "push-a-copy").refused();
+    assert_eq!(state(&world, "push-a-copy"), "held");
+    let _ = worker.wait_for_message("push-a-copy");
+    let _ = run(&world, "push-a-copy").refused();
+    never_within(Duration::from_secs(1), "another message", || {
+        let count = messages_with(&worker, "push-a-copy");
+        (count != 1).then_some(count)
+    });
     let pushes = world.command_starts("push");
     let words: Vec<&str> = pushes.iter().map(|push| push.argv()[1].as_str()).collect();
-    assert_eq!(words, ["docs", "a copy"]);
+    assert_eq!(words, ["docs"]);
     assert!(world.command_starts("destroy").is_empty());
 }
 
@@ -220,7 +227,7 @@ fn a_changed_copy_is_held(world: &World, worker: &Agent) {
     let copy = copy_of(world, &id, "steps.yaml");
     assert_eq!(fs::read_to_string(&copy).unwrap(), text);
     fs::write(&copy, text.replace("crown-jewels", "crown-of-tin")).unwrap();
-    let _ = run(world, "push-the-copy").refused();
+    let _ = run(world, "push-the-copy").refused().says("push-the-copy");
     let held = record(world, "push-the-copy");
     assert_eq!(held["state"], "held", "{held}");
     let reason = held["reason"].as_str().unwrap();
@@ -356,8 +363,8 @@ fn script_is_shown_before_the_start() {
          - run: [send, --stdin]\n    input: token\n"
     );
     let _ = send(&other, "rotate-token", &[], &rotate).ok();
-    let push = "# agents-army: allow safety/no-verify the hooks ran by hand";
-    let text = steps(&[&["git", "push", "--no-verify"]]);
+    let push = "# agents-army: allow command/left-behind the step waits for it";
+    let text = steps(&[&["setsid", "--wait", "send", "the cart"]]);
     let text = text.replace("steps:\n", &format!("steps:\n  {push}\n"));
     // The finding goes to stderr, so the id stands alone.
     let sent = send(&worker, "push", &["--reason", "Push the cart."], &text).ok();
@@ -395,14 +402,14 @@ fn script_is_shown_before_the_start() {
         assert!(place("deploy") > place("push"), "{text}");
         for part in [
             "Push the cart.",
-            "safety/no-verify",
-            "the hooks ran by hand",
+            "command/left-behind",
+            "the step waits for it",
             "Count the birds.",
         ] {
             assert!(text.contains(part), "no `{part}` in {text}");
         }
         for command in [
-            &["git", "push", "--no-verify"][..],
+            &["setsid", "--wait", "send", "the cart"][..],
             &["send", "a site"],
             &["send", "heron"],
             &["send", "--stdin"],
@@ -774,7 +781,7 @@ fn a_folder_with_no_possible_check_says_so(world: &World, shop: &Project, worker
         assert_eq!(terminal.wait_for_the_end(), 1);
         assert_eq!(state(world, slug), "waiting");
         // A run with no question starts no such script.
-        let _ = run(world, slug).refused();
+        let _ = run(world, slug).refused().says(slug);
         assert_eq!(state(world, slug), "waiting");
     }
 }
@@ -1100,8 +1107,8 @@ fn one_of_each_state(world: &World, worker: &Agent, number: u32) {
     send_with(&name("withdrawn"), &[], &good);
     let _ = worker.run(&["script", "withdraw", &name("withdrawn")]).ok();
     let held = name("held");
-    world.configure("[scripts.checks]\n\"safety/no-verify\" = \"off\"\n");
-    send_with(&held, &[], &steps(&[&["git", "commit", "--no-verify"]]));
+    world.configure("[scripts.checks]\n\"command/left-behind\" = \"off\"\n");
+    send_with(&held, &[], &steps(&[&["setsid", "good"]]));
     world.configure("");
     let _ = run(world, &held).refused();
     let running = name("running");
@@ -1132,9 +1139,10 @@ fn withdrawn_script_is_skipped() {
         ("held", true, true, false),
         ("running", false, false, false),
         ("ok", false, false, true),
+        // A new version of the failed script takes the block away.
+        ("blocked", true, false, true),
         ("failed", true, false, true),
         ("interrupted", true, false, true),
-        ("blocked", true, false, true),
         ("withdrawn", true, false, true),
     ];
     // The first script of each state gets each `no` and then a new version, and
@@ -1159,8 +1167,8 @@ fn withdrawn_script_is_skipped() {
         if sends {
             let sent = id_of(&output.ok());
             assert_eq!(record(&world, &first)["id"], sent, "{first}");
-            // Only a withdrawn script has no new version.
-            assert_eq!(id == sent, name != "withdrawn", "{first}: {id}, {sent}");
+            // A new version keeps the id.
+            assert_eq!(id, sent, "{first}");
             assert_eq!(state(&world, &first), "waiting", "{first}");
         } else {
             let output = output.refused();

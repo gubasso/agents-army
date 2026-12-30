@@ -33,6 +33,15 @@ pub async fn environment(limit: Duration) -> io::Result<String> {
     Err(io::Error::other(format!("`systemctl` failed: {cause}")))
 }
 
+/// Whether the systemd of the user answers within this time. It must run outside of each
+/// async code.
+pub fn answers(limit: Duration) -> bool {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    runtime.is_ok_and(|runtime| runtime.block_on(environment(limit)).is_ok())
+}
+
 /// Whether a list with one variable in each line holds one of a desktop. An empty
 /// value is none.
 fn names_a_desktop(list: &str) -> bool {

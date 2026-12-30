@@ -3,18 +3,25 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::param::clock_ticks_per_second;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use rustix::time::{ClockId, clock_gettime};
+use tokio::sync::oneshot;
+use tokio::time::sleep;
 
 use crate::domain::process::ProcessId;
+
+/// The folder with an entry for each process.
+const PROC: &str = "/proc";
 
 /// The time of a new file and the one of a process come from clocks with steps of up to
 /// ten milliseconds.
@@ -27,6 +34,8 @@ pub struct Process {
     pub parent: u32,
     /// When it started, in ticks after the start of the computer.
     pub started: u64,
+    /// It is empty where nobody can read it, and for a moment while the process becomes
+    /// another program.
     pub command: Vec<String>,
 }
 
@@ -45,54 +54,108 @@ pub fn id_of_the_boot() -> Option<String> {
     Some(id.trim().to_owned())
 }
 
-/// Each process of this user that has a command line, by its id.
+/// What a look at one process gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Look {
+    Runs(Process),
+    /// The system does not know it any more, or only its entry is left.
+    Ended,
+    /// The look failed for this cause, so the process counts as alive.
+    Unclear(String),
+}
+
+/// The running processes of this user, by their ids.
 #[derive(Clone, Debug, Default)]
-pub struct Processes(BTreeMap<u32, Process>);
+pub struct Processes {
+    all: BTreeMap<u32, Process>,
+    /// Each one whose look failed, with the cause. It is missing above.
+    unclear: BTreeMap<u32, String>,
+    /// Whether the list itself has a part that nobody could read.
+    is_cut: bool,
+}
 
 impl Processes {
     pub fn look() -> Self {
-        let user = rustix::process::getuid().as_raw();
-        let mut all = BTreeMap::new();
-        for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-            let pid = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.parse().ok());
-            let is_own = || entry.metadata().is_ok_and(|data| data.uid() == user);
+        Self::look_in(Path::new(PROC))
+    }
+
+    fn look_in(proc: &Path) -> Self {
+        let mut found = Self::default();
+        let entries = fs::read_dir(proc);
+        found.is_cut = entries.is_err();
+        for entry in entries.into_iter().flatten() {
+            let Ok(entry) = entry else {
+                found.is_cut = true;
+                continue;
+            };
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
+                continue;
+            };
             // A process can end during the look.
-            if let Some(process) = pid.filter(|_| is_own()).and_then(read) {
-                all.insert(process.pid, process);
+            if is_of_another_user(&entry.path()) {
+                continue;
+            }
+            match look_at(proc, pid) {
+                Look::Runs(process) => {
+                    found.all.insert(pid, process);
+                }
+                Look::Ended => {}
+                Look::Unclear(cause) => {
+                    found.unclear.insert(pid, cause);
+                }
             }
         }
-        Self(all)
+        found
     }
 
     #[cfg(test)]
     pub fn of(all: impl IntoIterator<Item = Process>) -> Self {
-        Self(all.into_iter().map(|one| (one.pid, one)).collect())
+        Self {
+            all: all.into_iter().map(|one| (one.pid, one)).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// The same look, where the one at this process failed.
+    #[cfg(test)]
+    pub fn with_a_gap(mut self, pid: u32) -> Self {
+        self.all.remove(&pid);
+        self.unclear.insert(pid, "too many open files".to_owned());
+        self
+    }
+
+    /// Whether the look at a process failed, so that it is missing here.
+    pub fn has_a_gap(&self) -> bool {
+        self.is_cut || !self.unclear.is_empty()
+    }
+
+    /// Whether a process still runs. One that this look did not find gets a look of its
+    /// own.
+    pub fn has(&self, id: ProcessId) -> bool {
+        self.unclear.contains_key(&id.pid)
+            || self
+                .get(id.pid)
+                .map_or_else(|| runs(id), |process| process.id() == id)
     }
 
     pub fn all(&self) -> impl Iterator<Item = &Process> {
-        self.0.values()
+        self.all.values()
     }
 
     pub fn get(&self, pid: u32) -> Option<&Process> {
-        self.0.get(&pid)
+        self.all.get(&pid)
     }
 
     /// The processes above one, from its parent to the outermost one.
-    pub fn above(&self, pid: u32) -> Vec<&Process> {
-        let mut found: Vec<&Process> = Vec::new();
-        let mut next = self.get(pid);
-        while let Some(process) = next.and_then(|process| self.get(process.parent)) {
-            // An id can come back during the look, and must make no circle.
-            if found.iter().any(|one| one.pid == process.pid) {
-                break;
+    pub fn above(&self, pid: u32) -> Line {
+        line_above(pid, |pid| {
+            if let Some(cause) = self.unclear.get(&pid) {
+                return Look::Unclear(cause.clone());
             }
-            found.push(process);
-            next = Some(process);
-        }
-        found
+            self.get(pid)
+                .map_or_else(|| look_above(pid), |one| Look::Runs(one.clone()))
+        })
     }
 
     /// A process and each one below it, the outer ones first.
@@ -112,84 +175,196 @@ impl Processes {
     }
 }
 
-/// Ask a process to end.
-pub fn end(id: ProcessId) {
-    send(id, Signal::TERM);
+/// Ask a process to end. An error tells that it possibly still runs.
+pub fn end(id: ProcessId) -> io::Result<()> {
+    send(id, Signal::TERM)
 }
 
-/// End a process at once.
-pub fn kill(id: ProcessId) {
-    send(id, Signal::KILL);
+/// End a process at once. An error tells that it possibly still runs.
+pub fn kill(id: ProcessId) -> io::Result<()> {
+    send(id, Signal::KILL)
 }
 
-fn send(id: ProcessId, signal: Signal) {
-    if let Some(process) = EndOf::process(id) {
+fn send(id: ProcessId, signal: Signal) -> io::Result<()> {
+    let process = match open(id) {
+        Err(Errno::SRCH) => return Ok(()),
+        process => process?,
+    };
+    // The signal goes to the opened process, also where another one gets the number now.
+    match look_at(Path::new(PROC), id.pid) {
+        Look::Runs(now) if now.id() == id => {}
+        Look::Runs(_) | Look::Ended => return Ok(()),
+        Look::Unclear(cause) => return Err(io::Error::other(cause)),
+    }
+    match pidfd_send_signal(&process, signal) {
         // It can end before the signal arrives.
-        let _ = pidfd_send_signal(&process.0, signal);
+        Err(Errno::SRCH) => Ok(()),
+        sent => Ok(sent?),
     }
 }
 
-/// Whether a process still runs.
-pub fn runs(id: ProcessId) -> bool {
-    read(id.pid).is_some_and(|process| process.id() == id)
+fn open(id: ProcessId) -> Result<OwnedFd, Errno> {
+    let pid = i32::try_from(id.pid).ok().and_then(Pid::from_raw);
+    pidfd_open(pid.ok_or(Errno::SRCH)?, PidfdFlags::empty())
 }
 
-/// A process that runs, and each one above it. The list is empty after its end.
+/// Whether a process still runs. After a failed look, it does.
+pub fn runs(id: ProcessId) -> bool {
+    runs_in(Path::new(PROC), id)
+}
+
+fn runs_in(proc: &Path, id: ProcessId) -> bool {
+    match look_at(proc, id.pid) {
+        Look::Runs(process) => process.id() == id,
+        Look::Ended => false,
+        Look::Unclear(_) => true,
+    }
+}
+
+/// A process that runs, and each one above it. The list is empty after its end, and where
+/// nobody can tell the whole line.
 pub fn line_of(id: ProcessId) -> Vec<ProcessId> {
-    if !runs(id) {
+    let above = above(id.pid);
+    if above.cut.is_some() || !runs(id) {
         return Vec::new();
     }
-    let above = above(id.pid).into_iter().map(|process| process.id());
-    std::iter::once(id).chain(above).collect()
+    std::iter::once(id).chain(above.ids()).collect()
+}
+
+/// The processes above one, from the inner ones to the outer ones.
+#[derive(Clone, Debug, Default)]
+pub struct Line {
+    pub all: Vec<Process>,
+    /// Why the look at the next one failed. Nobody can tell then what stands above.
+    pub cut: Option<String>,
+}
+
+impl Line {
+    pub fn ids(&self) -> Vec<ProcessId> {
+        self.all.iter().map(Process::id).collect()
+    }
 }
 
 /// The processes above one, from its parent to the outermost one, with no look at
 /// each other process.
-pub fn above(pid: u32) -> Vec<Process> {
-    let mut found: Vec<Process> = Vec::new();
-    let mut next = read(pid);
-    while let Some(process) = next.and_then(|process| read(process.parent)) {
-        // An id can come back during the look, and must make no circle.
-        if found.iter().any(|one| one.pid == process.pid) {
-            break;
-        }
-        found.push(process.clone());
-        next = Some(process);
-    }
-    found
+pub fn above(pid: u32) -> Line {
+    line_above(pid, look_above)
 }
 
-/// One process that runs.
-pub fn read(pid: u32) -> Option<Process> {
-    let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let command = command.strip_suffix(b"\0").unwrap_or(&command);
-    if command.is_empty() {
-        return None;
+fn line_above(pid: u32, look: impl Fn(u32) -> Look) -> Line {
+    let mut line = Line::default();
+    let mut next = look(pid);
+    loop {
+        let parent = match next {
+            Look::Runs(process) => look(process.parent),
+            other => other,
+        };
+        match &parent {
+            // An id can come back during the look, and must make no circle.
+            Look::Runs(own) if line.all.iter().all(|one| one.pid != own.pid) => {
+                line.all.push(own.clone());
+            }
+            Look::Runs(_) | Look::Ended => return line,
+            Look::Unclear(cause) => {
+                line.cut = Some(cause.clone());
+                return line;
+            }
+        }
+        next = parent;
     }
+}
+
+/// A look at a process above another one. The system can hide a process of another user,
+/// and no agent of this user is one.
+fn look_above(pid: u32) -> Look {
+    let proc = Path::new(PROC);
+    match look_at(proc, pid) {
+        Look::Unclear(_) if is_of_another_user(&proc.join(pid.to_string())) => Look::Ended,
+        found => found,
+    }
+}
+
+fn is_of_another_user(entry: &Path) -> bool {
+    let user = rustix::process::getuid().as_raw();
+    fs::metadata(entry).is_ok_and(|data| data.uid() != user)
+}
+
+/// Whether no process has this number now.
+pub fn has_ended(pid: u32) -> bool {
+    look_at(Path::new(PROC), pid) == Look::Ended
+}
+
+/// One process that runs, where the look at it does not fail.
+pub fn read(pid: u32) -> Option<Process> {
+    match look_at(Path::new(PROC), pid) {
+        Look::Runs(process) => Some(process),
+        Look::Ended | Look::Unclear(_) => None,
+    }
+}
+
+fn look_at(proc: &Path, pid: u32) -> Look {
+    let own = proc.join(pid.to_string());
+    let stat = match fs::read(own.join("stat")) {
+        Ok(stat) => stat,
+        Err(error) => {
+            // Without `/proc` itself, no process has an entry.
+            return if is_unknown(&error) && proc.join("self").exists() {
+                Look::Ended
+            } else {
+                Look::Unclear(error.to_string())
+            };
+        }
+    };
+    let Some(stat) = Stat::of(&stat) else {
+        return Look::Unclear("its entry in `/proc` has another form".to_owned());
+    };
+    if stat.has_ended {
+        return Look::Ended;
+    }
+    let command = fs::read(own.join("cmdline")).unwrap_or_default();
+    let command = command.strip_suffix(b"\0").unwrap_or(&command);
     let words = command.split(|byte| *byte == 0);
-    let command = words.map(|word| String::from_utf8_lossy(word).into_owned());
-    let (parent, started) = parent_and_start(&fs::read(format!("/proc/{pid}/stat")).ok()?)?;
-    Some(Process {
+    let words = words.map(|word| String::from_utf8_lossy(word).into_owned());
+    Look::Runs(Process {
         pid,
-        parent,
-        started,
-        command: command.collect(),
+        parent: stat.parent,
+        started: stat.started,
+        command: if command.is_empty() {
+            Vec::new()
+        } else {
+            words.collect()
+        },
     })
 }
 
-/// The fields 4 and 22. The second field is a name in parentheses, which can
-/// hold each character.
-fn parent_and_start(stat: &[u8]) -> Option<(u32, u64)> {
-    let end = stat.iter().rposition(|byte| *byte == b')')?;
-    let fields = std::str::from_utf8(&stat[end + 1..]).ok()?;
-    let mut fields = fields.split_ascii_whitespace();
-    let parent = fields.nth(1)?.parse().ok()?;
-    Some((parent, fields.nth(17)?.parse().ok()?))
+/// What the file `stat` of a process tells.
+#[derive(Debug, PartialEq, Eq)]
+struct Stat {
+    parent: u32,
+    started: u64,
+    /// Whether only its entry is left, which its parent did not take yet.
+    has_ended: bool,
 }
 
-/// Whether a process still runs. One that ended has no command line.
-pub fn is_running(pid: u32) -> bool {
-    read(pid).is_some()
+impl Stat {
+    /// The fields 3, 4, 20, and 22. The second field is a name in parentheses, which can
+    /// hold each character.
+    fn of(stat: &[u8]) -> Option<Self> {
+        let end = stat.iter().rposition(|byte| *byte == b')')?;
+        let fields = std::str::from_utf8(&stat[end + 1..]).ok()?;
+        let mut fields = fields.split_ascii_whitespace();
+        let state = fields.next()?;
+        let parent = fields.next()?.parse().ok()?;
+        let threads: u32 = fields.nth(15)?.parse().ok()?;
+        let started = fields.nth(1)?.parse().ok()?;
+        // The first thread can end before the other ones, and the process then runs on.
+        let has_ended = matches!(state, "Z" | "X" | "x") && threads <= 1;
+        Some(Self {
+            parent,
+            started,
+            has_ended,
+        })
+    }
 }
 
 /// The folder where a process works.
@@ -205,12 +380,21 @@ pub fn folder(pid: u32) -> Option<PathBuf> {
 
 /// One variable of the environment that a process started with. The caller asks only
 /// about a process that can be the wanted one, by its command or its place, because the
-/// environment of each other one can hold a secret.
-pub fn variable(pid: u32, name: &str) -> Option<String> {
-    let all = fs::read(format!("/proc/{pid}/environ")).ok()?;
+/// environment of each other one can hold a secret. A process that ended has none.
+pub fn variable(pid: u32, name: &str) -> io::Result<Option<String>> {
+    let all = match fs::read(format!("/proc/{pid}/environ")) {
+        Err(error) if is_unknown(&error) => return Ok(None),
+        all => all?,
+    };
     let mut all = all.split(|byte| *byte == 0);
     let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
-    value.map(|value| String::from_utf8_lossy(value).into_owned())
+    Ok(value.map(|value| String::from_utf8_lossy(value).into_owned()))
+}
+
+/// Whether the system does not know this process.
+fn is_unknown(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        || error.raw_os_error() == Some(Errno::SRCH.raw_os_error())
 }
 
 /// When a process started. A file that the process made has no earlier time, so the result
@@ -225,12 +409,19 @@ pub fn start_of(id: ProcessId) -> SystemTime {
     boot + after.saturating_sub(UNSURE)
 }
 
-/// Whether a process runs the program of this one.
-pub fn runs_this_program(id: ProcessId) -> bool {
-    let program = |of: &str| fs::metadata(format!("/proc/{of}/exe")).ok();
-    let own = program("self").map(|file| (file.dev(), file.ino()));
-    let other = program(&id.pid.to_string()).map(|file| (file.dev(), file.ino()));
-    other.is_some() && own == other
+/// Whether a process runs another program than this one. After a failed look, nobody can
+/// tell, and the result is false.
+pub fn runs_another_program(id: ProcessId) -> bool {
+    let program = |of: &str| fs::metadata(format!("/proc/{of}/exe"));
+    let Ok(own) = program("self") else {
+        return false;
+    };
+    let is_another = match program(&id.pid.to_string()) {
+        Ok(other) => (own.dev(), own.ino()) != (other.dev(), other.ino()),
+        // The system hides the file of some programs, and never the one of this program.
+        Err(error) => error.kind() == io::ErrorKind::PermissionDenied,
+    };
+    is_another && runs(id)
 }
 
 /// Whether a process is the service of this program. An update can replace the file of a
@@ -255,59 +446,216 @@ fn without_the_end(path: &Path) -> &Path {
     text.map_or(path, Path::new)
 }
 
-/// The outermost process above this one whose variable names this path. After the end
-/// of its agent, a command can have none.
-pub fn outermost_with(name: &str, path: &Path) -> Option<ProcessId> {
-    let above = above(std::process::id());
-    let own = above.iter().rfind(|process| {
-        variable(process.pid, name).is_some_and(|value| Path::new(&value) == path)
-    });
-    own.map(Process::id)
+/// The end of a process, which a program can wait for with no processor time.
+pub struct EndOf {
+    id: ProcessId,
+    /// It is `None` where the system opens no file for the process. Each wait then looks
+    /// again after a pause.
+    file: Option<OwnedFd>,
 }
 
-/// The end of a process, which a program can wait for with no processor time.
-pub struct EndOf(OwnedFd);
+/// The pause between two looks at a process with no file.
+const AGAIN: Duration = Duration::from_secs(1);
 
 impl EndOf {
     /// `None` where the process ended before.
     pub fn process(id: ProcessId) -> Option<Self> {
-        let pid = Pid::from_raw(i32::try_from(id.pid).ok()?)?;
-        let end = pidfd_open(pid, PidfdFlags::empty()).ok()?;
+        let file = open(id);
+        if matches!(file, Err(Errno::SRCH)) {
+            return None;
+        }
         // Another process can have the number of one that ended.
-        runs(id).then_some(Self(end))
+        runs(id).then(|| Self {
+            id,
+            file: file.ok(),
+        })
     }
 
-    pub fn comes_within(&self, time: Duration) -> bool {
-        let time = Timespec {
-            tv_sec: i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
-            tv_nsec: time.subsec_nanos().into(),
-        };
-        self.is_first(None, Some(&time))
+    pub fn is_here(&self) -> bool {
+        !runs(self.id)
     }
 
-    /// Wait until the process ends or the other side can be read.
-    pub fn comes_before(&self, other: &impl AsFd) -> bool {
-        self.is_first(Some(other.as_fd()), None)
-    }
-
-    fn is_first(&self, other: Option<BorrowedFd<'_>>, time: Option<&Timespec>) -> bool {
-        let own = PollFd::new(&self.0, PollFlags::IN);
-        let other = other.map(|other| PollFd::from_borrowed_fd(other, PollFlags::IN));
-        let mut all: Vec<PollFd<'_>> = std::iter::once(own).chain(other).collect();
-        while poll(&mut all, time) == Err(Errno::INTR) {}
-        !all[0].revents().is_empty()
+    /// Wait until the process ends. A thread waits for the file, and it can stay until the
+    /// end of this program.
+    pub async fn comes(&self) {
+        let file = self.file.as_ref().and_then(|file| file.try_clone().ok());
+        if let Some(file) = file {
+            let (ended, end) = oneshot::channel();
+            let wait = move || {
+                let mut all = [PollFd::new(&file, PollFlags::IN)];
+                while poll(&mut all, None) == Err(Errno::INTR) {}
+                // Nobody waits any more, or the look below goes on.
+                let _ = ended.send(());
+            };
+            if thread::Builder::new().spawn(wait).is_ok() {
+                let _ = end.await;
+            }
+        }
+        while runs(self.id) {
+            sleep(AGAIN).await;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::time::timeout;
+
     use super::*;
 
     #[test]
     fn the_name_of_a_process_can_hold_each_character() {
         let stat = b"12 (a) 1 (b) S 7 12 12 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987 1 1";
-        assert_eq!(parent_and_start(stat), Some((7, 987)));
-        assert_eq!(parent_and_start(b"12 (a) S"), None);
+        let expected = Stat {
+            parent: 7,
+            started: 987,
+            has_ended: false,
+        };
+        assert_eq!(Stat::of(stat), Some(expected));
+        assert_eq!(Stat::of(b"12 (a) S"), None);
+    }
+
+    /// The text of `stat` for the process 12 below the process 7.
+    fn stat(state: &str, threads: u32, started: u64) -> String {
+        format!("12 (a) {state} 7 12 12 0 -1 0 1 2 3 4 5 6 7 8 20 0 {threads} 0 {started} 1 1")
+    }
+
+    /// A folder with an entry for the process 12.
+    fn proc_with(stat: &str) -> tempfile::TempDir {
+        let proc = tempfile::tempdir().unwrap();
+        fs::create_dir(proc.path().join("self")).unwrap();
+        let own = proc.path().join("12");
+        fs::create_dir(&own).unwrap();
+        fs::write(own.join("stat"), stat).unwrap();
+        fs::write(own.join("cmdline"), b"robin\0--new\0").unwrap();
+        proc
+    }
+
+    const OWN: ProcessId = ProcessId {
+        pid: 12,
+        started: 987,
+    };
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn only_a_process_that_the_system_lost_or_replaced_ended() {
+        for (state, threads, started, runs) in [
+            ("S", 1, 987, true),
+            ("R", 1, 987, true),
+            ("D", 1, 987, true),
+            ("T", 1, 987, true),
+            // Only the entry is left.
+            ("Z", 1, 987, false),
+            ("X", 1, 987, false),
+            // Only the first thread ended.
+            ("Z", 3, 987, true),
+            // Another process has the number.
+            ("S", 1, 988, false),
+        ] {
+            let proc = proc_with(&stat(state, threads, started));
+            let what = format!("{state} {threads} {started}");
+            assert_eq!(runs_in(proc.path(), OWN), runs, "{what}");
+        }
+        let proc = proc_with("");
+        fs::remove_dir_all(proc.path().join("12")).unwrap();
+        assert!(!runs_in(proc.path(), OWN));
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_process_runs_where_the_look_at_it_fails() {
+        // A text of another form.
+        assert!(runs_in(proc_with("12 (a) S").path(), OWN));
+        // A file that nobody can read.
+        let proc = proc_with("");
+        let file = proc.path().join("12/stat");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(runs_in(proc.path(), OWN));
+        let found = Processes::look_in(proc.path());
+        assert!(found.has_a_gap() && found.get(12).is_none());
+        // No entry at all, also not the one of this program.
+        let none = tempfile::tempdir().unwrap();
+        assert!(runs_in(none.path(), OWN));
+        assert!(runs_in(&none.path().join("none"), OWN));
+        assert!(Processes::look_in(&none.path().join("none")).has_a_gap());
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_line_says_where_a_failed_look_cut_it() {
+        let process = |pid, parent| Process {
+            pid,
+            parent,
+            started: 7,
+            command: Vec::new(),
+        };
+        let all = || Processes::of([process(5, 4), process(4, 3), process(3, 0)]);
+        let pids = |line: &Line| line.all.iter().map(|one| one.pid).collect::<Vec<_>>();
+        let whole = all().above(5);
+        assert_eq!((pids(&whole), whole.cut.is_some()), (vec![4, 3], false));
+        let cut = all().with_a_gap(3).above(5);
+        assert_eq!((pids(&cut), cut.cut.is_some()), (vec![4], true));
+        assert!(all().with_a_gap(5).above(5).cut.is_some());
+        // Nobody can tell that this process ended.
+        let own = ProcessId { pid: 3, started: 7 };
+        assert!(all().with_a_gap(3).has(own));
+        // The gap is somewhere else.
+        assert!(all().with_a_gap(9).above(5).cut.is_none());
+        // Two processes with old ids make no circle.
+        let circle = Processes::of([process(5, 4), process(4, 5)]).above(5);
+        assert!(circle.cut.is_none());
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_process_with_no_readable_command_runs() {
+        let proc = proc_with(&stat("S", 1, 987));
+        let command = proc.path().join("12/cmdline");
+        let has_no_command = || {
+            let found = Processes::look_in(proc.path());
+            let process = found.get(12).unwrap();
+            assert_eq!((process.id(), process.command.len()), (OWN, 0));
+            assert!(!found.has_a_gap() && runs_in(proc.path(), OWN));
+        };
+        // It becomes another program now.
+        fs::write(&command, "").unwrap();
+        has_no_command();
+        // Nobody can read this file.
+        fs::remove_file(&command).unwrap();
+        fs::create_dir(&command).unwrap();
+        has_no_command();
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[tokio::test]
+    async fn an_ended_child_runs_no_more_before_its_parent_takes_it() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let id = read(child.id()).unwrap().id();
+        let end = EndOf::process(id).unwrap();
+        let without_a_file = EndOf { id, file: None };
+        for end in [&end, &without_a_file] {
+            assert!(!end.is_here());
+            assert!(timeout(Duration::ZERO, end.comes()).await.is_err());
+        }
+        kill(id).unwrap();
+        for end in [&end, &without_a_file] {
+            timeout(Duration::from_secs(10), end.comes()).await.unwrap();
+            assert!(end.is_here());
+        }
+        // Nobody took the entry of the child yet.
+        assert!(!runs(id) && !Processes::look().has(id));
+        assert!(kill(id).is_ok());
+        child.wait().unwrap();
+        assert!(end_is_quiet(id));
+    }
+
+    /// Whether a signal to a process that is gone is no failure.
+    fn end_is_quiet(id: ProcessId) -> bool {
+        super::end(id).is_ok() && EndOf::process(id).is_none()
     }
 
     #[test]
@@ -342,7 +690,7 @@ mod tests {
         // The child shows the variable once it is the program.
         let limit = std::time::Instant::now() + Duration::from_secs(10);
         let value = loop {
-            let value = variable(child.id(), "OF_THE_TEST");
+            let value = variable(child.id(), "OF_THE_TEST").unwrap();
             if value.is_some() || std::time::Instant::now() > limit {
                 break value;
             }
@@ -354,7 +702,7 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(below[0], own);
         assert!(below.contains(&child.id()));
-        assert_eq!(processes.above(child.id())[0].pid, own);
+        assert_eq!(processes.above(child.id()).all[0].pid, own);
         assert_eq!(folder(own), std::env::current_dir().ok());
         assert_eq!(value.as_deref(), Some("a value"));
     }

@@ -882,7 +882,7 @@ fn leaving_asks_about_running_scripts() {
 #[test]
 fn summary_names_each_result() {
     let world = World::new();
-    world.configure("[run]\njobs = 6\n");
+    world.configure("[run]\njobs = 6\n\n[scripts.checks]\n\"command/left-behind\" = \"off\"\n");
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
     let slugs = ["one-it", "two-it", "three-it", "four-it", "five-it"];
@@ -891,8 +891,8 @@ fn summary_names_each_result() {
         worker.send_script(slug, &[slug]);
     }
     // The check of this one gets stricter after the script arrived.
-    send(&worker, "push-it", &run("git push origin login"), &[]);
-    world.configure("[run]\njobs = 6\n\n[scripts.checks]\n\"scope/needs-check\" = \"error\"\n");
+    send(&worker, "push-it", &run("setsid push docs"), &[]);
+    world.configure("[run]\njobs = 6\n");
 
     let inbox = open(&world, &["--tab", "scripts"]);
     for slug in slugs {
@@ -924,7 +924,7 @@ fn summary_names_each_result() {
             && screen.contains("The disk is full.")
             && !screen.contains("The disk has 2 parts.")
             && screen.contains("push-it")
-            && screen.contains("scope/needs-check")
+            && screen.contains("command/left-behind")
     });
     // A key closes the summary and does nothing else.
     inbox.keys("q");

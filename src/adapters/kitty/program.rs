@@ -44,7 +44,9 @@ pub struct Program {
     starts: Vec<Start>,
 }
 
-/// The file of kitty, where it can open a window here.
+/// The file of kitty, where it can open a window here. A window system that hangs holds
+/// this look until the caller ends the action. An error of its own would say that kitty
+/// cannot run here, and then another terminal would take its place.
 pub fn kitty() -> Answer<PathBuf> {
     let path = std::env::var("PATH").unwrap_or_default();
     let file = process::find_program("kitty", &path).ok_or("the program `kitty` is missing")?;

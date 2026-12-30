@@ -1,6 +1,7 @@
 //! The end of an opening that failed after its tab opened.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Error;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -9,9 +10,9 @@ use tokio::time::{Instant, sleep};
 use super::forget;
 use crate::adapters::processes::{self, Process, Processes};
 use crate::domain::process::ProcessId;
-use crate::domain::session::{Session, SessionId, State};
+use crate::domain::session::{Session, SessionId};
 use crate::service::Service;
-use crate::service::by_hand::Profiles;
+use crate::service::by_hand::{OwnAgents, Profiles};
 
 /// How often the service looks whether the process ended.
 const LOOK: Duration = Duration::from_millis(100);
@@ -31,6 +32,8 @@ struct Ending {
     own: BTreeSet<ProcessId>,
     /// Whether the last look found none.
     are_gone: bool,
+    /// Each one that refused a signal. The log names it one time.
+    refused: BTreeSet<ProcessId>,
 }
 
 impl Ending {
@@ -39,6 +42,7 @@ impl Ending {
             since: Instant::now(),
             own: BTreeSet::new(),
             are_gone: false,
+            refused: BTreeSet::new(),
         }
     }
 
@@ -47,31 +51,65 @@ impl Ending {
     fn go_on(&mut self, service: &Service, session: &Session) -> bool {
         let processes = Processes::look();
         let socket = service.sessions.socket_of(session);
-        let profiles = Profiles::load(service);
-        self.own.extend(session.first);
         // After a restart of the service, an agent can stand apart too.
-        let agents = profiles.agents_of(&processes, &socket);
-        self.own.extend(agents.map(Process::id));
-        let found = |id: &ProcessId| processes.get(id.pid).filter(|one| one.id() == *id);
-        let below = |id: &ProcessId| {
-            let own = found(id).map_or_else(Vec::new, |one| processes.below(one.pid));
-            own.into_iter().map(Process::id).collect::<Vec<_>>()
-        };
-        self.own = self.own.iter().flat_map(below).collect();
+        let agents = Profiles::load(service).agents_of(&processes, &socket);
         let how = if self.since.elapsed() < TO_END {
             processes::end
         } else {
             processes::kill
         };
+        for line in self.end(&processes, &agents, session.first, how) {
+            tracing::warn!("`{}`: {line}", session.name);
+        }
+        self.is_over(session.first.is_none(), agents.has_a_gap)
+    }
+
+    /// Add what this look shows, and ask each outermost process to end. The result holds a
+    /// line for each one that refuses it for the first time.
+    fn end(
+        &mut self,
+        processes: &Processes,
+        agents: &OwnAgents,
+        first: Option<ProcessId>,
+        how: impl Fn(ProcessId) -> Result<(), Error>,
+    ) -> Vec<String> {
+        self.own.extend(first);
+        self.own.extend(&agents.all);
+        let found = |id: &ProcessId| processes.get(id.pid).filter(|one| one.id() == *id);
+        self.own.retain(|id| processes.has(*id));
+        let below = self.own.iter().filter_map(found);
+        let below = below.flat_map(|one| processes.below(one.pid));
+        let below: Vec<ProcessId> = below.map(Process::id).collect();
+        self.own.extend(below);
         let is_outermost = |id: &&ProcessId| {
             let parent = found(id).and_then(|one| processes.get(one.parent));
             parent.is_none_or(|parent| !self.own.contains(&parent.id()))
         };
-        self.own.iter().filter(is_outermost).copied().for_each(how);
-        // A process shows no command for a moment while it becomes the agent.
-        let were_gone = std::mem::replace(&mut self.are_gone, self.own.is_empty());
-        self.are_gone && (were_gone || session.first.is_none())
+        let mut lines = Vec::new();
+        for id in self.own.iter().filter(is_outermost) {
+            if let Err(error) = how(*id) {
+                lines.extend(refusal(&mut self.refused, *id, &error));
+            }
+        }
+        lines
     }
+
+    /// Whether nothing of the session runs any more. A process can start another one and
+    /// end during a look, so one empty look is not enough after a start.
+    fn is_over(&mut self, never_started: bool, has_a_gap: bool) -> bool {
+        let is_empty = self.own.is_empty() && !has_a_gap;
+        let were_gone = std::mem::replace(&mut self.are_gone, is_empty);
+        self.are_gone && (were_gone || never_started)
+    }
+}
+
+/// The line about a process that got no signal. Each later refusal of it has none.
+fn refusal(told: &mut BTreeSet<ProcessId>, id: ProcessId, error: &Error) -> Option<String> {
+    let line = || {
+        let pid = id.pid;
+        format!("the process {pid} possibly runs on, because no signal reached it: {error}")
+    };
+    told.insert(id).then(line)
 }
 
 /// Give a session up. It stays in the list until its process is gone, so that
@@ -79,7 +117,6 @@ impl Ending {
 pub async fn give_up(service: &Service, session: &Session) {
     let kept = service.sessions.change(&session.id, |session| {
         session.is_given_up = true;
-        session.state = State::Starting;
         session.wait = None;
     });
     if let Err(failure) = kept {
@@ -121,5 +158,66 @@ pub async fn watch(service: Rc<Service>) {
         } else {
             sleep(LOOK).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_refused_signal_has_one_line() {
+        let mut told = BTreeSet::new();
+        let mut line = |pid| {
+            let id = ProcessId { pid, started: 7 };
+            refusal(&mut told, id, &Error::from_raw_os_error(1))
+        };
+        let first = line(12).unwrap();
+        assert!(
+            first.contains("12") && first.contains("Operation not permitted"),
+            "{first}"
+        );
+        assert!(!first.contains("ended"), "{first}");
+        assert_eq!(line(12), None);
+        assert!(line(13).is_some());
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_failed_look_ends_no_opening() {
+        let id = ProcessId {
+            pid: 12,
+            started: 7,
+        };
+        let process = Process {
+            pid: 12,
+            parent: 0,
+            started: 7,
+            command: Vec::new(),
+        };
+        let there = || Processes::of([process.clone()]);
+        let agents = |has_a_gap| OwnAgents {
+            all: Vec::new(),
+            has_a_gap,
+        };
+        let refuses = |_| Err(Error::from_raw_os_error(1));
+        let mut ending = Ending::start();
+        let lines = ending.end(&there(), &agents(false), Some(id), refuses);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        for _ in 0..3 {
+            // Nobody can look at the process, and it still refuses the signal.
+            let lines = ending.end(&there().with_a_gap(12), &agents(true), Some(id), refuses);
+            assert_eq!(lines, [] as [String; 0]);
+            assert!(!ending.is_over(false, true));
+        }
+        // An agent that stands apart can be the gap.
+        let mut ending = Ending::start();
+        for _ in 0..3 {
+            assert!(!ending.is_over(false, true));
+        }
+        assert!(!ending.is_over(false, false));
+        assert!(ending.is_over(false, false));
+        assert!(Ending::start().is_over(true, false));
     }
 }

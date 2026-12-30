@@ -114,6 +114,12 @@ const fn check(
 
 fn of_the_unit(unit: &Unit, looker: &Looker) -> Check {
     let setup = "Install the unit with `agents-army setup`.";
+    // Where no service runs, its own failure names what starts it on this host.
+    let setup = match looker {
+        Looker::User(failure) if *failure.code == *client::NOT_RUNNING => next_of(failure),
+        _ => None,
+    }
+    .unwrap_or_else(|| setup.to_owned());
     let (text, next) = match unit {
         Unit::Installed(file) => {
             let text = format!("systemd has the unit `{file}`");
@@ -126,13 +132,13 @@ fn of_the_unit(unit: &Unit, looker: &Looker) -> Check {
         Unit::Closed(file, why) => (format!("nobody can read the unit `{file}`: {why}"), setup),
         Unit::NoFolder => (
             "nobody knows the folder of the unit, because `HOME` is not set".to_owned(),
-            "Set `HOME`.",
+            "Set `HOME`.".to_owned(),
         ),
     };
     if let Looker::Session(failure) = looker {
         return not_seen("unit", &text, failure);
     }
-    check("unit", CheckResult::Failed, text, Some(next.to_owned()))
+    check("unit", CheckResult::Failed, text, Some(next))
 }
 
 /// The check of something that a session did not find in its own look. Its sandbox can

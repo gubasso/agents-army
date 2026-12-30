@@ -7,7 +7,7 @@ mod support;
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::process::Signal;
 use serde_json::Value;
@@ -409,20 +409,127 @@ fn a_command_that_cannot_reach_its_session_tries_again() {
     let _ = wait.wait().ends_with(2).says("The part is there.");
 }
 
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES sandbox:commands-work-the-same-inside
 #[test]
-fn a_command_that_outlived_its_agent_does_not_wait_for_a_service() {
+fn a_command_that_outlived_its_agent_ends_with_the_next_service() {
     let (world, agent) = world_with_one();
+    let wait = start(&agent);
     world.service.stop();
-    // Nothing above the command belongs to the session.
+    // Nothing above the command belongs to the session. A sandbox shows the same.
     let words = "(trap '' HUP; while [ ! -e ~/go ]; do sleep 0.05; done; \
-                 exec agents-army message wait) > /dev/null 2>&1 & echo $! > ~/pid";
+                 exec agents-army message wait > ~/printed 2>&1) > /dev/null 2>&1 & \
+                 echo $! > ~/pid";
     let _ = agent.run_program(&["bash", "-c", words]).ok();
     let pid: i32 = world.read("~/pid").trim().parse().unwrap();
     world.write("~/go", "");
+    never_within(A_MOMENT, "the end of the command", || {
+        (!support::is_running(pid)).then_some(())
+    });
+    world.start_service();
     wait_for("the end of the command", || {
         (!support::is_running(pid)).then_some(())
     });
+    assert_eq!(world.read("~/printed"), "");
+    // The command of the session goes on.
+    let _ = world.user(&["message", "one", "The part is there."]).ok();
+    let _ = wait.wait().ends_with(2).says("The part is there.");
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_command_of_no_session_ends_at_once() {
+    let world = World::new();
+    let ends = || {
+        let start = Instant::now();
+        let run = world.command(&["message", "wait", "--exit-code", "2"]);
+        assert_eq!(run.run().ok().text(), "");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    };
+    ends();
+    world.service.stop();
+    ends();
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_failure_with_no_service_leaves_its_line() {
+    // No program can end with this code.
+    const WRONG: [&str; 4] = ["message", "wait", "--exit-code", "300"];
+    let (world, agent) = world_with_one();
+    world.service.stop();
+    let log = world.state_dir().join("log/service.log");
+    let mode = |mode| fs::set_permissions(&log, Permissions::from_mode(mode)).unwrap();
+    let count = |text: &str| {
+        text.matches("agents-army message wait --exit-code 300")
+            .count()
+    };
+    let _ = agent.run(&WRONG).ends_with(2);
+    assert_eq!(count(&fs::read_to_string(&log).unwrap()), 1);
+    mode(0o400);
+    let _ = agent.run(&WRONG).ends_with(2);
+    mode(0o600);
+    let own = world.state_dir().join("scratch/one/failures.log");
+    assert_eq!(count(&fs::read_to_string(own).unwrap()), 1);
+    world.start_service();
+    let items = world.pending();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["session"], "one");
+}
+
+/// Start the command where it cannot see its agent. The end of the terminal does not end
+/// it. The result is its process.
+#[track_caller]
+fn start_in_a_cage(world: &World, agent: &Agent) -> i32 {
+    world.install_caged_wait();
+    let words = "trap '' HUP; caged-wait > /dev/null 2>&1; true";
+    drop(agent.start_program(&["bash", "-c", words]));
+    wait_for("start of the command", || {
+        let all = support::processes().into_iter();
+        let mut own = all.filter(|one| {
+            one.argv
+                .first()
+                .is_some_and(|word| word.ends_with("agents-army"))
+                && one.argv.iter().any(|word| word == "wait")
+        });
+        own.find(|one| is_asleep(one.pid)).map(|one| one.pid)
+    })
+}
+
+// VERIFIES sandbox:commands-work-the-same-inside
+#[test]
+fn a_command_that_cannot_see_its_agent_waits_over_a_start_of_the_service() {
+    let (world, agent) = world_with_one();
+    let pid = start_in_a_cage(&world, &agent);
+    world.service.stop();
+    world.start_service();
+    never_within(A_MOMENT, "the end of the command", || {
+        (!support::is_running(pid)).then_some(())
+    });
+    let _ = world.user(&["message", "one", "The part is there."]).ok();
+    let (code, text) = wait_for("the end of the command", || world.caged_waits().pop());
+    assert_eq!(code, "7");
+    assert!(text.contains("The part is there."), "{text}");
+}
+
+// VERIFIES sandbox:commands-work-the-same-inside
+#[test]
+fn a_command_that_cannot_see_its_agent_ends_after_it() {
+    for has_a_service in [true, false] {
+        let (world, agent) = world_with_one();
+        let pid = start_in_a_cage(&world, &agent);
+        if !has_a_service {
+            world.service.stop();
+        }
+        agent.kill();
+        if !has_a_service {
+            never_within(A_MOMENT, "the end of the command", || {
+                (!support::is_running(pid)).then_some(())
+            });
+            world.start_service();
+        }
+        let end = wait_for("the end of the command", || world.caged_waits().pop());
+        assert_eq!(end, ("0".to_owned(), String::new()), "{has_a_service}");
+    }
 }
 
 // VERIFIES messages:message-arrives-once

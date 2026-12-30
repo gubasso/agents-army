@@ -23,8 +23,7 @@ pub fn report(words: &[String], failure: &Failure) {
         error: error.clone(),
     };
     let socket = client::socket_of_the_caller(NOT_KEPT);
-    let taken = socket
-        .is_ok_and(|socket| client::call_once(&socket, &request, Some(LIMIT), NOT_KEPT).is_ok());
+    let taken = socket.is_ok_and(|socket| client::is_taken(&socket, &request, LIMIT));
     if !taken {
         write_alone(command, error);
     }

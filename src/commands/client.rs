@@ -3,26 +3,26 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::runtime_folder;
-use crate::adapters::{folders, socket};
+use crate::adapters::{folders, socket, systemd};
 use crate::protocol::{Answer, Exit, Failure, Reply, Request, decode, encode};
-use crate::service::{is_inside_a_session, too_large};
+use crate::service::{Runner, too_large, who_runs_this};
 use crate::ui;
 
 /// The code of a service that runs and gives no answer.
 pub const NO_ANSWER: &str = "service/no-answer";
 
 /// The code of a service that does not run.
-const NOT_RUNNING: &str = "service/not-running";
+pub const NOT_RUNNING: &str = "service/not-running";
 
 const NOT_ARRIVED: &str = "The answer did not arrive.";
 
-/// How long the command of a session waits for a service that ended and starts
-/// again.
-const RESTART: Duration = Duration::from_secs(10);
+/// How long a command waits for a service that does not run. With it, the whole command
+/// ends in less than ten seconds.
+const START: Duration = Duration::from_secs(9);
 
 /// The pause between two tries.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -106,9 +106,9 @@ pub fn own_socket() -> Option<PathBuf> {
     (!socket.is_empty()).then(|| socket.into())
 }
 
-/// Whether a session runs this command, also where no service answers.
-pub fn is_a_session() -> bool {
-    is_inside_a_session(own_socket().is_some())
+/// Who runs this command, also where no service answers.
+pub fn runner() -> Runner {
+    who_runs_this(own_socket().is_some())
 }
 
 /// The socket of the caller. A session names its own one, so only the user needs
@@ -139,8 +139,7 @@ fn try_as_the_caller(
     }
 }
 
-/// Ask the service, which must run, on the socket of the caller. The command of a
-/// session waits for one that starts again, and the user gets the error at once.
+/// Ask the service on the socket of the caller, and wait for one that does not run yet.
 pub fn call(
     socket: &Path,
     request: &Request,
@@ -192,11 +191,9 @@ fn call_with_patience(
     limit: Option<Duration>,
     what: &str,
 ) -> Result<Reply, Failure> {
-    if own_socket().is_none() {
-        return call_once(socket, request, limit, what);
-    }
     let start = Instant::now();
     let mut is_told = false;
+    let mut next: Option<JoinHandle<String>> = None;
     loop {
         let failure = match try_as_the_caller(socket, request, limit, what) {
             Tried::Answered(answer) => return answer,
@@ -205,15 +202,18 @@ fn call_with_patience(
             Tried::Lost(failure) if !request.can_run_twice() => return Err(failure),
             Tried::Cut(failure) | Tried::Lost(failure) => Some(failure),
         };
-        if start.elapsed() >= RESTART {
-            return Err(failure.unwrap_or_else(|| no_service(socket, what)));
+        if start.elapsed() >= START {
+            let next = || next.map_or_else(next_step, |next| next.join().unwrap_or_default());
+            return Err(failure.unwrap_or_else(|| no_service(socket, what, next())));
         }
         if !is_told && start.elapsed() >= SILENCE {
             is_told = true;
-            let seconds = RESTART.as_secs();
+            let seconds = START.as_secs();
             ui::message(&format!(
-                "The command waits up to {seconds} seconds for the service to start again.\n"
+                "The command waits up to {seconds} seconds for the service to start.\n"
             ));
+            // The look at systemd takes no time after the wait.
+            next = Some(thread::spawn(next_step));
         }
         thread::sleep(PAUSE);
     }
@@ -228,9 +228,15 @@ pub fn call_once(
 ) -> Result<Reply, Failure> {
     match try_as_the_caller(socket, request, limit, what) {
         Tried::Answered(answer) => answer,
-        Tried::NoListener => Err(no_service(socket, what)),
+        Tried::NoListener => Err(no_service(socket, what, next_step())),
         Tried::Cut(failure) | Tried::Lost(failure) => Err(failure),
     }
+}
+
+/// Whether the service took a request with one try.
+pub fn is_taken(socket: &Path, request: &Request, limit: Duration) -> bool {
+    let tried = try_as_the_caller(socket, request, Some(limit), "");
+    matches!(tried, Tried::Answered(Ok(_)))
 }
 
 /// The failure of an answer that belongs to another request.
@@ -241,18 +247,38 @@ pub fn wrong_answer(what: &str) -> Failure {
 }
 
 /// The failure of a command whose socket has no listener.
-fn no_service(own: &Path, what: &str) -> Failure {
+fn no_service(own: &Path, what: &str, next: String) -> Failure {
+    Failure::new(Exit::Failed, NOT_RUNNING, what, why_no_service(own)).next(next)
+}
+
+/// Why nobody answers on a socket with no listener.
+pub fn why_no_service(own: &Path) -> String {
     let own = own.display();
-    let why = if folders::runtime().is_none() {
+    if folders::runtime().is_none() {
         // Without the folder of the sockets, nobody can look for the service.
         format!("nothing listens on `{own}`: the service does not run, or it knows no such session")
     } else {
         format!("the service does not run: nothing listens on `{own}`")
-    };
-    let next = if folders::service_unit().is_some_and(|unit| unit.exists()) {
-        "Repair and start the service with `agents-army setup`."
+    }
+}
+
+/// How long the systemd of the user can take to say that it runs.
+const LIMIT_OF_SYSTEMD: Duration = Duration::from_secs(5);
+
+/// What starts the service. Only the user can do it with a command of the program.
+fn next_step() -> String {
+    if runner() != Runner::User {
+        return "The user has to run `agents-army doctor service`, which names the command that \
+                starts the service."
+            .to_owned();
+    }
+    let has_the_unit = folders::service_unit().is_some_and(|unit| unit.exists());
+    let next = if !systemd::answers(LIMIT_OF_SYSTEMD) {
+        "No systemd of the user answers. Start the service with `agents-army service run`."
+    } else if has_the_unit {
+        "Start the service with `agents-army service restart`."
     } else {
         "Install the service with `agents-army setup`."
     };
-    Failure::new(Exit::Failed, NOT_RUNNING, what, why).next(next)
+    next.to_owned()
 }

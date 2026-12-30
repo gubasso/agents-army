@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use crate::agents::QUESTION;
+use crate::program::{ON_A_PROFILE, ON_A_SETTING, as_one_line};
 use crate::support::{AgentProfile, World};
 
 const SKILLS: [&str; 6] = ["setup", "tasks", "scripts", "handoff", "recovery", "rules"];
@@ -235,6 +237,10 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         &[
             &["agents-army setup"],
             &["agents.default"],
+            &["agents.list"],
+            // The list of what the program needs.
+            &["agents-army docs setup", "systemd"],
+            &["agents-army doctor agents"],
             &["agents-army agent settings"],
             &["agents-army agent test"],
             &["sandbox"],
@@ -330,6 +336,10 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
     ),
 ];
 
+/// The question to a user of claude-session.
+const ON_NOTIFICATIONS: &str = "Turn off the desktop notifications of the captains, \
+    the lieutenants, and the workers?";
+
 // VERIFIES skills:each-skill-covers-its-job
 #[test]
 fn each_skill_covers_its_job() {
@@ -343,6 +353,17 @@ fn each_skill_covers_its_job() {
             let found = words.iter().any(|word| text.contains(word));
             assert!(found, "the skill `{name}` holds none of {words:?}");
         }
+    }
+
+    // The user answers the question before the skill shows a setting.
+    let text = as_one_line(&skill(&world, "setup"));
+    let (before, after) = text.split_once(QUESTION).expect("no question");
+    for setting in ["workspace-write", "danger-full-access"] {
+        assert!(!before.contains(setting), "`{setting}` before the question");
+        assert!(after.contains(setting), "no `{setting}` in {after}");
+    }
+    for part in [ON_A_SETTING, ON_A_PROFILE, ON_NOTIFICATIONS] {
+        assert!(text.contains(part), "no `{part}` in {text}");
     }
 }
 

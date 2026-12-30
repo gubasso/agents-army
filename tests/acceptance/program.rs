@@ -3,15 +3,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::agents::QUESTION;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, World,
     never_within, wait_for,
 };
-use crate::{dashboard, times};
+use crate::{dashboard, sessions, times};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -852,6 +853,51 @@ fn help_is_at_every_level() {
     assert_eq!(version.stdout.lines().count(), 1, "{version}");
 }
 
+/// What the list of the needs names, each word as the user writes it.
+pub const NEEDS: [&str; 26] = [
+    "systemd",
+    "XDG_RUNTIME_DIR",
+    "git",
+    "systemctl",
+    "agents-army setup",
+    "PATH",
+    "agents.list",
+    "version.lowest",
+    "agents-army agent settings",
+    "agents-army agent test",
+    "disableSideloadFlags",
+    "Interrupt",
+    "agents-army sandbox needs",
+    "crossSessionInbound",
+    "--profile",
+    "uv",
+    "kitty",
+    "agents-army service run",
+    "--here",
+    "Python",
+    "agents-army doctor service",
+    "agents-army doctor config",
+    "agents-army doctor agents",
+    "agents-army doctor sandbox",
+    "agents-army doctor scripts",
+    "agents-army doctor places",
+];
+/// What a user who writes a profile reads.
+pub const ON_A_PROFILE: &str = "Put into a profile only what a feature of agents-army needs. \
+    The contract lists these things. Leave the model, the files, and each other setting to \
+    the configuration of the agent.";
+/// What a user reads with each setting for the sandbox of Codex.
+pub const ON_A_SETTING: &str = "This setting also lets each command of the agent reach the \
+    network, each server on this computer, and each socket that you can reach. agents-army \
+    protects no file, no login, and no network. If you want that, put a jail or a sandbox of \
+    your choice around the agent.";
+
+/// A text as one line, without the marks of code.
+pub fn as_one_line(text: &str) -> String {
+    let text = text.replace('`', "");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 // VERIFIES program:manual-is-inside
 #[test]
 fn manual_is_inside() {
@@ -871,13 +917,365 @@ fn manual_is_inside() {
 
     let list = worker.run(&["docs"]).ok();
     let topics = words_of(&list.stdout);
+    let mut whole = String::new();
     for domain in DOMAINS {
         assert!(topics.contains(&domain), "no `{domain}` in {list}");
-        is_markdown(&worker.run(&["docs", domain]).ok());
+        let topic = worker.run(&["docs", domain]).ok();
+        is_markdown(&topic);
+        whole += &topic.stdout;
+    }
+    for text in [ON_A_PROFILE, QUESTION, ON_A_SETTING] {
+        let found = as_one_line(&whole).contains(text);
+        assert!(found, "no topic says `{text}`");
+    }
+    // What the program needs.
+    let setup = as_one_line(&worker.run(&["docs", "setup"]).ok().stdout);
+    let marks = |one: char| !one.is_alphanumeric() && !"-_./".contains(one);
+    let words: Vec<&str> = setup
+        .split(marks)
+        .map(|word| word.trim_end_matches('.'))
+        .collect();
+    for need in NEEDS {
+        let found = words.contains(&need) || need.contains(' ') && setup.contains(need);
+        assert!(found, "no `{need}` in {setup}");
     }
     assert!(topics.contains(&"first-day"), "no `first-day` in {list}");
     is_markdown(&world.user(&["docs", "first-day"]).ok());
     let _ = world.user(&["docs", "no-such-topic"]).ends_with(2);
+}
+
+/// A shipped agent that writes its words to `~/words` and its variables to
+/// `~/variables`, and ends. While `~/stays` is there, it writes the id of its
+/// conversation to `~/conversation` first, reports a turn, and runs on. It makes an
+/// id of its own when it gets none, and its plugin runs when it gets one. The plugin
+/// of `pi` has a name of its own for the id. Its other commands work, such as the one
+/// for its version.
+const SHIPPED: &str = "id= plugin= wait= field=session_id\n\
+    [ \"${0##*/}\" != pi ] || field=conversation\n\
+    for word; do\n\
+    case $word in\n\
+    sandbox) while [ \"$1\" != sandbox ]; do shift; done; shift 2; exec \"$@\";;\n\
+    --version|version) echo 'robin 9999.0.0'; exit 0;;\n\
+    list) echo '{\"sessions\": []}'; exit 0;;\n\
+    agents) echo '[]'; exit 0;;\n\
+    esac\n\
+    case $last in --session-id|--session|--resume|resume) id=$word;; esac\n\
+    case $word in --session-id=*|--session=*|--resume=*) id=${word#*=};; esac\n\
+    case $word in --plugin-dir*|--extension*) plugin=yes;; esac\n\
+    last=$word\n\
+    done\n\
+    export -p > ~/variables\n\
+    printf '%s\\0' \"$@\" > ~/words.new\n\
+    mv ~/words.new ~/words\n\
+    [ -e ~/stays ] || exit 0\n\
+    [ \"$id\" ] || id=$(cat /proc/sys/kernel/random/uuid)\n\
+    printf '%s' \"$id\" > ~/conversation\n\
+    if [ \"$plugin\" ]; then agents-army message wait --json > /dev/null & wait=$!; fi\n\
+    for kind in started prompt turn_ended; do\n\
+    printf '{\"%s\": \"%s\", \"prompt\": \"Look.\"}' \"$field\" \"$id\" | agents-army event $kind > /dev/null\n\
+    done\n\
+    while [ -e ~/stays ]; do sleep 0.05; done\n\
+    [ -z \"$wait\" ] || kill \"$wait\"\n";
+
+/// Install the stand-in of an agent with the profile that the program ships.
+#[track_caller]
+pub fn install_shipped(world: &World, name: &str) {
+    // The host of a test has a profile of its own for `claude`.
+    let _ = fs::remove_file(world.path(&format!("~/.config/agents-army/agents/{name}.toml")));
+    world.install_shell_program(name, SHIPPED);
+    world.enable_agent(name, &[name], name);
+}
+
+/// The words of the newest start of a shipped agent, which this takes away.
+#[track_caller]
+pub fn words_of_the_start(world: &World) -> Vec<String> {
+    let file = world.path("~/words");
+    let text = wait_for("start of the agent", || fs::read_to_string(&file).ok());
+    fs::remove_file(&file).unwrap();
+    let text = text.strip_suffix('\0').unwrap_or(&text);
+    text.split('\0').map(str::to_owned).collect()
+}
+
+/// The value of an option, as the next word or behind a `=`.
+pub fn value_of<'a>(words: &'a [String], option: &str) -> Option<&'a str> {
+    let place = words
+        .iter()
+        .position(|word| word.split('=').next() == Some(option))?;
+    let value = words[place].split_once('=').map(|(_, value)| value);
+    value.or_else(|| words.get(place + 1).map(String::as_str))
+}
+
+/// What the table `What the program gives to an agent` of the contract names for an
+/// agent: each text between backticks in its rows.
+#[track_caller]
+fn listed_for(agent: &str) -> Vec<String> {
+    let file = "docs/specs/SPEC-agents/interface-contract.md";
+    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+    let title = "\n## What the program gives to an agent\n";
+    let (_, table) = text.split_once(title).expect("no table in the contract");
+    let table = table.split("\n## ").next().unwrap();
+    let name = if agent == "claude" {
+        "claude code"
+    } else {
+        agent
+    };
+    let agents = [
+        "claude code",
+        "claude-session",
+        "codex",
+        "codex-session",
+        "pi",
+    ];
+    let mut listed = Vec::new();
+    for row in table.lines().filter(|line| line.starts_with('|')).skip(2) {
+        let cells: Vec<&str> = row.split('|').collect();
+        let of = cells[2].to_lowercase();
+        let of: Vec<&str> = of.split(',').map(str::trim).collect();
+        // A row that names no agent holds for each one that fits its words.
+        if of.contains(&name) || !of.iter().any(|one| agents.contains(one)) {
+            listed.extend(cells[1].split('`').skip(1).step_by(2).map(str::to_owned));
+        }
+    }
+    assert!(!listed.is_empty(), "no row for `{agent}`");
+    listed
+}
+
+/// Whether one of the texts begins with this word.
+fn names(listed: &[String], word: &str) -> bool {
+    listed
+        .iter()
+        .any(|text| text.split([' ', '=']).next() == Some(word))
+}
+
+/// Each word of a start stands in the table of the contract. The values that the
+/// table states in words stand here. `quiet` says whether the rank turns the
+/// notifications off.
+#[track_caller]
+fn has_only_the_listed_words(agent: &str, words: &[String], quiet: bool) {
+    let listed = listed_for(agent);
+    let of_codex = agent.starts_with("codex");
+    let mut left = words.iter();
+    if agent.ends_with("-session") {
+        assert_eq!(left.next().map(String::as_str), Some("--"), "`{agent}`");
+    }
+    let mut is_quiet = false;
+    while let Some(word) = left.next() {
+        let (option, value) = word
+            .split_once('=')
+            .map_or((word.as_str(), None), |(option, value)| {
+                (option, Some(value.to_owned()))
+            });
+        let is_word = option.starts_with('-') || option == "resume";
+        let is_listed = is_word && names(&listed, option);
+        assert!(is_listed, "`{agent}` gets `{word}` in {words:?}");
+        // This one stands alone, and each other one has a value.
+        if option == "--no-daemon" {
+            continue;
+        }
+        let value = value.or_else(|| left.next().cloned()).unwrap_or_default();
+        assert!(!value.is_empty(), "`{agent}`: no value of `{word}`");
+        match option {
+            // The text of the first turn is the last word.
+            "--" => assert_eq!(left.next(), None, "`{agent}`: {words:?}"),
+            "-c" => {
+                is_quiet = true;
+                assert!(listed.contains(&value), "`{agent}` gets `{value}`");
+            }
+            "--settings" => {
+                is_quiet = true;
+                let text: Value = serde_json::from_str(&value).unwrap();
+                let only = json!({ "preferredNotifChannel": "notifications_disabled" });
+                assert_eq!(text, only, "`{agent}`");
+            }
+            _ => {}
+        }
+    }
+    let can = agent == "claude" || of_codex;
+    assert_eq!(is_quiet, quiet && can, "`{agent}`: {words:?}");
+}
+
+/// The words that the features of the program need stand in a start, or in the
+/// resume of this conversation.
+#[track_caller]
+fn has_the_needed_words(agent: &str, words: &[String], resumes: Option<&str>) {
+    let of_codex = agent.starts_with("codex");
+    let needed: &[&str] = match agent {
+        "pi" => &["--extension", "--append-system-prompt", "--name"],
+        _ if of_codex => &["--no-daemon"],
+        _ => &["--plugin-dir", "--append-system-prompt-file", "--name"],
+    };
+    for option in needed {
+        let is_there = value_of(words, option).is_some();
+        assert!(is_there, "`{agent}` gets no `{option}` in {words:?}");
+    }
+    let Some(conversation) = resumes else {
+        return;
+    };
+    if of_codex {
+        // The hook reports only when a turn begins, so a text begins one.
+        let text = "Your session is open again. Wait for the next message.";
+        let ends = words.ends_with(&["--".to_owned(), text.to_owned()]);
+        assert!(ends, "`{agent}`: {words:?}");
+    }
+    let option = match agent {
+        "pi" => "--session",
+        _ if of_codex => "resume",
+        _ => "--resume",
+    };
+    let id = value_of(words, option);
+    assert_eq!(id, Some(conversation), "`{agent}`: {words:?}");
+}
+
+/// Each key of a hook stands in the table, or belongs to the form of the file.
+#[track_caller]
+fn has_only_listed_keys<'a>(agent: &str, keys: impl Iterator<Item = &'a String>) {
+    let listed = listed_for(agent);
+    for key in keys {
+        let of_the_form = ["hooks", "type", "command"].contains(&key.as_str());
+        assert!(
+            of_the_form || names(&listed, key),
+            "`{agent}` gets the key `{key}`"
+        );
+    }
+}
+
+/// The program names no choice of the user in a variable of an agent.
+#[track_caller]
+fn has_no_variable_of_an_agent(world: &World, agent: &str) {
+    let variables = world.read("~/variables");
+    for line in variables.lines() {
+        let name = line.strip_prefix("declare -x ").unwrap_or_default();
+        for start in ["ANTHROPIC_", "CLAUDE_", "CODEX_", "OPENAI_", "PI_"] {
+            assert!(!name.starts_with(start), "`{agent}` gets `{line}`");
+        }
+    }
+}
+
+/// The printed settings of Claude Code hold the hooks of the program, and of each
+/// one only what a feature needs.
+#[track_caller]
+fn claude_gets_only_hooks(world: &World, agent: &str) {
+    let output = world.user(&["agent", "settings", agent]).ok();
+    let start = output.stdout.find('{').expect("no settings");
+    let mut texts = serde_json::Deserializer::from_str(&output.stdout[start..]).into_iter();
+    let settings: Value = texts.next().unwrap().unwrap();
+    let has_only = |value: &Value| {
+        has_only_listed_keys(agent, value.as_object().unwrap().keys());
+    };
+    has_only(&settings);
+    let mut waits = Vec::new();
+    for (event, entries) in settings["hooks"].as_object().unwrap() {
+        for entry in entries.as_array().unwrap() {
+            if event == "PermissionRequest" {
+                // A menu is no wait for a permission.
+                let matcher = entry["matcher"].as_str().unwrap();
+                let menu = "AskUserQuestion";
+                let mut parts = matcher.split('|');
+                let takes_it = parts.any(|part| part.trim_matches(['^', '$', '(', ')']) == menu);
+                assert!(matcher.contains(menu) && !takes_it, "{entry}");
+            }
+            has_only(entry);
+            for hook in entry["hooks"].as_array().unwrap() {
+                has_only(hook);
+                let command = hook["command"].as_str().unwrap();
+                if command.contains("agents-army message wait") {
+                    assert!(command.contains("--exit-code 2"), "{hook}");
+                    assert_eq!(hook["asyncRewake"], true, "{hook}");
+                    assert_eq!(hook["timeout"], 2_147_483, "{hook}");
+                    waits.push(event.as_str());
+                } else {
+                    assert!(command.contains("agents-army event "), "{hook}");
+                }
+            }
+        }
+    }
+    waits.sort_unstable();
+    assert_eq!(waits, ["SessionStart", "Stop"]);
+    assert!(settings["hooks"]["PermissionRequest"].is_array());
+}
+
+/// The same for the printed settings of Codex, which hold one more key.
+#[track_caller]
+fn codex_gets_only_hooks_and_its_title(world: &World, agent: &str) {
+    let output = world.user(&["agent", "settings", agent]).ok();
+    let lines: Vec<&str> = output.stdout.lines().collect();
+    // The name of the file stands around the settings.
+    let settings = (0..lines.len())
+        .flat_map(|start| (start + 1..=lines.len()).rev().map(move |end| (start, end)))
+        .filter_map(|(start, end)| lines[start..end].join("\n").parse::<toml::Table>().ok())
+        .find(|table| !table.is_empty());
+    let settings = settings.unwrap_or_else(|| panic!("no settings in {output}"));
+    let listed = listed_for(agent);
+    for (table, value) in &settings {
+        if table == "hooks" {
+            continue;
+        }
+        for key in value.as_table().into_iter().flat_map(toml::Table::keys) {
+            let key = format!("{table}.{key}");
+            assert!(names(&listed, &key), "`{agent}` gets the key `{key}`");
+        }
+        assert!(value.is_table(), "`{agent}` gets the key `{table}`");
+    }
+    let title = settings["tui"]["terminal_title"].as_array().unwrap();
+    assert!(title.iter().any(|item| item.as_str() == Some("session-id")));
+    for entries in settings["hooks"].as_table().unwrap().values() {
+        for entry in entries.as_array().unwrap() {
+            has_only_listed_keys(agent, entry.as_table().unwrap().keys());
+            for hook in entry["hooks"].as_array().unwrap() {
+                has_only_listed_keys(agent, hook.as_table().unwrap().keys());
+                let command = hook["command"].as_str().unwrap();
+                assert!(command.contains("agents-army event "), "{hook}");
+            }
+        }
+    }
+}
+
+// VERIFIES program:agent-stays-as-configured
+#[test]
+fn agent_stays_as_configured() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agents = ["claude", "claude-session", "codex", "codex-session", "pi"];
+    for agent in agents {
+        install_shipped(&world, agent);
+    }
+    for quiet in [true, false] {
+        world.configure(&format!("[ranks.captain]\nquiet = {quiet}\n"));
+        for agent in agents {
+            let words = ["open", "captain", "--new", "--agent", agent];
+            // The agent ends at once, so no session stays.
+            let _ = world.user_in(&shop.dir, &words).refused();
+            let words = words_of_the_start(&world);
+            has_only_the_listed_words(agent, &words, quiet);
+            has_the_needed_words(agent, &words, None);
+            has_no_variable_of_an_agent(&world, agent);
+        }
+    }
+
+    // A resume gives nothing more, and nothing less.
+    for agent in agents {
+        world.write("~/stays", "");
+        let words = [
+            "open", "captain", "--new", "--name", "head", "--agent", agent,
+        ];
+        let _ = world.user_in(&shop.dir, &words).ok();
+        let _ = words_of_the_start(&world);
+        let conversation = world.read("~/conversation");
+        fs::remove_file(world.path("~/stays")).unwrap();
+        world.wait_for_session("head", "state", "ended");
+        let _ = world.user(&["resume", "head"]).refused();
+        let words = words_of_the_start(&world);
+        has_only_the_listed_words(agent, &words, false);
+        has_the_needed_words(agent, &words, Some(&conversation));
+        let _ = world.user(&["retire", "head", "--now"]).ok();
+    }
+
+    for agent in ["claude", "claude-session"] {
+        claude_gets_only_hooks(&world, agent);
+    }
+    for agent in ["codex", "codex-session"] {
+        codex_gets_only_hooks_and_its_title(&world, agent);
+    }
 }
 
 // VERIFIES program:shell-completes-names
@@ -929,6 +1327,24 @@ fn shell_completes_names() {
         }
         terminal.close();
     }
+}
+
+// VERIFIES program:missing-tool-is-named-first
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_missing_git_stops_no_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.uninstall("git");
+    let question = captain.ask("Which way?");
+    let items = world.pending();
+    assert!(
+        items.iter().any(|item| item["id"] == *question),
+        "{items:?}"
+    );
+    let _ = world.user(&["answer", &question, "1"]).ok();
+    let _ = captain.wait_for_message("the first way");
 }
 
 // VERIFIES program:missing-tool-is-named-first
@@ -1119,9 +1535,40 @@ fn some_commands_need_no_runtime_folder(world: &World) {
     }
 }
 
+/// The user stops the service and works on in an agent that is no session.
+#[track_caller]
+fn works_on_with_no_service() {
+    let world = World::new();
+    let blog = world.project("blog");
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let _ = world.unknown_session(&blog.dir);
+    world.service.stop();
+    let log = || world.snapshot_if_any("~/.local/state/agents-army/log");
+    let before = log();
+    // The settings of this agent run the command at each prompt.
+    by_hand.start_turn("Go on.");
+    by_hand.end_turn();
+    let start = Instant::now();
+    let _ = by_hand.run_with_stdin(&["event", "prompt"], "{}").ok();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(log(), before);
+
+    world.start_service();
+    let _ = world.unknown_session(&blog.dir);
+    never_within(ONE_SECOND, "item of the event", || world.pending().pop());
+    assert_eq!(log_lines(&world, "event"), Vec::<String>::new());
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn the_user_works_on_with_no_service() {
+    works_on_with_no_service();
+}
+
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
 fn failure_without_a_screen_is_seen() {
+    works_on_with_no_service();
     let world = World::new();
     let shop = world.project("shop");
     let worker = world.open("worker-login", "worker", &shop.dir);

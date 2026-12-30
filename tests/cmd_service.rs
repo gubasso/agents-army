@@ -474,10 +474,37 @@ fn no_damaged_file_stops_the_service() {
     drop(wren);
 }
 
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn an_agent_starts_no_service() {
+    const RUN: [&str; 3] = ["agents-army", "service", "run"];
+    let refused = |output: support::Output| {
+        let _ = output.refused().error_says("only the user can do this");
+    };
+    // An agent of the user, before the first start of the service.
+    let world = World::before_setup();
+    let shop = world.project("shop");
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    refused(by_hand.run_program(&RUN));
+    assert!(!world.state_dir().exists());
+    assert!(!world.runtime_dir().exists());
+
+    let world = World::new();
+    let shop = world.project("shop");
+    let session = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    fs::remove_dir_all(world.state_dir()).unwrap();
+    let user = world.runtime_dir().join("user.sock");
+    let _ = fs::remove_file(&user);
+    refused(session.run_program(&RUN));
+    refused(session.run_program(&[&["env", "-u", "AGENTS_ARMY_SOCKET"][..], &RUN].concat()));
+    assert!(!user.exists() && !world.state_dir().exists());
+}
+
 // VERIFIES service:failure-loses-nothing
 // VERIFIES program:wait-says-what-it-waits-for
 #[test]
-fn the_command_of_a_session_waits_for_the_service() {
+fn each_command_waits_for_the_service() {
     let world = World::new();
     let shop = world.project("shop");
     let robin = world.open("robin", "worker", &shop.dir);
@@ -488,21 +515,15 @@ fn the_command_of_a_session_waits_for_the_service() {
         command.env("AGENTS_ARMY_SOCKET", &socket)
     };
     world.service.stop();
-    // The user waits for nothing.
-    let start = Instant::now();
-    let _ = world
-        .user(&["list"])
-        .ends_with(1)
-        .error_says("agents-army setup");
-    assert!(start.elapsed() < Duration::from_secs(5));
-
-    let mut waiting = whoami().start();
-    never_within(Duration::from_secs(2), "the end of the command", || {
-        (!waiting.runs()).then_some(())
+    let mut waiting = [whoami(), world.command(&["list"])].map(UserCommand::start);
+    never_within(Duration::from_secs(2), "the end of a command", || {
+        waiting.iter_mut().any(|one| !one.runs()).then_some(())
     });
     world.start_service();
-    let shown = waiting.wait().ok().says("robin");
-    let _ = shown.error_says("waits up to 10 seconds");
+    for one in waiting {
+        let shown = one.wait().ok().says("robin");
+        let _ = shown.error_says("waits up to 9 seconds");
+    }
     // A service that runs without this socket is no reason to wait. The command then
     // goes the way of a call outside each session.
     let start = Instant::now();
@@ -516,9 +537,17 @@ fn the_command_of_a_session_waits_for_the_service() {
 
     world.service.stop();
     let start = Instant::now();
-    let _ = whoami().run().ends_with(1).error_says("does not run");
-    let time = start.elapsed().as_secs();
-    assert!((10..15).contains(&time), "{time}");
+    let both = [
+        (whoami(), "the user has to run `agents-army doctor service`"),
+        (world.command(&["list"]), "agents-army service restart"),
+    ];
+    let both = both.map(|(command, next)| (command.start(), next));
+    for (command, next) in both {
+        let output = command.wait().ends_with(1).error_says("does not run");
+        assert!(output.stderr.to_lowercase().contains(next), "{output}");
+        let time = start.elapsed().as_secs();
+        assert!((9..15).contains(&time), "{time}: {output}");
+    }
     drop(robin);
 }
 

@@ -229,7 +229,7 @@ fn one(world: &World, agent: &str, name: &str, result: &str) -> String {
 #[test]
 fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
     let world = World::new();
-    world.install_agent(&AgentProfile::new("robin").without("quiet"));
+    world.install_disabled_agent(&AgentProfile::new("robin").without("quiet"));
     let _ = world.user(&["doctor", "agents"]).ok();
     assert_eq!(about(&world, "robin").len(), 1);
     let unused = one(&world, "robin", "in-use", "note");
@@ -238,12 +238,10 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
         let _ = one(&world, "claude", name, "ok");
     }
 
-    // The section of a project names it, and later only a live session has it.
+    // Its entry is enough, with no session and no other key.
     let shop = world.project("shop");
-    let section = format!("[projects.\"{}\"]\nagent = \"robin\"\n", shop.dir.display());
-    world.configure(&section);
+    world.enable_agent("robin", &["robin"], "robin");
     let _ = one(&world, "robin", "program", "ok");
-    world.configure("");
     let words = ["agents-army", "open", "worker", "--agent", "robin"];
     let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     world.agent_on(&terminal).wait_until_idle();
@@ -257,6 +255,19 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
         assert!(gap.contains(word), "{gap}");
     }
     drop(terminal);
+}
+
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn an_entry_that_no_other_key_names_can_fail() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("quiet"));
+    let _ = one(&world, "robin", "settings", "ok");
+    fs::remove_file(world.path("~/.robin/hooks.json")).unwrap();
+    let _ = one(&world, "robin", "settings", "failed");
+    world.uninstall("robin");
+    let _ = one(&world, "robin", "program", "failed");
+    let _ = world.user(&["doctor", "agents"]).ends_with(1);
 }
 
 // VERIFIES doctor:each-problem-has-a-next-step
@@ -730,7 +741,7 @@ fn each_part_of_the_service_has_a_check() {
     ];
     assert_eq!(results(&shown), stopped);
     let next = shown["checks"][1]["next"].as_str().unwrap();
-    assert!(next.contains("agents-army setup"), "{next}");
+    assert!(next.contains("agents-army service restart"), "{next}");
     // A session gets the files only from the service, and does not wait for it.
     let start = Instant::now();
     let shown = robin.run(&DOCTOR).ends_with(1).json();
@@ -770,6 +781,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
         world.state_dir().join("windows.json"),
         world.state_dir().join("failures.json"),
         world.state_dir().join("conversations.json"),
+        world.state_dir().join("agents-by-hand.json"),
         folder.join("tasks.yaml"),
         folder.join("task-history.json"),
         folder.join("task-restarts.json"),
@@ -794,7 +806,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
                 .any(|one| has(one, "text", path) && has(one, "next", word));
             assert!(found, "{path}: {shown:#}");
         };
-        for file in &damaged[..3] {
+        for file in &damaged[..4] {
             has(&file.display().to_string(), "backup");
         }
         has("tasks.yaml:", "task validate --owner captain-shop");
@@ -1116,7 +1128,7 @@ fn a_session_bus_that_nobody_reaches_is_no_problem_of_the_desktop() {
     let (shown, why, next) = notifications_of(&world);
     assert_eq!(shown, "skipped", "{why}");
     assert!(why.contains("session bus"), "{why}");
-    assert!(next.contains("agents-army setup"), "{next}");
+    assert!(next.contains("agents-army service restart"), "{next}");
 }
 
 // VERIFIES doctor:category-runs-alone

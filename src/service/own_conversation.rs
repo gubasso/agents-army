@@ -20,7 +20,7 @@ use crate::domain::own_conversation::{self as domain, Holder, Made, NotOwn};
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::path_pattern::Below;
 use crate::domain::process::ProcessId;
-use crate::domain::session::{Session, State};
+use crate::domain::session::Session;
 use crate::domain::text::in_a_shell;
 
 /// How long the looks for the place of one agent take at most.
@@ -122,7 +122,7 @@ async fn at_the_same_time<T>(work: impl Iterator<Item = impl Future<Output = T>>
 async fn note(service: &Service, sessions: &[Session], session: &Session) -> Option<HostCheck> {
     let stray = session.stray.as_ref()?;
     let runs = stray.process.is_none_or(processes::runs);
-    if session.state == State::Ended || session.is_given_up || !runs {
+    if !session.is_live() || session.is_given_up || !runs {
         return None;
     }
     let id = &stray.conversation;

@@ -131,7 +131,8 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
 mod tests {
     use super::*;
     use crate::domain::item::ItemKind;
-    use crate::domain::session::SessionId;
+    use crate::domain::run::Run;
+    use crate::domain::session::{SessionId, State};
 
     fn session(id: &str, rank: &str, superior: &str) -> Session {
         let superior = match superior {
@@ -140,9 +141,9 @@ mod tests {
         };
         serde_json::from_value(serde_json::json!({
             "id": id, "name": format!("s-{id}"), "rank": rank, "superior": superior,
-            "agent": "robin", "profile": "robin", "state": "idle", "dir": "/shop",
+            "agent": "robin", "profile": "robin", "run": Run::in_the_state(State::Idle), "dir": "/shop",
             "project": null, "scope": null, "generation": 1, "conversation": null,
-            "conversations": [], "tab": null, "has_events": false, "is_given_up": false,
+            "conversations": [], "tab": null, "is_given_up": false,
             "instructions": { "order": null, "rules": [] },
         }))
         .unwrap()

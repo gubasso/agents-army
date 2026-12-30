@@ -286,6 +286,36 @@ fn a_number_of_a_stuck_item_never_comes_back() {
     assert!(number > last, "{number} after {last}");
 }
 
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn a_named_item_is_open_at_the_start() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let items = [
+        ("Which door?", "The house has a red wall."),
+        ("Which roof?", "Both are dry."),
+        ("Which lamp?", "The hall is dark."),
+    ];
+    let ids = items.map(|(question, context)| ask(&captain, question, context));
+    let shows_only = |words: &[&str], number: usize| {
+        let inbox = open(&world, words);
+        inbox.shows(items[number].1);
+        for (question, context) in items {
+            inbox.shows(question);
+            if context != items[number].1 {
+                inbox.hides(context);
+            }
+        }
+        leave(&inbox);
+    };
+    for (number, id) in ids.iter().enumerate() {
+        shows_only(&[id], number);
+    }
+    // With no id, it is the oldest one.
+    shows_only(&[], 0);
+}
+
 // VERIFIES inbox:tabs-split-the-kinds
 #[test]
 fn tabs_split_the_kinds() {
@@ -380,11 +410,13 @@ fn fill_the_boxes(
     // `Sent`: an answered question, a held script, and a handoff that waits.
     let sent = captain.ask("Which sent one?");
     let _ = world.user(&["answer", &sent, "1"]).ok();
-    let push = steps.replace("[build]", "[git, push, origin, login]");
+    // The check of this one gets stricter after the script arrived.
+    world.configure("[run]\njobs = 2\n\n[scripts.checks]\n\"command/left-behind\" = \"off\"\n");
+    let push = steps.replace("[build]", "[setsid, build]");
     let _ = worker
         .run_with_stdin(&["script", "new", "held-it", "-"], &push)
         .ok();
-    world.configure("[run]\njobs = 2\n\n[scripts.checks]\n\"scope/needs-check\" = \"error\"\n");
+    world.configure("[run]\njobs = 2\n");
     start(world, "held-it");
     wait_for_the_script(world, "held-it", "held");
     let _ = ready(captain, "reboot");
@@ -629,8 +661,8 @@ fn filter_narrows_the_list() {
     inbox.hides("door of 1?");
     inbox.keys("[");
     narrow(&inbox);
-    inbox.keys("/");
-    inbox.keys("\x1b");
+    changes_with(&inbox, "/");
+    escape(&inbox);
     inbox.shows("Which lamp of 2?");
     // `esc` in the list clears a filter that stayed, too.
     filter(&inbox, "shop");
@@ -914,6 +946,126 @@ fn message_keeps_the_item_open() {
     assert_eq!(ready["no_track"], json!(["build-it"]));
 }
 
+// VERIFIES inbox:message-keeps-the-item-open
+#[test]
+fn a_message_reaches_the_session_of_an_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+
+    // A failure names its session.
+    let _ = captain.run_with_stdin(&["event", "swim"], "{}").ok();
+    let failure = world.wait_for_item("stuck", Some("captain-shop"));
+    let id = id_of(&failure);
+    dashboard::send_a_message(&world, id, "failure: ", "Mend the bell.", &captain);
+    // It still waits for the user, who ends it with another key.
+    assert!(item(&world, id).is_some());
+    let inbox = open_item(&world, id, "failure: ");
+    inbox.keys("x");
+    wait_for("end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    inbox.close();
+
+    // A stuck session gets the text after its wait.
+    captain.wait_for_the_user(Wait::Permission);
+    let stuck = world.wait_for_item("stuck", Some("captain-shop"));
+    let inbox = open_item(&world, id_of(&stuck), "permission: ");
+    inbox.keys("m");
+    change(&world, |item| {
+        format!("{}\n\nUse the red ink.\n", item.trim_end())
+    });
+    dashboard::is_open(&inbox);
+    world.terminal.tab_of("captain-shop").main().keys("y");
+    let _ = captain.wait_for_message("Use the red ink.");
+    inbox.close();
+}
+
+// VERIFIES inbox:message-keeps-the-item-open
+#[test]
+fn a_message_of_an_item_with_no_session_goes_nowhere() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let messages = captain.messages().len();
+    // The user starts this from a menu, so its failure belongs to no session.
+    let menu = world.command(&["focus", "no-such-session"]);
+    let _ = menu.with_no_terminal().run();
+    let failure = world.wait_for_item("stuck", None);
+    assert_eq!(failure["session"], Value::Null, "{failure}");
+    let inbox = open_item(&world, id_of(&failure), "failure: ");
+    let before = inbox.screen();
+    changes_with(&inbox, "m");
+    let news = new_part(&before, &inbox.screen());
+    let lines = news.lines().filter(|line| !line.trim().is_empty());
+    assert_eq!(lines.count(), 1, "{news}");
+    assert_eq!(box_of(&world, id_of(&failure)), "inbox");
+    assert_eq!(captain.messages().len(), messages);
+    inbox.close();
+}
+
+/// The agent of this session ends, and the session goes to the archive.
+#[track_caller]
+fn goes_away(world: &World, agent: &Agent, name: &str) {
+    agent.kill();
+    world.wait_for_session(name, "state", "ended");
+    let _ = world.user(&["prune"]).ok().says(name);
+}
+
+// VERIFIES inbox:message-keeps-the-item-open
+// VERIFIES inbox:boxes-follow-the-state
+#[test]
+fn an_edit_stays_when_the_session_is_gone() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let painter = world.open("worker-painter", "worker", &shop.dir);
+    let builder = world.open("worker-builder", "worker", &shop.dir);
+    let door = painter.ask("Which door?");
+    let roof = builder.ask("Which roof?");
+    let adds = |text: &str| {
+        let text = format!("\n\n{text}\n");
+        move |item: &str| item.trim_end().to_owned() + &text
+    };
+    let stays = |id: &str, title: &str, text: &str| {
+        wait_for_the_box(&world, id, "drafts");
+        let messages = world.user(&["message", "list", "--json"]).ok();
+        let _ = messages.never_says(text);
+        let inbox = open_item(&world, id, title);
+        inbox.keys("e");
+        let editor = world.editor();
+        assert!(editor.read().contains(text), "{}", editor.read());
+        editor.close();
+        dashboard::is_open(&inbox);
+        inbox.close();
+    };
+
+    // The edit waits already.
+    let inbox = open_item(&world, &door, "Which door?");
+    edit(&world, &inbox, "Drafts", adds("Paint it red."));
+    wait_for_the_box(&world, &door, "drafts");
+    goes_away(&world, &painter, "worker-painter");
+    inbox.close();
+    let inbox = open_item(&world, &door, "Which door?");
+    let before = inbox.screen();
+    changes_with(&inbox, "m");
+    let news = new_part(&before, &inbox.screen());
+    let lines = news.lines().filter(|line| !line.trim().is_empty());
+    assert_eq!(lines.count(), 1, "{news}");
+    inbox.close();
+    stays(&door, "Which door?", "Paint it red.");
+
+    // The session goes while the editor is open.
+    let inbox = open_item(&world, &roof, "Which roof?");
+    inbox.keys("m");
+    let editor = world.editor();
+    goes_away(&world, &builder, "worker-builder");
+    editor.save(&adds("Mend it first.")(&editor.read()));
+    editor.close();
+    dashboard::is_open(&inbox);
+    inbox.close();
+    stays(&roof, "Which roof?", "Mend it first.");
+}
+
 /// The close of the captain is refused for the text `blue harbor 42`. This gives
 /// the id of its item.
 #[track_caller]
@@ -985,6 +1137,27 @@ fn an_unsent_text_shows_only_in_its_open_item() {
     world.mend_the_action("lark-screen");
     let inbox = open_item(&world, &id, "draft: ");
     inbox.shows("42 and 43").close();
+}
+
+// VERIFIES inbox:history-is-kept
+// VERIFIES inbox:item-opens-in-the-editor
+#[test]
+fn the_editor_shows_no_unsent_text() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let id = unsent_harbor(&world);
+    let inbox = open_item(&world, &id, "draft: ");
+    inbox.shows("blue harbor 42").keys("e");
+    let editor = world.editor();
+    let text = editor.read();
+    assert!(text.contains("unsent text in the input line"), "{text}");
+    assert!(!text.contains(HARBOR), "{text}");
+    closing::is_in_no_file(&world, &shop);
+    editor.close();
+    inbox.shows("blue harbor 42");
+    inbox.close();
+    closing::is_in_no_file(&world, &shop);
 }
 
 // VERIFIES inbox:history-is-kept

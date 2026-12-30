@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{agents, places};
+use super::agents;
+use super::places::{self, Silent};
 use crate::adapters::folders::Folders;
 use crate::adapters::project::wrong_pointer;
 use crate::config::profile::{self, Profile, agent::Agent, desktop::Desktop, terminal::Terminal};
@@ -22,9 +23,9 @@ const NOT_SHOWN: &str = "The configuration was not shown.";
 pub async fn list(folders: &Folders, context: &Context) -> Answer {
     let mut configuration = load(folders, context)?;
     must_be_complete(folders, &configuration)?;
-    places::set_the_default(folders, &mut configuration).await;
+    let silent = places::set_the_default(folders, &mut configuration).await;
     let values = configuration.values();
-    Ok(reply(configuration, values))
+    Ok(reply(configuration, values, silent.as_ref()))
 }
 
 /// The value of one key: the one in use, or the one of each level.
@@ -32,15 +33,17 @@ pub async fn get(folders: &Folders, context: &Context, key: &str, all_levels: bo
     let key = known_key(key)?;
     let mut configuration = load(folders, context)?;
     must_be_complete(folders, &configuration)?;
-    if key == Key::of(&places::TERMINAL) {
-        places::set_the_default(folders, &mut configuration).await;
-    }
+    let silent = if key == Key::of(&places::TERMINAL) {
+        places::set_the_default(folders, &mut configuration).await
+    } else {
+        None
+    };
     let values = if all_levels {
         configuration.every_value(&key)
     } else {
         vec![configuration.value(&key)]
     };
-    Ok(reply(configuration, values))
+    Ok(reply(configuration, values, silent.as_ref()))
 }
 
 /// Each value that can be read, with each mistake, the ones of the profiles and of the
@@ -58,9 +61,9 @@ pub async fn check(folders: &Folders, context: &Context) -> Answer {
             configuration.problems.push(problem);
         }
     }
-    places::set_the_default(folders, &mut configuration).await;
+    let silent = places::set_the_default(folders, &mut configuration).await;
     let values = configuration.values();
-    Ok(reply(configuration, values))
+    Ok(reply(configuration, values, silent.as_ref()))
 }
 
 /// The mistake of each key that names an agent or a profile that does not exist, and
@@ -195,10 +198,12 @@ fn known_key(text: &str) -> Result<Key, Failure> {
     }
 }
 
-fn reply(configuration: Configuration, values: Vec<Reading>) -> Reply {
+/// `silent` is the terminal that stopped the search for the default one.
+fn reply(configuration: Configuration, values: Vec<Reading>, silent: Option<&Silent>) -> Reply {
     let warning = wrong_pointer(configuration.project.as_deref().map(Path::new));
+    let silent = silent.map(Silent::warning);
     Reply::Config(Configured {
-        warnings: warning.into_iter().collect(),
+        warnings: warning.into_iter().chain(silent).collect(),
         project: configuration.project,
         values,
         problems: configuration.problems,

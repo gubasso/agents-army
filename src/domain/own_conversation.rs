@@ -82,7 +82,7 @@ pub fn check(
         return Err(why);
     }
     // The first event of a process gives the conversation that it started.
-    let started_one = !session.has_events && session.conversation.is_none();
+    let started_one = !session.run.has_events && session.conversation.is_none();
     match made() {
         Made::AfterTheStart => Ok(()),
         Made::Unknown if started_one => Ok(()),
@@ -95,15 +95,19 @@ pub fn check(
 mod tests {
     use serde_json::json;
 
+    use super::super::run::Run;
+    use super::super::session::State;
     use super::*;
 
     fn session(name: &str, conversations: &[&str]) -> Session {
+        let mut run = Run::in_the_state(State::Idle);
+        run.has_events = !conversations.is_empty();
         serde_json::from_value(json!({
             "id": name, "name": name, "rank": "worker", "superior": "user",
-            "agent": "robin", "profile": "robin", "state": "idle", "dir": "/shop",
+            "agent": "robin", "profile": "robin", "run": run, "dir": "/shop",
             "project": null, "scope": null, "generation": 1,
             "conversation": conversations.last(), "conversations": conversations,
-            "tab": null, "has_events": !conversations.is_empty(), "is_given_up": false,
+            "tab": null, "is_given_up": false,
             "instructions": { "order": null, "rules": [] },
         }))
         .unwrap()

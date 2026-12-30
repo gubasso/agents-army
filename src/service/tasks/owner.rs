@@ -174,7 +174,7 @@ fn can_read(people: &People, caller: &Party, owner: &Session) -> bool {
     match &caller.id {
         PartyId::User => true,
         PartyId::Session(id) => owner.id == *id || is_below(&people.sessions, owner, id),
-        PartyId::Program | PartyId::ByHand(_) => false,
+        PartyId::Program | PartyId::ByHand(_) | PartyId::Nobody => false,
     }
 }
 

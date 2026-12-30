@@ -253,14 +253,21 @@ impl Instance {
     }
 
     fn send(&self, text: &str, limit: Duration) -> io::Result<Vec<u8>> {
-        let mut stream = connect_until(&self.socket, Instant::now() + limit)?;
-        stream.set_read_timeout(Some(limit))?;
-        stream.set_write_timeout(Some(limit))?;
+        let end = Instant::now() + limit;
+        // Each part gets the rest of the time, so a slow answer has no more than the limit.
+        let rest = || {
+            let rest = end.saturating_duration_since(Instant::now());
+            let has_ended = rest.is_zero();
+            (!has_ended).then_some(rest).ok_or(io::ErrorKind::TimedOut)
+        };
+        let mut stream = connect_until(&self.socket, end)?;
+        stream.set_write_timeout(Some(rest()?))?;
         stream.write_all(&[START, text.as_bytes(), END].concat())?;
         let mut answer = Vec::new();
         let mut part = vec![0; 65536];
         let mut stream = stream.take(LARGEST);
         while !answer.ends_with(END) {
+            stream.get_ref().set_read_timeout(Some(rest()?))?;
             match stream.read(&mut part)? {
                 0 => return Err(io::ErrorKind::UnexpectedEof.into()),
                 size => answer.extend_from_slice(&part[..size]),

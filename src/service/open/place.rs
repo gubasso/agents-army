@@ -294,17 +294,47 @@ impl Screen {
         Ok((opened, warnings))
     }
 
-    /// The desktop where the window of a new tab stands now.
-    pub async fn desktop_of(&self, tab: &Opened) -> Option<String> {
-        let window = tab.desktop_window.as_ref()?;
-        let now = places::desktops(self.desktop.as_ref()).await.ok()??;
-        let own = now.windows.into_iter().find(|one| one.window == *window)?;
-        own.desktop
+    /// The desktop where the window of a new tab stands now, or a warning where the session
+    /// has a desktop. One that failed before the opening has its warning already.
+    pub async fn desktop_of(
+        &self,
+        tab: &Opened,
+        target: &Target,
+    ) -> Result<Option<String>, String> {
+        let Some(window) = tab
+            .desktop_window
+            .as_ref()
+            .filter(|_| self.desktops.is_ok())
+        else {
+            return Ok(None);
+        };
+        let now = match places::desktops(self.desktop.as_ref()).await {
+            Err(error) if target.desktop.is_some() => {
+                let name = self.desktop.as_ref().map_or("", |desktop| &desktop.name);
+                return Err(format!(
+                    "`{name}` does not tell where its windows are: {error}"
+                ));
+            }
+            now => now.ok().flatten(),
+        };
+        let mut all = now.into_iter().flat_map(|now| now.windows);
+        Ok(all
+            .find(|one| one.window == *window)
+            .and_then(|own| own.desktop))
     }
 
     async fn act(&self, tab: &Open) -> Result<Opened, Failure> {
         let opened = terminal::open(&self.open, tab).await;
-        opened.map_err(|error| failed("terminal", &self.terminal.name, &error, NOT_OPENED))
+        opened.map_err(|error| {
+            let mut failure = failed("terminal", &self.terminal.name, &error, NOT_OPENED);
+            if places::possibly_worked(&error) {
+                failure.why.push_str(
+                    ". A tab that comes late starts no agent, and the user can close each late \
+                     tab that stays",
+                );
+            }
+            failure
+        })
     }
 
     /// Remember a new window, and put it on its desktop.

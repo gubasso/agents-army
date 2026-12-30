@@ -7,8 +7,9 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use support::{AgentProfile, WIDE, Wait, World, wait_for};
+use support::{AgentProfile, WIDE, Wait, World, never_within, wait_for};
 
 // VERIFIES program:output-fits-its-reader
 #[test]
@@ -103,6 +104,24 @@ fn the_sessions_of_one_chain_stand_together() {
     world.wait_for_session(&name, "conversation", &by_hand.conversation());
 }
 
+/// A shorter context tells of no turn, so the state after it is the one from before.
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn the_last_event_of_an_agent_by_hand_stays_over_a_start_of_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let name = world.unknown_session(&shop.dir);
+    by_hand.start_turn("Count the shelves.");
+    world.wait_for_session(&name, "state", "working");
+    world.service.stop();
+    world.start_service();
+    let name = world.unknown_session(&shop.dir);
+    assert_eq!(world.session(&name)["state"], "unknown");
+    by_hand.compact();
+    world.wait_for_session(&name, "state", "working");
+}
+
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
 fn a_session_whose_agent_does_not_run_yet_is_not_live() {
@@ -159,7 +178,9 @@ fn a_tab_that_is_no_agent_yet_is_not_live() {
         } else {
             assert_eq!(world.user(&["list", "--live"]).ok().stdout, "");
         }
-        assert_eq!(world.session("late")["state"], "starting");
+        // The start succeeded with the command of the agent.
+        let state = if is_live { "working" } else { "starting" };
+        assert_eq!(world.session("late")["state"], state);
         assert_eq!(tab.end(), None, "{}", tab.screen());
     }
 }
@@ -430,20 +451,37 @@ fn an_agent_of_the_user_has_the_id_of_the_one_entry_with_its_profile() {
 // VERIFIES service:missing-service-is-named
 #[test]
 fn each_command_names_a_missing_service() {
-    let each = |world: &World, next: &str| {
-        for words in [&["list"][..], &["open", "general"], &["agent", "list"]] {
-            let output = world.user(words).failed();
-            let _ = output.error_says("service").error_says(next);
+    // The wait has nine seconds, and a loaded computer needs some more.
+    const LONGEST: Duration = Duration::from_secs(15);
+    // Each one waits for the service, so they run side by side.
+    let all = |cases: &[(&World, &str)]| {
+        let start = Instant::now();
+        let mut runs = Vec::new();
+        for (world, next) in cases {
+            for words in [&["list"][..], &["open", "general"], &["agent", "list"]] {
+                runs.push((world.command(words).start(), *next));
+            }
+        }
+        for (run, next) in runs {
+            let output = run.wait().ends_with(1);
+            assert!(start.elapsed() < LONGEST, "{output}");
+            let _ = output.error_says("service does not run").error_says(next);
         }
     };
-    each(&World::before_setup(), "agents-army setup");
-    let world = World::without_service();
-    each(&world, "agents-army setup");
-
+    let [new, alone, stopped] = [
+        World::before_setup(),
+        World::without_service(),
+        World::without_service(),
+    ];
+    alone.without_systemd();
     // A service that ended by force leaves its socket.
-    world.start_service();
-    world.service.stop();
-    each(&world, "agents-army setup");
+    stopped.start_service();
+    stopped.service.stop();
+    all(&[
+        (&new, "agents-army setup"),
+        (&alone, "agents-army service run"),
+        (&stopped, "agents-army service restart"),
+    ]);
 }
 
 // VERIFIES service:missing-service-is-named
@@ -604,13 +642,37 @@ fn an_agent_with_no_event_belongs_to_the_session_that_started_it() {
     let _ = world.user_in(&shop.dir, &words).ok();
     wait_for("the agent", || world.path("~/runs").exists().then_some(()));
     assert_eq!(world.session_names(), ["one"]);
-    assert_eq!(world.session("one")["state"], "starting");
+    assert_eq!(world.session("one")["state"], "working");
     let _ = world.user(&["list", "--live"]).ok().says("one");
-    // Nobody tells the end of such an agent.
+    // Nobody saw the agent, so the end of the command that the program started counts.
     world.write("~/end", "");
-    let shown = || world.user(&["list", "--live"]).ok().stdout;
-    wait_for("its end", || shown().is_empty().then_some(()));
+    world.wait_for_session("one", "state", "ended");
+    assert_eq!(world.user(&["list", "--live"]).ok().stdout, "");
     assert_eq!(world.session_names(), ["one"]);
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn an_agent_that_nobody_saw_runs_until_its_command_ends() {
+    let world = World::new();
+    // The agent has none of the names in its profile, and its command goes on after it.
+    world.install_agent(&AgentProfile::new("robin").process(&["wren"]));
+    world.install_command("tidy-up");
+    world.install_shell_program("wrap", "robin \"$@\"\ntidy-up\n");
+    world.enable_agent_with("robin", &["wrap"], "robin", &[]);
+    let shop = world.project("shop");
+    let words = [
+        "open", "worker", "--new", "--name", "one", "--agent", "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("one", "state", "idle");
+    world.agent("one").kill();
+    let rest = world.running_command("tidy-up");
+    never_within(Duration::from_secs(2), "end of the session", || {
+        (world.session("one")["state"] == "ended").then_some(())
+    });
+    rest.end(0);
+    world.wait_for_session("one", "state", "ended");
 }
 
 // VERIFIES sessions:list-shows-the-real-state

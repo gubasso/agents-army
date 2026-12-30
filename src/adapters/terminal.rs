@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::action::{self, ActionError, LIMIT, NothingMore, act, parse};
 use super::environment::Variables;
 
-/// How long the search for a terminal waits for one of them.
-const LIMIT_OF_A_LOOK: Duration = Duration::from_secs(2);
+/// How long `list` can take. A terminal with no answer by then possibly runs.
+const LIMIT_OF_THE_LIST: Duration = Duration::from_secs(10);
 
 /// What `list` gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +100,7 @@ pub struct Closing {
 }
 
 pub async fn list(command: &[String]) -> Result<Windows, ActionError> {
-    let printed = act("list", command, &NothingMore {}, LIMIT).await?;
+    let printed = act("list", command, &NothingMore {}, LIMIT_OF_THE_LIST).await?;
     parse("list", &printed)
 }
 
@@ -111,13 +111,6 @@ pub async fn open(command: &[String], input: &Open) -> Result<Opened, ActionErro
 
 pub async fn focus(command: &[String], input: &Place) -> Result<(), ActionError> {
     act("focus", command, input, LIMIT).await.map(drop)
-}
-
-/// Whether the action `list` works, so that the terminal runs here.
-pub async fn is_there(list: &[String]) -> bool {
-    act("list", list, &NothingMore {}, LIMIT_OF_A_LOOK)
-        .await
-        .is_ok()
 }
 
 #[cfg(test)]

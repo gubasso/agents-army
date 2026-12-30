@@ -20,8 +20,6 @@ use crate::adapters::process;
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::agent_status::{Form, is_waiting};
 use crate::domain::party::PartyId;
-use crate::domain::session::{Event, State};
-use crate::domain::wait::{Wait, WaitKind};
 
 /// How often the service looks which agents wait.
 const LOOK: Duration = Duration::from_secs(1);
@@ -141,10 +139,9 @@ fn waits(service: &Service) -> BTreeMap<PartyId, Told> {
         .filter_map(|session| Some((PartyId::Session(session.id), session.wait?)));
     let by_hand = service.by_hand.waiting().into_iter();
     let by_hand = by_hand.map(|(id, wait)| (PartyId::ByHand(id), wait));
-    let is_at_a_prompt = |wait: &Wait| wait.kind != WaitKind::Events;
     sessions
         .chain(by_hand)
-        .filter(|(_, wait)| is_at_a_prompt(wait))
+        .filter(|(_, wait)| wait.is_at_a_prompt())
         .map(|(id, wait)| {
             let told = Told {
                 number: wait.number,
@@ -216,11 +213,6 @@ fn question(service: &Service, id: &PartyId, variables: Variables) -> Option<Que
 
 /// End a wait. The turn of the agent runs on, because only an event ends it.
 fn end(service: &Service, id: &PartyId, number: Option<u64>) {
-    let Ok(people) = People::look(service) else {
-        return;
-    };
-    let tells_turns = profile_of(service, &people, id).is_some_and(|own| own.tells_turns());
-    let state = State::Stuck.after(Event::Tool, tells_turns);
     match id {
         PartyId::Session(id) => {
             let kept = service.sessions.change(id, |session| {
@@ -230,15 +222,15 @@ fn end(service: &Service, id: &PartyId, number: Option<u64>) {
                     .is_some_and(|wait| wait.number == number)
                 {
                     session.wait = None;
-                    session.state = state;
+                    session.run.end_a_wait();
                 }
             });
             if let Err(failure) = kept {
                 tracing::error!("{}", failure.why);
             }
         }
-        PartyId::ByHand(id) => service.by_hand.end_the_wait(*id, number, state),
-        PartyId::Program | PartyId::User => {}
+        PartyId::ByHand(id) => service.by_hand.end_the_wait(service, *id, number),
+        PartyId::Program | PartyId::User | PartyId::Nobody => {}
     }
 }
 

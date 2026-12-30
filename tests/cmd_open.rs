@@ -9,6 +9,7 @@ use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use serde_json::Value;
@@ -313,6 +314,55 @@ fn a_session_gets_the_name_of_the_one_that_fits() {
     let _ = world.agent("worker-shop-2");
 }
 
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_worker_with_no_event_yet_works_on_its_first_message() {
+    let world = World::new();
+    // The conversation of this agent tells the end of a turn, and it sends no event.
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    world.long_turns_from_the_start("robin");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let folder = text(&shop.dir);
+    let open = [
+        "open", "worker", &folder, "--agent", "robin", "--brief", "-",
+    ];
+    let _ = captain.run_with_stdin(&open, BRIEF).ok();
+    assert_eq!(world.session("worker-shop")["state"], "working");
+    let _ = captain.run_with_stdin(&open, BRIEF).ok();
+    assert_eq!(world.session("worker-shop-2")["state"], "working");
+}
+
+/// The event that did not arrive changes only what the list shows. The choice of a worker
+/// goes by the last event that arrived.
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn an_opening_goes_by_the_last_event_that_arrived() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-one", "worker", &shop.dir);
+    let folder = text(&shop.dir);
+    let open = ["open", "worker", &folder, "--brief", "-"];
+    let miss = |event: &str| {
+        world.service.stop();
+        let _ = worker.run(&["event", event]).ok();
+        world.start_service();
+        world.wait_for_session("worker-one", "state", "unknown");
+    };
+
+    miss("prompt");
+    let refusal = captain.run_with_stdin(&open, BRIEF).refused();
+    let _ = refusal.error_says("worker-one");
+    assert_eq!(world.session_names().len(), 2);
+
+    worker.start_turn("Look at one more thing.");
+    world.wait_for_session("worker-one", "state", "working");
+    miss("turn_ended");
+    let _ = captain.run_with_stdin(&open, BRIEF).ok();
+    let _ = world.agent("worker-shop");
+}
+
 // VERIFIES sessions:fitting-session-is-reused
 #[test]
 fn one_general_runs_also_with_the_option_for_a_new_one() {
@@ -484,11 +534,11 @@ fn a_mistake_opens_no_general_where_none_runs() {
     let terminal = world.in_terminal_with(&["agents-army"], &world.path("~"), WIDE, &[]);
     assert_eq!(world.agent_on(&terminal).session(), Some("general"));
 
-    // This agent never tells that it started.
+    // This agent sends no event.
     let world = World::new();
     world.install_shell_program("claude", "exec sleep 20\n");
     let _ = world.user(&[]).ok();
-    world.wait_for_session("general", "state", "starting");
+    world.wait_for_session("general", "state", "working");
     world.configure("[places]\ndesktop = \"nest\"\n");
     world.desktop.focus_the_browser();
     // Its opening ended, so it shows as each other one.
@@ -1612,6 +1662,91 @@ fn a_window_that_a_list_lacks_can_still_be_there() {
     assert_eq!(world.terminal.tab_of("two").window, tab.window);
 }
 
+/// Nobody knows whether this terminal runs. So its window is not empty and not closed.
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_terminal_with_no_answer_keeps_its_window() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let folder = text(&shop.dir);
+    let _ = world.open("one", "worker", &shop.dir);
+    let tab = world.terminal.tab_of("one");
+    let count = world.terminal.tabs().len();
+    let slow = "while [ -e ~/on-lark-list ]; do sleep 0.05; done\n";
+    world.before_the_action("lark-list", slow);
+    let open = ["open", "worker", &folder, "--new", "--name", "two"];
+    // The search for the default ends here, and so does the look at a named terminal.
+    for (configuration, next) in [
+        ("", "`places.terminal`"),
+        ("[places]\nterminal = \"lark\"\n", "terminals/lark.toml"),
+    ] {
+        world.configure(configuration);
+        let start = Instant::now();
+        let shown = world.user(&open).ends_with(1);
+        let seconds = start.elapsed().as_secs();
+        assert!((10..14).contains(&seconds), "{seconds}");
+        let shown = shown.error_says("`lark` gave no answer");
+        let _ = shown
+            .error_says("10 seconds")
+            .error_says("Run the command again.")
+            .error_says(next);
+    }
+    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.terminal.tabs().len(), count);
+
+    world.mend_the_action("lark-list");
+    let _ = world.user(&open).ok();
+    assert_eq!(world.terminal.tab_of("two").window, tab.window);
+}
+
+/// The terminal possibly opens the tab after the failure. Only a program that is missing
+/// did nothing.
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_failed_open_tells_of_a_late_tab() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--name", "one"];
+    world.before_the_action("lark-open", "echo no place >&2\nexit 3\n");
+    let shown = world.user_in(&shop.dir, &words).refused();
+    let _ = shown
+        .error_says("no place")
+        .error_says("comes late starts no agent")
+        .error_says("the user can close each late tab");
+    world.mend_the_action("lark-open");
+    assert_eq!(world.session_names(), [""; 0]);
+
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    let right = world.read(file);
+    let actions = "[actions]\nlist = [\"lark\", \"list\"]\nopen = [\"no-such-program\"]\n";
+    world.write(file, actions);
+    let shown = world.user_in(&shop.dir, &words).refused();
+    let _ = shown.error_says("`no-such-program`").never_says("late");
+    world.write(file, &right);
+    let _ = world.user_in(&shop.dir, &words).ok();
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_desktop_that_does_not_answer_gives_one_warning() {
+    let world = World::new();
+    world.script_the_actions();
+    world.configure(ROOST);
+    // It fails at each question, and then only at the one after the opening.
+    let later = "if [ -e ~/asked ]; then echo no list >&2; exit 3; fi\ntouch ~/asked\n";
+    for (project, lines) in [("shop", "echo no list >&2\nexit 3\n"), ("blog", later)] {
+        let dir = world.project(project).dir;
+        world.before_the_action("roost-desktops", lines);
+        let words = ["open", "worker", "--desktop=3"];
+        let opened = world.user_in(&dir, &words).ok();
+        let count = opened.stderr.matches("no list").count();
+        assert_eq!(count, 1, "{project}: {opened}");
+        let _ = opened.error_says("warning").error_says("`roost`");
+    }
+}
+
 // VERIFIES service:failure-loses-nothing
 #[test]
 fn a_terminal_opens_apart_from_the_service() {
@@ -2481,9 +2616,16 @@ fn an_opening_waits_for_the_next_service() {
     let actions = ["list", "open"].map(|one| format!("{one} = [\"slow\", \"{one}\"]\n"));
     let file = "~/.config/agents-army/terminals/lark.toml";
     world.write(file, &format!("[actions]\n{}", actions.concat()));
-    let _ = world
-        .user_in(&shop.dir, &["open", "worker", "--name=one"])
-        .ok();
+    // The command waits for the start of the agent, which comes only later.
+    let open = world.command(&["open", "worker", "--name=one"]);
+    let open = open.dir(&shop.dir).start();
+    wait_for("the place of the tab in the record", || {
+        let records = fs::read_dir(world.state_dir().join("sessions")).ok()?;
+        let mut files = records.map(|one| one.unwrap().path().join("session.json"));
+        let text = fs::read_to_string(files.next()?).ok()?;
+        let record: Value = serde_json::from_str(&text).ok()?;
+        record["tab"].is_object().then_some(())
+    });
     world.service.stop();
     fs::write(world.path("~/go"), "").unwrap();
     wait_for("the tab", || {
@@ -2491,6 +2633,8 @@ fn an_opening_waits_for_the_next_service() {
     });
     world.start_service();
     world.wait_for_session("one", "state", "idle");
+    // It lost its service, so it ends with no answer.
+    let _ = open.wait();
 }
 
 // VERIFIES sessions:start-is-confirmed

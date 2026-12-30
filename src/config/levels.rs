@@ -185,14 +185,19 @@ impl Configuration {
         names
     }
 
-    /// Each agent that a key names in a file of the user.
+    /// Each agent that a key names in a file of the user, the entries of `agents.list`
+    /// included.
     pub fn agents_of_the_file(&self) -> BTreeSet<String> {
         let ranks = Rank::ALL.map(|rank| Key::of(&["ranks", rank.name(), "agent"]));
         let keys = std::iter::once(Key::of(&["agents", "default"])).chain(ranks);
         let own = keys.map(|key| self.value(&key));
         let own = own.filter(|reading| reading.level != Level::Default);
         let own = own.filter_map(|reading| Some(reading.value?.as_str()?.to_owned()));
-        own.chain(self.agents_of_projects.keys().cloned()).collect()
+        let is_of_the_user = self.value(&Key::of(&LIST)).level != Level::Default;
+        let entries = self.agents().filter(|_| is_of_the_user).into_iter();
+        let entries = entries.flatten().map(|entry| entry.id);
+        let of_projects = self.agents_of_projects.keys().cloned();
+        own.chain(entries).chain(of_projects).collect()
     }
 
     /// Each agent that a key outside the sections of the projects names.

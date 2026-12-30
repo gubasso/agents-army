@@ -17,6 +17,8 @@ pub enum PartyId {
     Session(SessionId),
     /// An agent that the user started by hand.
     ByHand(ProcessId),
+    /// Nobody could tell who sent it.
+    Nobody,
 }
 
 /// One side, with its name and its rank as they were at the time.
@@ -42,6 +44,14 @@ impl Party {
         Self {
             id: PartyId::Program,
             name: "agents-army".to_owned(),
+            rank: None,
+        }
+    }
+
+    pub fn nobody() -> Self {
+        Self {
+            id: PartyId::Nobody,
+            name: "unknown".to_owned(),
             rank: None,
         }
     }

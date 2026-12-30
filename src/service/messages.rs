@@ -15,8 +15,9 @@ use std::rc::Rc;
 use serde_json::Value;
 use tokio::sync::Notify;
 
+use super::inside::run_by_nobody;
 use super::numbers::{Numbers, look_again};
-use super::people::People;
+use super::people::{NoCaller, People};
 use super::records::Records;
 use super::sessions::{Sessions, failed, unknown};
 use super::{Caller, Given, Service, focus};
@@ -405,7 +406,11 @@ pub async fn send(
         .must_find(service, NOT_SENT)
         .await?;
     let people = People::look(service).map_err(|error| failed(NOT_SENT, &error))?;
-    let from = caller_of(service, &people, caller, pid, NOT_SENT)?;
+    let from = match people.caller(service, caller, pid) {
+        // Only a message arrives also from nobody.
+        Err(NoCaller::Unclear(_)) => Party::nobody(),
+        caller => known(caller, NOT_SENT)?,
+    };
     let to = people
         .find(to)
         .ok_or_else(|| unknown(to, &people.names(), NOT_SENT))?;
@@ -437,12 +442,20 @@ pub fn caller_of(
 }
 
 /// The one who calls, where this service knows them.
-pub fn known(caller: Option<Party>, what: &str) -> Result<Party, Failure> {
-    caller.ok_or_else(|| {
-        let why = "the service knows no session of the calling agent";
-        Failure::new(Exit::Failed, "service/unknown-session", what, why)
-            .next("Ask the user to run the command in a terminal outside the agent.")
-    })
+pub fn known(caller: Result<Party, NoCaller>, what: &str) -> Result<Party, Failure> {
+    caller.map_err(|cause| unknown_caller(cause, what))
+}
+
+/// The failure of a call where nobody knows who calls.
+pub fn unknown_caller(cause: NoCaller, what: &str) -> Failure {
+    match cause {
+        NoCaller::Unknown => {
+            let why = "the service knows no session of the calling agent";
+            Failure::new(Exit::Failed, "service/unknown-session", what, why)
+                .next("Ask the user to run the command in a terminal outside the agent.")
+        }
+        NoCaller::Unclear(cause) => run_by_nobody(&cause, what),
+    }
 }
 
 fn not_sent(error: NoMessage) -> Failure {
@@ -495,7 +508,10 @@ pub fn show(
 ) -> Result<Given, Failure> {
     let people = People::look(service).map_err(|error| failed(NOT_SHOWN, &error))?;
     // Nobody knows the name of an agent that this service does not know.
-    let reader = people.caller(service, caller, pid).map(|reader| reader.id);
+    let reader = people
+        .caller(service, caller, pid)
+        .ok()
+        .map(|reader| reader.id);
     let number = number_of('m', id);
     let all = service.messages.records.all();
     let message = number.map_or_else(

@@ -420,6 +420,7 @@ fn session_has_a_fixed_list() {
         &["run", "worker-shop/push", "--yes"],
         &["answer", &question, "1"],
         &["inbox"],
+        &["inbox", &question],
         &["setup", "--yes"],
         &["service", "restart"],
         &["service", "run"],
@@ -808,7 +809,7 @@ const TEN_SECONDS: Duration = Duration::from_secs(10);
 // VERIFIES service:missing-service-is-named
 #[test]
 fn missing_service_is_named() {
-    let in_time = |world: &World, limit: u64, names: &str| {
+    let in_time = |world: &World, names: &str| {
         let start = Instant::now();
         let runs = [
             &["list"][..],
@@ -819,13 +820,13 @@ fn missing_service_is_named() {
         .map(|words| world.command(words).start());
         for run in runs {
             let output = run.wait().failed();
-            assert!(start.elapsed() < Duration::from_secs(limit), "{output}");
+            assert!(start.elapsed() < TEN_SECONDS, "{output}");
             assert!(output.stderr.contains(names), "no `{names}` in {output}");
             assert!(output.stderr.contains("service"), "{output}");
         }
     };
     let world = World::before_setup();
-    in_time(&world, 10, "agents-army setup");
+    in_time(&world, "agents-army setup");
     drop(world);
 
     // The unit exists, and its program ends at once.
@@ -844,7 +845,58 @@ fn missing_service_is_named() {
         })
         .collect();
     world.write(unit, &lines.join("\n"));
-    in_time(&world, 15, "agents-army");
+    in_time(&world, "agents-army service restart");
+    starts_no_unit(&world);
+}
+
+/// A command that ends at once does not wait for the service.
+const AT_ONCE: Duration = Duration::from_secs(5);
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn an_agent_that_is_no_session_waits_for_no_service() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let name = world.unknown_session(&blog.dir);
+    world.wait_for_session(&name, "state", "idle");
+    let waits = || {
+        let start = Instant::now();
+        let output = by_hand.run(&["message", "wait"]).ok();
+        assert!(start.elapsed() < AT_ONCE, "{output}");
+        assert!(output.stdout.is_empty(), "{output}");
+    };
+    waits();
+
+    world.service.stop();
+    waits();
+    let conversation = by_hand.conversation();
+    let start = Instant::now();
+    let output = event(&by_hand, "prompt", &conversation);
+    assert!(start.elapsed() < AT_ONCE, "{output}");
+    assert!(output.stderr.contains("service"), "{output}");
+    assert!(output.stdout.is_empty(), "{output}");
+
+    // The event of a session waits, and the service gets it.
+    let prompt = json!({ "hook": "prompt", "session_id": worker.conversation() });
+    let waiting = worker.start(&["event", "prompt"], &prompt.to_string());
+    never_within(Duration::from_secs(2), "end of the event", || {
+        waiting.ended().then_some(())
+    });
+    world.start_service();
+    let output = waiting.wait().ok().error_says("service");
+    assert!(output.stdout.is_empty(), "{output}");
+    world.wait_for_session("worker-shop", "state", "working");
+
+    // The lost event of the other agent does not count, and its next one does.
+    let name = world.unknown_session(&blog.dir);
+    never_within(Duration::from_secs(1), "the lost event", || {
+        (world.session(&name)["state"] == "working").then_some(())
+    });
+    let _ = event(&by_hand, "prompt", &conversation);
+    world.wait_for_session(&name, "state", "working");
+    assert_eq!(world.pending(), Vec::<Value>::new());
 }
 
 /// No command until now asked systemd to start something.

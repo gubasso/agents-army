@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::program::{install_shipped, value_of, words_of_the_start};
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, UserCommand,
     UserRun, WIDE, Wait, World, ignored_signals, is_running, marked, never_within, wait_for,
@@ -926,9 +927,48 @@ fn process_tells_the_agent(world: &World) {
         .never_says("agents-army adopt");
 }
 
+/// The agent shows the name of its session, so that the user can tell the sessions
+/// apart.
+#[track_caller]
+fn the_agent_gets_the_name() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let has_the_name = |agent: &str, name: &str| {
+        let words = words_of_the_start(&world);
+        assert_eq!(
+            value_of(&words, "--name"),
+            Some(name),
+            "`{agent}`: {words:?}"
+        );
+    };
+    for agent in ["claude", "claude-session", "pi"] {
+        install_shipped(&world, agent);
+        let words = ["open", "worker", "--new", "--name", "painter", "--agent"];
+        let words = [&words[..], &[agent]].concat();
+        // The agent ends at once, so no session stays.
+        let _ = world.user_in(&shop.dir, &words).refused();
+        has_the_name(agent, "painter");
+        let words = [&["agents-army"], &words[..], &["--here"]].concat();
+        let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+        let _ = terminal.wait_for_the_end();
+        has_the_name(agent, "painter");
+        world.write("~/stays", "");
+        let words = ["open", "worker", "--new", "--name", "builder", "--agent"];
+        let words = [&words[..], &[agent]].concat();
+        let _ = world.user_in(&shop.dir, &words).ok();
+        has_the_name(agent, "builder");
+        fs::remove_file(world.path("~/stays")).unwrap();
+        world.wait_for_session("builder", "state", "ended");
+        let _ = world.user(&["resume", "builder"]).refused();
+        has_the_name(agent, "builder");
+        let _ = world.user(&["retire", "builder", "--now"]).ok();
+    }
+}
+
 // VERIFIES sessions:session-has-its-own-name
 #[test]
 fn session_has_its_own_name() {
+    the_agent_gets_the_name();
     let world = World::new();
     let shop = world.project("shop");
     let other = world.project_at("~/Work/shop");
@@ -2316,6 +2356,56 @@ fn list_shows_the_real_state() {
 
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
+fn an_old_state_shows_as_unknown() {
+    let world = World::new();
+    let [shop, yard, blog, pond] = ["shop", "yard", "blog", "pond"].map(|name| world.project(name));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let door = world.open_under(&captain, "worker-door", "worker", &shop.dir);
+    let roof = world.open("worker-roof", "worker", &yard.dir);
+    let [resting, busy] = [&blog, &pond].map(|project| by_hand(&world, &project.dir));
+    captain.start_turn("Go on.");
+    roof.start_turn("Go on.");
+    busy.start_turn("Go on.");
+    door.wait_until_idle();
+    let states = || {
+        let by_hand = [&blog, &pond].map(|project| world.unknown_session(&project.dir));
+        let [resting, busy] = by_hand;
+        [
+            "captain-shop",
+            "worker-door",
+            "worker-roof",
+            &resting,
+            &busy,
+        ]
+        .map(|name| world.session(name)["state"].clone())
+    };
+    let shows = |expected: [&str; 5]| {
+        wait_for(&format!("the states {expected:?}"), || {
+            (states() == expected).then_some(())
+        });
+        never_within(A_MOMENT, "other states", || {
+            let now = states();
+            (now != expected).then_some(now)
+        });
+    };
+    shows(["working", "idle", "working", "idle", "working"]);
+
+    // The end of this turn reaches no service.
+    world.service.stop();
+    let _ = roof.run(&["event", "turn_ended"]).ok();
+    world.start_service();
+    shows(["working", "idle", "unknown", "unknown", "unknown"]);
+
+    // The next event of each one tells its state again.
+    let _ = service::event(&resting, "prompt", &resting.conversation());
+    shows(["working", "idle", "unknown", "working", "unknown"]);
+    busy.end_turn();
+    roof.end_turn();
+    shows(["working", "idle", "idle", "working", "idle"]);
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
 fn a_hidden_agent_runs_until_its_command_ends() {
     let world = World::new();
     // The process of the agent has none of the names in its profile.
@@ -2385,41 +2475,52 @@ fn works_until_the_end(world: &World, name: &str) -> Agent {
     agent
 }
 
+/// The first turn of a session with this agent runs until it ends.
+#[track_caller]
+fn works_in_its_first_turn(world: &World, agent: &str) {
+    let shop = world.project("shop");
+    world.long_turns_from_the_start(agent);
+    let name = format!("worker-{agent}");
+    let command = world.command(&opens(&name, agent)).dir(&shop.dir);
+    shows_until_the_start(world, &name, "starting", command);
+    let _ = works_until_the_end(world, &name);
+
+    // A wait for the user shows in this turn too.
+    let name = format!("second-{agent}");
+    let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
+    stays(world, &name, "working");
+    let second = world.agent(&name);
+    let _ = second.wait_until(Doing::Working);
+    second.wait_for_the_user(Wait::Permission);
+    world.wait_for_session(&name, "state", "stuck");
+    world.terminal.tab_of(&name).main().keys("y");
+    let _ = second.wait_until(Doing::Working);
+    second.end_turn();
+    world.wait_for_session(&name, "state", "idle");
+
+    // The turn ends with its agent.
+    let name = format!("third-{agent}");
+    let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
+    stays(world, &name, "working");
+    world.agent(&name).kill();
+    world.wait_for_session(&name, "state", "ended");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_notice_at_the_start_begins_a_turn() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    works_in_its_first_turn(&world, "robin");
+}
+
+/// Here the plugin gives the first message.
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
 fn a_new_session_works_until_its_first_turn_ends() {
     let world = World::new();
-    world.install_agent(&tells_no_begin("robin"));
-    // Here the plugin gives the first message.
     world.install_agent(&tells_no_begin("wren").with_an_id_and_a_plugin());
-    let shop = world.project("shop");
-    for agent in ["robin", "wren"] {
-        world.long_turns_from_the_start(agent);
-        let name = format!("worker-{agent}");
-        let command = world.command(&opens(&name, agent)).dir(&shop.dir);
-        shows_until_the_start(&world, &name, "starting", command);
-        let _ = works_until_the_end(&world, &name);
-
-        // A wait for the user shows in this turn too.
-        let name = format!("second-{agent}");
-        let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
-        stays(&world, &name, "working");
-        let second = world.agent(&name);
-        let _ = second.wait_until(Doing::Working);
-        second.wait_for_the_user(Wait::Permission);
-        world.wait_for_session(&name, "state", "stuck");
-        world.terminal.tab_of(&name).main().keys("y");
-        let _ = second.wait_until(Doing::Working);
-        second.end_turn();
-        world.wait_for_session(&name, "state", "idle");
-
-        // The turn ends with its agent.
-        let name = format!("third-{agent}");
-        let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
-        stays(&world, &name, "working");
-        world.agent(&name).kill();
-        world.wait_for_session(&name, "state", "ended");
-    }
+    works_in_its_first_turn(&world, "wren");
 }
 
 // VERIFIES sessions:list-shows-the-real-state

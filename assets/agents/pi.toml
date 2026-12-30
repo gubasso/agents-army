@@ -1,7 +1,7 @@
 # Pi.
 
 start = ["--name", "{name}", "--append-system-prompt", "{rules}", "--", "{message}"]
-resume = ["--session", "{conversation}", "--append-system-prompt", "{rules}"]
+resume = ["--session", "{conversation}", "--name", "{name}", "--append-system-prompt", "{rules}"]
 process = ["pi"]
 skills = "~/.agents/skills"
 cannot = [

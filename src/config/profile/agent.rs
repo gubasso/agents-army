@@ -10,6 +10,7 @@ use super::fields::{Field, Given, Takes};
 use crate::domain::agent_status::Form as StatusForm;
 use crate::domain::conversation::{Form, field as field_of};
 use crate::domain::gap::{Gap, gaps};
+use crate::domain::run::Sight;
 use crate::domain::session::Event;
 use crate::domain::template::{Word, fill, fill_json, takes_more};
 use crate::domain::version::Version as Lowest;
@@ -140,13 +141,17 @@ impl Agent {
         self.events.contains_key(event.name())
     }
 
-    /// Whether the agent reports the start and the end of each turn.
-    pub fn tells_turns(&self) -> bool {
-        self.reports(Event::Prompt) && self.reports(Event::TurnEnded)
+    /// What the program sees of the turns of this agent.
+    pub fn sight(&self) -> Sight {
+        let has_a_status = self.status.is_some();
+        Sight {
+            sees_an_end: has_a_status || self.reports(Event::TurnEnded),
+            needs_no_event: has_a_status || self.conversation.files.is_some(),
+        }
     }
 
-    /// Whether an event can end the state `starting`.
-    pub fn tells_its_start(&self) -> bool {
+    /// Whether an event tells that a turn started.
+    fn tells_a_start(&self) -> bool {
         self.reports(Event::Started) || self.reports(Event::Prompt)
     }
 
@@ -154,7 +159,7 @@ impl Agent {
     /// the file tells its authors, an agent that reports only the end of a turn can
     /// still work.
     pub fn is_over_when_quiet(&self) -> bool {
-        self.conversation.author.is_none() || self.tells_its_start()
+        self.conversation.author.is_none() || self.tells_a_start()
     }
 
     /// The path of the field with the id of the conversation in an event.
@@ -533,8 +538,45 @@ mod tests {
         assert_eq!(agent.cannot, ["input_line"]);
         assert_eq!(agent.conversation_field(), Some("session_id"));
         assert!(agent.reports(Event::TurnEnded));
-        assert!(!agent.tells_turns());
+        let sight = agent.sight();
+        assert!(sight.sees_an_end && sight.needs_no_event);
         assert_eq!(agent.process, ["robin"]);
+    }
+
+    // VERIFIES sessions:session-has-its-own-name
+    #[test]
+    fn a_shipped_profile_gives_the_name_at_each_start() {
+        for (id, text) in Agent::SHIPPED {
+            let profile = agent(text);
+            let has_an_option = ["claude", "claude-session", "pi"].contains(id);
+            for words in [&profile.start, profile.resume.as_ref().unwrap()] {
+                let words = words.join(" ");
+                let names = words.contains("--name={name}") || words.contains("--name {name}");
+                assert_eq!(names, has_an_option, "{id}: {words}");
+            }
+        }
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn a_profile_says_what_the_program_sees_of_a_turn() {
+        let end = "events.turn_ended = \"x\"\n";
+        let files = "conversation.files = \"~/x/{conversation}\"\n";
+        let status = "status.args = [\"list\"]\nstatus.conversation = \"id\"\n\
+                      status.state = \"state\"\nstatus.waiting = [\"asks\"]\n";
+        for (more, sees_an_end, needs_no_event) in [
+            (String::new(), false, false),
+            (end.to_owned(), true, false),
+            (files.to_owned(), false, true),
+            (format!("{end}{files}"), true, true),
+            (status.to_owned(), true, true),
+        ] {
+            let expected = Sight {
+                sees_an_end,
+                needs_no_event,
+            };
+            assert_eq!(agent(&format!("{SMALL}{more}")).sight(), expected, "{more}");
+        }
     }
 
     #[test]

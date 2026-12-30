@@ -6,8 +6,7 @@ use super::by_hand::ByHand;
 use super::messages::caller_of;
 use super::people::People;
 use super::sessions::failed;
-use super::{Caller, Service};
-use crate::adapters::processes;
+use super::{Caller, Service, started};
 use crate::adapters::project::checkout_of;
 use crate::domain::brief::{self, Author, Place};
 use crate::domain::name::USER;
@@ -21,16 +20,13 @@ const NOT_KNOWN: &str = "The session was not shown.";
 
 /// Every session, or the live ones, or the ones of one project.
 pub fn list(service: &Service, caller: &Caller, live: bool, dir: Option<&str>) -> Answer {
-    let sessions = service.sessions.all();
+    let sessions = started::sessions(service);
     let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
     let known = root_of_the_caller(&sessions, caller);
     let project = dir.map(|dir| root_for_the_filter(dir, known)).transpose()?;
-    let agent_runs = |session: &Session| match session.state {
+    let agent_runs = |session: &Session| match session.state() {
         State::Ended => false,
-        // The process of a tab runs this program until it becomes the agent.
-        State::Starting => session
-            .first
-            .is_some_and(|first| processes::runs(first) && !processes::runs_this_program(first)),
+        State::Starting => started::agent_runs(session),
         _ => true,
     };
     let shown = sessions.iter().filter(|session| {
@@ -118,7 +114,7 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
 fn author_line(people: &People, session: &Session, order: &KeptBrief) -> Option<String> {
     let id = &order.author.id;
     match id {
-        PartyId::Program => None,
+        PartyId::Program | PartyId::Nobody => None,
         PartyId::User => Some(brief::author_line(None)),
         PartyId::Session(_) | PartyId::ByHand(_) => {
             let own = PartyId::Session(session.id.clone());
@@ -149,7 +145,7 @@ fn listed(all: &[Session], session: &Session) -> Listed {
         task: None,
         agent: session.agent.clone(),
         conversation: session.conversation.clone(),
-        state: session.state,
+        state: session.states().shown,
         dir: session.dir.display().to_string(),
         scope: session.scope.clone(),
         generation: session.generation,
@@ -168,7 +164,7 @@ fn by_the_user(agent: &ByHand) -> Listed {
         task: None,
         agent: agent.agent.clone(),
         conversation: agent.conversation.clone(),
-        state: agent.state,
+        state: agent.states.shown,
         dir: agent.dir.display().to_string(),
         scope: None,
         generation: 1,

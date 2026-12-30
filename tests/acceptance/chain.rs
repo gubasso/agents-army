@@ -2,10 +2,12 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, BRIEF, Output, WIDE, World, wait_for};
+use crate::dashboard;
+use crate::support::{Agent, AgentProfile, BRIEF, Output, WIDE, World, never_within, wait_for};
 
 /// The superiors that the table of the ranks allows.
 const ALLOWED: [(&str, &[&str]); 6] = [
@@ -807,6 +809,113 @@ fn unknown_session_stands_under_user() {
     }
 }
 
+/// The service could not look at a process above the caller, and says so.
+#[track_caller]
+fn is_a_call_of_nobody(output: Output, command: &str) {
+    let text = output.refused().stderr.to_lowercase();
+    for part in [
+        "process",
+        "too many open files",
+        command,
+        "agents-army doctor service",
+    ] {
+        assert!(text.contains(part), "no `{part}` in {text}");
+    }
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_call_of_nobody_changes_nothing() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let question = worker.ask("Which way?");
+    let (outside, _) = by_hand(&world, &blog.dir);
+    let _ = world.unknown_session(&blog.dir);
+    let known = (world.sessions(), world.pending());
+    let messages = worker.messages().len();
+
+    let service = world.service.opens_one_more_file();
+    let list = ["list"];
+    let answer = ["answer", &question, "1"];
+    for output in [world.user(&list), outside.run(&list)] {
+        is_a_call_of_nobody(output, "agents-army list");
+    }
+    for output in [world.user(&answer), outside.run(&answer)] {
+        is_a_call_of_nobody(output, &format!("agents-army answer {question}"));
+    }
+    // This one looks at the host itself.
+    let doctor = world.user(&["doctor", "service"]);
+    assert!(doctor.stdout.contains("ok"), "{doctor}");
+
+    world.service.opens_each_file(service);
+    assert_eq!((world.sessions(), world.pending()), known);
+    assert_eq!(worker.messages().len(), messages);
+    let _ = world.user(&answer).ok();
+    let _ = worker.wait_for_message("the first way");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_call_of_nobody_starts_no_script() {
+    let world = World::new();
+    world.install_command_that_ends("push", 0);
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.send_script("push-it", &["push"]);
+    let (outside, _) = by_hand(&world, &blog.dir);
+    let _ = world.unknown_session(&blog.dir);
+    let known = world.pending();
+
+    let service = world.service.opens_one_more_file();
+    let run = ["run", "--yes"];
+    is_a_call_of_nobody(outside.run(&run), "agents-army run --yes");
+    is_a_call_of_nobody(world.user(&run), "agents-army run --yes");
+    world.service.opens_each_file(service);
+    assert_eq!(world.pending(), known);
+    assert!(world.command_starts("push").is_empty());
+
+    let terminal = world.in_terminal(&["agents-army", "run", "--yes"]);
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    assert_eq!(world.command_starts("push").len(), 1);
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_open_dashboard_stays_the_one_of_the_user() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let question = captain.ask("Which way?");
+    let inbox = dashboard::open_item(&world, &question, "Which way?");
+    let service = world.service.opens_one_more_file();
+    is_a_call_of_nobody(world.user(&["list"]), "agents-army list");
+    never_within(Duration::from_secs(1), "the end of the dashboard", || {
+        inbox.end()
+    });
+    world.service.opens_each_file(service);
+    inbox.shows("Which way?");
+    dashboard::answer(&inbox, "1");
+    let _ = captain.wait_for_message("the first way");
+}
+
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn a_restart_looks_at_its_caller_itself() {
+    let world = World::new();
+    let blog = world.project("blog");
+    let (outside, _) = by_hand(&world, &blog.dir);
+    let _ = world.unknown_session(&blog.dir);
+    let service = Some(world.service.opens_one_more_file());
+    is_a_call_of_nobody(world.user(&["list"]), "agents-army list");
+    let restart = ["service", "restart"];
+    let _ = outside.run(&restart).refused();
+    assert_eq!(world.service.pid(), service);
+    let _ = world.user(&restart).ok();
+    assert_ne!(world.service.pid(), service);
+    let _ = world.user(&["list"]).ok();
+}
+
 // VERIFIES chain:caller-is-session-or-user
 #[test]
 fn caller_is_session_or_user() {
@@ -824,10 +933,11 @@ fn caller_is_session_or_user() {
     let question = worker.ask("Which way?");
     let waits = || {
         let items = world.pending();
-        let kinds: Vec<_> = items.iter().map(|item| item["kind"].as_str()).collect();
-        assert_eq!(items.len(), 2, "{items:?}");
-        assert!(kinds.contains(&Some("script")), "{items:?}");
-        assert!(kinds.contains(&Some("decision")), "{items:?}");
+        // A refused command with no terminal can add an item of its own.
+        for kind in ["script", "decision"] {
+            let count = items.iter().filter(|item| item["kind"] == kind).count();
+            assert_eq!(count, 1, "{items:?}");
+        }
         assert!(world.command_starts("push").is_empty());
     };
 

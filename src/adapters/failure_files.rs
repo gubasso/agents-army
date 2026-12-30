@@ -3,8 +3,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::time::SystemTime;
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, renameat, statat};
 
@@ -75,6 +76,30 @@ pub fn read_moved(file: &Path) -> io::Result<Option<Vec<u8>>> {
     files::read_start(&open, LARGEST + 1).map(Some)
 }
 
+/// The start of a file that stays in its folder, as [`read_moved`] gives it, and the time
+/// of its last change. The result is `None` where no plain file is there. No step follows a
+/// link.
+pub fn read_in_place(folder: &Path, name: &str) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
+    let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let of_the_folder = flags | OFlags::PATH | OFlags::DIRECTORY;
+    let open = openat(CWD, folder, of_the_folder, Mode::empty()).and_then(|folder| {
+        let flags = flags | OFlags::RDONLY | OFlags::NONBLOCK;
+        openat(&folder, name, flags, Mode::empty())
+    });
+    let file = match open.map_err(io::Error::from) {
+        Ok(file) => File::from(file),
+        Err(error) if files::is_nothing(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let data = file.metadata()?;
+    // A second name can belong to a file of another place.
+    if !data.is_file() || data.nlink() != 1 {
+        return Ok(None);
+    }
+    let start = files::read_start(&file, LARGEST + 1)?;
+    Ok(Some((start, data.modified()?)))
+}
+
 /// Remove what is no plain file, and nothing that a link leads to.
 pub fn remove_moved(file: &Path) -> io::Result<()> {
     if fs::symlink_metadata(file)?.is_dir() {
@@ -131,26 +156,36 @@ mod tests {
         let secret = root.path().join("secret");
         fs::write(&secret, "secret").unwrap();
         let out = |session: &str| move_out(&scratch, session, &to);
+        let read = |session: &str| read_in_place(&scratch.join(session), NAME);
+        let reads_nothing = || !matches!(read("one"), Ok(Some(_)));
         assert!(!out("one").unwrap());
         assert!(!out("none").unwrap());
+        assert_eq!(read("one").unwrap(), None);
+        assert_eq!(read("none").unwrap(), None);
 
         symlink(&secret, &own).unwrap();
         assert!(out("one").is_err());
+        assert!(reads_nothing());
         fs::remove_file(&own).unwrap();
         fs::hard_link(&secret, &own).unwrap();
         assert!(out("one").is_err());
+        assert!(reads_nothing());
         fs::remove_file(&own).unwrap();
         fs::create_dir(&own).unwrap();
         assert!(out("one").is_err());
+        assert!(reads_nothing());
         fs::remove_dir(&own).unwrap();
         rustix::fs::mknodat(CWD, &own, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
         assert!(out("one").is_err());
+        assert!(reads_nothing());
         fs::remove_file(&own).unwrap();
         // The folder of the session is a link.
         symlink(scratch.join("one"), scratch.join("two")).unwrap();
         append_in_the_scratch(&scratch.join("one"), "a\n").unwrap();
         assert!(!out("two").unwrap_or(false));
         assert!(!to.exists());
+        assert!(!matches!(read("two"), Ok(Some(_))));
+        assert_eq!(read("one").unwrap().unwrap().0, b"a\n");
 
         assert!(out("one").unwrap());
         assert!(!own.exists());

@@ -22,6 +22,7 @@ pub mod process;
 pub mod question;
 pub mod rank;
 pub mod rule;
+pub mod run;
 pub mod secret;
 pub mod session;
 pub mod settings;

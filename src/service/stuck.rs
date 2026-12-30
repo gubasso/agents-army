@@ -1,5 +1,6 @@
 //! The sessions that wait for the user, and what no event tells about them.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -7,13 +8,16 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::Service;
-use super::by_hand::Profiles;
+use super::by_hand::{OwnAgents, Profiles};
 use super::waits;
-use crate::adapters::{clock, files, processes};
+use crate::adapters::processes::{self, Processes};
+use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::{Form, Progress, progress};
 use crate::domain::path_pattern::Below;
-use crate::domain::session::{Session, SessionId, State};
+use crate::domain::process::ProcessId;
+use crate::domain::run::Turn;
+use crate::domain::session::{Session, SessionId};
 use crate::domain::wait::{Wait, WaitKind};
 
 /// How often the service looks whether the agent of a waiting session ended.
@@ -34,26 +38,70 @@ const FIRST_TURN: u64 = 16 * 1024 * 1024;
 
 /// Mark each session whose agent is gone. Such an agent can end with no last event.
 pub async fn watch_the_ends(service: Rc<Service>) {
+    // Each session with no agent at the last look.
+    let mut alone: BTreeSet<SessionId> = BTreeSet::new();
     loop {
         sleep(LOOK_AT_THE_ENDS).await;
-        let is_gone = |session: &Session| {
-            let of_the_wait = session.wait.as_ref().and_then(|wait| wait.process);
-            let process = of_the_wait.or(session.process);
-            let is_open = session.state != State::Ended && !session.is_given_up;
-            is_open && process.is_some_and(|process| !processes::runs(process))
-        };
-        for session in all(&service).iter().filter(|one| is_gone(one)) {
+        let is_open = |session: &&Session| session.is_live() && !session.is_given_up;
+        for session in all(&service).iter().filter(is_open) {
+            let agent = session.wait.as_ref().and_then(|wait| wait.process);
+            let agent = agent.or(session.process);
+            let Some(process) = agent.or(session.first) else {
+                continue;
+            };
+            if processes::runs(process) {
+                continue;
+            }
+            // Nobody saw the agent, so it can go on after the command that started it.
+            let other = if agent.is_none() {
+                let socket = service.sessions.socket_of(session);
+                let own = Profiles::load(&service).agents_of(&Processes::look(), &socket);
+                match without_its_command(&own, &session.id, &mut alone) {
+                    Rest::LookAgain => continue,
+                    Rest::GoesOn(other) => Some(other),
+                    Rest::IsGone => None,
+                }
+            } else {
+                None
+            };
             change(&service, &session.id, |now| {
                 // A new agent of the session can report during the look.
-                if now.process != session.process {
+                if now.process != session.process || now.first != session.first {
+                    return;
+                }
+                if other.is_some() {
+                    now.first = other;
                     return;
                 }
                 now.wait = None;
                 now.stray = None;
-                now.state = State::Ended;
+                now.run.end();
             });
         }
     }
+}
+
+/// What stays of a session whose command ended before anybody saw its agent.
+#[derive(Debug, PartialEq, Eq)]
+enum Rest {
+    LookAgain,
+    /// This agent runs on.
+    GoesOn(ProcessId),
+    IsGone,
+}
+
+/// Only two looks with no gap tell that no agent runs. An agent has no name for a moment
+/// while it starts another program.
+fn without_its_command(own: &OwnAgents, id: &SessionId, alone: &mut BTreeSet<SessionId>) -> Rest {
+    if let Some(oldest) = own.all.first() {
+        alone.remove(id);
+        return Rest::GoesOn(*oldest);
+    }
+    if own.has_a_gap || alone.insert(id.clone()) {
+        return Rest::LookAgain;
+    }
+    alone.remove(id);
+    Rest::IsGone
 }
 
 /// Find each session whose first turn is over with no event.
@@ -74,7 +122,8 @@ pub async fn watch_the_silent(service: Rc<Service>) {
             change(&service, &session.id, |session| {
                 // An event can arrive during the search.
                 if is_silent(session) {
-                    session.state = State::Stuck;
+                    // This turn is over, and no event tells the next one.
+                    session.run.turn = Turn::Over;
                     session.wait = Some(Wait {
                         number: None,
                         kind: WaitKind::Events,
@@ -88,9 +137,9 @@ pub async fn watch_the_silent(service: Rc<Service>) {
     }
 }
 
-const fn is_silent(session: &Session) -> bool {
-    let is_open = matches!(session.state, State::Starting | State::Unknown);
-    !session.has_events && is_open && session.wait.is_none() && !session.is_given_up
+fn is_silent(session: &Session) -> bool {
+    let is_open = session.is_live() && !session.is_given_up;
+    !session.run.has_events && is_open && session.wait.is_none()
 }
 
 fn all(service: &Service) -> Vec<Session> {
@@ -163,6 +212,8 @@ mod tests {
     use std::fs::{self, File};
 
     use super::*;
+    use crate::domain::run::Run;
+    use crate::domain::session::State;
 
     // VERIFIES agents:missing-events-are-found
     #[test]
@@ -203,25 +254,48 @@ mod tests {
         assert!(!search("/scratch/one", 90, true));
     }
 
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn only_two_whole_looks_tell_the_end_of_an_agent_that_nobody_saw() {
+        let id = SessionId("1".to_owned());
+        let agent = ProcessId { pid: 7, started: 9 };
+        let mut alone = BTreeSet::new();
+        let mut look = |all: &[ProcessId], has_a_gap| {
+            let all = all.to_vec();
+            without_its_command(&OwnAgents { all, has_a_gap }, &id, &mut alone)
+        };
+        for _ in 0..3 {
+            assert_eq!(look(&[], true), Rest::LookAgain);
+        }
+        assert_eq!(look(&[], false), Rest::LookAgain);
+        assert_eq!(look(&[agent], true), Rest::GoesOn(agent));
+        // The count starts again after an agent.
+        assert_eq!(look(&[], false), Rest::LookAgain);
+        assert_eq!(look(&[], true), Rest::LookAgain);
+        assert_eq!(look(&[], false), Rest::IsGone);
+    }
+
     // VERIFIES agents:missing-events-are-found
     #[test]
     fn only_a_session_with_no_event_is_silent() {
-        let session = |state: &str, has_events: bool| -> Session {
+        let session = |state: State, has_events: bool| -> Session {
+            let mut run = Run::in_the_state(state);
+            run.has_events = has_events;
             serde_json::from_value(serde_json::json!({
                 "id": "1", "name": "one", "rank": "worker", "superior": "user",
-                "agent": "robin", "profile": "robin", "state": state, "dir": "/shop", "project": null,
+                "agent": "robin", "profile": "robin", "run": run, "dir": "/shop", "project": null,
                 "scope": null, "generation": 1, "conversation": null,
-                "conversations": [], "tab": null, "has_events": has_events, "is_given_up": false,
+                "conversations": [], "tab": null, "is_given_up": false,
                 "instructions": { "order": null, "rules": [] },
             }))
             .unwrap()
         };
-        assert!(is_silent(&session("starting", false)));
-        assert!(is_silent(&session("unknown", false)));
+        assert!(is_silent(&session(State::Starting, false)));
+        assert!(is_silent(&session(State::Unknown, false)));
         // An agent that reports no turn stays unknown.
-        assert!(!is_silent(&session("unknown", true)));
-        assert!(!is_silent(&session("ended", false)));
-        let mut known = session("starting", false);
+        assert!(!is_silent(&session(State::Unknown, true)));
+        assert!(!is_silent(&session(State::Ended, false)));
+        let mut known = session(State::Working, false);
         known.wait = Some(Wait {
             number: Some(1),
             kind: WaitKind::Events,

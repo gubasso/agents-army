@@ -3,10 +3,11 @@
 use std::fs::{self, Permissions, read_dir, set_permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::places::{ended_after, slow, slow_commands_ended};
 use crate::support::{
     Agent, AgentProfile, BRIEF, Output, Project, WIDE, World, wait_for, wait_up_to,
 };
@@ -1000,6 +1001,43 @@ fn list_shows_the_values_in_use() {
     assert_eq!(keys, keys_of(&from_the_project));
 
     context_names_the_root(&world, &shop, &login);
+}
+
+// VERIFIES config:list-shows-the-values-in-use
+#[test]
+fn a_slow_terminal_gives_no_default() {
+    let world = World::new();
+    world.script_the_actions();
+    let lists = [&["config", "list"][..], &["config", "list", "--json"]];
+    let run = || lists.map(|words| world.command(words).start());
+    world.before_the_action("lark-list", &slow("lark-list"));
+    let start = Instant::now();
+    let [list, json] = run().map(|list| list.wait().ok());
+    ended_after(start, 10);
+    slow_commands_ended(&world);
+    let unset = "default\t-\tplaces.terminal=<unset>";
+    assert_eq!(lines_of(&list, "places.terminal"), [unset]);
+    let terminal = |json: &Output| {
+        let mut settings = settings(json).into_iter();
+        let terminal = settings.find(|setting| setting["key"] == "places.terminal");
+        terminal.unwrap()["value"].clone()
+    };
+    assert_eq!(terminal(&json), Value::Null);
+    for output in [list, json] {
+        let warnings = output.stderr.to_lowercase().matches("warning").count();
+        assert_eq!(warnings, 1, "{output}");
+        let _ = output.error_says("lark").error_says("10 s");
+    }
+
+    // The terminal answers now, so it is the default.
+    world.mend_the_action("lark-list");
+    let [list, json] = run().map(|list| list.wait().ok());
+    let default = "default\t-\tplaces.terminal=\"lark\"";
+    assert_eq!(lines_of(&list, "places.terminal"), [default]);
+    assert_eq!(terminal(&json), "lark");
+    for output in [list, json] {
+        assert!(output.stderr.is_empty(), "{output}");
+    }
 }
 
 // VERIFIES config:one-key-shows-every-level

@@ -15,7 +15,7 @@ use super::process::{self, Ends};
 /// The version of the object that an action gets.
 const SCHEMA_VERSION: u32 = 1;
 
-/// How long an action can take.
+/// How long an action can take, except `list`.
 pub const LIMIT: Duration = Duration::from_secs(20);
 
 /// The name of this program in a command of a shipped profile.
@@ -39,6 +39,9 @@ pub enum ActionError {
     Missing(String),
     #[error("the action `{0}` failed: {1}")]
     Failed(&'static str, String),
+    /// The program ended the command, so the action gave no answer.
+    #[error("the action `{0}` failed: it did not end within {seconds} seconds", seconds = .1.as_secs())]
+    TooSlow(&'static str, Duration),
 }
 
 /// Start the command of an action, and take what it prints.
@@ -136,6 +139,7 @@ async fn run(
     let done = process::run(start, &input, limit, ends).await;
     let done = done.map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => ActionError::Missing(program.to_owned()),
+        io::ErrorKind::TimedOut => ActionError::TooSlow(action, limit),
         _ => failed(error.to_string()),
     })?;
     if done.is_ok {

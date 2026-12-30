@@ -29,14 +29,16 @@ mod places;
 mod questions;
 mod records;
 mod rules;
+mod runs_by_hand;
 mod seen;
 mod sessions;
+mod started;
 mod stuck;
 mod tasks;
 mod waits;
 
 pub use host::LIMIT_OF_A_LOOK;
-pub use inside::is_inside_a_session;
+pub use inside::{Runner, UNCLEAR_CALLER, own_agent, run_by_nobody, who_runs_this};
 
 use std::fs;
 use std::io;
@@ -253,8 +255,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         failures: Failures::load(&sessions),
         seen: SeenAgents::load(&sessions),
         owners_by_hand: OwnersByHand::load(&sessions),
+        by_hand: AllByHand::load(&sessions),
         sessions,
-        by_hand: AllByHand::default(),
         programs: LastPrograms::default(),
         openings: Openings::default(),
         general: OpeningOfTheGeneral::default(),
@@ -273,6 +275,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     spawn_local(stuck::watch_the_ends(service.clone()));
     spawn_local(stuck::watch_the_silent(service.clone()));
     spawn_local(at_prompt::watch(service.clone()));
+    spawn_local(started::watch(service.clone()));
     spawn_local(failures::watch(service.clone()));
     spawn_local(open::watch_the_failed(service.clone()));
     spawn_local(each_minute(starts::remove_the_late));
@@ -444,6 +447,10 @@ async fn handle(
     pid: Option<u32>,
     request: Request,
 ) -> Result<Given, Failure> {
+    if request.depends_on_the_caller() {
+        let somebody = people::must_be_somebody(service, caller, pid);
+        somebody.map_err(|cause| messages::unknown_caller(cause, UNCHANGED))?;
+    }
     match request {
         Request::Event { kind, text } => event::take(service, caller, pid, kind, &text).await,
         Request::Message { to, text } => messages::send(service, caller, pid, &to, &text)

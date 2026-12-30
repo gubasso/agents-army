@@ -9,7 +9,8 @@ use super::session::SessionId;
 use super::text::{in_a_shell, visible};
 
 /// The start of each command that the settings of an agent run.
-const OF_THE_SETTINGS: [&str; 2] = ["agents-army event", "agents-army message wait"];
+pub const EVENT: &str = "agents-army event";
+const WAIT: &str = "agents-army message wait";
 
 /// The most characters of a command or of an error that a line keeps.
 const LONGEST: usize = 2000;
@@ -120,10 +121,17 @@ pub fn needs_an_item(line: &Line) -> bool {
 
 /// Whether the settings of an agent run this command, so that nobody reads its error.
 pub fn is_of_the_settings(command: &str) -> bool {
-    OF_THE_SETTINGS.into_iter().any(|start| {
-        let rest = command.strip_prefix(start);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-    })
+    is_an_event(command) || is_one_of(command, WAIT)
+}
+
+/// Whether this command reports an event.
+pub fn is_an_event(command: &str) -> bool {
+    is_one_of(command, EVENT)
+}
+
+fn is_one_of(command: &str, start: &str) -> bool {
+    let rest = command.strip_prefix(start);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 /// An item of failures that waits for the user.

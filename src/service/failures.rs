@@ -4,10 +4,10 @@
 //! A line of a session leaves its folder in three steps: the move of the file, the
 //! items, and the removal of the file. The last two are one change of the state, so a
 //! crash at any point makes no second item and loses none. With a damaged list of
-//! failures, each line waits where it is.
+//! failures, each line waits where it is, and only the state of its session counts.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -24,8 +24,8 @@ use super::{Caller, Service};
 use crate::adapters::state::{Change, StateError};
 use crate::adapters::{clock, failure_files, files};
 use crate::domain::failure::{
-    self, Failed, Group, Line, New, OneFailure, Taken, in_one_line, is_of_the_settings,
-    needs_an_item,
+    self, EVENT, Failed, Group, Line, New, OneFailure, Taken, in_one_line, is_an_event,
+    is_of_the_settings, needs_an_item,
 };
 use crate::domain::item::Item;
 use crate::domain::party::PartyId;
@@ -41,9 +41,6 @@ const MOVED: &str = "failures";
 /// How often a running service looks for lines that it did not get as a request.
 const LOOK: Duration = Duration::from_secs(10);
 
-/// What a line of another form counts as.
-const EVENT: &str = "agents-army event";
-
 const NOT_KEPT: &str = "The failure was not kept.";
 
 /// What the file holds.
@@ -57,6 +54,8 @@ pub struct Kept {
 pub struct Failures {
     waiting: RefCell<Vec<Failed>>,
     log: Cell<u64>,
+    /// When the last event of each session arrived, since the start of this service.
+    heard: RefCell<BTreeMap<SessionId, String>>,
     /// Whether the file keeps them. A damaged one stays as it is, and then no line
     /// leaves its place.
     is_kept: bool,
@@ -76,6 +75,7 @@ impl Failures {
         Self {
             waiting: RefCell::new(kept.waiting),
             log: Cell::new(kept.log),
+            heard: RefCell::default(),
             is_kept,
             problems: RefCell::default(),
         }
@@ -105,6 +105,11 @@ impl Failures {
         self.log.set(log);
         waits::number_each(service);
         Ok(())
+    }
+
+    /// An event of this session arrived.
+    pub fn heard(&self, id: &SessionId) {
+        self.heard.borrow_mut().insert(id.clone(), clock::now());
     }
 
     /// The first item with no number as it is with this one. It counts after
@@ -183,14 +188,9 @@ pub fn take(
         Caller::Session(id) => people.now_of(id),
         Caller::User => None,
     };
-    let of = session.or_else(|| people.caller(service, caller, pid));
+    let of = session.or_else(|| people.caller(service, caller, pid).ok());
     let (command, error) = (in_one_line(command), in_one_line(error));
-    let group = match of.as_ref().map(|of| &of.id) {
-        id if is_of_the_settings(&command) => Some(of_an_agent(id)),
-        Some(PartyId::User) => Some(the_same(&command, &error)),
-        // The agent that runs a command reads its error.
-        _ => None,
-    };
+    let group = group_of(of.as_ref().map(|of| &of.id), &command, &error);
     let line = Line {
         at: clock::now(),
         taken: if group.is_some() && !service.failures.is_kept {
@@ -210,6 +210,17 @@ pub fn take(
         kept.map_err(not_kept)?;
     }
     Ok(Reply::Nothing)
+}
+
+/// The item of a failure. It is `None` where the caller reads the error itself. `id` is
+/// `None` for a call of nobody, and for an agent that the service does not know.
+fn group_of(id: Option<&PartyId>, command: &str, error: &str) -> Option<Group> {
+    match id {
+        id if is_of_the_settings(command) => Some(of_an_agent(id)),
+        Some(PartyId::User) => Some(the_same(command, error)),
+        // The agent that runs a command reads its error.
+        _ => None,
+    }
 }
 
 /// The item of a command that the settings of an agent run.
@@ -240,6 +251,18 @@ fn new_of(group: Group, line: Line) -> New {
     }
 }
 
+/// The line of a failure that the service takes from a file.
+fn written_of(failure: &OneFailure) -> String {
+    let line = Line {
+        at: failure.at.clone(),
+        taken: Taken::ByTheService,
+        caller: failure.caller.clone(),
+        command: failure.command.clone(),
+        error: failure.error.clone(),
+    };
+    line.written()
+}
+
 /// An error here has no other place.
 fn add_to_the_log(service: &Service, lines: &str) {
     let file = service.folders.log_file();
@@ -259,11 +282,12 @@ pub async fn watch(service: Rc<Service>) {
 /// Take each line that a command wrote itself, because no service took it.
 pub fn take_the_lines(service: &Service) {
     let own = &service.failures;
-    // The items would go away with the service, and their lines are gone then.
-    if !own.is_kept {
-        return;
-    }
-    let now = problems_of_a_look(service);
+    let now = if own.is_kept {
+        problems_of_a_look(service)
+    } else {
+        // The items would go away with the service, and their lines are gone then.
+        problems_in_place(service)
+    };
     for problem in now.difference(&own.problems.borrow()) {
         tracing::warn!("{problem}");
     }
@@ -283,17 +307,68 @@ struct Found {
     /// Whether a file that an earlier service moved goes away, so that the present one of
     /// its session has a place.
     makes_room: bool,
+    /// The last failed event of each session from the time with no service.
+    missed: BTreeMap<SessionId, String>,
+}
+
+impl Found {
+    /// A look that starts after this place in the log.
+    const fn after(log: u64) -> Self {
+        Self {
+            new: Vec::new(),
+            log,
+            changes: Vec::new(),
+            places: Vec::new(),
+            makes_room: false,
+            missed: BTreeMap::new(),
+        }
+    }
+
+    /// Take a failure. `by_nobody` says whether no service took its command.
+    fn take(&mut self, new: New, by_nobody: bool) {
+        if by_nobody
+            && let Group::OfASession(id) = &new.group
+            && (new.is_a_gap || is_an_event(&new.failure.command))
+        {
+            let last = self.missed.entry(id.clone()).or_default();
+            *last = new.failure.at.clone().max(std::mem::take(last));
+        }
+        self.new.push(new);
+    }
+}
+
+/// Mark the state of each session whose last event did not arrive. Where the lines stay in
+/// their places, each look finds them again, and one that counted before counts no more.
+fn mark_the_old(
+    service: &Service,
+    missed: &BTreeMap<SessionId, String>,
+) -> Result<Vec<Change>, StateError> {
+    let mut changes = Vec::new();
+    let heard = service.failures.heard.borrow();
+    for mut session in service.sessions.all()? {
+        // Both times have whole seconds. In the same one, nobody knows the order. With no
+        // event yet, each line comes from the time before this service.
+        let last = heard.get(&session.id);
+        let Some(at) = missed.get(&session.id) else {
+            continue;
+        };
+        let counted = session.last_missed.as_ref();
+        if !service.failures.is_kept && counted.is_some_and(|counted| at <= counted) {
+            continue;
+        }
+        let before = session.clone();
+        session.run.is_old |= last.is_none_or(|last| at >= last);
+        session.last_missed = counted.max(Some(at)).cloned();
+        if session != before {
+            changes.push(Sessions::change_of(&session)?);
+        }
+    }
+    Ok(changes)
 }
 
 fn problems_of_a_look(service: &Service) -> BTreeSet<String> {
     let mut problems = BTreeSet::new();
-    let mut found = Found {
-        new: Vec::new(),
-        log: service.failures.log.get(),
-        changes: Vec::new(),
-        places: Vec::new(),
-        makes_room: false,
-    };
+    let mut found = Found::after(service.failures.log.get());
     if let Err(error) = read_the_log(service, &mut found) {
         problems.insert(format!("the failures in the log wait: {error}"));
     }
@@ -301,10 +376,17 @@ fn problems_of_a_look(service: &Service) -> BTreeSet<String> {
     let Found {
         new,
         log,
-        changes,
+        mut changes,
         places,
         makes_room,
+        missed,
     } = found;
+    match mark_the_old(service, &missed) {
+        Ok(marks) => changes.extend(marks),
+        Err(error) => {
+            problems.insert(format!("the state of a session stays: {error}"));
+        }
+    }
     if places.is_empty() {
         // A second look at these lines finds nothing too, so the state can stay.
         service.failures.log.set(log);
@@ -317,6 +399,60 @@ fn problems_of_a_look(service: &Service) -> BTreeSet<String> {
         return problems_of_a_look(service);
     }
     problems
+}
+
+/// Look at the lines where they are, for the state of each session. No line moves.
+fn problems_in_place(service: &Service) -> BTreeSet<String> {
+    let mut problems = BTreeSet::new();
+    let mut found = Found::after(service.failures.log.get());
+    if let Err(error) = read_the_log(service, &mut found) {
+        problems.insert(format!("nobody can read the failures in the log: {error}"));
+    }
+    let marks = service.sessions.all().and_then(|sessions| {
+        let moved = service.sessions.names_in(MOVED).unwrap_or_else(|error| {
+            problems.insert(error.to_string());
+            Vec::new()
+        });
+        let state = &service.folders.state;
+        let moved = moved
+            .into_iter()
+            .map(|name| (state.join(MOVED), name.clone(), name));
+        let own = sessions.iter().map(|session| {
+            let folder = state.join("scratch").join(session.name.as_str());
+            (folder, failure_files::NAME.to_owned(), name_of(session))
+        });
+        for (folder, file, name) in moved.chain(own) {
+            match failure_files::read_in_place(&folder, &file) {
+                Ok(Some((start, changed))) => {
+                    // A line with no time of its own is not newer at the next look.
+                    let changed = clock::of(changed).unwrap_or_else(clock::now);
+                    for new in lines_of_a_file(&sessions, &name, &start, &changed) {
+                        found.take(new, true);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let file = folder.join(file);
+                    let file = file.display();
+                    problems.insert(format!("nobody can read the failures in `{file}`: {error}"));
+                }
+            }
+        }
+        let marks = mark_the_old(service, &found.missed)?;
+        service.sessions.commit(&marks)
+    });
+    match marks {
+        Ok(()) => service.failures.log.set(found.log),
+        Err(error) => {
+            problems.insert(format!("the state of a session stays: {error}"));
+        }
+    }
+    problems
+}
+
+/// The name that the file of a session gets outside its folder.
+fn name_of(session: &Session) -> String {
+    format!("{}.{}", session.id.0, session.name)
 }
 
 /// Move the file of each session out of its folder, and read it.
@@ -339,7 +475,7 @@ fn read_the_files(service: &Service, found: &mut Found) -> BTreeSet<String> {
     let makes_room = waiting.len() < moved.len();
     problems.extend(waiting);
     for session in &sessions {
-        let name = format!("{}.{}", session.id.0, session.name);
+        let name = name_of(session);
         match move_out(service, session, &name) {
             Ok(true) => problems.extend(read(&name)),
             Ok(false) => {}
@@ -375,9 +511,12 @@ fn read_a_file(
     let file = service.folders.state.join(&place);
     let taken = match failure_files::read_moved(&file) {
         Ok(Some(start)) => {
-            found
-                .new
-                .extend(new_of_a_file(service, sessions, name, &start));
+            let new = lines_of_a_file(sessions, name, &start, &clock::now());
+            let written: String = new.iter().map(|new| written_of(&new.failure)).collect();
+            add_to_the_log(service, &written);
+            for new in new {
+                found.take(new, true);
+            }
             found.places.push(format!("`{}`", place.display()));
             found.changes.push(Change::Remove(place.clone()));
             Ok(())
@@ -391,18 +530,21 @@ fn read_a_file(
     taken.map_err(|error| format!("the failures in `{}` wait: {error}", place.display()))
 }
 
-fn new_of_a_file(service: &Service, sessions: &[Session], name: &str, start: &[u8]) -> Vec<New> {
+/// The failures in the start of the file of a session. `other` is the time of a line that
+/// tells none of the past.
+fn lines_of_a_file(sessions: &[Session], name: &str, start: &[u8], other: &str) -> Vec<New> {
     let (id, old_name) = name.split_once('.').unwrap_or((name, name));
     let session = sessions.iter().find(|session| session.id.0 == id);
     // The name of a session can change, and its item goes with it.
     let caller = session.map_or(old_name, |one| one.name.as_str());
     let limit = usize::try_from(failure_files::LARGEST).unwrap_or(usize::MAX);
     let (lines, is_cut) = failure::lines_up_to(start, limit);
-    let mut lines: Vec<Line> = lines.iter().map(|one| of_a_session(one, caller)).collect();
+    let lines = lines.iter().map(|one| of_a_session(one, caller, other));
+    let mut lines: Vec<Line> = lines.collect();
     let known = lines.len();
     if is_cut {
         lines.push(Line {
-            at: clock::now(),
+            at: other.to_owned(),
             taken: Taken::ByTheService,
             caller: caller.to_owned(),
             command: String::new(),
@@ -412,8 +554,6 @@ fn new_of_a_file(service: &Service, sessions: &[Session], name: &str, start: &[u
             ),
         });
     }
-    let written: String = lines.iter().map(Line::written).collect();
-    add_to_the_log(service, &written);
     let group = Group::OfASession(SessionId(id.to_owned()));
     let new = lines.into_iter().enumerate().map(|(place, line)| New {
         is_a_gap: place == known,
@@ -423,14 +563,14 @@ fn new_of_a_file(service: &Service, sessions: &[Session], name: &str, start: &[u
 }
 
 /// A line that a session wrote, whatever it says.
-fn of_a_session(line: &str, caller: &str) -> Line {
+fn of_a_session(line: &str, caller: &str, other: &str) -> Line {
     let read = Line::parse(line);
     let (at, command, error) = read.map_or_else(
         || (String::new(), EVENT.to_owned(), line.to_owned()),
         |read| (read.at, read.command, read.error),
     );
     Line {
-        at: time_of(&at),
+        at: time_of(&at, other),
         taken: Taken::ByTheService,
         caller: caller.to_owned(),
         command: in_one_line(&command),
@@ -438,14 +578,10 @@ fn of_a_session(line: &str, caller: &str) -> Line {
     }
 }
 
-/// The time that a line tells, or now where it tells none of the past.
-fn time_of(at: &str) -> String {
-    let now = clock::now();
-    if clock::is_a_time(at) && *at <= *now {
-        at.to_owned()
-    } else {
-        now
-    }
+/// The time that a line tells, or the other one where it tells none of the past.
+fn time_of(at: &str, other: &str) -> String {
+    let is_past = clock::is_a_time(at) && *at <= *clock::now();
+    if is_past { at } else { other }.to_owned()
 }
 
 /// Read the failures of events that a command wrote into the log.
@@ -462,20 +598,58 @@ fn read_the_log(service: &Service, found: &mut Found) -> Result<(), String> {
     let new = lines.iter().filter_map(|line| Line::parse(line));
     let new = new.map(|line| {
         let line = Line {
-            at: time_of(&line.at),
+            at: time_of(&line.at, &clock::now()),
             command: in_one_line(&line.command),
             error: in_one_line(&line.error),
             ..line
         };
+        let by_nobody = line.taken == Taken::ByNobody;
         let group = if is_of_the_settings(&line.command) {
             of_an_agent(people.find(&line.caller).map(|of| of.id).as_ref())
         } else {
             the_same(&line.command, &line.error)
         };
-        new_of(group, line)
+        (new_of(group, line), by_nobody)
     });
-    found.new.extend(new);
+    let new: Vec<(New, bool)> = new.collect();
+    for (new, by_nobody) in new {
+        found.take(new, by_nobody);
+    }
     found.log = log;
     found.places.push("the log".to_owned());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::failure::{Failed, add};
+
+    // VERIFIES program:failure-without-a-screen-is-seen
+    // VERIFIES chain:caller-is-session-or-user
+    #[test]
+    fn the_events_of_nobody_share_one_item() {
+        let failed = |command: &str, error: &str| {
+            let line = Line {
+                at: "2026-01-01T00:00:00Z".to_owned(),
+                taken: Taken::ByTheService,
+                caller: "unknown".to_owned(),
+                command: command.to_owned(),
+                error: error.to_owned(),
+            };
+            group_of(None, command, error).map(|group| new_of(group, line))
+        };
+        let mut waiting: Vec<Failed> = Vec::new();
+        for (command, error) in [
+            ("agents-army event prompt", "Too many open files"),
+            ("agents-army event turn_ended", "Permission denied"),
+            ("agents-army list", "Too many open files"),
+        ] {
+            add(&mut waiting, failed(command, error).into_iter().collect());
+        }
+        let [item] = &waiting[..] else {
+            panic!("not one item: {waiting:?}");
+        };
+        assert_eq!((&item.group, item.count), (&Group::OfNoSession, 2));
+    }
 }

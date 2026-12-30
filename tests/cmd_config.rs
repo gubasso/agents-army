@@ -259,7 +259,10 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
     let agents = run(&["doctor", "agents"]);
     assert!(!agents.stdout.contains("XDG_RUNTIME_DIR"), "{agents}");
     // The service itself makes the sockets.
-    let _ = run(&["service", "run"])
+    let service = world.command(&["service", "run"]);
+    let _ = service
+        .without_env("XDG_RUNTIME_DIR")
+        .run()
         .ends_with(1)
         .error_says("XDG_RUNTIME_DIR");
     // An empty variable names no socket.
@@ -283,7 +286,7 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
 fn without_a_service_the_error_names_the_next_step() {
     let world = World::without_service();
     let list = world.user(&["config", "list"]).ends_with(1);
-    let _ = list.error_says("agents-army setup");
+    let _ = list.error_says("agents-army service restart");
 }
 
 // VERIFIES config:one-key-shows-every-level
@@ -981,4 +984,24 @@ fn a_mistake_in_the_list_of_agents_stops_each_opening() {
         let _ = open.error_says("config.toml:3");
     }
     assert!(world.agents().is_empty());
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_terminal_with_no_answer_gives_one_warning_and_no_default() {
+    let world = World::new();
+    world.script_the_actions();
+    let get = |words: &[&str]| world.user(&[&["config", "get", "places.terminal"], words].concat());
+    let slow = "while [ -e ~/on-lark-list ]; do sleep 0.05; done\n";
+    world.before_the_action("lark-list", slow);
+    let output = get(&["--json"]).ok();
+    assert_eq!(output.stderr.lines().count(), 1, "{output}");
+    let output = output.error_says("`lark`").error_says("10 seconds");
+    assert_eq!(output.json()["settings"][0]["value"], Value::Null);
+    // Another key asks no terminal.
+    let other = world.user(&["config", "get", "run.jobs"]).ok();
+    assert_eq!(other.stderr, "");
+    world.mend_the_action("lark-list");
+    let output = get(&[]).ok().says("\"lark\"");
+    assert_eq!(output.stderr, "");
 }

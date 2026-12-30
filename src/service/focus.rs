@@ -3,7 +3,7 @@
 use super::by_hand::ByHand;
 use super::messages::caller_of;
 use super::people::People;
-use super::places::{self, Named, failed};
+use super::places::{self, Named, failed, possibly_worked};
 use super::sessions::{failed as not_read, unknown};
 use super::{Caller, Service};
 use crate::adapters::processes;
@@ -15,6 +15,9 @@ use crate::domain::session::Session;
 use crate::protocol::{Answer, Exit, Failure, Reply, ShownPlace};
 
 const NOT_SHOWN: &str = "Nothing came to the front.";
+
+/// The same after an action that possibly worked.
+pub const POSSIBLY_SHOWN: &str = "The tab is possibly in front.";
 
 /// What the tab of the program that the caller looks for holds.
 #[derive(Clone, Copy, Debug)]
@@ -215,10 +218,13 @@ pub fn holds_the_session(tab: &Tab, session: &Session) -> bool {
     }
     // The process of an ended session can be another program now.
     session.is_live()
-        && tab.processes.iter().any(|process| {
-            let process = processes::read(process.pid);
-            process.is_some_and(|process| session.has_the_process(process.id()))
-        })
+        && [session.process, session.first]
+            .iter()
+            .flatten()
+            .any(|own| {
+                let mut all = tab.processes.iter();
+                all.any(|process| process.pid == own.pid) && processes::runs(*own)
+            })
 }
 
 async fn bring_to_the_front(
@@ -236,8 +242,16 @@ async fn bring_to_the_front(
         );
     };
     let shown = terminal::focus(focus, &found.place).await;
-    shown.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
+    shown.map_err(|error| {
+        let what = if possibly_worked(&error) {
+            POSSIBLY_SHOWN
+        } else {
+            NOT_SHOWN
+        };
+        failed("terminal", &terminal.name, &error, what)
+    })?;
+    // The terminal did its part now.
     let shown = places::show_the_window(desktop, found.desktop_window.as_deref()).await;
     let name = desktop.map_or("", |desktop| &desktop.name);
-    shown.map_err(|error| failed("desktop", name, &error, NOT_SHOWN))
+    shown.map_err(|error| failed("desktop", name, &error, POSSIBLY_SHOWN))
 }

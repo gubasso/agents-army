@@ -25,6 +25,7 @@ pub fn position(tabs: &[Option<&Session>], rank: Rank) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::super::name::SessionName;
+    use super::super::run::Run;
     use super::super::session::{Instructions, SessionId, State, Superior};
     use super::*;
 
@@ -36,7 +37,7 @@ mod tests {
             superior: Superior::User,
             agent: "robin".to_owned(),
             profile: "robin".to_owned(),
-            state: State::Idle,
+            run: Run::in_the_state(State::Idle),
             dir: "/shop".into(),
             project: None,
             scope: None,
@@ -45,13 +46,13 @@ mod tests {
             conversations: Vec::new(),
             stray: None,
             tab: None,
-            has_events: false,
             process: None,
             wait: None,
             instructions: Instructions::default(),
             desktop: None,
             first: None,
             is_given_up: false,
+            last_missed: None,
         }
     }
 

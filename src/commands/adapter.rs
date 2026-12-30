@@ -6,30 +6,17 @@ use std::io;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::client;
 use crate::adapters::action::Input;
 use crate::adapters::{dwm, files, json, kitty, starts};
 use crate::cli::adapter::{AdapterCommand, Dwm, Kitty};
 use crate::domain::text::visible;
-use crate::protocol::{Exit, Failure};
+use crate::protocol::Exit;
 use crate::ui;
 
 /// The most bytes that an action gets.
 const LARGEST: u64 = 16 * 1024 * 1024;
 
-pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
-    // A new tab can stand in a terminal that a session started.
-    let is_for_each_caller = matches!(command, AdapterCommand::Start { .. });
-    if !is_for_each_caller && client::is_a_session() {
-        let what = "The action did not run.";
-        let why = "only the user can do this";
-        return Err(Failure::new(
-            Exit::Failed,
-            "service/only-the-user",
-            what,
-            why,
-        ));
-    }
+pub fn run(command: AdapterCommand) -> Exit {
     let done = match command {
         AdapterCommand::Kitty(action) => match action {
             Kitty::List => kitty::list().and_then(print),
@@ -48,11 +35,11 @@ pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
         }
     };
     match done {
-        Ok(()) => Ok(Exit::Done),
+        Ok(()) => Exit::Done,
         // The program that called the action shows the text as the cause.
         Err(why) => {
             ui::message(&format!("{}\n", visible(&why)));
-            Ok(Exit::Failed)
+            Exit::Failed
         }
     }
 }

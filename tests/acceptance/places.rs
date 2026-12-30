@@ -10,7 +10,7 @@ use crate::dashboard;
 use crate::handoff::{ready, refresh};
 use crate::support::{
     Agent, AgentProfile, BRIEF, BROWSER, Output, Project, Pty, WIDE, World, is_running,
-    never_within, wait_for,
+    never_within, wait_for, wait_up_to,
 };
 use crate::{service, sessions};
 
@@ -889,21 +889,29 @@ fn a_host_with_no_systemd_opens_only_here() {
 
 /// The lines of an action that gives no answer until the test mends it. They write
 /// the process of each such command to `~/slow`.
-fn slow(action: &str) -> String {
+pub fn slow(action: &str) -> String {
     format!("echo $$ >> ~/slow\nwhile [ -e ~/on-{action} ]; do sleep 0.05; done\n")
 }
 
 /// The program ended each command that gave no answer.
 #[track_caller]
-fn slow_commands_ended(world: &World) {
+pub fn slow_commands_ended(world: &World) {
     let slow = world.read("~/slow");
     assert!(!slow.is_empty());
     for pid in slow.lines() {
         let pid = pid.parse().unwrap();
-        wait_for("end of the slow command", || {
+        wait_up_to(Duration::from_secs(15), "end of the slow command", || {
             (!is_running(pid)).then_some(())
         });
     }
+}
+
+/// The action got this number of seconds, and not much more.
+#[track_caller]
+pub fn ended_after(start: Instant, limit: u64) {
+    let seconds = start.elapsed().as_secs();
+    let right = limit - 1..limit + 9;
+    assert!(right.contains(&seconds), "{seconds} seconds, not {limit}");
 }
 
 /// The command stops at the terminal that gives no answer in 10 seconds.
@@ -912,8 +920,7 @@ fn stops_at_the_slow_terminal(world: &World, dir: &Path, words: &[&str]) -> Outp
     world.before_the_action("lark-list", &slow("lark-list"));
     let start = Instant::now();
     let output = world.user_in(dir, words).ends_with(1);
-    let time = start.elapsed();
-    assert!(time >= Duration::from_secs(9), "{time:?}");
+    ended_after(start, 10);
     let output = output.error_says("lark").error_says("10 s");
     let error = output.stderr.to_lowercase();
     assert!(!error.contains("no terminal"), "{output}");
@@ -938,7 +945,9 @@ fn a_slow_terminal() {
 
     let dir = shop.dir.display().to_string();
     let words = ["open", "worker", &dir, "--new", "--brief", "-"];
+    let start = Instant::now();
     let output = captain.run_with_stdin(&words, BRIEF).ends_with(1);
+    ended_after(start, 10);
     let output = output
         .error_says("finch")
         .error_says("10 s")
@@ -984,18 +993,25 @@ fn a_slow_terminal_closes_no_tab() {
     let robin = AgentProfile::new("robin").with_rules_from_its_hook();
     world.install_agent(&robin.without_its_settings());
     let shop = world.project("shop");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open("captain-shop", "captain", &shop.dir);
     let words = ["open", "worker", "--new", "--name", "worker-robin"];
     let words = [&words[..], &["--agent", "robin"]].concat();
     let mut open = world.command(&words).dir(&shop.dir).start();
     let worker = world.agent("worker-robin");
     let tab = world.terminal.tab_of("worker-robin");
+    // This command asks for the tabs too, and the opening goes on during this time.
     world.before_the_action("lark-list", &slow("lark-list"));
-    // The program gives up a `list` in this time, and the opening goes on.
-    never_within(Duration::from_secs(11), "the end of the opening", || {
+    let restart = world.command(&["restart", "captain-shop"]).start();
+    wait_for("look at the tabs", || {
+        world.path("~/slow").exists().then_some(())
+    });
+    // Both commands look in this time, and none of these looks gets an answer.
+    never_within(Duration::from_secs(2), "the end of the opening", || {
         (!open.runs()).then_some(())
     });
+    slow_commands_ended(&world);
     world.mend_the_action("lark-list");
+    assert!(open.runs());
     let input = json!({ "hook": "on_start", "session_id": worker.conversation() });
     let _ = worker
         .run_with_stdin(&["event", "started"], &input.to_string())
@@ -1003,8 +1019,7 @@ fn a_slow_terminal_closes_no_tab() {
     let _ = open.wait().ok();
     assert!(worker.runs());
     assert_eq!(world.terminal.tab_of("worker-robin").id, tab.id);
-    assert!(captain.runs());
-    assert_eq!(world.session("captain-shop")["state"], "idle");
+    let _ = restart.wait();
 }
 
 // VERIFIES places:any-terminal-works
@@ -1031,6 +1046,86 @@ fn a_slow_terminal_refuses_a_restart() {
 }
 
 // VERIFIES places:any-terminal-works
+#[test]
+fn a_slow_terminal_refuses_an_adoption_and_a_promotion() {
+    let world = World::new();
+    world.script_the_actions();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let unknown = world.unknown_session(&blog.dir);
+    world.wait_for_session(&unknown, "state", "idle");
+    let known = world.session_names();
+    for (words, old, name) in [
+        (
+            &[
+                "promote",
+                "worker-shop",
+                "captain",
+                "--name",
+                "captain-shop",
+            ][..],
+            &worker,
+            "captain-shop",
+        ),
+        (&["adopt", &unknown, "worker"], &by_hand, "worker-blog"),
+    ] {
+        let _ = stops_at_the_slow_terminal(&world, &shop.dir, words);
+        assert!(old.runs());
+        let names = world.session_names();
+        assert!(!names.iter().any(|listed| listed == name), "{names:?}");
+        assert_eq!(names.len(), known.len());
+
+        let _ = world.user(words).ok();
+        assert!(!old.runs());
+        world.wait_for_session(name, "state", "idle");
+        assert_eq!(world.agent(name).conversation(), old.conversation());
+    }
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_refresh_waits_for_a_slow_terminal() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Go on in a fresh context.");
+    let _ = ready(&worker, "refresh");
+    let _ = worker.run(&["refresh"]).ok();
+    world.before_the_action("lark-list", &slow("lark-list"));
+    worker.end_turn();
+    let item = wait_up_to(Duration::from_secs(40), "stuck item", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "stuck" && item["session"] == "worker-shop")
+    });
+    assert!(worker.runs());
+    assert_eq!(world.session("worker-shop")["generation"], 1);
+    slow_commands_ended(&world);
+    world.mend_the_action("lark-list");
+
+    // The steps that end the agent by hand come only after this one.
+    let restart = "agents-army restart worker-shop";
+    let inbox = dashboard::open(&world, &[item["id"].as_str().unwrap()]);
+    let _ = inbox.wait_until("the first step", |screen| screen.contains(restart));
+    let screen = inbox.screen();
+    let by_hand = screen.find("agents-army resume");
+    assert!(
+        by_hand.is_none_or(|place| screen.find(restart) < Some(place)),
+        "{screen}"
+    );
+    dashboard::leave(&inbox);
+    let _ = world.user(&["restart", "worker-shop"]).ok();
+    wait_for("next generation", || {
+        (world.session("worker-shop")["generation"] == 2).then_some(())
+    });
+    assert!(!worker.runs());
+}
+
+// VERIFIES places:any-terminal-works
 // VERIFIES service:file-is-read-as-the-caller
 #[test]
 fn an_event_waits_for_a_slow_terminal() {
@@ -1044,8 +1139,7 @@ fn an_event_waits_for_a_slow_terminal() {
     world.before_the_action("lark-list", &slow("lark-list"));
     let start = Instant::now();
     let output = service::event(&worker, "started", &there);
-    let time = start.elapsed().as_secs();
-    assert!((9..19).contains(&time), "{time} seconds");
+    ended_after(start, 10);
     slow_commands_ended(&world);
     world.mend_the_action("lark-list");
     assert_eq!(output.stderr.lines().count(), 1, "{output}");
@@ -1125,8 +1219,7 @@ fn an_action_ends_after_20_seconds() {
     let words = ["open", "captain", "--desktop", "3"];
     let start = Instant::now();
     let output = world.user_in(&shop.dir, &words).ok();
-    let time = start.elapsed();
-    assert!(time >= Duration::from_secs(19), "{time:?}");
+    ended_after(start, 20);
     let _ = output
         .error_says("warning")
         .error_says("place")
@@ -1190,6 +1283,39 @@ pub fn the_late_tab_comes(world: &World) {
     wait_for("late tab", || world.path("~/came").exists().then_some(()));
 }
 
+/// The command stops at an `open` that gives no answer in 20 seconds. The terminal
+/// opens the tab only after that.
+#[track_caller]
+fn the_tab_comes_too_late(world: &World, command: impl FnOnce() -> Output) {
+    let known = world.session_names();
+    let lines = format!("cat > ~/request\n{}", slow("lark-open"));
+    world.before_the_action("lark-open", &lines);
+    let start = Instant::now();
+    let output = command().ends_with(1);
+    ended_after(start, 20);
+    let output = output.error_says("20 s").error_says("late");
+    let words = output
+        .stderr
+        .split(|letter: char| !letter.is_alphanumeric());
+    // The user can close a late tab that stays.
+    for part in ["open", "close"] {
+        assert!(
+            words.clone().any(|word| word == part),
+            "no `{part}` in {output}"
+        );
+    }
+    slow_commands_ended(world);
+    world.mend_the_action("lark-open");
+
+    let open = "lark open < ~/request > /dev/null";
+    let terminal = world.in_terminal(&["bash", "-c", open]);
+    assert_eq!(terminal.wait_for_the_end(), 0, "no late tab");
+    never_within(A_MOMENT, "an agent in the late tab", || {
+        (world.agents().len() != known.len()).then_some(())
+    });
+    assert_eq!(world.session_names(), known);
+}
+
 // VERIFIES places:profile-adds-a-terminal
 #[test]
 fn a_tab_that_comes_too_late_starts_no_agent() {
@@ -1197,20 +1323,11 @@ fn a_tab_that_comes_too_late_starts_no_agent() {
     world.script_the_actions();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    world.write("~/late", "");
-    world.before_the_action("lark-open", LATE);
     let words = ["open", "worker", "--new", "--name", "worker-shop"];
-    let _ = world.user_in(&shop.dir, &words).refused();
-    assert_eq!(world.session_names(), ["captain-shop"]);
-
-    the_late_tab_comes(&world);
+    the_tab_comes_too_late(&world, || world.user_in(&shop.dir, &words));
     wait_for("end of the late tab", || {
         (!has_a_tab(&world, "worker-shop")).then_some(())
     });
-    never_within(A_MOMENT, "an agent in the late tab", || {
-        (world.agents().len() != 1).then_some(())
-    });
-    assert_eq!(world.session_names(), ["captain-shop"]);
     assert!(captain.runs());
 
     // The name is free, and the next opening works.
@@ -1237,32 +1354,12 @@ fn a_tab_that_comes_too_late() {
         "It opens.",
     ];
     let _ = captain.run(&words).ok();
-    let lines = format!("cat > ~/request\n{}", slow("lark-open"));
-    world.before_the_action("lark-open", &lines);
-    let start = Instant::now();
-    let output = captain.run(&["task", "start", "add-login"]).ends_with(1);
-    let time = start.elapsed();
-    assert!(time >= Duration::from_secs(19), "{time:?}");
-    let output = output.error_says("20 s").error_says("late");
-    let mut words = output
-        .stderr
-        .split(|letter: char| !letter.is_alphanumeric());
-    assert!(words.any(|word| word == "open"), "{output}");
-    slow_commands_ended(&world);
-    world.mend_the_action("lark-open");
-
-    // The terminal opens the tab only now.
-    let open = "lark open < ~/request > /dev/null";
-    let terminal = world.in_terminal(&["bash", "-c", open]);
-    assert_eq!(terminal.wait_for_the_end(), 0, "no late tab");
-    never_within(A_MOMENT, "an agent in the late tab", || {
-        (world.agents().len() != 1).then_some(())
-    });
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    let start = ["task", "start", "add-login"];
+    the_tab_comes_too_late(&world, || captain.run(&start));
     let list = captain.run(&["task", "list", "--json"]).ok().json();
     assert_eq!(list["tasks"][0]["status"], "todo", "{list}");
 
-    let _ = captain.run(&["task", "start", "add-login"]).ok();
+    let _ = captain.run(&start).ok();
     let worker = world.agent("worker-add-login");
     let _ = worker.wait_for_message("Build the login.");
 }

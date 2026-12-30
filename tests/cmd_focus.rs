@@ -247,3 +247,27 @@ fn a_terminal_shows_only_what_its_profile_can_do() {
     let front = world.terminal.front().unwrap();
     assert_eq!(front.id, tab.id);
 }
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn a_failed_focus_says_what_it_possibly_did() {
+    let world = World::new();
+    world.script_the_actions();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    let focus = || world.user(&["focus", "one"]).refused();
+    for action in ["lark-focus", "roost-focus"] {
+        world.before_the_action(action, "echo no way >&2\nexit 3\n");
+        let shown = focus().error_says("no way");
+        let _ = shown
+            .error_says("The tab is possibly in front.")
+            .never_says("Nothing came");
+        world.mend_the_action(action);
+    }
+    // This action never ran.
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    let actions = "[actions]\nlist = [\"lark\", \"list\"]\nfocus = [\"no-such-program\"]\n";
+    world.write(file, actions);
+    let _ = focus().error_says("Nothing came to the front.");
+}

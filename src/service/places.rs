@@ -22,30 +22,68 @@ pub struct Named<T> {
     pub profile: T,
 }
 
-/// Where no value names a terminal, the first one that runs here is the default.
-pub async fn set_the_default(folders: &Folders, configuration: &mut Configuration) {
-    if configuration.text(&TERMINAL).is_some() {
-        return;
+/// A terminal that gave no answer. Nobody knows whether it runs.
+pub struct Silent {
+    name: String,
+    error: ActionError,
+}
+
+impl Silent {
+    fn failure(&self, what: &str) -> Failure {
+        let next = format!(
+            "Run the command again. If you do not use `{}`, name another terminal profile in \
+             `places.terminal`.",
+            self.name
+        );
+        no_answer(&self.name, &self.error, what).next(next)
     }
-    if let Some(first) = first_that_runs(folders).await {
-        configuration.set_default(&TERMINAL, first.name);
+
+    /// The warning of a command that shows the default.
+    pub fn warning(&self) -> String {
+        format!(
+            "`places.terminal` has no default, because nobody knows whether `{}` runs: {}",
+            self.name, self.error
+        )
     }
 }
 
-async fn first_that_runs(folders: &Folders) -> Option<Named<Terminal>> {
+/// Where no value names a terminal, the first one that runs here is the default. A
+/// silent one before it stops the search.
+pub async fn set_the_default(
+    folders: &Folders,
+    configuration: &mut Configuration,
+) -> Option<Silent> {
+    if configuration.text(&TERMINAL).is_some() {
+        return None;
+    }
+    match first_that_runs(folders).await {
+        Ok(first) => {
+            if let Some(first) = first {
+                configuration.set_default(&TERMINAL, first.name);
+            }
+            None
+        }
+        Err(silent) => Some(silent),
+    }
+}
+
+async fn first_that_runs(folders: &Folders) -> Result<Option<Named<Terminal>>, Silent> {
     for name in profile::names::<Terminal>(folders) {
         let loaded = profile::load::<Terminal>(folders, &name);
         // A profile with a mistake stops only the sessions that name it.
         let Some(profile) = loaded.and_then(|loaded| loaded.content.ok()) else {
             continue;
         };
-        if let Some(list) = &profile.actions.list
-            && terminal::is_there(list).await
-        {
-            return Some(Named { name, profile });
+        let Some(list) = &profile.actions.list else {
+            continue;
+        };
+        match terminal::list(list).await {
+            Ok(_) => return Ok(Some(Named { name, profile })),
+            Err(error @ ActionError::TooSlow(..)) => return Err(Silent { name, error }),
+            Err(_) => {}
         }
     }
-    None
+    Ok(None)
 }
 
 /// The mistake of each key of the places that names a missing profile.
@@ -121,10 +159,12 @@ pub async fn terminal(
     configuration: &Configuration,
     what: &str,
 ) -> Result<Option<Named<Terminal>>, Failure> {
-    match named(folders, configuration, &TERMINAL, what)? {
-        Some(terminal) => Ok(Some(terminal)),
-        None => Ok(first_that_runs(folders).await),
+    let own = named(folders, configuration, &TERMINAL, what)?;
+    if own.is_some() {
+        return Ok(own);
     }
+    let first = first_that_runs(folders).await;
+    first.map_err(|silent| silent.failure(what))
 }
 
 /// The desktop profile of the configuration.
@@ -184,14 +224,29 @@ pub async fn show_the_window(
     desktop::focus(focus, &input).await
 }
 
+/// Whether an action possibly did its work, or does it later. Only one whose program is
+/// missing did not.
+pub const fn possibly_worked(error: &ActionError) -> bool {
+    !matches!(error, ActionError::Missing(_))
+}
+
+fn no_answer(name: &str, error: &ActionError, what: &str) -> Failure {
+    let why = format!("`{name}` gave no answer: {error}");
+    Failure::new(Exit::Failed, "places/no-answer", what, why)
+}
+
 /// The failure of a terminal or a desktop.
 pub fn failed(kind: &str, name: &str, error: &ActionError, what: &str) -> Failure {
     let code = format!("places/{kind}");
     let profile = format!("the {kind} or its profile, `{kind}s/{name}.toml`");
     let next = match error {
+        ActionError::TooSlow("list", _) => {
+            let next = format!("Run the command again. If it fails again, correct {profile}.");
+            return no_answer(name, error, what).next(next);
+        }
         ActionError::Missing(_) => format!("Correct {profile}, and try it again."),
         // A window can close during the action, and then nothing is wrong.
-        ActionError::Failed(..) => {
+        ActionError::Failed(..) | ActionError::TooSlow(..) => {
             format!("Try it again. If it fails again, correct {profile}.")
         }
     };

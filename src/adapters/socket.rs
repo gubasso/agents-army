@@ -1,9 +1,8 @@
 //! The sockets between a command and the service.
 
 use std::fs::File;
-use std::io::{self, BufRead as _, BufReader, BufWriter, IntoInnerError, Read, Seek as _, Write};
+use std::io::{self, BufWriter, IntoInnerError, Read, Seek as _, Write};
 use std::net::Shutdown;
-use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -251,33 +250,28 @@ fn too_slow() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, why)
 }
 
-/// A connection where the answer can take for ever, and a second line follows it.
-pub struct LongCall(BufReader<UnixStream>);
+/// A connection where an answer can take for ever, and more lines follow it.
+pub struct LongCall(tokio::io::BufReader<tokio::net::UnixStream>);
 
 impl LongCall {
-    /// Connect with no wait, so that the caller can look at something else between two
-    /// tries.
-    pub fn start(socket: &Path, request: &[u8]) -> io::Result<Self> {
-        let mut stream = connect_now(socket)?;
-        stream.write_all(request)?;
-        Ok(Self(BufReader::new(stream)))
+    /// Connect with no wait for a place in the queue of the listener.
+    pub async fn start(socket: &Path, request: &[u8]) -> io::Result<Self> {
+        let stream = connect_now(socket)?;
+        stream.set_nonblocking(true)?;
+        let mut stream = tokio::net::UnixStream::from_std(stream)?;
+        stream.write_all(request).await?;
+        Ok(Self(tokio::io::BufReader::new(stream)))
     }
 
     /// The next line. It is empty where the listener went away.
-    pub fn answer(&mut self) -> io::Result<Vec<u8>> {
+    pub async fn answer(&mut self) -> io::Result<Vec<u8>> {
         let mut line = Vec::new();
-        self.0.read_until(b'\n', &mut line)?;
+        self.0.read_until(b'\n', &mut line).await?;
         Ok(line)
     }
 
-    pub fn say(&mut self, line: &[u8]) -> io::Result<()> {
-        self.0.get_mut().write_all(line)
-    }
-}
-
-impl AsFd for LongCall {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.get_ref().as_fd()
+    pub async fn say(&mut self, line: &[u8]) -> io::Result<()> {
+        self.0.write_all(line).await
     }
 }
 
@@ -330,8 +324,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_listener_that_takes_no_caller_ends_no_limit() {
+    #[tokio::test]
+    async fn a_listener_that_takes_no_caller_ends_no_limit() {
         let home = tempfile::tempdir().unwrap();
         let socket = home.path().join("sock");
         let own = net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
@@ -346,7 +340,7 @@ mod tests {
         assert!(has_a_listener(&socket));
         let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert!(LongCall::start(&socket, b"").is_err());
+        assert!(LongCall::start(&socket, b"").await.is_err());
         // The queue has a place again, and only the answer is missing.
         drop(net::accept(&own).unwrap());
         let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();

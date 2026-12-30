@@ -23,8 +23,12 @@ use std::path::PathBuf;
 use clap::{CommandFactory as _, Parser};
 
 use crate::adapters::folders;
+use crate::cli::adapter::AdapterCommand;
+use crate::cli::service::ServiceCommand;
 use crate::cli::{Cli, Command};
+use crate::domain::failure::command_of;
 use crate::protocol::{Exit, Failure};
+use crate::service::{Runner, UNCLEAR_CALLER, run_by_nobody};
 use crate::ui;
 
 /// Run one command line, and tell each failure.
@@ -48,7 +52,13 @@ pub fn run(args: Vec<OsString>) -> Exit {
         Ok(cli) => cli.command.map_or_else(alone, dispatch),
         Err(error) => usage::explain(&error),
     };
-    let exit = result.unwrap_or_else(|failure| {
+    let exit = result.unwrap_or_else(|mut failure| {
+        if *failure.code == *UNCLEAR_CALLER {
+            failure = failure.next(format!(
+                "Run `{}` again. If that fails too, run `agents-army doctor service`.",
+                command_of(&words)
+            ));
+        }
         ui::failure(&failure, as_json);
         // The agent does not show the error of an event.
         if is_event || !io::stderr().is_terminal() {
@@ -88,7 +98,42 @@ fn help() -> Result<Exit, Failure> {
     Ok(Exit::Done)
 }
 
+/// What a command that only the user can call did not do. It is `None` for each other one.
+/// This is the whole list of these commands that ask no service. The service refuses each
+/// other one itself, because it knows its callers best.
+const fn left_undone_by_a_session(command: &Command) -> Option<&'static str> {
+    match command {
+        // A new tab can stand in a terminal that a session started.
+        Command::Adapter(AdapterCommand::Start { .. }) => None,
+        Command::Adapter(_) => Some("The action did not run."),
+        Command::Service(ServiceCommand::Run) => Some("The service did not start."),
+        _ => None,
+    }
+}
+
+/// Refuse a command that only the user can call to each other caller, before it touches
+/// anything.
+fn look_at_the_caller(command: &Command) -> Result<(), Failure> {
+    let Some(what) = left_undone_by_a_session(command) else {
+        return Ok(());
+    };
+    match client::runner() {
+        Runner::User => Ok(()),
+        Runner::Nobody(cause) => Err(run_by_nobody(&cause, what)),
+        Runner::Session => {
+            let why = "only the user can do this";
+            Err(Failure::new(
+                Exit::Failed,
+                "service/only-the-user",
+                what,
+                why,
+            ))
+        }
+    }
+}
+
 fn dispatch(command: Command) -> Result<Exit, Failure> {
+    look_at_the_caller(&command)?;
     match command {
         Command::Open(args) => sessions::open(args),
         Command::Start(args) => sessions::start(args),
@@ -105,7 +150,7 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
         Command::Task(command) => tasks::run(command),
         Command::Agent(command) => agent::run(command),
         Command::Event(args) => agent::event(&args),
-        Command::Adapter(command) => adapter::run(command),
+        Command::Adapter(command) => Ok(adapter::run(command)),
         Command::Config(command) => config::run(command),
         Command::Rules(command) => rules::run(command),
         Command::Doctor(command) => doctor::run(command),

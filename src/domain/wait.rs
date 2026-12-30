@@ -42,6 +42,11 @@ pub struct Wait {
 }
 
 impl Wait {
+    /// Whether the agent itself reports that it waits for the user.
+    pub fn is_at_a_prompt(&self) -> bool {
+        self.kind != WaitKind::Events
+    }
+
     /// The wait after an event. `told` is the kind that the event tells, or a
     /// menu for a tool that opens one. Only another event than `needs_user` shows
     /// that the agent goes on.

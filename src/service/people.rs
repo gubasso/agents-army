@@ -2,8 +2,8 @@
 
 use super::by_hand::{ByHand, Profiles};
 use super::focus::Target;
-use super::{Caller, Service};
-use crate::adapters::processes;
+use super::{Caller, Service, started};
+use crate::adapters::processes::{self, Line, Process};
 use crate::adapters::state::StateError;
 use crate::domain::name::USER;
 use crate::domain::party::{Party, PartyId};
@@ -13,6 +13,47 @@ use crate::domain::session::{Session, SessionId, State, Superior};
 pub struct People {
     pub sessions: Vec<Session>,
     pub by_hand: Vec<ByHand>,
+}
+
+/// Why nobody knows who calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoCaller {
+    /// It is an agent that this service does not know.
+    Unknown,
+    /// The look at a process above the call failed for this cause. It is a call of nobody.
+    Unclear(String),
+}
+
+/// Refuse a call of nobody. It asks for no state, because a service that cannot look at a
+/// process possibly cannot read a file either.
+pub fn must_be_somebody(
+    service: &Service,
+    caller: &Caller,
+    pid: Option<u32>,
+) -> Result<(), NoCaller> {
+    // A call on the socket of a session is one of this session.
+    if matches!(caller, Caller::Session(_)) {
+        return Ok(());
+    }
+    let above = pid.map_or_default(processes::above);
+    if above.cut.is_none() {
+        return Ok(());
+    }
+    let profiles = Profiles::load(service);
+    nearest_agent(&above, |one| profiles.is_an_agent(one)).map(drop)
+}
+
+/// The place of the nearest agent in a line. With none below a failed look, it is a call
+/// of nobody.
+fn nearest_agent(
+    above: &Line,
+    is_an_agent: impl Fn(&Process) -> bool,
+) -> Result<Option<usize>, NoCaller> {
+    let nearest = above.all.iter().position(is_an_agent);
+    match &above.cut {
+        Some(cause) if nearest.is_none() => Err(NoCaller::Unclear(cause.clone())),
+        _ => Ok(nearest),
+    }
 }
 
 /// What a way to an agent needs to know.
@@ -31,41 +72,52 @@ pub struct Receiver<'a> {
 
 impl People {
     pub fn look(service: &Service) -> Result<Self, StateError> {
-        let sessions = service.sessions.all()?;
+        let sessions = started::sessions(service)?;
         let by_hand = service.by_hand.look(service, &sessions);
         Ok(Self { sessions, by_hand })
     }
 
     /// Who calls. On the socket of the user, it is the agent around the process of
-    /// the call, where one is. The result is `None` for an agent that this service
-    /// does not know, because it is never the user.
-    pub fn caller(&self, service: &Service, caller: &Caller, pid: Option<u32>) -> Option<Party> {
+    /// the call, where one is. An agent that this service does not know is never the
+    /// user.
+    pub fn caller(
+        &self,
+        service: &Service,
+        caller: &Caller,
+        pid: Option<u32>,
+    ) -> Result<Party, NoCaller> {
         let without_an_agent = if let Caller::Session(id) = caller {
             if let Some(session) = self.present(&PartyId::Session(id.clone())) {
-                return Some(session);
+                return Ok(session);
             }
             // The session left the records, and its agent can still run.
-            None
+            Err(NoCaller::Unknown)
         } else {
-            Some(Party::user())
+            Ok(Party::user())
         };
-        let above = pid.map_or_else(Vec::new, processes::above);
+        let above = pid.map_or_default(processes::above);
         let profiles = Profiles::load(service);
         // Only an agent and what stands above it tell something.
-        let Some(agent) = above.iter().position(|one| profiles.is_an_agent(one)) else {
-            return without_an_agent;
+        let agent = match nearest_agent(&above, |one| profiles.is_an_agent(one)) {
+            Ok(Some(agent)) => agent,
+            Err(cause) if matches!(caller, Caller::User) => return Err(cause),
+            _ => return without_an_agent,
         };
-        for process in &above[agent..] {
+        for process in &above.all[agent..] {
             let mut by_hand = self.by_hand.iter();
             if let Some(agent) = by_hand.find(|agent| agent.id == process.id()) {
-                return Some(of_an_agent(agent));
+                return Ok(of_an_agent(agent));
             }
             let mut sessions = self.sessions.iter();
             if let Some(session) = sessions.find(|one| one.has_the_process(process.id())) {
-                return Some(of_a_session(session));
+                return Ok(of_a_session(session));
             }
         }
-        None
+        // A known one can stand above the failed look.
+        match above.cut {
+            Some(cause) if matches!(caller, Caller::User) => Err(NoCaller::Unclear(cause)),
+            _ => Err(NoCaller::Unknown),
+        }
     }
 
     /// The session or the agent with a name.
@@ -98,6 +150,7 @@ impl People {
         match id {
             PartyId::Program => Some(Party::program()),
             PartyId::User => Some(Party::user()),
+            PartyId::Nobody => Some(Party::nobody()),
             PartyId::Session(_) => self.session(id).map(of_a_session),
             PartyId::ByHand(process) => {
                 let mut agents = self.by_hand.iter();
@@ -146,7 +199,7 @@ impl People {
                 target: Target::Session(session),
                 agent: Some(&session.agent),
                 profile: Some(&session.profile),
-                state: session.state,
+                state: session.state(),
                 conversation: session.conversation.as_deref(),
                 process: session.process,
             });
@@ -159,7 +212,7 @@ impl People {
             target: Target::ByHand(agent),
             agent: agent.entry.as_deref(),
             profile: agent.profile.as_deref(),
-            state: agent.state,
+            state: agent.states.by_event,
             conversation: agent.conversation.as_deref(),
             process: Some(agent.id),
         })
@@ -179,5 +232,38 @@ fn of_an_agent(agent: &ByHand) -> Party {
         id: PartyId::ByHand(agent.id),
         name: agent.name.to_string(),
         rank: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // VERIFIES chain:caller-is-session-or-user
+    #[test]
+    fn only_a_failed_look_with_no_agent_below_it_makes_nobody() {
+        let process = |pid, name: &str| Process {
+            pid,
+            parent: pid - 1,
+            started: 7,
+            command: vec![name.to_owned()],
+        };
+        let find = |names: &[&str], cut: Option<&str>| {
+            let above = Line {
+                all: (2..)
+                    .zip(names)
+                    .map(|(pid, name)| process(pid, name))
+                    .collect(),
+                cut: cut.map(str::to_owned),
+            };
+            nearest_agent(&above, |one| one.command == ["heron"])
+        };
+        let cause = "Too many open files";
+        let nobody = Err(NoCaller::Unclear(cause.to_owned()));
+        assert_eq!(find(&["sh", "make"], Some(cause)), nobody);
+        assert_eq!(find(&[], Some(cause)), nobody);
+        // The agent stands below the failed look.
+        assert_eq!(find(&["sh", "heron"], Some(cause)), Ok(Some(1)));
+        assert_eq!(find(&["sh", "make"], None), Ok(None));
     }
 }

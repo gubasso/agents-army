@@ -722,7 +722,8 @@ fn an_agent_in_a_terminal_of_another_session_counts_for_its_own() {
     });
     let said: Value = serde_json::from_str(&said).unwrap();
     assert_eq!(said["session"]["name"], "two");
-    assert_eq!(said["session"]["state"], "starting");
+    // Its command runs, and it has its first message.
+    assert_eq!(said["session"]["state"], "working");
     assert_eq!(world.session("one"), before);
 
     world.write("~/go-on", "");
@@ -1168,10 +1169,15 @@ fn all_agents_that_are_no_session_share_one_item() {
     assert_eq!(all[0]["count"], 3);
     assert_eq!(all[0]["first"]["caller"], *names[0]);
     assert_eq!(all[0]["last"]["caller"], "user");
+    // With no service, such an event ends at once, and is no failure.
     world.service.stop();
-    let _ = agents[1].run(&["event", "fourth"]).ok();
+    let start = Instant::now();
+    let lost = agents[1].run(&["event", "tool"]).ok();
+    assert!(start.elapsed() < Duration::from_secs(5), "{lost}");
+    let lost = lost.error_says("the service does not run");
+    assert_eq!(lost.stdout, "");
     world.start_service();
-    assert_eq!(counts(&world), [4]);
+    assert_eq!(counts(&world), [3]);
     assert_eq!(world.pending()[0]["id"], item["id"]);
 }
 

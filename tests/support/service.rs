@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rustix::process::Signal;
+use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, prlimit};
 
 use super::process::{family, is_running, processes, signal};
 use super::protocol::{Answer, Unit};
@@ -289,6 +289,35 @@ impl Service {
         self.state().pid
     }
 
+    /// The service can open only one more file at a time. A call takes it, so the
+    /// service has none left to look at a process. This gives the process of the
+    /// service.
+    #[must_use]
+    pub fn opens_one_more_file(&self) -> i32 {
+        let pid = wait_for("process of the service", || self.pid());
+        // A file that is open for a moment hides a free number, so the lowest number
+        // of many looks counts.
+        let start = Instant::now();
+        let mut free = u64::MAX;
+        while start.elapsed() < Duration::from_millis(300) {
+            let open: BTreeSet<u64> = fs::read_dir(format!("/proc/{pid}/fd"))
+                .unwrap()
+                .filter_map(|file| file.unwrap().file_name().to_str()?.parse().ok())
+                .collect();
+            let mut numbers = 0..=u64::try_from(open.len()).unwrap();
+            free = free.min(numbers.find(|number| !open.contains(number)).unwrap());
+        }
+        set_open_files(pid, Some(free + 1));
+        pid
+    }
+
+    /// The service `pid` still runs, and can open its usual number of files again.
+    #[track_caller]
+    pub fn opens_each_file(&self, pid: i32) {
+        assert_eq!(self.pid(), Some(pid), "another service runs");
+        set_open_files(pid, None);
+    }
+
     /// Kill the service, as a crash does. The supervisor starts it again.
     pub fn crash(&self) {
         let pid = wait_for("process of the service", || self.pid());
@@ -502,4 +531,14 @@ fn say(yes: bool, one: &str, other: &str, code: i32) -> Answer {
         stdout: format!("{}\n", if yes { one } else { other }),
         ..Answer::default()
     }
+}
+
+/// Set how many files a process of the test can have open. With no number, it is
+/// the highest one.
+#[track_caller]
+fn set_open_files(pid: i32, number: Option<u64>) {
+    let pid = Pid::from_raw(pid).unwrap();
+    let maximum = getrlimit(Resource::Nofile).maximum;
+    let current = number.or(maximum);
+    prlimit(Some(pid), Resource::Nofile, Rlimit { current, maximum }).unwrap();
 }

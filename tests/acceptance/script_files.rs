@@ -776,13 +776,9 @@ fn queue_refuses_a_failed_check() {
     assert!(line.contains("login"), "{checked}");
 
     // Every check runs, also after one of them failed.
-    let text = steps(&[
-        secret,
-        &["bash", "-c", "ls"],
-        &["git", "commit", "--no-verify"],
-    ]);
+    let text = steps(&[secret, &["bash", "-c", "ls"], &["setsid", "tell"]]);
     let checked = check(&worker, &text).refused();
-    for id in ["secret/literal", "shell/started", "safety/no-verify"] {
+    for id in ["secret/literal", "shell/started", "command/left-behind"] {
         let _ = finds(checked.clone(), id);
         let _ = send(&worker, "all-wrong", &text).refused().error_says(id);
     }
@@ -803,29 +799,19 @@ fn queue_refuses_a_failed_check() {
     each_value_has_its_step(&worker);
 
     // A warning shows, and the script is queued.
-    for (slug, command, warning) in [
-        ("push", &["git", "push"][..], "scope/needs-check"),
-        ("list-files", &["ls"], "scope/user-only"),
-    ] {
-        let text = steps(&[command]);
-        let checked = check(&worker, &text).ok();
-        assert_eq!(lines_with(&checked, warning, "warning").len(), 1);
-        let sent = send(&worker, slug, &text).ok().error_says(warning);
-        assert_eq!(sent.stdout.lines().count(), 1, "{sent}");
-        assert_eq!(record(&world, slug)["state"], "waiting");
-    }
-    let passed = steps(&[&["git", "push"]]).replace("The test.", "The check `just check` passed.");
-    for (text, warning) in [
-        (&passed, "scope/needs-check"),
-        (&steps(&[&["ls"]]), "scope/needs-check"),
-        (&steps(&[&["git", "push"]]), "scope/user-only"),
-        (
-            &steps(&[&["ls"], &["sudo", "systemctl", "restart", "shop"]]),
-            "scope/user-only",
-        ),
-    ] {
+    let warning = "scope/user-only";
+    let text = steps(&[&["ls"]]);
+    let checked = check(&worker, &text).ok();
+    assert_eq!(lines_with(&checked, warning, "warning").len(), 1);
+    let sent = send(&worker, "list-files", &text).ok().error_says(warning);
+    assert_eq!(sent.stdout.lines().count(), 1, "{sent}");
+    assert_eq!(record(&world, "list-files")["state"], "waiting");
+    let push = steps(&[&["git", "push"]]);
+    let restart = steps(&[&["ls"], &["sudo", "systemctl", "restart", "shop"]]);
+    for text in [&push, &restart] {
         let _ = check(&worker, text).ok().never_says(warning);
     }
+    let _ = send(&worker, "push", &push).ok();
 
     // A name of the queue stands for its script, and a path for its file.
     write(&shop.dir, "push", "no script");
@@ -977,18 +963,21 @@ fn the_start_runs_no_test_and_no_preview(world: &World, shop: &Project, worker: 
 #[track_caller]
 fn comments_stand_together(agent: &Agent) {
     let reasons = [
-        ("safety/force-push", "the branch is mine"),
-        ("safety/no-verify", "the hooks passed"),
+        ("command/left-behind", "the step waits for it"),
+        ("input/outside-library", "the tool asks there"),
     ];
     let comments = reasons.map(|(id, reason)| format!("  # agents-army: allow {id} {reason}\n"));
-    let push = "  - run: [git, push, --force, --no-verify]\n";
+    let push = "  - run: [setsid, --wait, tell, /dev/tty]\n";
     let text = format!("{HEAD}{}{push}", comments.concat());
     let checked = check(agent, &text).ok();
     for (id, reason) in reasons {
         assert_eq!(lines_with(&checked, id, "accepted"), [6], "{checked}");
         let _ = checked.clone().says(reason);
     }
-    let _ = finds(check(agent, &format!("{text}{push}")), "safety/no-verify");
+    let _ = finds(
+        check(agent, &format!("{text}{push}")),
+        "input/outside-library",
+    );
 
     let commands = steps(&[&["ls"], &["ls", "-l"]]);
     let id = "scope/user-only";
@@ -1005,27 +994,9 @@ fn comments_stand_together(agent: &Agent) {
     }
 }
 
-/// The commands that skip the hooks, replace a branch, or run a download.
+/// The commands that run a download.
 #[track_caller]
-fn a_risk_needs_a_reason(agent: &Agent, dir: &Path) {
-    let verify: [&[&str]; 4] = [
-        &["git", "commit", "-n"],
-        &["git", "push", "--no-verify"],
-        &["just", "land", "--no-verify"],
-        &["sudo", "git", "commit", "--no-verify"],
-    ];
-    each_gives(agent, "safety/no-verify", &verify);
-    let told: [&[&str]; 2] = [&["echo", "--no-verify"], &["printf", "--no-verify"]];
-    none_gives(agent, "safety/no-verify", &told);
-    let force: [&[&str]; 3] = [
-        &["git", "push", "-f"],
-        &["git", "push", "origin", "+login"],
-        &["env", "A=1", "git", "push", "--force"],
-    ];
-    each_gives(agent, "safety/force-push", &force);
-    let lease: &[&[&str]] = &[&["git", "push", "--force-with-lease"]];
-    none_gives(agent, "safety/force-push", lease);
-
+fn a_download_never_runs(agent: &Agent, dir: &Path) {
     let imports = "from agents_army import read, run, script";
     let page = "read([\"curl\", \"https://example.com/i\"])";
     let id = "safety/download-runs";
@@ -1065,40 +1036,40 @@ fn only_a_public_name_is_accepted(agent: &Agent, dir: &Path) {
 fn one_finding_can_be_accepted() {
     let (world, _packages, shop, worker) = python_world();
     comments_stand_together(&worker);
-    a_risk_needs_a_reason(&worker, &shop.dir);
+    a_download_never_runs(&worker, &shop.dir);
     only_a_public_name_is_accepted(&worker, &shop.dir);
-    let force: &[&str] = &["git", "push", "--force", "origin", "login"];
+    let waits: &[&str] = &["setsid", "--wait", "sync-photos"];
     let above = |comment: &str, command: &[&str]| {
         steps(&[command]).replace("steps:\n", &format!("steps:\n  # agents-army: {comment}\n"))
     };
-    let _ = finds_on(check(&worker, &steps(&[force])), "safety/force-push", 4);
+    let _ = finds_on(check(&worker, &steps(&[waits])), "command/left-behind", 4);
 
-    let reason = "the branch is mine and has no review";
-    let text = above(&format!("allow safety/force-push {reason}"), force);
+    let reason = "--wait keeps the step open to the end";
+    let text = above(&format!("allow command/left-behind {reason}"), waits);
     let checked = check(&worker, &text).ok();
     let found = findings(&checked);
-    let found = found.iter().find(|one| one["id"] == "safety/force-push");
+    let found = found.iter().find(|one| one["id"] == "command/left-behind");
     let found = found.unwrap_or_else(|| panic!("no finding in {checked}"));
     assert_eq!(found["level"], "accepted", "{checked}");
     assert_eq!(found["line"], 5, "{checked}");
     assert_eq!(found["fix"], reason, "{checked}");
-    let _ = send(&worker, "push-login", &text).ok();
+    let _ = send(&worker, "sync-photos", &text).ok();
     let _ = world
         .user(&["run", "--list"])
         .ok()
-        .says("safety/force-push")
+        .says("command/left-behind")
         .says(reason);
 
     // The comment counts only for the line below it, and only for its finding.
-    let twice = format!("{text}  - run: {force:?}\n");
-    let _ = finds_on(check(&worker, &twice), "safety/force-push", 6);
-    let other = above(&format!("allow safety/no-verify {reason}"), force);
-    let _ = finds_on(check(&worker, &other), "safety/force-push", 5);
+    let twice = format!("{text}  - run: {waits:?}\n");
+    let _ = finds_on(check(&worker, &twice), "command/left-behind", 6);
+    let other = above(&format!("allow safety/download-runs {reason}"), waits);
+    let _ = finds_on(check(&worker, &other), "command/left-behind", 5);
 
-    let no_reason = above("allow safety/force-push", force);
+    let no_reason = above("allow command/left-behind", waits);
     let _ = finds(check(&worker, &no_reason), "allow/reason");
-    let _ = send(&worker, "push-again", &no_reason).refused();
-    is_not_queued(&world, "push-again");
+    let _ = send(&worker, "sync-again", &no_reason).refused();
+    is_not_queued(&world, "sync-again");
 
     for id in [
         "secret/literal",
@@ -1244,24 +1215,25 @@ fn secret_checks_stay_on() {
     }
 
     // Only the key with the mistake has its default.
-    let force = steps(&[&["git", "push", "--force", "origin", "login"]]);
-    world.configure("[scripts.checks]\n\"safety/force-push\" = \"off\"\n[run]\njobs = 0\n");
-    let checked = check(&worker, &force).ok();
+    let behind = steps(&[&["setsid", "tell"]]);
+    world.configure("[scripts.checks]\n\"command/left-behind\" = \"off\"\n[run]\njobs = 0\n");
+    let checked = check(&worker, &behind).ok();
     let warned = checked.stderr.contains(&file) && checked.stderr.contains("run.jobs");
     assert!(warned, "no warning in {checked}");
-    let _ = checked.never_says("safety/force-push");
+    let _ = checked.never_says("command/left-behind");
 
     // Each other check can be off, or give a warning.
-    set("safety/force-push", "off");
+    set("command/left-behind", "off");
     let _ = world.user(&["doctor", "config"]).ok();
-    let _ = check(&worker, &force).ok().never_says("safety/force-push");
-    set("safety/force-push", "warning");
-    let checked = check(&worker, &force).ok();
-    assert_eq!(lines_with(&checked, "safety/force-push", "warning"), [4]);
-    let _ = send(&worker, "push-login", &force).ok();
-    set("scope/needs-check", "error");
-    let push = steps(&[&["git", "push"]]);
-    let _ = finds(check(&worker, &push), "scope/needs-check");
+    let _ = check(&worker, &behind)
+        .ok()
+        .never_says("command/left-behind");
+    set("command/left-behind", "warning");
+    let checked = check(&worker, &behind).ok();
+    assert_eq!(lines_with(&checked, "command/left-behind", "warning"), [4]);
+    let _ = send(&worker, "leave-it", &behind).ok();
+    set("scope/user-only", "error");
+    let _ = finds(check(&worker, &steps(&[&["ls"]])), "scope/user-only");
 }
 
 // VERIFIES script-files:environment-comes-from-the-program

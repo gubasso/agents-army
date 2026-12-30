@@ -8,10 +8,12 @@ use tokio::net::UnixStream;
 use tokio::time::{Instant, timeout_at};
 
 use super::{End, Handed, Messages, texts_up_to};
+use crate::adapters::processes;
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::message::BETWEEN;
 use crate::domain::party::PartyId;
 use crate::domain::process::ProcessId;
+use crate::domain::run::Turn;
 use crate::domain::session::{Session, SessionId, State};
 use crate::protocol::{Answer, Receipt, Reply, decode, encode};
 use crate::service::event::{FromInside, who_calls};
@@ -57,6 +59,13 @@ impl Start {
     }
 }
 
+/// Whether a command with no agent above it started for an earlier agent than the present
+/// one of its session, or for this one before it ended. A command can stay after its agent
+/// while no service runs.
+const fn outlived_its_agent(command: ProcessId, present: ProcessId, has_ended: bool) -> bool {
+    has_ended || command.started < present.started
+}
+
 /// Give the next text to the command on the other side. Without an answer, it asks
 /// again.
 pub async fn wait(
@@ -70,6 +79,11 @@ pub async fn wait(
         let _ = answer(&mut stream, Reply::Nothing).await;
         return;
     };
+    // The command then knows that a service took its call.
+    if answer(&mut stream, Reply::Waits).await.is_err() {
+        waiting.stop();
+        return;
+    }
     // After a stop, the command waits for the next service.
     while !service.messages.stops.get() {
         match waiting.look() {
@@ -109,6 +123,13 @@ impl<'a> Waiting<'a> {
         let FromInside::ItsAgent(agent) = who_calls(service, &session, pid) else {
             return None;
         };
+        if agent.is_none()
+            && let (Some(process), Some(command)) = (session.process, pid.and_then(processes::read))
+            && outlived_its_agent(command.id(), process, !processes::runs(process))
+            && processes::above(command.pid).cut.is_none()
+        {
+            return None;
+        }
         let party = PartyId::Session(id.clone());
         let number = service.messages.start_a_wait(&service.sessions, &party);
         Some(Self {
@@ -118,7 +139,7 @@ impl<'a> Waiting<'a> {
             number,
             start: Start {
                 processes: [session.process, agent],
-                was_ended: session.state == State::Ended,
+                was_ended: session.state() == State::Ended,
             },
         })
     }
@@ -146,7 +167,7 @@ impl<'a> Waiting<'a> {
                 return Look::Later;
             }
         };
-        if self.start.is_over(session.state, session.process) {
+        if self.start.is_over(session.state(), session.process) {
             return Look::Nothing;
         }
         self.text(&session).unwrap_or(Look::Later)
@@ -155,7 +176,7 @@ impl<'a> Waiting<'a> {
     /// Each waiting text, where no turn runs. From here on, one runs.
     fn text(&self, session: &Session) -> Option<Look> {
         let messages = &self.service.messages;
-        if !matches!(session.state, State::Idle | State::Unknown)
+        if !matches!(session.state(), State::Idle | State::Unknown)
             || messages.busy.borrow().contains(&self.party)
         {
             return None;
@@ -219,13 +240,13 @@ async fn receipt(stream: &mut BufReader<UnixStream>, limit: Instant) -> End {
 /// agent that does not tell its turns stays as it is.
 pub fn set_the_turn(service: &Service, id: &SessionId, runs: bool) {
     let (from, to) = if runs {
-        (State::Idle, State::Working)
+        (State::Idle, Turn::Runs)
     } else {
-        (State::Working, State::Idle)
+        (State::Working, Turn::Over)
     };
     let done = service.sessions.change(id, |session| {
-        if session.state == from {
-            session.state = to;
+        if session.state() == from {
+            session.run.turn = to;
         }
     });
     if let Err(failure) = done {
@@ -273,6 +294,18 @@ mod tests {
             assert!(!start.is_over(State::Idle, own), "{own:?}");
         }
         assert!(start.is_over(State::Idle, Some(process(3))));
+    }
+
+    // VERIFIES sandbox:commands-work-the-same-inside
+    #[test]
+    fn a_command_of_an_earlier_agent_ends() {
+        let at = |started| ProcessId { pid: 7, started };
+        assert!(outlived_its_agent(at(5), at(6), false));
+        assert!(outlived_its_agent(at(7), at(6), true));
+        // The clock has steps, so both can have the same time.
+        for command in [6, 7] {
+            assert!(!outlived_its_agent(at(command), at(6), false));
+        }
     }
 
     // VERIFIES messages:idle-session-wakes-up

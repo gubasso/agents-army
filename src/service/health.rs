@@ -13,7 +13,7 @@ use super::numbers::Numbers;
 use super::open::{REMEMBERED, Remembered};
 use super::records::counter;
 use super::sessions::{FOLDER as SESSIONS, failed};
-use super::{Service, failures, owners_by_hand, seen, tasks, waits};
+use super::{Service, failures, owners_by_hand, runs_by_hand, seen, tasks, waits};
 use crate::adapters::folders::{Folders, SCRATCH};
 use crate::adapters::history::History as Versions;
 use crate::adapters::{files, state};
@@ -73,6 +73,7 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     look.log(&folders.log_file());
     look.value::<seen::Kept>(Path::new(seen::FILE));
     look.value::<Vec<Owner>>(Path::new(owners_by_hand::FILE));
+    look.value::<runs_by_hand::Kept>(Path::new(runs_by_hand::FILE));
     look.value::<failures::Kept>(Path::new(failures::FILE));
     look.value::<Vec<Remembered>>(Path::new(REMEMBERED));
     look.records::<Message>("messages");

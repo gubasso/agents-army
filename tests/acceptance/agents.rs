@@ -1,7 +1,7 @@
 //! The acceptance tests of `SPEC-agents.md`.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1587,7 +1587,10 @@ fn broken_profile_stops_only_itself() {
 }
 
 /// What the error says when the test of a sandbox gave no answer.
-const NO_ANSWER: &str = "the command of the entry possibly does not pass sandbox on";
+pub const NO_ANSWER: &str = "the command of the entry possibly does not pass sandbox on";
+
+/// The question before each setting for the sandbox of Codex.
+pub const QUESTION: &str = "Does this agent have to commit?";
 
 const A_MOMENT: Duration = Duration::from_millis(500);
 
@@ -1762,113 +1765,70 @@ fn a_test_with_no_answer_is_no_yes() {
     assert!(world.sessions().is_empty());
 }
 
-/// The folders that both forms close, when this one is the folder of Codex: that
-/// folder, the folder of all accounts of codex-session, and the runtime folder of
-/// the user. The second one has no real path while it does not exist.
-fn closed_folders(world: &World, codex: &Path) -> Vec<String> {
-    let accounts = fs::canonicalize(world.path(ACCOUNTS));
-    let accounts = accounts.unwrap_or_else(|_| PathBuf::from(ACCOUNTS));
-    let runtime = fs::canonicalize(world.runtime_dir().parent().unwrap()).unwrap();
-    [codex, &accounts, &runtime]
-        .map(|folder| folder.display().to_string())
-        .to_vec()
-}
+/// The setting that opens the way to the service, for each answer to the question.
+const CODEX_SETTINGS: [&str; 4] = [
+    r#"sandbox_mode="workspace-write""#,
+    "sandbox_workspace_write.network_access=true",
+    r#"sandbox_workspace_write.writable_roots=["{scratch}"]"#,
+    r#"sandbox_mode="danger-full-access""#,
+];
 
-const ACCOUNTS: &str = "~/.local/state/codex-session/accounts";
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn codex_gets_a_setting_for_its_sandbox() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let dir = shop.dir.display().to_string();
+    for name in ["codex", "codex-session"] {
+        world.install_agent_program(name);
+        world.enable_agent(name, &[name], name);
+        let words = ["open", "captain", &dir, "--new", "--agent", name, "--tab"];
+        let output = world.user(&words).refused().never_says(NO_ANSWER);
+        assert!(world.sessions().is_empty());
 
-/// The error shows the options for a user with an own profile, and both forms.
-#[track_caller]
-fn shows_two_forms(output: &Output, closed: &[String]) {
-    for text in [
-        // A user with a fitting profile of their own.
-        r#"default_permissions="<name of the profile>""#,
-        // What only one of the forms holds.
-        r#"permissions.agents-army.extends=":workspace""#,
-        r#"permissions.agents-army.extends=":read-only""#,
-        r#"":root"="write""#,
-        r#""/.git"="write""#,
-        r#""/.agents"="write""#,
-        r#""/.codex"="write""#,
-        r#""/.aws"="write""#,
-        // A skill in a closed folder cannot be read.
-        "~/.agents/skills",
-    ] {
-        assert!(output.stderr.contains(text), "no `{text}` in {output}");
-    }
-    for text in [
-        r#"shell_environment_policy.set.JUST_TEMPDIR="{scratch}""#,
-        "permissions.agents-army.network.enabled=true",
-        r#"default_permissions="agents-army""#,
-    ] {
-        let forms = output.stderr.matches(text).count();
-        assert!(forms >= 2, "`{text}` is not in both forms: {output}");
-    }
-    // The user with an own profile needs this option too.
-    let all = output
-        .stderr
-        .matches("features.shell_snapshot=false")
-        .count();
-    assert!(all >= 3, "{output}");
-
-    // Each line refuses the same folders, also the one for an own profile.
-    let with = |profile: &str| -> Vec<&str> {
-        let start = format!("permissions.{profile}.filesystem=");
-        let lines = output.stderr.lines();
-        lines.filter(|line| line.contains(&start)).collect()
-    };
-    let (own, forms) = (with("<name of the profile>"), with("agents-army"));
-    // The error can name the forms again in another place.
-    assert_eq!(own.len(), 1, "{output}");
-    assert!(forms.len() >= 2, "{output}");
-    let opens_it = r#""{scratch}"="write""#;
-    assert!(own[0].contains(opens_it), "{}", own[0]);
-    assert!(forms.iter().any(|form| form.contains(opens_it)), "{output}");
-    for form in own.into_iter().chain(forms) {
-        for folder in closed {
-            let text = format!(r#""{folder}"="deny""#);
-            assert!(form.contains(&text), "no `{text}` in {form}");
+        // First what the test does not see in a file, then the question, and then
+        // the settings.
+        let error = output.stderr.replace('`', "");
+        let (cause, settings) = error.split_once(QUESTION).expect("no question");
+        for key in ["sandbox_mode", "sandbox_workspace_write"] {
+            assert!(
+                cause.contains(key),
+                "no `{key}` before the question: {output}"
+            );
         }
-        assert!(form.contains(r#""{socket_dir}"="write""#), "{form}");
+        for setting in CODEX_SETTINGS {
+            assert!(settings.contains(setting), "no `{setting}` in {output}");
+            assert!(!cause.contains(setting), "`{setting}` too early: {output}");
+        }
+        // A user with a permission profile of their own.
+        for text in ["enabled = true", r#"filesystem={"{scratch}"="write"}"#] {
+            assert!(settings.contains(text), "no `{text}` in {output}");
+        }
+        // It closes nothing that the program does not need closed.
+        assert!(!error.contains(r#""deny""#), "{output}");
     }
 }
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
-fn codex_gets_two_forms_for_its_sandbox() {
+fn an_old_agent_with_a_sandbox_still_opens() {
     let world = World::new();
-    for name in ["codex", "codex-session"] {
-        world.install_agent_program(name);
-        world.enable_agent(name, &[name], name);
-    }
+    let robin = AgentProfile::new("robin").with_own_sandbox();
+    world.install_agent(&robin);
+    let text = robin
+        .toml()
+        .replacen("lowest = \"1.0.0\"", "lowest = \"99.0.0\"", 1);
+    assert!(text.contains("99.0.0"), "{text}");
+    world.write(PROFILE, &text);
+    set_the_sandbox(&world, true);
     let shop = world.project("shop");
     let dir = shop.dir.display().to_string();
-    let folders = ["~/folders/one", "~/folders/two"].map(|path| {
-        world.write(&format!("{path}/config.toml"), "");
-        world.path(path)
-    });
-    symlink(&folders[0], world.path("~/.codex")).unwrap();
-    let shows = |name: &str, codex: &Path| {
-        let words = ["open", "captain", &dir, "--new", "--agent", name, "--tab"];
-        let output = world.user(&words).refused().never_says(NO_ANSWER);
-        assert!(world.sessions().is_empty());
-        shows_two_forms(&output, &closed_folders(&world, codex));
-    };
-
-    // No session of codex-session ran on this host until now.
-    assert!(!world.path(ACCOUNTS).exists());
-    shows("codex", &folders[0]);
-    shows("codex-session", &folders[0]);
-
-    // The real path counts, for a link and for a folder that the user names.
-    let accounts = world.path(ACCOUNTS);
-    fs::create_dir_all(accounts.parent().unwrap()).unwrap();
-    fs::create_dir_all(world.path("~/disk/accounts")).unwrap();
-    symlink(world.path("~/disk/accounts"), &accounts).unwrap();
-    let login = world.read("~/.bash_profile");
-    let line = format!("export CODEX_HOME='{}'\n", folders[1].display());
-    world.write("~/.bash_profile", &format!("{login}{line}"));
-    shows("codex", &folders[1]);
-    shows("codex-session", &folders[1]);
+    let words = [
+        "open", "captain", &dir, "--new", "--agent", "robin", "--tab",
+    ];
+    let _ = world.user(&words).ok();
+    assert_eq!(world.agent("captain-shop").program(), "robin");
+    assert_eq!(world.sandbox_calls("robin").len(), 1);
 }
 
 /// The items on a brief that nobody read.

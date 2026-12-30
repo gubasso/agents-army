@@ -10,6 +10,7 @@ use super::party::Party;
 use super::process::ProcessId;
 use super::rank::Rank;
 use super::rule::Rule;
+use super::run::{Run, States};
 use super::wait::Wait;
 
 /// The record of a session.
@@ -26,7 +27,8 @@ pub struct Session {
     /// The name of the profile that says how to talk to its running agent. A change of
     /// the list counts only for the next process.
     pub profile: String,
-    pub state: State,
+    /// What its present process does.
+    pub run: Run,
     /// The folder where the session works.
     pub dir: PathBuf,
     /// The root of the project. A session with the home of the general has none.
@@ -42,8 +44,6 @@ pub struct Session {
     pub stray: Option<Stray>,
     /// The tab, where the session runs in one.
     pub tab: Option<Tab>,
-    /// Whether an event of the agent arrived.
-    pub has_events: bool,
     /// The process of the agent that sent its last event.
     pub process: Option<ProcessId>,
     /// The process of its tab, which asked the service before it became the agent, or the
@@ -57,6 +57,8 @@ pub struct Session {
     pub desktop: Option<String>,
     /// Whether its opening failed, and only its process still has to end.
     pub is_given_up: bool,
+    /// The time of its last event that reached no service, once the service read of it.
+    pub last_missed: Option<String>,
 }
 
 /// What an agent got last. Whoever gives it a new brief or new rules changes them
@@ -181,29 +183,6 @@ impl Event {
     }
 }
 
-impl State {
-    /// The state after an event. `tells_turns` says whether the agent reports
-    /// the start and the end of each turn. Without both, nobody knows whether a
-    /// turn runs.
-    #[must_use]
-    pub const fn after(self, event: Event, tells_turns: bool) -> Self {
-        match (event, self) {
-            (Event::Ended, _) => Self::Ended,
-            (Event::NeedsUser, _) => Self::Stuck,
-            _ if !tells_turns => Self::Unknown,
-            // After an opening, the first message is on its way, so its turn
-            // starts now.
-            (Event::Prompt | Event::Tool, _)
-            | (Event::Started, Self::Starting | Self::Stuck)
-            | (Event::Compacted, Self::Stuck) => Self::Working,
-            (Event::TurnEnded | Event::Interrupted, _)
-            | (Event::Started, Self::Ended | Self::Unknown) => Self::Idle,
-            // The agent can report these in the middle of a turn too.
-            (Event::Started | Event::Compacted, state) => state,
-        }
-    }
-}
-
 /// The session that a caller wants to open.
 #[derive(Clone, Debug)]
 pub struct Wanted<'a> {
@@ -221,8 +200,26 @@ pub struct Wanted<'a> {
 }
 
 impl Session {
+    /// What the session does now.
+    pub fn states(&self) -> States {
+        // A failed opening ends only with its process.
+        if self.is_given_up {
+            return States {
+                shown: State::Starting,
+                by_event: State::Starting,
+            };
+        }
+        let is_at_a_prompt = self.wait.as_ref().is_some_and(Wait::is_at_a_prompt);
+        self.run.states(is_at_a_prompt)
+    }
+
+    /// The state by the last event that arrived, for each rule.
+    pub fn state(&self) -> State {
+        self.states().by_event
+    }
+
     pub fn is_live(&self) -> bool {
-        self.state != State::Ended
+        self.state() != State::Ended
     }
 
     /// Whether the record names this process: the agent, or the process that became it.
@@ -278,7 +275,7 @@ impl Session {
             _ => {
                 has_the_superior
                     && self.dir == *wanted.dir
-                    && (wanted.by_the_user || self.state == State::Idle)
+                    && (wanted.by_the_user || self.state() == State::Idle)
             }
         }
     }
@@ -306,7 +303,7 @@ pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a S
             (
                 wanted.names_the_superior && session.superior != *wanted.superior,
                 session.dir != *wanted.dir,
-                session.state != State::Idle,
+                session.state() != State::Idle,
                 &session.id,
             )
         })
@@ -378,6 +375,7 @@ pub fn is_below(sessions: &[Session], session: &Session, above: &SessionId) -> b
 
 #[cfg(test)]
 mod tests {
+    use super::super::wait::WaitKind;
     use super::*;
 
     fn session(id: &str, rank: Rank, superior: Superior, dir: &str) -> Session {
@@ -388,7 +386,7 @@ mod tests {
             superior,
             agent: "robin".to_owned(),
             profile: "robin".to_owned(),
-            state: State::Idle,
+            run: Run::in_the_state(State::Idle),
             dir: dir.into(),
             project: Some("/shop".into()),
             scope: None,
@@ -397,13 +395,13 @@ mod tests {
             conversations: Vec::new(),
             stray: None,
             tab: None,
-            has_events: false,
             process: None,
             wait: None,
             instructions: Instructions::default(),
             desktop: None,
             first: None,
             is_given_up: false,
+            last_missed: None,
         }
     }
 
@@ -517,14 +515,31 @@ mod tests {
         for state in [
             State::Starting,
             State::Working,
-            State::Stuck,
             State::Ended,
             State::Unknown,
         ] {
             let mut all = all.clone();
-            all[0].state = state;
+            all[0].run = Run::in_the_state(state);
             assert_eq!(fit(&all, Rank::Worker, Some("0"), "/shop@a"), None);
         }
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn only_a_wait_that_the_agent_reports_makes_a_session_stuck() {
+        let mut session = session("1", Rank::Worker, under("0"), "/shop");
+        let wait = |kind| Wait {
+            number: Some(1),
+            kind,
+            since: String::new(),
+            process: None,
+        };
+        session.wait = Some(wait(WaitKind::Permission));
+        assert_eq!(session.state(), State::Stuck);
+        session.wait = Some(wait(WaitKind::Events));
+        assert_eq!(session.state(), State::Idle);
+        session.is_given_up = true;
+        assert_eq!(session.state(), State::Starting);
     }
 
     #[test]
@@ -537,9 +552,9 @@ mod tests {
         let worker = |all: &[Session], dir: &str| fit(all, Rank::Worker, None, dir);
         assert_eq!(worker(&all, "/shop").as_deref(), Some("1"));
         assert_eq!(worker(&all, "/shop@b").as_deref(), Some("3"));
-        all[2].state = State::Working;
+        all[2].run = Run::in_the_state(State::Working);
         assert_eq!(worker(&all, "/shop").as_deref(), Some("2"));
-        all[0].state = State::Working;
+        all[0].run = Run::in_the_state(State::Working);
         assert_eq!(worker(&all, "/shop@b").as_deref(), Some("3"));
         for one in &mut all {
             one.project = Some("/blog".into());
@@ -629,7 +644,7 @@ mod tests {
         }
         assert_eq!(ids(&all, None), (None, "34".to_owned()));
         // One that ended leads nothing, and another project does not count.
-        all[2].state = State::Ended;
+        all[2].run = Run::in_the_state(State::Ended);
         all[3].project = Some("/blog".into());
         assert_eq!(ids(&all, Some(0)), (None, String::new()));
     }
@@ -651,7 +666,7 @@ mod tests {
     fn a_helper_fits_by_its_scope() {
         let mut aide = session("1", Rank::Aide, under("0"), "/shop");
         aide.scope = Some("LogIn".to_owned());
-        aide.state = State::Working;
+        aide.run = Run::in_the_state(State::Working);
         assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_some());
         assert!(fit(&[aide.clone()], Rank::Aide, Some("9"), "/x").is_none());
         aide.scope = Some("cart".to_owned());
@@ -674,45 +689,6 @@ mod tests {
             let found = fitting(std::slice::from_ref(&aide), &wanted);
             assert_eq!(found.is_some(), by_the_user);
         }
-    }
-
-    #[test]
-    fn each_event_says_what_the_agent_does_now() {
-        use Event::{Compacted, Ended, Interrupted, NeedsUser, Prompt, Started, Tool, TurnEnded};
-        let after = |state: State, events: &[Event]| {
-            let step = |state: State, event: &Event| state.after(*event, true);
-            events.iter().fold(state, step)
-        };
-        assert_eq!(after(State::Starting, &[Started]), State::Working);
-        assert_eq!(after(State::Starting, &[Started, Prompt]), State::Working);
-        let turn = [Started, Prompt, TurnEnded];
-        assert_eq!(after(State::Starting, &turn), State::Idle);
-        assert_eq!(after(State::Working, &[Started]), State::Working);
-        assert_eq!(after(State::Idle, &[Ended]), State::Ended);
-        assert_eq!(after(State::Working, &[NeedsUser]), State::Stuck);
-        assert_eq!(after(State::Idle, &[Tool]), State::Working);
-        for event in [Started, Prompt, Tool, Compacted] {
-            assert_eq!(after(State::Stuck, &[event]), State::Working, "{event:?}");
-        }
-        for state in [State::Working, State::Stuck] {
-            for end in [TurnEnded, Interrupted] {
-                assert_eq!(after(state, &[end]), State::Idle, "{state:?} {end:?}");
-            }
-        }
-        // The user can shorten the context between two turns.
-        assert_eq!(after(State::Idle, &[Compacted]), State::Idle);
-        // The agent starts another conversation in the same process.
-        assert_eq!(after(State::Idle, &[Ended, Started]), State::Idle);
-    }
-
-    #[test]
-    fn a_state_that_the_agent_does_not_tell_is_unknown() {
-        for event in [Event::Started, Event::Prompt, Event::TurnEnded] {
-            assert_eq!(State::Starting.after(event, false), State::Unknown);
-        }
-        assert_eq!(State::Unknown.after(Event::Ended, false), State::Ended);
-        assert_eq!(State::Unknown.after(Event::NeedsUser, false), State::Stuck);
-        assert_eq!(State::Stuck.after(Event::Tool, false), State::Unknown);
     }
 
     #[test]

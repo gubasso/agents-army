@@ -6,6 +6,7 @@
 mod support;
 
 use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -258,7 +259,8 @@ fn an_event_ends_the_item_about_missing_ones() {
     let item = world.wait_for_item("stuck", Some("one"));
     let title = "events: agents-army agent settings robin, and then agents-army restart one";
     assert_eq!(item["title"], title);
-    assert_eq!(world.session("one")["state"], "stuck");
+    // This item is no wait of the agent for the user.
+    assert_eq!(world.session("one")["state"], "idle");
     // Nothing tells that the first turn of the other one is over.
     let time = Duration::from_secs(5);
     never_within(time, "second item", || {
@@ -632,6 +634,45 @@ fn a_damaged_list_of_failures_loses_none() {
         assert!(!own.exists());
         world.service.stop();
     }
+}
+
+/// The list holds the items, and not what the program knows of a session.
+// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_list_of_failures_hides_no_missing_event() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let [one, two] = ["one", "two"].map(|name| world.open(name, "worker", &shop.dir));
+    let states = || ["one", "two"].map(|name| world.session(name)["state"].clone());
+    let own = world.state_dir().join("scratch/two/failures.log");
+    let log = world.state_dir().join("log/service.log");
+    let list = world.state_dir().join("failures.json");
+    one.start_turn("Go on.");
+    two.start_turn("Go on.");
+    world.service.stop();
+    fs::write(&list, "[{").unwrap();
+    let ends = |agent: &Agent| agent.run(&["event", "turn_ended"]).ok();
+    let _ = ends(&one);
+    // A sandbox can close the log to its session.
+    let mode = |mode| fs::set_permissions(&log, fs::Permissions::from_mode(mode));
+    mode(0o400).unwrap();
+    let _ = ends(&two);
+    mode(0o600).unwrap();
+    let line = fs::read(&own).unwrap();
+    world.start_service();
+    assert_eq!(states(), ["unknown", "unknown"]);
+
+    // Both lines stay, and after the next event they count no more.
+    for agent in [&one, &two] {
+        let _ = agent.run(&["event", "tool"]).ok();
+    }
+    assert_eq!(states(), ["working", "working"]);
+    world.service.stop();
+    world.start_service();
+    assert_eq!(states(), ["working", "working"]);
+    assert_eq!(fs::read(&own).unwrap(), line);
+    assert_eq!(fs::read_to_string(&list).unwrap(), "[{");
 }
 
 /// The time of the login shell does not count for each question.

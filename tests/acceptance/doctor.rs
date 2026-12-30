@@ -7,7 +7,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::support::{Notifications, Output, World};
+use crate::agents::NO_ANSWER;
+use crate::support::{AgentProfile, Notifications, Output, World};
 
 /// The categories in the order of the contract.
 const CATEGORIES: [&str; 6] = [
@@ -400,9 +401,24 @@ fn names_uv(output: &Output, next: &str) -> bool {
     })
 }
 
+/// `git` belongs to the checks of the service, and to no other category.
+#[track_caller]
+fn a_missing_git_is_a_failure_of_the_service() {
+    let (world, _notifications) = healthy_host();
+    world.uninstall("git");
+    let checks = checks(&world);
+    // The text says who needs it.
+    let check = failure(&checks, "service", &["git", "project", "history"]);
+    shows(&world.user(&["doctor", "service"]).ends_with(1), check);
+    for category in CATEGORIES.iter().filter(|one| **one != "service") {
+        let _ = world.user(&["doctor", category]).ok();
+    }
+}
+
 // VERIFIES doctor:category-runs-alone
 #[test]
 fn category_runs_alone() {
+    a_missing_git_is_a_failure_of_the_service();
     let (world, _notifications) = healthy_host();
     world.configure(&format!("{MISTAKE}{PLACES}"));
     world.service.stop();
@@ -444,9 +460,57 @@ fn category_runs_alone() {
     let _ = world.user(&["doctor", "herons"]).ends_with(2);
 }
 
+/// The test of a sandbox runs with no session, in folders of its own, and leaves
+/// none of them.
+#[track_caller]
+fn the_test_of_a_sandbox_leaves_nothing() {
+    let (world, _notifications) = healthy_host();
+    world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
+    world.enable_agent_with("robin", &["robin"], "robin", &["--net"]);
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.wait_until_idle();
+    let _ = worker.run(&["whoami"]).ok();
+    let calls = world.path("~/.robin/sandbox.calls");
+    let files = || {
+        let runtime = world.runtime_dir().display().to_string();
+        let mut files = world.snapshot("~");
+        files.extend(world.snapshot(&runtime));
+        let log = world.state_dir().join("log");
+        files.retain(|path, _| !path.starts_with(&log) && *path != calls);
+        files
+    };
+    // The agent itself makes its folder at its first run.
+    let _ = world.user(&["doctor", "agents"]).ok();
+    let before = (files(), world.sessions());
+    let earlier = world.sandbox_calls("robin").len();
+    assert!(earlier > 0, "no test of the sandbox");
+    let _ = world.user(&["doctor", "agents"]).ok();
+    let calls = world.sandbox_calls("robin");
+    assert!(calls.len() > earlier, "no test of the sandbox");
+    assert_eq!((files(), world.sessions()), before);
+    assert_eq!(world.agents().len(), 1);
+    assert!(worker.runs());
+
+    for call in calls {
+        let [dir, socket] = ["dir", "socket"].map(|one| Path::new(call[one].as_str().unwrap()));
+        assert!(dir.starts_with(world.state_dir()), "{call}");
+        // No session can have a name that starts with a dot.
+        let folder = socket.parent().unwrap();
+        assert_eq!(
+            folder.parent(),
+            Some(&*world.runtime_dir().join("sessions"))
+        );
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with('.'), "{call}");
+        assert!(!dir.exists() && !folder.exists(), "{call}");
+    }
+}
+
 // VERIFIES doctor:doctor-changes-nothing
 #[test]
 fn doctor_changes_nothing() {
+    the_test_of_a_sandbox_leaves_nothing();
     let (world, _notifications) = healthy_host();
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
@@ -600,9 +664,56 @@ fn a_left_socket_of_kitty_is_no_failure() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// An agent that stands only in the list is in use, so the test of its sandbox
+/// counts.
+#[track_caller]
+fn a_sandbox_that_closes_the_service_is_a_failure() {
+    let (world, _notifications) = healthy_host();
+    let of_the_sandbox = |name: &str| {
+        let checks = checks(&world);
+        let mut failed = with_result(&checks, "agents", "failed").into_iter();
+        let check = failed.find(|check| {
+            let next = check["next"].as_str().unwrap();
+            check["text"].as_str().unwrap().contains(name)
+                && next.contains("agents-army skill show setup")
+        });
+        let check = check.unwrap_or_else(|| panic!("no failure of {name} in {checks:#?}"));
+        shows(&world.user(&["doctor", "agents"]).ends_with(1), check);
+        check.clone()
+    };
+    world.install_agent_program("codex");
+    world.enable_agent("codex", &["codex"], "codex");
+    let next = of_the_sandbox("codex")["next"].to_string();
+    assert!(next.contains("sandbox_mode"), "{next}");
+    world.disable_agent("codex");
+
+    world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
+    let _ = of_the_sandbox("robin");
+    world.enable_agent_with("robin", &["robin"], "robin", &["--net"]);
+    let _ = world.user(&["doctor", "agents"]).ok();
+
+    // The test needs the service.
+    world.service.stop();
+    let without = checks(&world);
+    let skipped = with_result(&without, "agents", "skipped");
+    let of_robin = |check: &&Value| check["text"].as_str().unwrap().contains("robin");
+    assert!(skipped.iter().any(of_robin), "{without:#?}");
+    world.start_service();
+
+    // A command that ended with no answer is a failure too, with another text.
+    let text = "for word; do if [ \"$word\" = sandbox ]; then \
+        echo 'wrap: unknown word' >&2; exit 43; fi; done\nexec robin \"$@\"\n";
+    world.install_shell_program("wrap", text);
+    world.enable_agent_with("robin", &["wrap"], "robin", &["--net"]);
+    let words = [NO_ANSWER, "43", "wrap: unknown word"];
+    let _ = failure(&checks(&world), "agents", &words);
+    let _ = world.user(&["doctor", "agents"]).ends_with(1);
+}
+
 // VERIFIES doctor:failure-shows-in-the-exit-code
 #[test]
 fn failure_shows_in_the_exit_code() {
+    a_sandbox_that_closes_the_service_is_a_failure();
     let (world, _notifications) = healthy_host();
     // The check of the needs runs only inside a sandbox, and the first script in
     // Python makes the script environment.

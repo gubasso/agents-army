@@ -63,7 +63,16 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         text: String::from_utf8_lossy(&text).into_owned(),
     };
     // The answer comes after a look for a tab, and the texts for the agent come with it.
-    let reply = client::call(&socket, &request, None, NOT_KEPT)?;
+    let reply = if client::own_socket().is_some() {
+        client::call(&socket, &request, None, NOT_KEPT)?
+    } else if let Some(answer) = client::ask(&socket, &request, None, NOT_KEPT) {
+        answer?
+    } else {
+        // An agent that is no session works without the program.
+        let why = client::why_no_service(&socket);
+        ui::warn(&[format!("{NOT_KEPT} {why}.")]);
+        return Ok(Exit::Done);
+    };
     let (answer, warning) = match reply {
         Reply::ForTheAgent(answer) => (Some(answer), None),
         Reply::Warned { text, warning } => (text, Some(warning)),

@@ -106,6 +106,40 @@ impl Request {
         )
     }
 
+    /// Whether the answer depends on who calls. A message arrives from anybody, and a
+    /// waiting command of nobody ends at once. The report of a failure changes only the
+    /// list of the failures, and `doctor` works for each caller.
+    pub const fn depends_on_the_caller(&self) -> bool {
+        match self {
+            Self::Open(_)
+            | Self::Focus { .. }
+            | Self::NotStarted { .. }
+            | Self::List { .. }
+            | Self::Me
+            | Self::Pending
+            | Self::Messages
+            | Self::ShowMessage { .. }
+            | Self::Question { .. }
+            | Self::Answer { .. }
+            | Self::Assign { .. }
+            | Self::Event { .. }
+            | Self::Tasks { .. }
+            | Self::ChangeTasks { .. } => true,
+            Self::Config { .. }
+            | Self::Start { .. }
+            | Self::Agents
+            | Self::Look(_)
+            | Self::Settings { .. }
+            | Self::Failed { .. }
+            | Self::Rules { .. }
+            | Self::Message { .. }
+            | Self::Wait
+            | Self::Health
+            | Self::Host
+            | Self::Files => false,
+        }
+    }
+
     /// Whether a second try after a lost answer does no work twice.
     pub const fn can_run_twice(&self) -> bool {
         matches!(
@@ -199,6 +233,8 @@ pub type Answer = Result<Reply, Failure>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
+    /// The first line for a [`Request::Wait`] that goes on. Its text comes later.
+    Waits,
     Config(Configured),
     Opened(Opened),
     /// A session gave no command, and gets the help.

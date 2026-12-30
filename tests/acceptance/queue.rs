@@ -3,6 +3,7 @@
 use std::fs;
 use std::time::Duration;
 
+use crate::dashboard::script;
 use crate::support::{
     Agent, CommandRun, Output, Project, Pty, UserRun, World, never_within, wait_for, wait_up_to,
 };
@@ -295,7 +296,7 @@ fn yes_holds_the_unclear_scripts() {
         ])
         .ok();
 
-    let output = world.user(&["run", "--yes"]).refused();
+    let output = world.user(&["run", "--yes"]).ok();
     assert_eq!(state(&world, "clear"), "ok");
     let pending = world.pending();
     let stay = [
@@ -323,7 +324,7 @@ fn yes_holds_the_unclear_scripts() {
     let terminal = world.in_terminal(&["agents-army", "run", "--yes"]);
     wait_for_the_prompt(&world, &terminal, "Which word?");
     terminal.keys("heron\r");
-    assert_eq!(terminal.wait_for_the_end(), 1);
+    assert_eq!(terminal.wait_for_the_end(), 0);
     assert_eq!(state(&world, "asks"), "ok");
     assert_eq!(state(&world, "after-the-question"), "ok");
     assert_eq!(state(&world, "new-recipe"), "waiting");
@@ -344,7 +345,7 @@ fn each_line_carries_the_name(terminal: &Pty, text: &str, slug: &str) {
 #[test]
 fn plain_terminal_runs_the_queue() {
     let world = World::new();
-    let (_shop, worker) = shop(&world);
+    let (shop, worker) = shop(&world);
     let _ = send(&worker, "copy-a", "wait", &[]).ok();
     let _ = send(&worker, "copy-b", "wait", &[]).ok();
     let nothing_started = || {
@@ -409,6 +410,7 @@ fn plain_terminal_runs_the_queue() {
     summary("copy-a", "ok");
     summary("copy-b", "failed");
 
+    a_named_script_has_to_run(&world, &shop, &worker);
     keys_go_to_one_script_at_a_time(&world, &worker);
     ctrl_c_leaves_the_view(&world, &worker);
 }
@@ -472,17 +474,80 @@ fn keys_go_to_one_script_at_a_time(world: &World, worker: &Agent) {
     assert_eq!(state(world, "goes-on"), "ok");
 }
 
+/// The user names a script, so each run that does not end it as `ok` is a failure.
+#[track_caller]
+fn a_named_script_has_to_run(world: &World, shop: &Project, worker: &Agent) {
+    let _ = send(worker, "named", "wait", &[]).ok();
+    let waits = || assert_eq!(state(world, "named"), "waiting");
+    let output = world.user(&["run", "named"]).refused();
+    for part in ["named", "terminal", "--yes"] {
+        assert!(output.text().contains(part), "no `{part}` in {output}");
+    }
+    waits();
+    let _ = world.user(&["run", "named", "--list"]).ok().says("named");
+    for answers in [&["\r"][..], &["n\r"], &["maybe\r"; 3]] {
+        let terminal = world.in_terminal(&["agents-army", "run", "named"]);
+        for (number, answer) in answers.iter().enumerate() {
+            terminal.wait_until("next question", |_| {
+                terminal.raw().matches("[y/N]").count() == number + 1
+            });
+            terminal.keys(answer);
+        }
+        assert_eq!(terminal.wait_for_the_end(), 1, "{answers:?}");
+        waits();
+    }
+
+    // One that asks something stays back with no terminal.
+    let asks = "version: 1\nreason: \"The test.\"\nsteps:\n  \
+                - ask: { save: word, text: \"Which bird?\" }\n";
+    let new = ["script", "new", "asks-alone", "-"];
+    let _ = worker.run_with_stdin(&new, asks).ok();
+    let output = world.user(&["run", "asks-alone", "--yes"]).refused();
+    let _ = output.says("asks-alone").says("terminal");
+    assert_eq!(state(world, "asks-alone"), "waiting");
+    let _ = worker.run(&["script", "withdraw", "asks-alone"]).ok();
+
+    // The file of this one changed after its check.
+    let file = shop.dir.join("deploy.yaml");
+    let steps = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [tell, deploy]\n";
+    fs::write(&file, steps).unwrap();
+    let new = ["script", "new", "deploy", "deploy.yaml"];
+    let _ = worker.run(&new).ok();
+    fs::write(&file, steps.replace("deploy", "all")).unwrap();
+    let told = world.command_starts("tell").len();
+    let output = world.user(&["run", "deploy", "--yes"]).refused();
+    for part in ["deploy", "integrity/changed"] {
+        assert!(output.text().contains(part), "no `{part}` in {output}");
+    }
+    assert_eq!(world.command_starts("tell").len(), told);
+    let _ = worker.run(&["script", "withdraw", "deploy"]).ok();
+
+    // A script that does not wait does not run again.
+    let _ = worker.run(&["script", "withdraw", "named"]).ok();
+    for (slug, state) in [("named", "withdrawn"), ("copy-a", "ok")] {
+        let before = script(world, slug);
+        let output = world.user(&["run", slug, "--yes"]).refused();
+        assert!(output.text().contains(slug), "{output}");
+        assert_eq!(before["state"], state);
+        assert_eq!(script(world, slug), before);
+    }
+}
+
 #[track_caller]
 fn ctrl_c_leaves_the_view(world: &World, worker: &Agent) {
-    for (slug, failed) in [("leave-a", false), ("leave-b", true)] {
+    for (slug, failed, named) in [
+        ("leave-a", false, false),
+        ("leave-b", true, false),
+        ("leave-c", false, true),
+    ] {
         let _ = send(worker, slug, "wait", &[]).ok();
-        let _ = send(worker, "fails", "wait", &[]).ok();
-        let slugs = if failed {
-            vec![slug, "fails"]
-        } else {
-            vec![slug]
-        };
-        let words = [&["agents-army", "run", "--yes"][..], &slugs].concat();
+        if failed {
+            let _ = send(worker, "fails", "wait", &[]).ok();
+        }
+        let mut words = vec!["agents-army", "run", "--yes"];
+        if named {
+            words.push(slug);
+        }
         let terminal = world.in_terminal(&words);
         let command = wait_for_start(world, slug);
         if failed {
@@ -491,7 +556,8 @@ fn ctrl_c_leaves_the_view(world: &World, worker: &Agent) {
         }
         command.print("it goes on\n");
         terminal.shows("it goes on").keys("\x03");
-        assert_eq!(terminal.wait_for_the_end(), i32::from(failed));
+        // The named script did not end as `ok`, because it still runs.
+        assert_eq!(terminal.wait_for_the_end(), i32::from(failed || named));
         assert!(command.runs());
         assert_eq!(state(world, slug), "running");
         command.end(0);

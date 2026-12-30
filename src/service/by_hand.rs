@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -10,10 +11,12 @@ use serde_json::Value;
 use super::Service;
 use super::event::{SOCKET, conversation};
 use super::owners_by_hand::OwnersByHand;
+use super::runs_by_hand::RunsByHand;
 use super::seen::Seen;
+use super::sessions::Sessions;
 use super::waits::{Holder as Place, Numbered};
 use crate::adapters::folders::Folders;
-use crate::adapters::processes::{self, Process, Processes, folder, variable};
+use crate::adapters::processes::{self, Line, Process, Processes, folder, variable};
 use crate::adapters::project::checkout_of;
 use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
@@ -27,7 +30,8 @@ use crate::domain::path_pattern::Below;
 use crate::domain::process::{
     Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
 };
-use crate::domain::session::{Event, Session, State};
+use crate::domain::run::{Run, Sight, States};
+use crate::domain::session::{Event, Session};
 use crate::domain::wait::Wait;
 
 /// The name of an agent that several profiles fit.
@@ -49,7 +53,7 @@ pub struct ByHand {
     pub profile: Option<String>,
     /// The profiles that count for its process.
     pub profiles: Vec<String>,
-    pub state: State,
+    pub states: States,
     pub wait: Option<Wait>,
     /// The id of the conversation, as its profile reads it.
     pub conversation: Option<String>,
@@ -69,15 +73,27 @@ impl ByHand {
 #[derive(Clone, Debug)]
 struct Kept {
     name: SessionName,
-    state: State,
+    run: Run,
     wait: Option<Wait>,
     /// The process of the agent that sent its last event.
     sender: Option<ProcessId>,
+    /// The agent as the last look found it.
+    last: Option<ByHand>,
+}
+
+impl Kept {
+    fn states(&self) -> States {
+        let is_at_a_prompt = self.wait.as_ref().is_some_and(Wait::is_at_a_prompt);
+        self.run.states(is_at_a_prompt)
+    }
 }
 
 /// The names and the events of these agents, as long as each one runs.
 #[derive(Debug, Default)]
-pub struct AllByHand(RefCell<BTreeMap<ProcessId, Kept>>);
+pub struct AllByHand {
+    all: RefCell<BTreeMap<ProcessId, Kept>>,
+    runs: RunsByHand,
+}
 
 /// The last programs that each profile named, as long as the service runs.
 #[derive(Debug, Default)]
@@ -164,39 +180,53 @@ impl Profiles {
 
     /// The agents among the processes above one that `counts` accepts, from the
     /// innermost one.
-    pub fn senders_above(&self, pid: u32, counts: impl Fn(&Process) -> bool) -> Vec<Sender> {
-        let above = processes::above(pid).into_iter();
-        let agents = above.filter(|one| self.is_an_agent(one) && counts(one));
-        agents
-            .map(|process| Sender {
-                id: process.id(),
-                parent: process.parent,
-                program: Program::of(&process.command),
-                profiles: self.profiles_of(&process),
-            })
-            .collect()
+    pub fn senders_among(
+        &self,
+        above: &Line,
+        counts: impl Fn(&Process) -> io::Result<bool>,
+    ) -> Senders {
+        let mut found = Senders {
+            all: Vec::new(),
+            is_cut: above.cut.is_some(),
+        };
+        for process in above.all.iter().filter(|one| self.is_an_agent(one)) {
+            match counts(process) {
+                Ok(true) => found.all.push(Sender {
+                    id: process.id(),
+                    parent: process.parent,
+                    program: Program::of(&process.command),
+                    profiles: self.profiles_of(process),
+                }),
+                Ok(false) => {}
+                Err(_) => found.is_cut = true,
+            }
+        }
+        found
     }
 
-    /// The agents among these processes that belong to the session with this socket.
-    pub fn agents_of<'a>(
-        &'a self,
-        processes: &'a Processes,
-        socket: &'a Path,
-    ) -> impl Iterator<Item = &'a Process> {
-        processes.all().filter(|one| self.is_one_of(one, socket))
+    /// The agents among these processes that belong to the session with this socket. The
+    /// command of a process comes first, so the program opens the environment of no other
+    /// process.
+    pub fn agents_of(&self, processes: &Processes, socket: &Path) -> OwnAgents {
+        let mut found = OwnAgents {
+            all: Vec::new(),
+            has_a_gap: processes.has_a_gap(),
+        };
+        for process in processes.all().filter(|one| self.is_an_agent(one)) {
+            match leads_to(process, socket) {
+                Ok(true) => found.all.push(process.id()),
+                Ok(false) => {}
+                Err(_) => found.has_a_gap = true,
+            }
+        }
+        found.all.sort_by_key(|id| id.started);
+        found
     }
 
     /// The oldest running agent of the session with this socket.
     pub fn oldest_of(&self, socket: &Path) -> Option<ProcessId> {
-        let processes = Processes::look();
-        let own = self.agents_of(&processes, socket);
-        own.min_by_key(|process| process.started).map(Process::id)
-    }
-
-    /// Whether a process is an agent of the session with this socket. Its command comes
-    /// first, so the program opens the environment of no other process.
-    pub fn is_one_of(&self, process: &Process, socket: &Path) -> bool {
-        self.is_an_agent(process) && leads_to(process, socket)
+        let own = self.agents_of(&Processes::look(), socket);
+        own.all.first().copied()
     }
 
     pub fn is_an_agent(&self, process: &Process) -> bool {
@@ -242,8 +272,24 @@ impl Profiles {
 }
 
 /// Whether the variable of a process names this socket.
-pub fn leads_to(process: &Process, socket: &Path) -> bool {
-    variable(process.pid, SOCKET).is_some_and(|own| Path::new(&own) == socket)
+pub fn leads_to(process: &Process, socket: &Path) -> io::Result<bool> {
+    let own = variable(process.pid, SOCKET)?;
+    Ok(own.is_some_and(|own| Path::new(&own) == socket))
+}
+
+/// The agents above a process, from the innermost one.
+pub struct Senders {
+    pub all: Vec<Sender>,
+    /// Whether a look failed, so that one can be missing.
+    pub is_cut: bool,
+}
+
+/// The running agents of one session, from the oldest one.
+#[derive(Debug, Default)]
+pub struct OwnAgents {
+    pub all: Vec<ProcessId>,
+    /// Whether a look failed, so that one can be missing.
+    pub has_a_gap: bool,
 }
 
 /// The one profile that counts, or `None` where the program cannot choose.
@@ -256,12 +302,19 @@ const fn only(counting: &[String]) -> Option<&String> {
 
 /// Whether a session of the records started an agent: its process is the agent, or one of
 /// those above it.
-fn is_of_a_session(process: &Process, above: &[&Process], sessions: &[Session]) -> bool {
-    let mut line = std::iter::once(process).chain(above.iter().copied());
+fn is_of_a_session(process: &Process, above: &[Process], sessions: &[Session]) -> bool {
+    let mut line = std::iter::once(process).chain(above);
     line.any(|one| sessions.iter().any(|own| own.has_the_process(one.id())))
 }
 
 impl AllByHand {
+    pub fn load(sessions: &Sessions) -> Self {
+        Self {
+            all: RefCell::default(),
+            runs: RunsByHand::load(sessions),
+        }
+    }
+
     /// Look for the agents that run now. `sessions` holds the names in use.
     pub fn look(&self, service: &Service, sessions: &[Session]) -> Vec<ByHand> {
         let processes = Processes::look();
@@ -277,6 +330,8 @@ impl AllByHand {
     ) -> Vec<ByHand> {
         let agents = profiles.agents_among(processes);
         service.seen.take(&service.sessions, processes, agents);
+        let runs = |id| processes.has(id);
+        self.runs.forget(&service.sessions, runs);
         self.among(processes, profiles, &service.owners_by_hand, sessions)
     }
 
@@ -287,23 +342,26 @@ impl AllByHand {
         owners: &OwnersByHand,
         sessions: &[Session],
     ) -> Vec<ByHand> {
-        let mut kept = self.0.borrow_mut();
-        kept.retain(|id, _| {
-            let process = processes.get(id.pid);
-            process.is_some_and(|process| process.id() == *id)
-        });
+        let mut kept = self.all.borrow_mut();
+        kept.retain(|id, _| processes.has(*id));
         let is_an_agent = |process: &Process| profiles.is_an_agent(process);
         let outer: Vec<&Process> = processes
             .all()
             .filter(|process| is_an_agent(process))
             .filter(|process| {
                 let above = processes.above(process.pid);
-                !is_of_a_session(process, &above, sessions) && !above.into_iter().any(&is_an_agent)
+                // Where nobody can tell what stands above, only an agent that is known
+                // already is one of the user.
+                let is_known =
+                    || kept.contains_key(&process.id()) || self.runs.of(process.id()).is_some();
+                (above.cut.is_none() || is_known())
+                    && !is_of_a_session(process, &above.all, sessions)
+                    && !above.all.iter().any(&is_an_agent)
             })
             .collect();
         let mut found = Vec::new();
         for process in outer {
-            // The process ended during the look.
+            // The process ended during the look, or nobody can read its folder.
             let Some(dir) = folder(process.pid) else {
                 continue;
             };
@@ -328,11 +386,15 @@ impl AllByHand {
             });
             let own = kept.entry(process.id()).or_insert_with(|| Kept {
                 name,
-                state: State::Unknown,
+                run: self
+                    .runs
+                    .of(process.id())
+                    .unwrap_or_else(Run::of_another_start),
                 wait: None,
                 sender: None,
+                last: None,
             });
-            found.push(ByHand {
+            let agent = ByHand {
                 name: own.name.clone(),
                 id: process.id(),
                 conversation: profile
@@ -342,12 +404,30 @@ impl AllByHand {
                 entry,
                 profile,
                 profiles: counting,
-                state: own.state,
+                states: own.states(),
                 wait: own.wait.clone(),
                 dir,
                 project,
-            });
+            };
+            own.last = Some(agent.clone());
+            found.push(agent);
         }
+        // A look at one that still runs can fail.
+        let is_missing = |id: &ProcessId| {
+            let process = processes.get(id.pid);
+            process.is_none_or(|process| folder(process.pid).is_none())
+        };
+        let missing = kept
+            .iter()
+            .filter(|(id, _)| is_missing(id) && processes::runs(**id));
+        // An event can have come after the last look.
+        found.extend(missing.filter_map(|(_, own)| {
+            Some(ByHand {
+                states: own.states(),
+                wait: own.wait.clone(),
+                ..own.last.clone()?
+            })
+        }));
         found
     }
 
@@ -358,7 +438,7 @@ impl AllByHand {
         own: Option<ProcessId>,
         counts: impl Fn(&Owner) -> bool,
     ) -> Vec<(Holder, Owner)> {
-        let all = self.0.borrow();
+        let all = self.all.borrow();
         let owners = service.owners_by_hand.each(counts);
         let others = owners
             .into_iter()
@@ -376,7 +456,7 @@ impl AllByHand {
     /// The first item with no number as it is with this one. It counts after
     /// [`Self::take_the_number`].
     pub fn numbered(&self, number: u64) -> Option<Numbered> {
-        let all = self.0.borrow();
+        let all = self.all.borrow();
         let item = all.values().find_map(|kept| {
             let name = kept.name.as_str();
             let wait = kept.wait.clone().filter(|one| one.number.is_none());
@@ -395,7 +475,7 @@ impl AllByHand {
 
     /// Give this number to an item where the state has it.
     pub fn take_the_number(&self, number: u64) {
-        let mut all = self.0.borrow_mut();
+        let mut all = self.all.borrow_mut();
         let free = all.values_mut().find_map(|kept| {
             let wait = kept.wait.as_mut().map(|wait| &mut wait.number);
             wait.filter(|one| one.is_none())
@@ -407,27 +487,28 @@ impl AllByHand {
 
     /// The number of each item.
     pub fn numbers(&self) -> Vec<u64> {
-        let all = self.0.borrow();
+        let all = self.all.borrow();
         let waits = all.values().filter_map(|kept| kept.wait.as_ref());
         waits.filter_map(|wait| wait.number).collect()
     }
 
     /// The agents that wait for the user.
     pub fn waiting(&self) -> Vec<(ProcessId, Wait)> {
-        let all = self.0.borrow();
+        let all = self.all.borrow();
         let own = all
             .iter()
             .filter_map(|(id, kept)| Some((*id, kept.wait.clone()?)));
         own.collect()
     }
 
-    /// End the wait with this number. `state` follows it.
-    pub fn end_the_wait(&self, id: ProcessId, number: Option<u64>, state: State) {
-        if let Some(kept) = self.0.borrow_mut().get_mut(&id)
+    /// End the wait with this number. The turn of the agent runs on.
+    pub fn end_the_wait(&self, service: &Service, id: ProcessId, number: Option<u64>) {
+        if let Some(kept) = self.all.borrow_mut().get_mut(&id)
             && kept.wait.as_ref().is_some_and(|wait| wait.number == number)
         {
             kept.wait = None;
-            kept.state = state;
+            kept.run.end_a_wait();
+            self.runs.keep(&service.sessions, id, kept.run);
         }
     }
 
@@ -447,10 +528,10 @@ impl AllByHand {
         let above = processes.above(caller);
         let agent = found
             .iter()
-            .find(|agent| above.iter().any(|one| one.id() == agent.id));
+            .find(|agent| above.all.iter().any(|one| one.id() == agent.id));
         let agent = agent?;
-        let senders = profiles.senders_above(caller, |_| true);
-        let mut kept = self.0.borrow_mut();
+        let senders = profiles.senders_among(&above, |_| Ok(true)).all;
+        let mut kept = self.all.borrow_mut();
         let own = kept.iter_mut().find(|(id, _)| **id == agent.id);
         let (_, own) = own?;
         let line = own.sender.map_or_else(Vec::new, processes::line_of);
@@ -477,15 +558,14 @@ impl AllByHand {
             // An agent that ended is in no list.
             process: None,
         });
-        if own.wait.is_some() {
-            own.state = State::Stuck;
-            return Some(agent.id);
-        }
-        own.state = match own.state.after(event, now.is_some_and(Agent::tells_turns)) {
+        if event == Event::Ended {
             // The process runs on, and can start another conversation.
-            State::Ended => State::Unknown,
-            state => state,
-        };
+            own.run = Run::of_another_start();
+        } else {
+            own.run.take(event);
+        }
+        own.run.sight = now.map_or_else(Sight::default, Agent::sight);
+        self.runs.keep(&service.sessions, agent.id, own.run);
         Some(agent.id)
     }
 }
@@ -501,6 +581,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+    use crate::domain::session::State;
 
     // VERIFIES chain:unknown-session-stands-under-user
     #[test]
@@ -532,11 +613,11 @@ mod tests {
                 command: vec!["heron".to_owned()],
             };
             let found = all.among(&Processes::of([process]), &profiles, &owners, &[]);
-            (found[0].name.to_string(), found[0].state)
+            (found[0].name.to_string(), found[0].states.shown)
         };
         let first = look(1);
-        for kept in all.0.borrow_mut().values_mut() {
-            kept.state = State::Working;
+        for kept in all.all.borrow_mut().values_mut() {
+            kept.run = Run::in_the_state(State::Working);
         }
         let again = look(1);
         // The first process ended, and its id and its name are free.
@@ -547,6 +628,117 @@ mod tests {
         assert_eq!(first, (name.clone(), State::Unknown));
         assert_eq!(again, (name.clone(), State::Working));
         assert_eq!(other, (name, State::Unknown));
+    }
+
+    /// A process of this test, which runs in a folder of its own.
+    struct Running {
+        child: std::process::Child,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Running {
+        fn start() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let mut command = Command::new("sleep");
+            let child = command.arg("600").current_dir(root.path()).spawn().unwrap();
+            Self { child, _dir: root }
+        }
+
+        fn process(&self, parent: u32, name: &str) -> Process {
+            Process {
+                parent,
+                command: vec![name.to_owned()],
+                ..processes::read(self.child.id()).unwrap()
+            }
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.child.kill().unwrap();
+            self.child.wait().unwrap();
+        }
+    }
+
+    fn herons() -> Profiles {
+        Profiles {
+            all: BTreeMap::new(),
+            known: vec![Known {
+                agent: "heron".to_owned(),
+                process: vec!["heron".to_owned()],
+            }],
+            home: String::new(),
+            entries: Vec::new(),
+            seen: Seen::new(),
+        }
+    }
+
+    // VERIFIES agents:event-counts-for-its-own-session
+    #[test]
+    fn a_failed_look_can_hide_a_sender() {
+        let process = Process {
+            pid: 7,
+            parent: 1,
+            started: 1,
+            command: vec!["heron".to_owned()],
+        };
+        let line = |cut: Option<&str>| Line {
+            all: vec![process.clone()],
+            cut: cut.map(str::to_owned),
+        };
+        let look = |cut: Option<&str>, counts: io::Result<bool>| {
+            let counts = RefCell::new(Some(counts));
+            let found = herons().senders_among(&line(cut), |_| counts.take().unwrap());
+            (found.all.len(), found.is_cut)
+        };
+        assert_eq!(look(None, Ok(true)), (1, false));
+        assert_eq!(look(None, Ok(false)), (0, false));
+        // One more can stand above the place of the cut.
+        assert_eq!(look(Some("no memory"), Ok(true)), (1, true));
+        assert_eq!(look(Some("no memory"), Ok(false)), (0, true));
+        // Nobody knows whether this one counts.
+        assert_eq!(look(None, Err(io::Error::other("no memory"))), (0, true));
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn an_agent_stays_after_a_failed_look_with_its_last_event() {
+        let running = Running::start();
+        let process = running.process(0, "heron");
+        let (all, owners) = (AllByHand::default(), OwnersByHand::default());
+        let look = |processes: &Processes| all.among(processes, &herons(), &owners, &[]);
+        let known = Processes::of([process.clone()]);
+        assert_eq!(look(&known)[0].states.shown, State::Unknown);
+        for kept in all.all.borrow_mut().values_mut() {
+            kept.run = Run::in_the_state(State::Working);
+        }
+        let found = look(&known.with_a_gap(process.pid));
+        assert_eq!((found.len(), found[0].states.shown), (1, State::Working));
+        assert_eq!(found[0].id, process.id());
+    }
+
+    // VERIFIES sessions:list-shows-the-real-state
+    #[test]
+    fn an_agent_below_a_failed_look_is_no_new_one_of_the_user() {
+        let running = Running::start();
+        let process = running.process(7, "heron");
+        let shell = |parent| Process {
+            pid: 7,
+            parent,
+            started: 3,
+            command: vec!["sh".to_owned()],
+        };
+        let (all, owners) = (AllByHand::default(), OwnersByHand::default());
+        let known = || Processes::of([process.clone(), shell(0)]);
+        let count = |processes: &Processes| {
+            let found = all.among(processes, &herons(), &owners, &[]);
+            found.len()
+        };
+        // Nobody can tell whether the agent of a session stands above it.
+        assert_eq!(count(&known().with_a_gap(7)), 0);
+        assert_eq!(count(&known()), 1);
+        // It is known now.
+        assert_eq!(count(&known().with_a_gap(7)), 1);
     }
 
     // VERIFIES agents:profile-adds-an-agent

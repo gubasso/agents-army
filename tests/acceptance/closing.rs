@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::dashboard;
 use crate::handoff::{ready, refresh};
+use crate::sessions;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Project, Pty, WIDE, Way, World, is_running, marked,
     never_within, wait_for, wait_up_to,
@@ -564,6 +565,30 @@ fn unsent_text_stops_a_close() {
     assert!(!is_listed(&world, "worker-robin"));
 }
 
+/// The terminal does not give the screen, so the program asks before this command
+/// ends the agent.
+#[track_caller]
+fn the_program_asks_first(world: &World, agent: &Agent, words: &[&str]) {
+    world.before_the_action("lark-screen", "exit 3\n");
+    for answer in ["2", "1"] {
+        let mut close = world.command(words).start();
+        let id = question(world);
+        never_within(Duration::from_secs(1), "close with no answer", || {
+            (!close.runs() || !agent.runs()).then_some(())
+        });
+        let _ = world.user(&["answer", &id, answer]).ok();
+        let output = close.wait();
+        if answer == "2" {
+            let _ = output.refused();
+            assert!(agent.runs());
+        } else {
+            let _ = output.ok();
+            assert!(!agent.runs());
+        }
+    }
+    world.mend_the_action("lark-screen");
+}
+
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
 fn a_screen_with_no_answer_asks_the_user() {
@@ -571,23 +596,49 @@ fn a_screen_with_no_answer_asks_the_user() {
     world.script_the_actions();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
+    the_program_asks_first(&world, &captain, &["restart", "captain-shop"]);
+}
+
+// VERIFIES closing:unsent-text-stops-a-close
+#[test]
+fn a_screen_with_no_answer_asks_before_a_new_rank() {
+    let world = World::new();
+    world.script_the_actions();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    let promote = ["promote", "worker-shop", "captain"];
+    the_program_asks_first(&world, &worker, &promote);
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let unknown = world.unknown_session(&blog.dir);
+    world.wait_for_session(&unknown, "state", "idle");
+    let adopt = ["adopt", &unknown, "worker"];
+    the_program_asks_first(&world, &by_hand, &adopt);
+}
+
+// VERIFIES closing:unsent-text-stops-a-close
+#[test]
+fn a_screen_with_no_answer_asks_before_a_refresh() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let _ = ready(&worker, "refresh");
+    worker.start_turn("Go on in a fresh context.");
+    let _ = worker.run(&["refresh"]).ok();
     world.before_the_action("lark-screen", "exit 3\n");
-    for answer in ["2", "1"] {
-        let mut close = world.command(&["restart", "captain-shop"]).start();
-        let id = question(&world);
-        never_within(Duration::from_secs(1), "close with no answer", || {
-            (!close.runs() || !captain.runs()).then_some(())
-        });
-        let _ = world.user(&["answer", &id, answer]).ok();
-        let output = close.wait();
-        if answer == "2" {
-            let _ = output.refused();
-            assert!(captain.runs());
-        } else {
-            let _ = output.ok();
-            assert!(!captain.runs());
-        }
-    }
+    worker.end_turn();
+    let id = question(&world);
+    never_within(Duration::from_secs(1), "end with no answer", || {
+        (!worker.runs()).then_some(())
+    });
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    wait_for("next generation", || {
+        (world.session("worker-shop")["generation"] == 2).then_some(())
+    });
+    assert!(!worker.runs());
 }
 
 /// The one question of the program itself about a close.

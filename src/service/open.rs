@@ -17,12 +17,12 @@ use super::focus;
 use super::list::scope_line;
 use super::messages::Messages;
 use super::messages::{caller_of, known};
-use super::people::{People, of_a_session as party_of};
+use super::people::{NoCaller, People, of_a_session as party_of};
 use super::sessions::{Sessions, failed};
-use super::{Caller, Service, agents, messages, questions};
+use super::{Caller, Service, agents, messages, questions, started};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
-use crate::adapters::processes::{self, Process, is_running};
+use crate::adapters::processes::{self, Process};
 use crate::adapters::project::wrong_pointer;
 use crate::adapters::systemd;
 use crate::config::{Configuration, Context, Problem};
@@ -33,7 +33,8 @@ use crate::domain::party::Party;
 use crate::domain::process::ProcessId;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
-use crate::domain::session::{Instructions, KeptBrief, Session, SessionId, State, Superior, Tab};
+use crate::domain::run::Run;
+use crate::domain::session::{Instructions, KeptBrief, Session, SessionId, Superior, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
@@ -74,8 +75,9 @@ pub async fn open(
 ) -> Answer {
     let people = People::look(service).map_err(|error| failed(NOT_OPENED, &error))?;
     let caller = people.caller(service, caller, caller_pid);
-    let is_the_user = caller == Some(Party::user());
-    if order.is_bare && !is_the_user {
+    let is_the_user = caller == Ok(Party::user());
+    let is_nobody = matches!(caller, Err(NoCaller::Unclear(_)));
+    if order.is_bare && !is_the_user && !is_nobody {
         return Ok(Reply::Help);
     }
     let caller = known(caller, NOT_OPENED)?;
@@ -84,7 +86,13 @@ pub async fn open(
         let ended = open_one(service, &draft, caller_pid).await?;
         return answer(service, &draft, ended).await;
     }
-    let is_gone = || caller_pid.is_some_and(|pid| !is_running(pid));
+    let first = caller_pid.and_then(processes::read);
+    let is_gone = || {
+        first.as_ref().map_or_else(
+            || caller_pid.is_some_and(processes::has_ended),
+            |first| !processes::runs(first.id()),
+        )
+    };
     let general = &service.general.0;
     let must_wait = general.try_lock().is_err();
     let mut last = tokio::select! {
@@ -277,8 +285,13 @@ async fn open_in_a_tab(
                 prepared.leave();
             }
             let mut opened = opened(&session, &new);
-            opened.desktop = screen.desktop_of(&tab).await;
-            // The agent can start before the answer.
+            match screen.desktop_of(&tab, &target).await {
+                Ok(desktop) => opened.desktop = desktop,
+                Err(warning) => opened.warnings.push(warning),
+            }
+            // Another opening in this project can go on.
+            drop(screen);
+            started::wait(service, &session.id).await;
             let now = service.sessions.one(&session.id).ok().flatten();
             opened.conversation = now.and_then(|now| now.conversation);
             opened.warnings.extend(warnings);
@@ -325,7 +338,11 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
     if draft.caller.is_none()
         && let Err(failure) = focus::show(service, session).await
     {
-        let why = format!("`{name}` did not come to the front: {}", failure.why);
+        let why = if failure.what == focus::POSSIBLY_SHOWN {
+            format!("`{name}` is possibly in front: {}", failure.why)
+        } else {
+            format!("`{name}` did not come to the front: {}", failure.why)
+        };
         if draft.brief.is_none() {
             return Err(Failure {
                 exit: Exit::Failed,
@@ -383,11 +400,8 @@ fn create(
         superior: new.superior.clone(),
         agent: new.agent.id.clone(),
         profile: new.agent.profile().to_owned(),
-        state: if new.profile.tells_its_start() {
-            State::Starting
-        } else {
-            State::Unknown
-        },
+        // The command holds the first message.
+        run: Run::start(new.profile.sight(), true),
         dir: new.home.dir.clone(),
         project: new.home.project.clone(),
         scope: draft.order.scope.clone(),
@@ -396,13 +410,13 @@ fn create(
         conversations: Vec::new(),
         stray: None,
         tab: None,
-        has_events: false,
         process: None,
         wait: None,
         instructions,
         desktop: draft.order.desktop.clone(),
         first,
         is_given_up: false,
+        last_missed: None,
     };
     let scratch = service.folders.scratch(session.name.as_str());
     let mut command = agents::command_of(service, &new.agent, Some(&session), NOT_OPENED)?;
@@ -570,7 +584,7 @@ pub fn still_counts(
                 own.is_ok_and(|own| own.is_none())
             }
         };
-        is_the_tab && !session.is_given_up && session.state != State::Ended && is_own
+        is_the_tab && !session.is_given_up && session.is_live() && is_own
     };
     if sessions
         .iter()

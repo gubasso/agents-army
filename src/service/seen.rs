@@ -85,7 +85,7 @@ impl SeenAgents {
         let mut all = self.all.borrow_mut();
         let before = all.clone();
         all.extend(now);
-        all.retain(|id, _| processes.get(id.pid).is_some_and(|one| one.id() == *id));
+        all.retain(|id, _| processes.has(*id));
         if *all == before || !self.is_kept {
             return;
         }

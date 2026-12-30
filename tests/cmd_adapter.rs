@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, Timespec, Timestamps, mknodat, utimensat};
+use rustix::net::listen;
 use serde_json::{Value, json};
 use support::{Agent, AgentProfile, Output, UserCommand, World, wait_for};
 
@@ -275,6 +276,70 @@ fn the_list_holds_the_windows_of_each_kitty() {
     let _silent = UnixListener::bind(folder.join("silent")).unwrap();
     let shown = desk.run("list", &json!({})).ok().json();
     assert_eq!(shown, json!({ "windows": expected, "complete": false }));
+}
+
+/// The service ends the action after ten seconds, and then it knows nothing of the others.
+// VERIFIES places:any-terminal-works
+#[test]
+fn the_list_ends_in_time_beside_a_program_that_hangs() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let process = Sleeper::start();
+    let own = Remote::start(&folder.join("one"), &[process.pid()], "one");
+    // This one gives a part of an answer again and again, and never its end.
+    let slow = UnixListener::bind(folder.join("two")).unwrap();
+    thread::spawn(move || {
+        for caller in slow.incoming() {
+            let mut caller = caller.unwrap();
+            thread::spawn(move || {
+                while caller.write_all(b" ").is_ok() {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            });
+        }
+    });
+    let start = Instant::now();
+    let shown = desk.run("list", &json!({})).ok().json();
+    assert!(start.elapsed() < Duration::from_secs(8));
+    assert_eq!(shown["complete"], false, "{shown}");
+    assert_eq!(shown["windows"][0]["window"], own.window(), "{shown}");
+    assert_eq!(shown["windows"].as_array().unwrap().len(), 1, "{shown}");
+}
+
+/// Nobody knows whether kitty can run there, so no other terminal takes its place.
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_window_system_that_hangs_opens_nothing_elsewhere() {
+    let world = World::new();
+    world.install_shell_program("kitty", "touch ~/started\n");
+    let shop = world.project("shop");
+    // Its queue is full, and it takes nobody from it.
+    let screen = world.runtime_dir();
+    let screen = screen.with_file_name(&world.env()["WAYLAND_DISPLAY"]);
+    let waits = UnixListener::bind(&screen).unwrap();
+    listen(&waits, 0).unwrap();
+    let full = UnixStream::connect(&screen).unwrap();
+    let open = world.command(&["open", "captain"]).dir(&shop.dir).start();
+    let looks = || {
+        let words = ["adapter", "kitty", "list"].map(str::to_owned);
+        let mut all = support::processes().into_iter();
+        all.find(|one| one.argv.ends_with(&words))
+    };
+    let _ = wait_for("the look at kitty", looks);
+    let shown = open.wait().ends_with(1);
+    let _ = shown
+        .error_says("`kitty` gave no answer")
+        .error_says("10 seconds");
+    assert_eq!(world.terminal.tabs().len(), 0);
+    assert_eq!(world.session_names(), [] as [&str; 0]);
+    assert!(!world.path("~/started").exists());
+    wait_for("the end of the look", || looks().is_none().then_some(()));
+
+    // One that refuses at once says that kitty cannot run there.
+    drop((full, waits));
+    let _ = world.user_in(&shop.dir, &["open", "captain"]).ok();
+    let _ = world.terminal.tab_of("captain-shop");
 }
 
 // VERIFIES places:profile-adds-a-terminal
@@ -661,9 +726,8 @@ fn a_damaged_list_of_the_agents_refuses_nobody() {
 
 // VERIFIES service:session-has-a-fixed-list
 #[test]
-fn the_service_calls_each_action_also_when_a_session_started_it() {
+fn the_service_calls_each_action() {
     let world = World::new();
-    let shop = world.project("shop");
     let calls: Vec<String> = ACTIONS
         .iter()
         .map(|(action, _)| format!("agents-army adapter {} < ~/none", action.join(" ")))
@@ -687,22 +751,8 @@ fn the_service_calls_each_action_also_when_a_session_started_it() {
         }
     };
     is_accepted();
-    let session = world.open("one", "worker", &shop.dir);
-    for damage in [None, Some("unknown = 1")] {
-        if let Some(text) = damage {
-            damage_the_profile(&world, text);
-        }
-        world.service.stop();
-        let service = session.start_program(&["agents-army", "service", "run"]);
-        world.service.wait_until_ready();
-        is_accepted();
-        assert!(!service.ended());
-        let own = support::processes().into_iter();
-        let mut own = own.filter(|one| one.argv.ends_with(&["service", "run"].map(str::to_owned)));
-        support::signal(own.next().unwrap().pid, rustix::process::Signal::TERM);
-        let _ = service.wait();
-        world.start_service();
-    }
+    damage_the_profile(&world, "unknown = 1");
+    is_accepted();
 }
 
 // --- The start of a tab ------------------------------------------------------

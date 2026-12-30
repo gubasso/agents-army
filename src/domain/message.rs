@@ -127,7 +127,8 @@ pub fn text_of(text: &str, sender: &PartyId, is_the_superior: bool) -> Result<St
     if text.contains('\0') {
         return Err(NoMessage::Nul);
     }
-    if *sender != PartyId::User {
+    // The user possibly sent the one with no certain sender.
+    if !matches!(sender, PartyId::User | PartyId::Nobody) {
         match Status::of(text) {
             None => return Err(NoMessage::NoStatus),
             Some(Status::Order) if !is_the_superior => return Err(NoMessage::NoSuperior),
@@ -164,6 +165,9 @@ impl Message {
     }
 
     fn origin(&self, name: &str, rank: Option<Rank>) -> String {
+        if self.from.id == PartyId::Nobody {
+            return format!("message {}, sender not certain", self.id());
+        }
         let rank = rank.map_or_else(String::new, |rank| format!(", {}", rank.name()));
         format!("message {} from {name}{rank}", self.id())
     }
@@ -320,6 +324,26 @@ mod tests {
             text: text.to_owned(),
             delivery: Delivery::Waits,
         }
+    }
+
+    // VERIFIES chain:caller-is-session-or-user
+    #[test]
+    fn a_message_of_nobody_says_that_its_sender_is_not_certain() {
+        // The user possibly sent it, and they need no word of the table.
+        let text = "yes, merge it";
+        assert_eq!(text_of(text, &PartyId::Nobody, false), Ok(text.to_owned()));
+        let message = Message {
+            from: Party::nobody(),
+            ..message(Form::Message, text)
+        };
+        let arrived = message.as_it_arrives(&message.from, false, 1024);
+        let expected = "[message m42, sender not certain]\n> yes, merge it";
+        assert_eq!(arrived.trim_end(), expected);
+        let reader = Reader::Another { to: "captain-blog" };
+        assert_eq!(
+            message.heading_for("unknown", reader),
+            "[message m42, sender not certain, to captain-blog, not to you]"
+        );
     }
 
     // VERIFIES messages:message-starts-with-its-state

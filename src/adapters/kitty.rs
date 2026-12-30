@@ -10,7 +10,7 @@ use super::ewmh::{self, Display};
 use super::processes::Processes;
 use super::terminal::{Closing, Open, Opened, Place, Running, Tab, Window, Windows};
 use program::Program;
-use remote::{Instance, OsWindow, Pane};
+use remote::{Found, Instance, OsWindow, Pane};
 use start::Start;
 
 /// The variable of a pane that keeps the name of a session.
@@ -37,15 +37,19 @@ pub struct Screen {
 pub fn list() -> Answer<Windows> {
     program::kitty()?;
     let found = remote::all()?;
-    let processes = Processes::look();
+    Ok(windows_of(&found, &Processes::look()))
+}
+
+fn windows_of(found: &Found, processes: &Processes) -> Windows {
     let windows = found
         .all
         .iter()
-        .flat_map(|(instance, own)| own.iter().map(|one| window(instance, one, &processes)));
-    Ok(Windows {
+        .flat_map(|(instance, own)| own.iter().map(|one| window(instance, one, processes)));
+    Windows {
         windows: windows.collect(),
-        complete: found.is_complete,
-    })
+        // A part of a tab can be missing after a failed look.
+        complete: found.is_complete && !processes.has_a_gap(),
+    }
 }
 
 fn window(instance: &Instance, own: &OsWindow, processes: &Processes) -> Window {
@@ -269,6 +273,30 @@ fn pane(at: &Look) -> Answer<(Instance, Pane)> {
             .any(|one| one.pid == at.pid)
     };
     let pane = tab.windows.into_iter().find(runs_here);
-    let pane = pane.ok_or_else(|| format!("the process {} does not run in the tab", at.pid))?;
+    let pane = pane.ok_or_else(|| {
+        if processes.has_a_gap() {
+            format!("the look for the process {} in the tab failed", at.pid)
+        } else {
+            format!("the process {} does not run in the tab", at.pid)
+        }
+    })?;
     Ok((instance, pane))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // VERIFIES places:any-terminal-works
+    #[test]
+    fn a_list_with_a_failed_look_is_not_complete() {
+        let found = |is_complete| Found {
+            all: Vec::new(),
+            is_complete,
+        };
+        let whole = Processes::default();
+        assert!(windows_of(&found(true), &whole).complete);
+        assert!(!windows_of(&found(false), &whole).complete);
+        assert!(!windows_of(&found(true), &whole.with_a_gap(7)).complete);
+    }
 }

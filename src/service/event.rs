@@ -5,10 +5,10 @@ use serde_json::Value;
 use super::by_hand::{Profiles, leads_to};
 use super::people::People;
 use super::sessions::failed;
-use super::{Caller, Given, Service, messages, own_conversation, pending, waits};
+use super::{Caller, Given, Service, messages, own_conversation, pending, started, waits};
 use crate::adapters::clock;
 use crate::adapters::json;
-use crate::adapters::processes::{self, Process};
+use crate::adapters::processes;
 use crate::config::profile::{
     self,
     agent::{Agent, Way},
@@ -18,7 +18,7 @@ use crate::domain::message::BETWEEN;
 use crate::domain::own_conversation::{NotOwn, Stray};
 use crate::domain::party::PartyId;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
-use crate::domain::session::{Event, Session, State};
+use crate::domain::session::{Event, Session};
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Exit, Failure, Reply};
 
@@ -205,21 +205,19 @@ pub enum FromInside {
 pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> FromInside {
     let socket = service.sessions.socket_of(session);
     let profiles = Profiles::load(service);
-    let senders = caller.map_or_else(Vec::new, |caller| {
-        profiles.senders_above(caller, |process| leads_to(process, &socket))
-    });
+    let above = caller.map_or_default(processes::above);
+    let senders = profiles.senders_among(&above, |process| leads_to(process, &socket));
     // Before the first event, the session has its oldest agent.
     let known = session.process.or_else(|| profiles.oldest_of(&socket));
     let line = known.map_or_else(Vec::new, processes::line_of);
-    if is_inside_another(&senders, session.process, &line) {
+    if is_inside_another(&senders.all, session.process, &line) {
         return FromInside::AnotherAgent;
     }
-    let above = caller.map_or_else(Vec::new, processes::above);
-    let above: Vec<ProcessId> = above.iter().map(Process::id).collect();
-    if is_an_orphan(&senders, &line, &above) {
+    // After a failed look, the agent can still stand above the caller.
+    if !senders.is_cut && is_an_orphan(&senders.all, &line, &above.ids()) {
         return FromInside::AnotherAgent;
     }
-    FromInside::ItsAgent(senders.first().map(|sender| sender.id))
+    FromInside::ItsAgent(senders.all.first().map(|sender| sender.id))
 }
 
 /// Take an event of this session, whatever else the text says. `caller` is the
@@ -245,9 +243,7 @@ fn take_of_a_session(
     let loaded = profile::load::<Agent>(&service.folders, &session.profile);
     // The session goes on with a profile that got a mistake later.
     let profile = loaded.and_then(|loaded| loaded.content.ok());
-    let tells_turns = profile
-        .as_ref()
-        .map_or(session.state != State::Unknown, Agent::tells_turns);
+    let sight = profile.as_ref().map_or(session.run.sight, Agent::sight);
     let conversation = profile
         .as_ref()
         .and_then(Agent::conversation_field)
@@ -282,7 +278,9 @@ fn take_of_a_session(
     // The menu does not open, so nobody waits.
     let told = told.filter(|_| denial.is_none());
     service.sessions.change(id, |session| {
-        session.has_events = true;
+        session.run.sight = sight;
+        session.run.take(event);
+        started::mark(session);
         session.process = sender.or(session.process);
         session.wait = Wait::after(session.wait.as_ref(), event, told, |kind| Wait {
             number: None,
@@ -292,11 +290,6 @@ fn take_of_a_session(
                 .process
                 .or_else(|| Profiles::load(service).oldest_of(&socket)),
         });
-        session.state = if session.wait.is_some() {
-            State::Stuck
-        } else {
-            session.state.after(event, tells_turns)
-        };
         if let Some(own) = conversation {
             if !session.conversations.contains(&own) {
                 session.conversations.push(own.clone());
@@ -309,6 +302,7 @@ fn take_of_a_session(
             session.stray = None;
         }
     })?;
+    service.failures.heard(id);
     Ok(Some(Taken {
         from: PartyId::Session(id.clone()),
         denial,
