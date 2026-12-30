@@ -398,6 +398,23 @@ mod tests {
 
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
+    fn the_earliest_failure_of_a_look_makes_the_first_item() {
+        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let mut all = Vec::new();
+        add(&mut all, vec![new(&one, "4", "a"), new(&two, "3", "b")]);
+        let groups: Vec<_> = all.iter().map(|own| &own.group).collect();
+        assert_eq!(groups, [&two, &one]);
+        // Only an item with a number has a file.
+        add(&mut all, vec![new(&two, "2", "c")]);
+        assert!(!all[0].has_a_new_title);
+        all[0].number = Some(1);
+        add(&mut all, vec![new(&two, "1", "c")]);
+        // The number of the time stands in the command, so this is another title.
+        assert!(all[0].has_a_new_title);
+    }
+
+    // VERIFIES program:failure-without-a-screen-is-seen
+    #[test]
     fn a_gap_adds_no_failure_to_an_item() {
         let (one, two) = (of_a_session("1"), of_a_session("2"));
         let gap = |group: &Group| New {
