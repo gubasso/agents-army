@@ -175,20 +175,28 @@ fn a_conversation_of_an_agent_of_the_user_stays_there() {
         let text = serde_json::json!({ "session_id": id }).to_string();
         agent.run_with_stdin(&["event", "started"], &text).ok()
     };
-    // Its own events give it each conversation.
-    for id in [&*by_hand.conversation(), "later-1"] {
+    let first = by_hand.conversation();
+    // Its own events give it each conversation, and the last one is the present one.
+    let steps = [
+        (&*first, &[&*first][..]),
+        ("later-1", &[&*first, "later-1"]),
+        (&*first, &[&*first, "later-1"]),
+        ("later-1", &[&*first, "later-1"]),
+    ];
+    for (id, taken) in steps {
         assert_eq!(send(&by_hand, id).stderr, "");
         assert!(has(id), "{id}");
-        let refused = send(&one, id);
-        assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
-        let _ = refused.error_says(&format!("agents-army focus {name}"));
-        assert_eq!(world.session("one")["conversation"], own);
+        // An earlier one is not free either.
+        for taken in taken {
+            let refused = send(&one, taken);
+            assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
+            let _ = refused.error_says(&format!("agents-army focus {name}"));
+            assert_eq!(world.session("one")["conversation"], own);
+        }
         assert!(has(id), "{id}");
     }
+    // No command looks at the agents between its end and the event.
     by_hand.end();
-    wait_for("end of the agent", || {
-        (!world.session_names().contains(&name)).then_some(())
-    });
     assert_eq!(send(&one, "later-1").stderr, "");
     assert_eq!(world.session("one")["conversation"], "later-1");
 }

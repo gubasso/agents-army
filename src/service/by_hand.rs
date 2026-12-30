@@ -73,8 +73,16 @@ struct Kept {
     draft: Option<Draft>,
     /// The process of the agent that sent its last event.
     sender: Option<ProcessId>,
-    /// The id of the conversation, as each agent profile reads it.
-    conversations: BTreeMap<String, String>,
+    /// The id of each conversation that it had, as each agent profile reads it. The last
+    /// one is the present one.
+    conversations: BTreeMap<String, Vec<String>>,
+}
+
+impl Kept {
+    /// The id of the present conversation, as this profile reads it.
+    fn conversation(&self, profile: &str) -> Option<&String> {
+        self.conversations.get(profile)?.last()
+    }
 }
 
 /// The names and the events of these agents, as long as each one runs.
@@ -208,7 +216,7 @@ impl Profiles {
     fn counting(&self, process: &Process, kept: Option<&Kept>) -> Vec<String> {
         counting(self.profiles_of(process), |agent| {
             let files = self.all.get(agent).and_then(Agent::conversation_files);
-            let id = kept.and_then(|kept| kept.conversations.get(agent));
+            let id = kept.and_then(|kept| kept.conversation(agent));
             let (Some(files), Some(id)) = (files, id) else {
                 return false;
             };
@@ -328,7 +336,7 @@ impl AllByHand {
                 id: process.id(),
                 conversation: profile
                     .as_ref()
-                    .and_then(|profile| own.conversations.get(profile))
+                    .and_then(|profile| own.conversation(profile))
                     .cloned(),
                 agent,
                 entry,
@@ -348,16 +356,19 @@ impl AllByHand {
     /// The id of the conversation of an agent, as this profile reads it.
     pub fn conversation_of(&self, id: ProcessId, profile: &str) -> Option<String> {
         let all = self.0.borrow();
-        all.get(&id)?.conversations.get(profile).cloned()
+        all.get(&id)?.conversation(profile).cloned()
     }
 
-    /// The names of the agents with this conversation, without this one.
+    /// The names of the agents that have or had this conversation, without this one.
     pub fn others_with(&self, own: Option<ProcessId>, conversation: &str) -> Vec<String> {
         let all = self.0.borrow();
-        let has_it = |kept: &Kept| kept.conversations.values().any(|one| one == conversation);
+        let had_it = |kept: &Kept| {
+            let mut had = kept.conversations.values().flatten();
+            had.any(|one| one == conversation)
+        };
         let others = all
             .iter()
-            .filter(|(id, kept)| Some(**id) != own && has_it(kept));
+            .filter(|(id, kept)| Some(**id) != own && had_it(kept));
         others.map(|(_, kept)| kept.name.to_string()).collect()
     }
 
@@ -424,7 +435,9 @@ impl AllByHand {
         for (name, profile) in &profiles.all {
             let field = profile.conversation_field();
             if let Some(id) = field.and_then(|field| conversation(report, field)) {
-                own.conversations.insert(name.clone(), id);
+                let had = own.conversations.entry(name.clone()).or_default();
+                had.retain(|one| *one != id);
+                had.push(id);
             }
         }
         // The id can tell another agent.

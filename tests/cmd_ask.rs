@@ -611,6 +611,11 @@ fn an_authorization_names_who_had_the_conversation() {
     let other = other.unwrap()["name"].as_str().unwrap();
     assert!(both.contains("`captain-shop`"), "{both}");
     assert!(both.contains(&format!("`{other}`")), "{both}");
+    let _ = third
+        .run_with_stdin(&["event", "started"], "{\"session_id\": \"new-2\"}")
+        .ok();
+    let earlier = title(&authorize("promote").ok());
+    assert!(earlier.contains(&format!("`{other}`")), "{earlier}");
     third.end();
     wait_for("end of the third one", || {
         (!world.session_names().iter().any(|one| one == other)).then_some(())
