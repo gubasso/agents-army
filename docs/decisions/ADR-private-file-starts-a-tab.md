@@ -25,4 +25,4 @@ Enforced by `places:profile-adds-a-terminal`.
 
 ## Status
 
-Accepted
+Superseded by [One file for each start of a tab](ADR-one-file-for-each-start-of-a-tab.md).

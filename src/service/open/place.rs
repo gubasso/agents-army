@@ -13,6 +13,7 @@ use super::{NOT_OPENED, first_tab, refused};
 use crate::adapters::action::{ActionError, own_file};
 use crate::adapters::desktop::Desktops;
 use crate::adapters::environment::Variables;
+use crate::adapters::starts::{Content, Prepared};
 use crate::adapters::state::StateError;
 use crate::adapters::terminal::{self, Open, Opened, Tab, Window, Windows};
 use crate::config::profile::{desktop::Desktop, terminal::Terminal};
@@ -257,7 +258,7 @@ impl Screen {
             title: name.to_owned(),
             session: Some(name.to_owned()),
             dir: session.dir.display().to_string(),
-            commands: vec![in_a_tab(session, start.command)?],
+            commands: vec![start.command],
             env: start.env,
         };
         if let Some((window, position)) = &target.window {
@@ -364,9 +365,15 @@ impl Screen {
     }
 }
 
-/// The command of a tab that starts an agent. The tab can start long after its opening
-/// failed, so the program asks there first, and then becomes the agent.
-fn in_a_tab(session: &Session, agent: Vec<String>) -> Result<Vec<String>, Failure> {
+/// Write the file with the start of a session, for the tab that opens next. The result
+/// starts the tab with this file. A tab can start long after its opening failed, so the
+/// program asks there first, and then becomes the agent.
+pub fn prepare(session: &Session, start: Start) -> Result<(Prepared, Start), Failure> {
+    let failed = |error: std::io::Error| {
+        let why = format!("the start of the tab cannot be written: {error}");
+        refused("sessions/no-start", why)
+            .next("Make sure that this user can write in `XDG_RUNTIME_DIR`.")
+    };
     let own = own_file().map_err(|error| {
         let why = format!("the file of this program is not known: {error}");
         refused("sessions/own-file", why).next("Restart the service.")
@@ -374,7 +381,19 @@ fn in_a_tab(session: &Session, agent: Vec<String>) -> Result<Vec<String>, Failur
     let own = own.display().to_string();
     let first = [own.as_str(), "start", &session.id.0, "--"];
     let first = first.map(str::to_owned).into_iter();
-    Ok(first.chain(agent).collect())
+    let content = Content {
+        command: first.chain(start.command).collect(),
+        dir: session.dir.display().to_string(),
+        env: start.env,
+    };
+    let prepared = Prepared::write(&content).map_err(failed)?;
+    let command = prepared.command().map_err(failed)?;
+    let start = Start {
+        command,
+        env: content.env,
+        ..start
+    };
+    Ok((prepared, start))
 }
 
 /// The windows of each project. After an error, each window counts only through

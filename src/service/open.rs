@@ -253,8 +253,15 @@ async fn open_in_a_tab(
     let target = screen.target(service, draft, &new)?;
     give_the_desktop(&mut variables, &new);
     let (session, start) = create(service, draft, &new, variables.clone(), None)?;
-    let shown = screen.open(service, &new, &session, start, &target, &variables);
-    let kept = shown.await.and_then(|(tab, warnings)| {
+    // The file of the tab goes away where the opening fails or ends with the service.
+    let (prepared, shown) = match place::prepare(&session, start) {
+        Ok((prepared, start)) => {
+            let tab = screen.open(service, &new, &session, start, &target, &variables);
+            (Some(prepared), tab.await)
+        }
+        Err(failure) => (None, Err(failure)),
+    };
+    let kept = shown.and_then(|(tab, warnings)| {
         service.sessions.change(&session.id, |session| {
             session.tab = Some(Tab {
                 terminal: screen.terminal().to_owned(),
@@ -266,6 +273,9 @@ async fn open_in_a_tab(
     });
     match kept {
         Ok((tab, warnings)) => {
+            if let Some(prepared) = prepared {
+                prepared.leave();
+            }
             let mut opened = opened(&session, &new);
             opened.desktop = screen.desktop_of(&tab).await;
             // The agent can start before the answer.
@@ -276,6 +286,7 @@ async fn open_in_a_tab(
         }
         Err(failure) => {
             drop(screen);
+            drop(prepared);
             failed::give_up(service, &session).await;
             Err(failure)
         }

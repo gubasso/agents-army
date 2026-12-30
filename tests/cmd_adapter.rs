@@ -5,6 +5,7 @@
 #[path = "support/support.rs"]
 mod support;
 
+use std::borrow::Borrow;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -149,17 +150,22 @@ impl Drop for Sleeper {
 }
 
 /// A world with a program `kitty`, and with a window system that only listens.
-struct Desk {
-    world: World,
+struct Desk<W = World> {
+    world: W,
     screen: PathBuf,
     _waits: UnixListener,
 }
 
 impl Desk {
     fn new(kitty: &str) -> Self {
-        let world = World::new();
-        world.install_shell_program("kitty", kitty);
-        let screen = world.path("~/screen");
+        Self::of(World::new(), kitty)
+    }
+}
+
+impl<W: Borrow<World>> Desk<W> {
+    fn of(world: W, kitty: &str) -> Self {
+        world.borrow().install_shell_program("kitty", kitty);
+        let screen = world.borrow().path("~/screen");
         let waits = UnixListener::bind(&screen).unwrap();
         Self {
             world,
@@ -170,11 +176,16 @@ impl Desk {
 
     /// The folder with the sockets.
     fn sockets(&self) -> PathBuf {
-        self.world.runtime_dir().parent().unwrap().join("kitty")
+        self.world
+            .borrow()
+            .runtime_dir()
+            .parent()
+            .unwrap()
+            .join("kitty")
     }
 
     fn command(&self, action: &str) -> UserCommand {
-        let command = self.world.command(&["adapter", "kitty", action]);
+        let command = self.world.borrow().command(&["adapter", "kitty", action]);
         command.env("WAYLAND_DISPLAY", self.screen.to_str().unwrap())
     }
 
@@ -671,5 +682,239 @@ fn the_service_calls_each_action_also_when_a_session_started_it() {
         support::signal(own.next().unwrap().pid, rustix::process::Signal::TERM);
         let _ = service.wait();
         world.start_service();
+    }
+}
+
+// --- The start of a tab ------------------------------------------------------
+
+/// What the command of a tab says where no start waits for it.
+const NOTHING_WAITS: &str = "no start of a tab waits there";
+
+/// A value of the environment of a program that nobody else has to see.
+const HIDDEN: &str = "hidden-value";
+
+/// The program of a tab. It writes one line for each time that it runs.
+const COUNTS: &str = "printf 'x\\n' >> ran; env > env; pwd > dir";
+
+/// The files of the starts that wait.
+fn starts(world: &World) -> Vec<PathBuf> {
+    let folder = fs::read_dir(world.runtime_dir().join("starts"));
+    let files = folder.into_iter().flatten();
+    files.map(|entry| entry.unwrap().path()).collect()
+}
+
+/// Let kitty open a tab with this command, and give the command that kitty gets.
+fn in_a_tab_of_kitty<W: Borrow<World>>(
+    desk: &Desk<W>,
+    name: &str,
+    command: &Value,
+    env: &Value,
+) -> Vec<String> {
+    let folder = desk.sockets();
+    fs::create_dir_all(&folder).unwrap();
+    let mut tabs = Tabs {
+        ids: vec![1],
+        active: 0,
+    };
+    let remote = Remote::with_answers(&folder.join(name), move |command, input| {
+        tabs.answer(command, input)
+    });
+    let input = json!({
+        "window": remote.window(), "position": null, "title": "shop", "session": null,
+        "dir": desk.world.borrow().path("~"), "commands": [command], "env": env,
+    });
+    let _ = desk.run("open", &input).ok();
+    let orders = remote.orders();
+    let (_, launch) = orders.iter().find(|(order, _)| order == "launch").unwrap();
+    assert!(!launch.to_string().contains(HIDDEN), "{launch}");
+    serde_json::from_value(launch["args"].clone()).unwrap()
+}
+
+/// The program of a tab that [`COUNTS`], and its environment.
+fn that_counts(desk: &Desk, name: &str) -> Vec<String> {
+    let env = json!({ "PATH": desk.world.env()["PATH"], "KEY": HIDDEN });
+    in_a_tab_of_kitty(desk, name, &json!(["sh", "-c", COUNTS]), &env)
+}
+
+/// Run the command of a tab, in another folder than the one of its start.
+fn become_it(world: &World, command: &[String]) -> Output {
+    let words: Vec<&str> = command[1..].iter().map(String::as_str).collect();
+    world.command(&words).dir(&world.runtime_dir()).run()
+}
+
+// VERIFIES service:session-has-a-fixed-list
+// VERIFIES sessions:environment-is-clean
+#[test]
+fn a_tab_of_kitty_gets_the_environment_of_its_file() {
+    let desk = Desk::new("exit 1\n");
+    let world = &desk.world;
+    let command = that_counts(&desk, "one");
+    assert_eq!(starts(world).len(), 1);
+    let words: Vec<&str> = command[1..].iter().map(String::as_str).collect();
+    // kitty gives its own environment to each program.
+    let start = world.command(&words).dir(&world.project("shop").dir);
+    let start = start
+        .env("KITTY_WINDOW_ID", "3")
+        .env("OF_KITTY_ITSELF", "1");
+    let _ = start.env("TERM", "xterm-kitty").run().ok();
+    let env = world.read("~/env");
+    let has = |line: &str| env.lines().any(|one| one == line);
+    assert!(has("KITTY_WINDOW_ID=3") && has("TERM=xterm-kitty"), "{env}");
+    assert!(has(&format!("KEY={HIDDEN}")), "{env}");
+    assert!(!env.contains("OF_KITTY_ITSELF"), "{env}");
+    let home = fs::canonicalize(world.path("~")).unwrap();
+    assert_eq!(world.read("~/dir").trim_end(), home.display().to_string());
+    assert_eq!(starts(world), Vec::<PathBuf>::new());
+
+    let again = become_it(world, &command).failed();
+    let _ = again.error_says(NOTHING_WAITS);
+    assert_eq!(world.read("~/ran"), "x\n");
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn only_one_of_two_tabs_gets_a_start() {
+    let desk = Desk::new("exit 1\n");
+    let world = &desk.world;
+    for round in 1..=10 {
+        let command = that_counts(&desk, &format!("round-{round}"));
+        let words: Vec<&str> = command[1..].iter().map(String::as_str).collect();
+        let tabs = [(); 4].map(|()| world.command(&words).start());
+        let ends = tabs.map(support::UserRun::wait);
+        let lost = ends.iter().filter(|end| end.code == 1);
+        assert_eq!(lost.count(), 3, "{ends:?}");
+        assert_eq!(world.read("~/ran").lines().count(), round);
+    }
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_tab_opens_no_file_that_is_no_start() {
+    let desk = Desk::new("exit 1\n");
+    let world = &desk.world;
+    let command = that_counts(&desk, "one");
+    let file = starts(world).pop().unwrap();
+    let folder = file.parent().unwrap();
+    let [text, inner, pipe] = ["text", "folder", "pipe"].map(|name| folder.join(name));
+    fs::write(&text, HIDDEN).unwrap();
+    fs::create_dir(&inner).unwrap();
+    // A program that opens this one waits for ever.
+    mknodat(CWD, &pipe, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    let missing = folder.join("missing");
+    let paths = [&text, &inner, &pipe, &missing, &folder.to_owned()];
+    for path in paths {
+        let mut other = command.clone();
+        *other.last_mut().unwrap() = path.display().to_string();
+        let refused = become_it(world, &other).failed();
+        assert!(!refused.text().contains(HIDDEN), "{refused}");
+    }
+    assert_eq!(fs::read_to_string(&text).unwrap(), HIDDEN);
+    assert!(inner.is_dir() && pipe.exists() && !missing.exists());
+
+    // With a second name, the file can belong to another place.
+    let second = world.path("~/second");
+    fs::hard_link(&file, &second).unwrap();
+    let _ = become_it(world, &command)
+        .failed()
+        .error_says(NOTHING_WAITS);
+    assert!(file.exists() && !world.path("~/ran").exists());
+    fs::remove_file(&second).unwrap();
+    let _ = become_it(world, &command).ok();
+    assert_eq!(world.read("~/ran"), "x\n");
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_kitty_that_opens_no_tab_leaves_no_start() {
+    let desk = Desk::new("exit 1\n");
+    let folder = desk.sockets();
+    fs::create_dir(&folder).unwrap();
+    let mut tabs = Tabs {
+        ids: vec![1],
+        active: 0,
+    };
+    let seen = Arc::new(Mutex::new(0));
+    let count = seen.clone();
+    let runtime = desk.world.runtime_dir().join("starts");
+    let remote = Remote::with_answers(&folder.join("one"), move |command, input| {
+        if command == "launch" {
+            *count.lock().unwrap() = fs::read_dir(&runtime).unwrap().count();
+            return Answer::Now(json!({ "ok": false, "error": "no tab here" }));
+        }
+        tabs.answer(command, input)
+    });
+    let input = json!({
+        "window": remote.window(), "position": null, "title": "shop", "session": null,
+        "dir": desk.world.path("~"), "commands": [["lark"]], "env": { "KEY": HIDDEN },
+    });
+    let refused = desk.run("open", &input).failed().error_says("no tab here");
+    assert!(!refused.text().contains(HIDDEN), "{refused}");
+    assert_eq!(*seen.lock().unwrap(), 1);
+    assert_eq!(starts(&desk.world), Vec::<PathBuf>::new());
+}
+
+/// The command of the tab that `lark` opens last, from its request.
+fn command_of_the_tab(world: &World) -> Vec<String> {
+    let mut requests = world.actions_of("lark").into_iter();
+    let (_, request) = requests.rfind(|(action, _)| action == "open").unwrap();
+    serde_json::from_value(request["commands"][0].clone()).unwrap()
+}
+
+// VERIFIES sessions:environment-is-clean
+// VERIFIES places:any-terminal-works
+#[test]
+fn an_agent_keeps_what_its_terminal_says_about_itself() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = world.read("~/.bash_profile");
+    let own = "export TERM=of-login COLORTERM=of-login SHOP_KEY=blue NEST_PANE=of-login\n";
+    world.write("~/.bash_profile", &format!("{login}{own}"));
+    // The window exists, so each next tab is the one of a session.
+    let _ = world.open("first", "worker", &shop.dir);
+    for in_kitty in [false, true] {
+        let name = if in_kitty { "two" } else { "one" };
+        let opening = world.hold_the_next_opening(true);
+        let name_it = format!("--name={name}");
+        let words = ["open", "worker", "--new", &name_it];
+        let call = world.command(&words).dir(&shop.dir);
+        let call = call.env("OF_THE_CALLER", "1").start();
+        opening.wait_until_it_starts();
+        let mut command = command_of_the_tab(&world);
+        if in_kitty {
+            // kitty writes no second file for this command.
+            let desk = Desk::of(&world, "exit 1\n");
+            command = in_a_tab_of_kitty(&desk, "one", &json!(command), &json!({}));
+        }
+        assert_eq!(starts(&world).len(), 1);
+        // The terminal is slow, so this tab is the first one with the command.
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        let variables = [
+            ("TERM", "of-the-tab"),
+            ("COLORTERM", "of-the-tab"),
+            ("NEST_TAB", "7"),
+            ("NEST_PANE", "7"),
+            ("KITTY_WINDOW_ID", "7"),
+        ];
+        let home = world.path("~");
+        let _tab = world.in_terminal_with(&words, &home, support::WIDE, &variables);
+        let agent = world.agent(name);
+        agent.wait_until_idle();
+        opening.go_on();
+        let _ = call.wait().ok();
+
+        for (variable, expected) in [
+            ("TERM", Some("of-the-tab")),
+            ("COLORTERM", Some("of-the-tab")),
+            ("KITTY_WINDOW_ID", Some("7")),
+            // In a tab of kitty, nobody knows who set such a name.
+            ("NEST_TAB", (!in_kitty).then_some("7")),
+            ("NEST_PANE", Some("of-login")),
+            ("SHOP_KEY", Some("blue")),
+            ("OF_THE_CALLER", None),
+        ] {
+            assert_eq!(agent.env(variable), expected, "{variable} in {name}");
+        }
+        assert_eq!(agent.dir(), shop.dir);
+        assert_eq!(starts(&world), Vec::<PathBuf>::new());
     }
 }

@@ -12,7 +12,6 @@ use super::terminal::{Closing, Open, Opened, Place, Running, Tab, Window, Window
 use program::Program;
 use remote::{Instance, OsWindow, Pane};
 use start::Start;
-pub use start::become_the_program;
 
 /// The variable of a pane that keeps the name of a session.
 const SESSION: &str = "agents_army_session";
@@ -109,7 +108,7 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
     let before = display.as_ref().and_then(|display| display.active().ok()?);
     let command = input.commands.first().ok_or("`commands` is empty")?;
     let start = Start::write(command, input)?;
-    let mut program = Program::start(input, &start.command())?;
+    let mut program = Program::start(input, &start.command)?;
     let pane = program.first_pane()?;
     let instance = &program.instance;
     let the_pane = |field: &str| format!("{field}:{pane}");
@@ -208,7 +207,7 @@ fn start_in(
     mut launch: Value,
 ) -> Answer<u64> {
     let start = Start::write(command, input)?;
-    launch["args"] = json!(start.command());
+    launch["args"] = json!(start.command);
     launch["cwd"] = json!(input.dir);
     launch["keep_focus"] = json!(true);
     let pane = instance.launch(launch)?;

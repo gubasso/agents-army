@@ -57,7 +57,7 @@ use crate::adapters::patience::Patience;
 use crate::adapters::project::checkout_of;
 use crate::adapters::socket::{Arrived, Waiting};
 use crate::adapters::state::{self, State, StateError};
-use crate::adapters::{files, log, signals, socket};
+use crate::adapters::{files, log, signals, socket, starts};
 use crate::config::Context;
 use crate::domain::check::{HostCheck, HostLook};
 use crate::domain::question::Question;
@@ -264,6 +264,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     // A mistake that comes later finds the programs of each profile.
     let _ = Profiles::load(&service);
     failures::take_the_lines(&service);
+    starts::remove_each();
     let patience = Patience::start();
     service.sessions.listen_for_each(patience);
     // It comes last, so who reaches it finds the socket of each session too.

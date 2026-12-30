@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 
 use super::client;
 use crate::adapters::action::Input;
-use crate::adapters::{dwm, files, json, kitty};
+use crate::adapters::{dwm, files, json, kitty, starts};
 use crate::cli::adapter::{AdapterCommand, Dwm, Kitty};
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
@@ -19,7 +19,7 @@ const LARGEST: u64 = 16 * 1024 * 1024;
 
 pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
     // A new tab can stand in a terminal that a session started.
-    let is_for_each_caller = matches!(command, AdapterCommand::Kitty(Kitty::Start { .. }));
+    let is_for_each_caller = matches!(command, AdapterCommand::Start { .. });
     if !is_for_each_caller && client::is_a_session() {
         let what = "The action did not run.";
         let why = "only the user can do this";
@@ -38,13 +38,15 @@ pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
             Kitty::Close => input().and_then(|input| kitty::close(&input)),
             Kitty::Screen => input().and_then(|input| print(kitty::screen(&input)?)),
             Kitty::Type => input().and_then(|input| kitty::enter(&input)),
-            Kitty::Start { file } => Err(kitty::become_the_program(&file)),
         },
         AdapterCommand::Dwm(action) => match action {
             Dwm::Desktops => dwm::desktops().and_then(print),
             Dwm::Place => input().and_then(|input| dwm::place(&input)),
             Dwm::Focus => input().and_then(|input| dwm::focus(&input)),
         },
+        AdapterCommand::Start { in_kitty, file } => {
+            Err(starts::become_the_program(&file, in_kitty))
+        }
     };
     match done {
         Ok(()) => Ok(Exit::Done),
