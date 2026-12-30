@@ -624,6 +624,23 @@ fn no_agent_calls_an_action_of_a_terminal_or_a_desktop() {
 
 // VERIFIES service:session-has-a-fixed-list
 #[test]
+fn an_agent_that_the_service_saw_stays_an_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let input = world.path("~/input");
+    mknodat(CWD, &input, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    let session = world.open("one", "worker", &shop.dir);
+    let file = "~/.config/agents-army/agents/claude.toml";
+    let right = world.read(file);
+    let other = right.replace("process = [\"claude\"]", "process = [\"no-such-agent\"]");
+    assert_ne!(other, right);
+    world.write(file, &other);
+    is_refused(&session, &["env", "-u", "AGENTS_ARMY_SOCKET"]);
+    is_accepted(&world);
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
 fn a_damaged_list_of_the_agents_refuses_nobody() {
     let world = World::new();
     let shop = world.project("shop");
@@ -811,6 +828,14 @@ fn a_tab_opens_no_file_that_is_no_start() {
     assert_eq!(fs::read_to_string(&text).unwrap(), HIDDEN);
     assert!(inner.is_dir() && pipe.exists() && !missing.exists());
 
+    // The same file in another folder is no start of the program.
+    let copy = world.path("~/").join(file.file_name().unwrap());
+    fs::copy(&file, &copy).unwrap();
+    let mut other = command.clone();
+    *other.last_mut().unwrap() = copy.display().to_string();
+    let _ = become_it(world, &other).failed().error_says(NOTHING_WAITS);
+    assert!(copy.exists() && file.exists() && !world.path("~/ran").exists());
+
     // With a second name, the file can belong to another place.
     let second = world.path("~/second");
     fs::hard_link(&file, &second).unwrap();
@@ -858,6 +883,38 @@ fn command_of_the_tab(world: &World) -> Vec<String> {
     let mut requests = world.actions_of("lark").into_iter();
     let (_, request) = requests.rfind(|(action, _)| action == "open").unwrap();
     serde_json::from_value(request["commands"][0].clone()).unwrap()
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_late_tab_takes_no_start_of_another_opening() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // The window exists, so each next tab is the one of a session.
+    let _ = world.open("first", "worker", &shop.dir);
+    let open = |name: &str, tab_opens: bool| {
+        let opening = world.hold_the_next_opening(tab_opens);
+        let name = format!("--name={name}");
+        let words = ["open", "worker", "--new", &name];
+        let call = world.command(&words).dir(&shop.dir).start();
+        opening.wait_until_it_starts();
+        (opening, call)
+    };
+    let (opening, call) = open("one", false);
+    let late = command_of_the_tab(&world);
+    opening.go_on();
+    let _ = call.wait().refused();
+    assert_eq!(starts(&world), Vec::<PathBuf>::new());
+
+    let (opening, call) = open("two", true);
+    let waits = starts(&world);
+    assert_eq!(waits.len(), 1);
+    let words: Vec<&str> = late.iter().map(String::as_str).collect();
+    assert_eq!(world.in_terminal(&words).wait_for_the_end(), 1);
+    assert_eq!(starts(&world), waits);
+    opening.go_on();
+    let _ = call.wait().ok();
+    world.agent("two").wait_until_idle();
 }
 
 // VERIFIES sessions:environment-is-clean

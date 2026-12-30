@@ -2,12 +2,13 @@
 //! environment to every user, so a private file carries it. Each file waits for one tab,
 //! which takes it one time.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tempfile::TempPath;
 
 use super::environment::Variables;
 use super::{action, files, folders, json, process};
@@ -15,6 +16,9 @@ use super::{action, files, folders, json, process};
 /// The most bytes of a file. The arguments and the environment of a program have a lower
 /// limit.
 const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// The random letters and digits in the name of a file. No name comes back.
+const NAME: usize = 24;
 
 const NOTHING_WAITS: &str = "no start of a tab waits there";
 
@@ -43,26 +47,25 @@ struct Written<T> {
 /// A file that waits for its tab. It goes away with this value, unless a tab can take it.
 #[derive(Debug)]
 pub struct Prepared {
-    file: PathBuf,
-    is_left: bool,
+    file: TempPath,
 }
 
 impl Prepared {
     pub fn write(content: &Content) -> io::Result<Self> {
         let folder = folder().ok_or_else(|| io::Error::other("`XDG_RUNTIME_DIR` is not set"))?;
         files::close_folder(&folder)?;
-        let (file, mut stream) = new_file(&folder)?;
-        let prepared = Self {
-            file,
-            is_left: false,
-        };
-        let name = prepared.file.file_name().unwrap_or_default();
+        // A tab can run its command long after its opening failed. A name that comes back
+        // gives such a tab the start of another one.
+        let mut name = tempfile::Builder::new();
+        let mut file = name.prefix("").rand_bytes(NAME).tempfile_in(&folder)?;
+        let name = file.path().file_name().unwrap_or_default();
         let written = Written {
             file: name.to_string_lossy().into_owned(),
             content,
         };
-        stream.write_all(&serde_json::to_vec(&written)?)?;
-        Ok(prepared)
+        file.write_all(&serde_json::to_vec(&written)?)?;
+        let file = file.into_temp_path();
+        Ok(Self { file })
     }
 
     /// The command that the tab runs.
@@ -79,33 +82,12 @@ impl Prepared {
 
     /// The tab is there, and takes the file.
     pub fn leave(mut self) {
-        self.is_left = true;
-    }
-}
-
-impl Drop for Prepared {
-    fn drop(&mut self) {
-        if !self.is_left {
-            let _ = files::remove_if_any(&self.file);
-        }
+        self.file.disable_cleanup(true);
     }
 }
 
 fn folder() -> Option<PathBuf> {
     Some(folders::runtime()?.join("starts"))
-}
-
-fn new_file(folder: &Path) -> io::Result<(PathBuf, File)> {
-    let mut number = 0;
-    loop {
-        let file = folder.join(format!("{}-{number}", std::process::id()));
-        let mut options = OpenOptions::new();
-        let opened = options.write(true).create_new(true).mode(0o600).open(&file);
-        match opened {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
-            opened => return Ok((file, opened?)),
-        }
-    }
 }
 
 /// The same command for a tab of kitty, or `None` where it is another command.
