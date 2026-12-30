@@ -144,13 +144,19 @@ Where no terminal profile fits, the program MUST open the session in the termina
 
 If the user makes the call with no terminal, the program opens nothing, ends with 1, and names `places.terminal` and `--here`.
 
-A terminal that does not run yet still fits. The program then starts it with the first window.
+A terminal that does not run yet still fits. The program then starts it with the first window. A terminal that gives no answer in time stops the opening, by the interface contract.
 
 #### Scenario: The first opening of the day
 
 - GIVEN a desktop with `kitty`, where no terminal runs
 - WHEN the user opens `captain-shop` with an entry of the desktop menu
 - THEN a window of `shop` opens with its first tab and the tab of the captain
+
+#### Scenario: A slow terminal
+
+- GIVEN no `places.terminal`, a profile `finch` whose `list` gives no answer for a minute, and a profile `lark` that answers
+- WHEN a captain opens a worker
+- THEN nothing opens, also not in `lark`, and the error names `finch` and the 10 seconds
 
 #### Scenario: A captain on a server
 
@@ -170,11 +176,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=places::any_terminal_work
 
 When the user adds or replaces a terminal profile or a desktop profile in the configuration folder, the program MUST use it with no other change than its name in `places.terminal` or `places.desktop`.
 
+Each action has a limit of time, and the interface contract says what follows when it gives no answer.
+
 #### Scenario: A terminal that nobody knew
 
 - GIVEN a terminal `lark`, and `terminals/lark.toml` with a command for each action
 - WHEN the user sets `places.terminal` to `lark`, and a captain opens a worker
 - THEN the worker runs in a new tab of `lark`
+
+#### Scenario: A tab that comes too late
+
+- GIVEN a profile whose `open` shows its tab only after 30 seconds
+- WHEN a captain starts a worker from a task
+- THEN the command ends with 1 and names `open` and the 20 seconds, the task is `todo`, and no agent starts in the late tab
 
 Verify: `cargo nextest run --test acceptance -E 'test(=places::profile_adds_a_terminal)'`
 

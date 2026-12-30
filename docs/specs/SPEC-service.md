@@ -101,11 +101,11 @@ In the scratch folder and in the folder of the socket of a session, the service 
 - WHEN the worker runs `agents-army event started` with the id of that conversation, and refreshes
 - THEN its handoff holds nothing of that conversation
 
-#### Scenario: A conversation from last week
+#### Scenario: Two conversations that the user had by hand
 
-- GIVEN a conversation that the user began last week in an agent outside the program, and whose file changed after the start of a worker
-- WHEN the worker runs `agents-army event started` with its id
-- THEN the worker keeps its own conversation, and stderr names `agents-army adopt --conversation`
+- GIVEN a worker, a conversation that the user began last week by hand and whose file changed after the start of the worker, and one that the user began and ended by hand after that start
+- WHEN the worker runs `agents-army event started` with the id of each one
+- THEN the worker keeps its own conversation, and stderr names `agents-army adopt --conversation` each time
 
 #### Scenario: An old conversation in an agent of the user
 
