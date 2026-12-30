@@ -135,9 +135,9 @@ Where a comment directly above a line names a finding and a reason, the program 
 
 Several comments can stand directly above one another, and each one counts for the first line below them. A comment for a finding on the whole script, with the line 0, can stand on any line. No comment accepts a finding of the groups `secret`, `integrity`, `shape`, `allow`, or `check`, the findings `text/control`, `package/not-built`, and `package/other-source`, the finding `command/not-fixed` in a script of steps, or the finding `command/outside-library` for a name of the library that is not public.
 
-#### Scenario: A forced push that is right
+#### Scenario: A command that waits after all
 
-- GIVEN the comment `# agents-army: allow safety/force-push the branch is mine and has no review` above the step
+- GIVEN the comment `# agents-army: allow command/left-behind --wait keeps the step open to the end` above the step `run: [setsid, --wait, sync-photos]`
 - WHEN the session queues the script
 - THEN it is accepted, and the user reads the finding with its reason before the start
 
