@@ -212,25 +212,29 @@ pub struct Action {
     pub rank: Option<Rank>,
     /// The new superior, or the present one where the action keeps it.
     pub superior: Party,
-    /// What an adoption starts.
+    /// What an adoption starts. A promotion of an agent outside the chain is one too.
     pub agent: Option<AdoptedAgent>,
 }
 
 impl Action {
-    /// The question about this action. `reason` holds the texts of the asker.
-    pub fn content(&self, asker: &Party, reason: &[&str]) -> Content {
+    /// The question about this action. `others` names each other session that has or had
+    /// the conversation of an adoption, and `reason` holds the texts of the asker.
+    pub fn content(&self, asker: &Party, others: &[String], reason: &[&str]) -> Content {
         let (verb, session) = (self.verb.name(), &self.session.name);
         let superior = &self.superior.name;
         let rank = self.rank.map_or_default(Rank::name);
+        let agent = self.agent.as_ref().map_or_else(String::new, |agent| {
+            let mut words = format!(" with the agent `{}`", agent.id);
+            if !others.is_empty() {
+                let others = others.join("`, `");
+                let _ = write!(words, ", in the conversation that `{others}` has or had");
+            }
+            words
+        });
         let how = match self.verb {
             Verb::Retire | Verb::Restart => format!(", which stands under `{superior}`"),
-            Verb::Adopt => {
-                let agent = self.agent.as_ref();
-                let agent = agent.map(|agent| format!(" with the agent `{}`", agent.id));
-                let agent = agent.unwrap_or_default();
-                format!(" as `{rank}` under `{superior}`{agent}")
-            }
-            Verb::Promote => format!(" to `{rank}` under `{superior}`"),
+            Verb::Adopt => format!(" as `{rank}` under `{superior}`{agent}"),
+            Verb::Promote => format!(" to `{rank}` under `{superior}`{agent}"),
             Verb::Move => format!(" to the superior `{superior}`"),
         };
         let mut context = format!(
@@ -663,7 +667,8 @@ mod tests {
                     dir: "/work/shop".to_owned(),
                 }),
             };
-            action.content(&party("general"), &["Can it go?", "The shop is closed."])
+            let reason = ["Can it go?", "The shop is closed."];
+            action.content(&party("general"), &[], &reason)
         };
         for (verb, rank, words) in [
             (Verb::Retire, None, "retire `captain-shop`"),
@@ -695,6 +700,34 @@ mod tests {
                 reason.ends_with("\n\nCan it go?\n\nThe shop is closed."),
                 "{reason}"
             );
+        }
+    }
+
+    // VERIFIES questions:authorization-names-one-action
+    #[test]
+    fn an_adoption_names_who_else_had_the_conversation() {
+        for (verb, how) in [(Verb::Adopt, "as"), (Verb::Promote, "to")] {
+            let action = Action {
+                verb,
+                session: party("agent-shop"),
+                rank: Some(Rank::Worker),
+                superior: party("general"),
+                agent: Some(AdoptedAgent {
+                    id: "claude".to_owned(),
+                    command: vec!["claude".to_owned()],
+                    dir: "/work/shop".to_owned(),
+                }),
+            };
+            let others = ["captain-shop".to_owned(), "agent-shop-2".to_owned()];
+            let content = action.content(&party("general"), &others, &[]);
+            let words = format!(
+                "{} `agent-shop` {how} `worker` under `general` with the agent `claude`, in the \
+                 conversation that `captain-shop`, `agent-shop-2` has or had",
+                verb.name()
+            );
+            for text in [&content.question, &content.context] {
+                assert!(text.contains(&words), "{text}");
+            }
         }
     }
 }

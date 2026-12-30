@@ -16,11 +16,14 @@ use crate::domain::question::{
     Action, AdoptedAgent, Content, NoQuestion, Note, Question, Verb, WantedAction,
 };
 use crate::domain::rank::Rank;
+use crate::domain::session::Session;
 use crate::domain::text::{in_a_shell, visible};
 use crate::protocol::{Answer, Answered, Asked, Exit, Failure, Reply, Sent};
 
 const NOT_ASKED: &str = "No question was asked.";
 const NOT_ANSWERED: &str = "The question was not answered.";
+/// The code of an error about several agents that fit.
+const NO_CHOICE: &str = "agents/no-choice";
 const NOT_ASSIGNED: &str = "Nobody got the question.";
 
 /// `ask`.
@@ -53,9 +56,9 @@ pub async fn ask(
     let (content, action) = match wanted {
         Asked::Question(content) => (content, None),
         Asked::Authorization { action, reason } => {
-            let action = action_of(service, &people, &action)?;
+            let (action, others) = action_of(service, &people, &action)?;
             let reason: Vec<&str> = reason.iter().map(String::as_str).collect();
-            (action.content(&asker, &reason), Some(action))
+            (action.content(&asker, &others, &reason), Some(action))
         }
     };
     content.check().map_err(|error| wrong(&content, &error))?;
@@ -126,8 +129,13 @@ fn wrong(content: &Content, error: &NoQuestion) -> Failure {
     .next(next)
 }
 
-/// The action with the sessions that its names mean now.
-fn action_of(service: &Service, people: &People, wanted: &WantedAction) -> Result<Action, Failure> {
+/// The action with the sessions that its names mean now, and the name of each other
+/// session that has or had the conversation of an adoption.
+fn action_of(
+    service: &Service,
+    people: &People,
+    wanted: &WantedAction,
+) -> Result<(Action, Vec<String>), Failure> {
     let find = |name: &str| {
         let found = people.find(name);
         found.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))
@@ -143,18 +151,31 @@ fn action_of(service: &Service, people: &People, wanted: &WantedAction) -> Resul
             .direct_superior(&session.id)
             .unwrap_or_else(Party::user),
     };
-    let agent = if wanted.verb == Verb::Adopt {
-        Some(adopted(service, people, &session, wanted.agent.as_deref())?)
-    } else {
-        None
+    // Outside the chain, a promotion does the same as an adoption.
+    let is_outside = matches!(session.id, PartyId::ByHand(_));
+    let (agent, others) = match wanted.verb {
+        Verb::Adopt => adopted(service, people, &session, wanted.agent.as_deref())?,
+        Verb::Promote if is_outside => {
+            let adopted = adopted(service, people, &session, None);
+            adopted.map_err(|failure| match failure.code.as_ref() {
+                NO_CHOICE => failure.next(format!(
+                    "Ask for an adoption, and give one of these ids: `adopt {} <rank> <superior> \
+                     <agent>`.",
+                    session.name
+                )),
+                _ => failure,
+            })?
+        }
+        _ => (None, Vec::new()),
     };
-    Ok(Action {
+    let action = Action {
         agent,
         verb: wanted.verb,
         session,
         rank: wanted.rank,
         superior,
-    })
+    };
+    Ok((action, others))
 }
 
 /// The agent that an adoption of this session starts. The program takes one by
@@ -164,7 +185,7 @@ fn adopted(
     people: &People,
     session: &Party,
     wanted: Option<&str>,
-) -> Result<AdoptedAgent, Failure> {
+) -> Result<(Option<AdoptedAgent>, Vec<String>), Failure> {
     let name = &session.name;
     let receiver = people.receiver(&session.id);
     let target = receiver.map(|receiver| receiver.target);
@@ -190,18 +211,21 @@ fn adopted(
         (None, _) => None,
     };
     if let Some(own) = own {
-        return Ok(AdoptedAgent {
+        let agent = AdoptedAgent {
             id: own.id.clone(),
             command: own.command.clone(),
             dir: dir.display().to_string(),
-        });
+        };
+        return Ok((
+            Some(agent),
+            others_of(service, people, target, own.profile()),
+        ));
     }
-    let code = "agents/no-choice";
     if choices.is_empty() {
         let profiles = profiles.join("`, `");
         let why =
             format!("`{name}` has the profile `{profiles}`, and no agent of `agents.list` fits");
-        let failure = refused(Exit::Failed, code, why);
+        let failure = refused(Exit::Failed, "agents/no-entry", why);
         return Err(failure.next("Add an entry with this profile to `agents.list`."));
     }
     let all = choices.iter().map(|one| {
@@ -213,8 +237,29 @@ fn adopted(
         || format!("nobody knows which agent `{name}` is. These fit: {all}"),
         |id| format!("`{}` does not fit `{name}`. These fit: {all}", visible(id)),
     );
-    let failure = refused(Exit::Failed, code, why);
+    let failure = refused(Exit::Failed, NO_CHOICE, why);
     Err(failure.next("Give one of these ids as the last word of the action."))
+}
+
+/// The name of each other session that has or had the conversation of this one.
+fn others_of(service: &Service, people: &People, target: Target<'_>, profile: &str) -> Vec<String> {
+    let conversation = match target {
+        Target::Session(own) => own.conversation.clone(),
+        Target::ByHand(own) => service.by_hand.conversation_of(own.id, profile),
+    };
+    let Some(conversation) = conversation else {
+        return Vec::new();
+    };
+    let is_the_target = |one: &Session| matches!(target, Target::Session(own) if own.id == one.id);
+    let had = |one: &&Session| !is_the_target(one) && one.conversations.contains(&conversation);
+    let sessions = people.sessions.iter().filter(had);
+    let sessions = sessions.map(|one| one.name.to_string());
+    let own = match target {
+        Target::Session(_) => None,
+        Target::ByHand(own) => Some(own.id),
+    };
+    let by_hand = service.by_hand.others_with(own, &conversation);
+    sessions.chain(by_hand).collect()
 }
 
 /// Write a question, its file, and a message about it as one change.

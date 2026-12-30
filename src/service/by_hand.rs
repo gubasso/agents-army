@@ -345,6 +345,22 @@ impl AllByHand {
         found
     }
 
+    /// The id of the conversation of an agent, as this profile reads it.
+    pub fn conversation_of(&self, id: ProcessId, profile: &str) -> Option<String> {
+        let all = self.0.borrow();
+        all.get(&id)?.conversations.get(profile).cloned()
+    }
+
+    /// The names of the agents with this conversation, without this one.
+    pub fn others_with(&self, own: Option<ProcessId>, conversation: &str) -> Vec<String> {
+        let all = self.0.borrow();
+        let has_it = |kept: &Kept| kept.conversations.values().any(|one| one == conversation);
+        let others = all
+            .iter()
+            .filter(|(id, kept)| Some(**id) != own && has_it(kept));
+        others.map(|(_, kept)| kept.name.to_string()).collect()
+    }
+
     /// Change the unsent text of an agent that still runs.
     pub fn change_draft(&self, id: ProcessId, new: impl FnOnce(Option<&Draft>) -> Option<Draft>) {
         if let Some(kept) = self.0.borrow_mut().get_mut(&id) {

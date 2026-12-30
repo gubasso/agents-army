@@ -557,6 +557,56 @@ fn an_authorized_adoption_names_its_agent() {
     }
 }
 
+/// Outside the chain, a promotion does the same as an adoption.
+// VERIFIES questions:authorization-names-one-action
+#[test]
+fn an_authorization_names_who_had_the_conversation() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    captain.start_turn("Hello.");
+    captain.end_turn();
+    world.wait_for_session("captain-shop", "state", "idle");
+    // The user goes on with this conversation in a second terminal.
+    let resume = format!("--resume={}", captain.conversation());
+    let by_hand = world.in_lark(&shop.dir, &["claude", &resume]);
+    let by_hand = world.agent_on(by_hand.main());
+    by_hand.wait_until_idle();
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
+    let name = world.unknown_session(&shop.dir);
+    let authorize = |verb: &str| {
+        let action = format!("{verb} {name} worker general");
+        general.run(&["ask", "--authorize", &action])
+    };
+    let title = |output: &Output| {
+        let id = id_of(output);
+        let items = world.pending();
+        let item = items.iter().find(|item| item["id"] == *id).unwrap();
+        item["title"].as_str().unwrap().to_owned()
+    };
+    let end = "with the agent `claude`, in the conversation that `captain-shop` has or had?";
+    for verb in ["adopt", "promote"] {
+        let title = title(&authorize(verb).ok());
+        assert!(title.contains(end), "{title}");
+    }
+    let _ = captain.run_with_stdin(&["event", "started"], "{\"session_id\": \"new-1\"}");
+    assert_eq!(world.session("captain-shop")["conversation"], "new-1");
+    // It had the conversation before.
+    let had = title(&authorize("promote").ok());
+    assert!(had.contains(end), "{had}");
+
+    // Only an adoption can name one of two agents.
+    world.enable_agent("claude-safe", &["env", "claude"], "claude");
+    let refused = authorize("promote").refused();
+    let refused = refused.error_says("`claude-safe`");
+    let _ = refused.error_says(&format!("adopt {name} <rank> <superior> <agent>"));
+    let inside = general.run(&["ask", "--authorize", "promote captain-shop colonel general"]);
+    let inside = title(&inside.ok());
+    assert!(!inside.contains("agent"), "{inside}");
+}
+
 // VERIFIES questions:authorization-names-one-action
 #[test]
 fn an_adoption_between_two_profiles_needs_the_agent() {
