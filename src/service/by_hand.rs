@@ -1,5 +1,5 @@
 //! The agents that the user started by hand. They stand under the user with no
-//! rank, and the program keeps nothing about them after their end.
+//! rank, and the program keeps only their conversations after their end.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::event::{SOCKET, conversation};
+use super::owners_by_hand::OwnersByHand;
 use super::seen::Seen;
 use super::{Service, stuck};
 use crate::adapters::folders::Folders;
@@ -18,6 +19,8 @@ use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
 use crate::domain::enabled::Enabled;
 use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
+use crate::domain::own_conversation::Holder;
+use crate::domain::owner_by_hand::Owner;
 use crate::domain::path_pattern::Below;
 use crate::domain::process::{
     Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
@@ -73,16 +76,6 @@ struct Kept {
     draft: Option<Draft>,
     /// The process of the agent that sent its last event.
     sender: Option<ProcessId>,
-    /// The id of each conversation that it had, as each agent profile reads it. The last
-    /// one is the present one.
-    conversations: BTreeMap<String, Vec<String>>,
-}
-
-impl Kept {
-    /// The id of the present conversation, as this profile reads it.
-    fn conversation(&self, profile: &str) -> Option<&String> {
-        self.conversations.get(profile)?.last()
-    }
 }
 
 /// The names and the events of these agents, as long as each one runs.
@@ -213,14 +206,14 @@ impl Profiles {
     }
 
     /// The profiles that count for a process.
-    fn counting(&self, process: &Process, kept: Option<&Kept>) -> Vec<String> {
+    fn counting(&self, process: &Process, owners: &OwnersByHand) -> Vec<String> {
         counting(self.profiles_of(process), |agent| {
             let files = self.all.get(agent).and_then(Agent::conversation_files);
-            let id = kept.and_then(|kept| kept.conversation(agent));
+            let id = owners.present(process.id(), agent);
             let (Some(files), Some(id)) = (files, id) else {
                 return false;
             };
-            Below::of(files, id, &self.home).is_some_and(|place| files::is_there(&place))
+            Below::of(files, &id, &self.home).is_some_and(|place| files::is_there(&place))
         })
     }
 
@@ -275,13 +268,14 @@ impl AllByHand {
     ) -> Vec<ByHand> {
         let agents = profiles.agents_among(processes);
         service.seen.take(&service.sessions, processes, agents);
-        self.among(processes, profiles, sessions)
+        self.among(processes, profiles, &service.owners_by_hand, sessions)
     }
 
     fn among(
         &self,
         processes: &Processes,
         profiles: &Profiles,
+        owners: &OwnersByHand,
         sessions: &[Session],
     ) -> Vec<ByHand> {
         let mut kept = self.0.borrow_mut();
@@ -304,7 +298,7 @@ impl AllByHand {
             let Some(dir) = folder(process.pid) else {
                 continue;
             };
-            let counting = profiles.counting(process, kept.get(&process.id()));
+            let counting = profiles.counting(process, owners);
             let profile = only(&counting).cloned();
             let entry = profile.as_ref().and_then(|own| profiles.entry_of(own));
             let entry = entry.map(str::to_owned);
@@ -329,15 +323,13 @@ impl AllByHand {
                 wait: None,
                 draft: None,
                 sender: None,
-                conversations: BTreeMap::new(),
             });
             found.push(ByHand {
                 name: own.name.clone(),
                 id: process.id(),
                 conversation: profile
                     .as_ref()
-                    .and_then(|profile| own.conversation(profile))
-                    .cloned(),
+                    .and_then(|profile| owners.present(process.id(), profile)),
                 agent,
                 entry,
                 profile,
@@ -353,23 +345,26 @@ impl AllByHand {
         found
     }
 
-    /// The id of the conversation of an agent, as this profile reads it.
-    pub fn conversation_of(&self, id: ProcessId, profile: &str) -> Option<String> {
+    /// The agents that count, without this one. Each one that still runs comes first.
+    pub fn holders(
+        &self,
+        service: &Service,
+        own: Option<ProcessId>,
+        counts: impl Fn(&Owner) -> bool,
+    ) -> Vec<(Holder, Owner)> {
         let all = self.0.borrow();
-        all.get(&id)?.conversation(profile).cloned()
-    }
-
-    /// The names of the agents that have or had this conversation, without this one.
-    pub fn others_with(&self, own: Option<ProcessId>, conversation: &str) -> Vec<String> {
-        let all = self.0.borrow();
-        let had_it = |kept: &Kept| {
-            let mut had = kept.conversations.values().flatten();
-            had.any(|one| one == conversation)
-        };
-        let others = all
-            .iter()
-            .filter(|(id, kept)| Some(**id) != own && had_it(kept));
-        others.map(|(_, kept)| kept.name.to_string()).collect()
+        let owners = service.owners_by_hand.each(counts);
+        let others = owners
+            .into_iter()
+            .filter(|(id, _)| id.is_none() || *id != own);
+        let holders = others.map(|(id, owner)| {
+            let kept = id.and_then(|id| all.get(&id));
+            let holder = kept.map_or(Holder::Ended, |kept| Holder::Named(kept.name.to_string()));
+            (holder, owner)
+        });
+        let (running, ended): (Vec<_>, Vec<_>) =
+            holders.partition(|(holder, _)| *holder != Holder::Ended);
+        running.into_iter().chain(ended).collect()
     }
 
     /// Change the unsent text of an agent that still runs.
@@ -432,17 +427,15 @@ impl AllByHand {
             return None;
         }
         own.sender = senders.first().map(|sender| sender.id).or(own.sender);
-        for (name, profile) in &profiles.all {
-            let field = profile.conversation_field();
-            if let Some(id) = field.and_then(|field| conversation(report, field)) {
-                let had = own.conversations.entry(name.clone()).or_default();
-                had.retain(|one| *one != id);
-                had.push(id);
-            }
-        }
+        let named = profiles.all.iter().filter_map(|(name, profile)| {
+            let id = conversation(report, profile.conversation_field()?)?;
+            Some((name.clone(), id))
+        });
+        let owners = &service.owners_by_hand;
+        owners.take(&service.sessions, agent.id, named.collect());
         // The id can tell another agent.
         let process = processes.get(agent.id.pid);
-        let now = process.map(|process| profiles.counting(process, Some(own)));
+        let now = process.map(|process| profiles.counting(process, owners));
         let now = now.as_deref().and_then(only);
         let now = now.and_then(|agent| profiles.all.get(agent));
         let told = now.and_then(|agent| agent.wait_in(event, report));
@@ -499,7 +492,7 @@ mod tests {
             entries: Vec::new(),
             seen: Seen::new(),
         };
-        let all = AllByHand::default();
+        let (all, owners) = (AllByHand::default(), OwnersByHand::default());
         let look = |started: u64| {
             let process = Process {
                 pid: child.id(),
@@ -507,7 +500,7 @@ mod tests {
                 started,
                 command: vec!["heron".to_owned()],
             };
-            let found = all.among(&Processes::of([process]), &profiles, &[]);
+            let found = all.among(&Processes::of([process]), &profiles, &owners, &[]);
             (found[0].name.to_string(), found[0].state)
         };
         let first = look(1);

@@ -621,6 +621,11 @@ fn an_authorization_names_who_had_the_conversation() {
         (!world.session_names().iter().any(|one| one == other)).then_some(())
     });
 
+    let ended = title(&authorize("promote").ok());
+    let both = "that `captain-shop`, an agent that you started by hand, which ended, has or had?";
+    assert!(ended.contains(both), "{ended}");
+    assert!(!ended.contains(other), "{ended}");
+
     // Only an adoption can name one of two agents.
     world.enable_agent("claude-safe", &["env", "claude"], "claude");
     let refused = authorize("promote").refused();

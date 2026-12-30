@@ -1,5 +1,7 @@
 //! Whether a conversation that an event names is the own one of its session.
 
+use std::fmt;
+
 use super::session::Session;
 
 /// When the file of a conversation was made.
@@ -17,31 +19,55 @@ pub enum Made {
 pub enum NotOwn {
     /// The session with this name has it or had it.
     Of(String),
-    /// The agent with this name, which the user started by hand, has it or had it.
-    OfAnAgent(String),
+    /// An agent that the user started by hand has it or had it.
+    OfAnAgent {
+        agent: Holder,
+        /// Whether it runs with this conversation now.
+        is_in_it: bool,
+    },
     Old,
     Unsure,
 }
 
+/// Another one that has or had a conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holder {
+    /// A session, or an agent of the user that still runs.
+    Named(String),
+    /// An agent that the user started by hand, which ended. Another one can have its name
+    /// now.
+    Ended,
+}
+
+impl fmt::Display for Holder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Named(name) => write!(f, "`{name}`"),
+            Self::Ended => f.write_str("an agent that you started by hand, which ended"),
+        }
+    }
+}
+
 /// Look whether this conversation is the own one of a session, before the event that
-/// names it counts. `by_hand` names an agent of the user that has it, and `made` looks at
-/// the file. Each one looks only where it decides.
+/// names it counts. `by_hand` gives an agent of the user that has or had it, and `made`
+/// looks at the file. Each one looks only where it decides.
 pub fn check(
     session: &Session,
     sessions: &[Session],
     conversation: &str,
-    by_hand: impl FnOnce() -> Option<String>,
+    by_hand: impl FnOnce() -> Option<NotOwn>,
     made: impl FnOnce() -> Made,
 ) -> Result<(), NotOwn> {
     let had = |one: &Session| one.conversations.iter().any(|own| own == conversation);
+    // The user can go on with it by hand, and it stays the one of the session.
     if had(session) {
         return Ok(());
     }
     if let Some(other) = sessions.iter().find(|one| had(one)) {
         return Err(NotOwn::Of(other.name.to_string()));
     }
-    if let Some(name) = by_hand() {
-        return Err(NotOwn::OfAnAgent(name));
+    if let Some(why) = by_hand() {
+        return Err(why);
     }
     // The first event of a process gives the conversation that it started.
     let started_one = !session.has_events && session.conversation.is_none();
@@ -106,15 +132,21 @@ mod tests {
     // VERIFIES service:file-is-read-as-the-caller
     #[test]
     fn the_one_of_an_agent_of_the_user_is_not_free() {
-        let sessions = [session("one", &["a"]), session("two", &[])];
-        let agent = || Some("agent-shop".to_owned());
+        let sessions = [session("one", &["b", "a"]), session("two", &[])];
+        let why = NotOwn::OfAnAgent {
+            agent: Holder::Named("agent-shop".to_owned()),
+            is_in_it: true,
+        };
+        let agent = || Some(why.clone());
         let of = |own: usize, id: &str| {
             check(&sessions[own], &sessions, id, agent, || Made::AfterTheStart)
         };
-        let refused = Err(NotOwn::OfAnAgent("agent-shop".to_owned()));
+        let refused = Err(why.clone());
         assert_eq!(of(0, "c"), refused);
         assert_eq!(of(1, "c"), refused);
-        // The user can go on with the conversation of a session in a second terminal.
-        assert_eq!(of(0, "a"), Ok(()));
+        // The user can go on with one of a session, and it stays there.
+        for id in ["a", "b"] {
+            assert_eq!(of(0, id), Ok(()));
+        }
     }
 }

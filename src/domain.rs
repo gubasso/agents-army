@@ -15,6 +15,7 @@ pub mod keyboard;
 pub mod message;
 pub mod name;
 pub mod own_conversation;
+pub mod owner_by_hand;
 pub mod party;
 pub mod path_pattern;
 pub mod process;

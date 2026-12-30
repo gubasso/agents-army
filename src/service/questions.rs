@@ -11,6 +11,8 @@ use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::domain::id::number_of;
 use crate::domain::message::{Form, Message};
+use crate::domain::own_conversation::Holder;
+use crate::domain::owner_by_hand::Owner;
 use crate::domain::party::{Party, PartyId};
 use crate::domain::question::{
     Action, AdoptedAgent, Content, NoQuestion, Note, Question, Verb, WantedAction,
@@ -135,7 +137,7 @@ fn action_of(
     service: &Service,
     people: &People,
     wanted: &WantedAction,
-) -> Result<(Action, Vec<String>), Failure> {
+) -> Result<(Action, Vec<Holder>), Failure> {
     let find = |name: &str| {
         let found = people.find(name);
         found.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))
@@ -185,7 +187,7 @@ fn adopted(
     people: &People,
     session: &Party,
     wanted: Option<&str>,
-) -> Result<(Option<AdoptedAgent>, Vec<String>), Failure> {
+) -> Result<(Option<AdoptedAgent>, Vec<Holder>), Failure> {
     let name = &session.name;
     let receiver = people.receiver(&session.id);
     let target = receiver.map(|receiver| receiver.target);
@@ -241,11 +243,11 @@ fn adopted(
     Err(failure.next("Give one of these ids as the last word of the action."))
 }
 
-/// The name of each other session that has or had the conversation of this one.
-fn others_of(service: &Service, people: &People, target: Target<'_>, profile: &str) -> Vec<String> {
+/// Each other session or agent that has or had the conversation of this one.
+fn others_of(service: &Service, people: &People, target: Target<'_>, profile: &str) -> Vec<Holder> {
     let conversation = match target {
         Target::Session(own) => own.conversation.clone(),
-        Target::ByHand(own) => service.by_hand.conversation_of(own.id, profile),
+        Target::ByHand(own) => service.owners_by_hand.present(own.id, profile),
     };
     let Some(conversation) = conversation else {
         return Vec::new();
@@ -253,13 +255,19 @@ fn others_of(service: &Service, people: &People, target: Target<'_>, profile: &s
     let is_the_target = |one: &Session| matches!(target, Target::Session(own) if own.id == one.id);
     let had = |one: &&Session| !is_the_target(one) && one.conversations.contains(&conversation);
     let sessions = people.sessions.iter().filter(had);
-    let sessions = sessions.map(|one| one.name.to_string());
+    let sessions = sessions.map(|one| Holder::Named(one.name.to_string()));
     let own = match target {
         Target::Session(_) => None,
         Target::ByHand(own) => Some(own.id),
     };
-    let by_hand = service.by_hand.others_with(own, &conversation);
-    sessions.chain(by_hand).collect()
+    let counts = |one: &Owner| one.had(&conversation);
+    let by_hand = service.by_hand.holders(service, own, counts);
+    let mut others: Vec<_> = sessions
+        .chain(by_hand.into_iter().map(|one| one.0))
+        .collect();
+    // The agents that ended have no names, so one of them stands for each.
+    others.dedup();
+    others
 }
 
 /// Write a question, its file, and a message about it as one change.

@@ -20,6 +20,7 @@ mod list;
 mod messages;
 mod numbers;
 mod open;
+mod owners_by_hand;
 mod pending;
 mod people;
 mod places;
@@ -66,6 +67,7 @@ use failures::Failures;
 use items::Items;
 use messages::{End, Handed, Messages};
 use open::{OpeningOfTheGeneral, Openings};
+use owners_by_hand::OwnersByHand;
 use records::Records;
 use seen::SeenAgents;
 use sessions::Sessions;
@@ -109,6 +111,7 @@ struct Service {
     folders: Folders,
     sessions: Sessions,
     by_hand: AllByHand,
+    owners_by_hand: OwnersByHand,
     programs: LastPrograms,
     seen: SeenAgents,
     messages: Messages,
@@ -241,6 +244,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         items: Items::load(&sessions).map_err(not_read)?,
         failures: Failures::load(&sessions),
         seen: SeenAgents::load(&sessions),
+        owners_by_hand: OwnersByHand::load(&sessions),
         sessions,
         by_hand: AllByHand::default(),
         programs: LastPrograms::default(),

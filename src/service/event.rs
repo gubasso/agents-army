@@ -17,7 +17,8 @@ use crate::config::profile::{
 };
 use crate::domain::conversation::field as field_of;
 use crate::domain::message::BETWEEN;
-use crate::domain::own_conversation::{self, Made, NotOwn};
+use crate::domain::own_conversation::{self, Holder, Made, NotOwn};
+use crate::domain::owner_by_hand::Owner;
 use crate::domain::party::PartyId;
 use crate::domain::path_pattern::Below;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
@@ -298,9 +299,17 @@ fn own_conversation(
         }
     };
     let by_hand = || {
-        // Only an agent that still runs has one.
+        // An agent can have ended since the last look.
         let _ = service.by_hand.look(service, sessions);
-        service.by_hand.others_with(None, &id).into_iter().next()
+        let counts = |one: &Owner| one.had(&id);
+        let all = service.by_hand.holders(service, None, counts);
+        let all = all.into_iter().map(|(agent, own)| {
+            let is_in_it = agent != Holder::Ended && own.is_in(&id);
+            (agent, is_in_it)
+        });
+        // The user can go to the one that runs with it now.
+        let (agent, is_in_it) = all.min_by_key(|(_, is_in_it)| !is_in_it)?;
+        Some(NotOwn::OfAnAgent { agent, is_in_it })
     };
     let why = match own_conversation::check(session, sessions, &id, by_hand, made) {
         Ok(()) => return Ok(id),
@@ -320,10 +329,22 @@ fn own_conversation(
             format!("belongs to `{other}`"),
             format!("agents-army resume {other}"),
         ),
-        NotOwn::OfAnAgent(name) => (
+        NotOwn::OfAnAgent {
+            agent: Holder::Named(name),
+            is_in_it: true,
+        } => (
             format!("belongs to `{name}`"),
             format!("agents-army focus {name}"),
         ),
+        // It goes on with another one, so no window shows this one.
+        NotOwn::OfAnAgent {
+            agent: Holder::Named(_),
+            ..
+        } => (
+            "is not free: an agent that you started by hand had it".to_owned(),
+            adopt,
+        ),
+        NotOwn::OfAnAgent { agent, .. } => (format!("belongs to {agent}"), adopt),
         NotOwn::Old => ("is older than the agent".to_owned(), adopt),
         NotOwn::Unsure => ("has a start that nobody can tell".to_owned(), adopt),
     };

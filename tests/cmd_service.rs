@@ -440,6 +440,7 @@ fn no_damaged_file_stops_the_service() {
         state.join("log/service.log"),
         state.join("waits.json"),
         state.join("agents.json"),
+        state.join("conversations.json"),
     ];
     for file in &folders {
         let _ = fs::remove_file(file);

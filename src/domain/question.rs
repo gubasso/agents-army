@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::enabled::is_id;
+use super::own_conversation::Holder;
 use super::party::{Party, PartyId};
 use super::rank::Rank;
 use super::session::SessionId;
@@ -217,17 +218,19 @@ pub struct Action {
 }
 
 impl Action {
-    /// The question about this action. `others` names each other session that has or had
+    /// The question about this action. `others` holds each other one that has or had
     /// the conversation of an adoption, and `reason` holds the texts of the asker.
-    pub fn content(&self, asker: &Party, others: &[String], reason: &[&str]) -> Content {
+    pub fn content(&self, asker: &Party, others: &[Holder], reason: &[&str]) -> Content {
         let (verb, session) = (self.verb.name(), &self.session.name);
         let superior = &self.superior.name;
         let rank = self.rank.map_or_default(Rank::name);
         let agent = self.agent.as_ref().map_or_else(String::new, |agent| {
             let mut words = format!(" with the agent `{}`", agent.id);
-            if !others.is_empty() {
-                let others = others.join("`, `");
-                let _ = write!(words, ", in the conversation that `{others}` has or had");
+            if let Some(last) = others.last() {
+                let names: Vec<String> = others.iter().map(ToString::to_string).collect();
+                let names = names.join(", ");
+                let end = if *last == Holder::Ended { "," } else { "" };
+                let _ = write!(words, ", in the conversation that {names}{end} has or had");
             }
             words
         });
@@ -718,7 +721,8 @@ mod tests {
                     dir: "/work/shop".to_owned(),
                 }),
             };
-            let others = ["captain-shop".to_owned(), "agent-shop-2".to_owned()];
+            let others = ["captain-shop", "agent-shop-2"];
+            let others = others.map(|name| Holder::Named(name.to_owned()));
             let content = action.content(&party("general"), &others, &[]);
             let words = format!(
                 "{} `agent-shop` {how} `worker` under `general` with the agent `claude`, in the \

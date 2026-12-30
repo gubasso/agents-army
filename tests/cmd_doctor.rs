@@ -765,6 +765,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
         world.state_dir().join("windows.json"),
         world.state_dir().join("waits.json"),
         world.state_dir().join("failures.json"),
+        world.state_dir().join("conversations.json"),
         folder.join("tasks.yaml"),
         folder.join("task-history.json"),
         folder.join("task-restarts.json"),
@@ -789,7 +790,7 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
                 .any(|one| has(one, "text", path) && has(one, "next", word));
             assert!(found, "{path}: {shown:#}");
         };
-        for file in &damaged[..3] {
+        for file in &damaged[..4] {
             has(&file.display().to_string(), "backup");
         }
         has("tasks.yaml:", "task validate --owner captain-shop");

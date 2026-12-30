@@ -190,15 +190,110 @@ fn a_conversation_of_an_agent_of_the_user_stays_there() {
         for taken in taken {
             let refused = send(&one, taken);
             assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
-            let _ = refused.error_says(&format!("agents-army focus {name}"));
+            let focus = format!("agents-army focus {name}");
+            let adopt = format!("agents-army adopt --conversation {taken} ");
+            let is_in_it = *taken == id;
+            assert_eq!(refused.stderr.contains(&focus), is_in_it, "{refused}");
+            assert_eq!(refused.stderr.contains(&adopt), !is_in_it, "{refused}");
+            let had = "an agent that you started by hand had it";
+            assert_eq!(refused.stderr.contains(had), !is_in_it, "{refused}");
+            assert_eq!(refused.stderr.contains(&name), is_in_it, "{refused}");
             assert_eq!(world.session("one")["conversation"], own);
         }
         assert!(has(id), "{id}");
     }
-    // No command looks at the agents between its end and the event.
+    // One of two agents runs with it now.
+    let second = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    second.wait_until_idle();
+    let names = world.session_names();
+    let is_new = |one: &&String| **one != name && *one != "one";
+    let other = names.iter().find(is_new).unwrap();
+    assert_eq!(send(&second, &first).stderr, "");
+    let _ = send(&one, &first).error_says(&format!("agents-army focus {other}"));
+    // No command looks at the agents between the end and the event.
+    second.end();
     by_hand.end();
+    let is_kept = || {
+        for id in [&*first, "later-1"] {
+            let refused = send(&one, id);
+            assert_eq!(refused.stderr.lines().count(), 1, "{refused}");
+            let ended = "belongs to an agent that you started by hand, which ended. ";
+            let refused = refused.error_says(ended);
+            let _ = refused.error_says(&format!("agents-army adopt --conversation {id} "));
+            assert_eq!(world.session("one")["conversation"], own);
+        }
+    };
+    is_kept();
+    world.service.stop();
+    world.start_service();
+    is_kept();
+}
+
+/// The user goes on with it by hand in a second terminal.
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_session_keeps_each_conversation_that_the_user_opens_too() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    let send = |agent: &support::Agent, id: &str| {
+        let text = serde_json::json!({ "session_id": id }).to_string();
+        agent.run_with_stdin(&["event", "started"], &text).ok()
+    };
+    let first = one.conversation();
+    // The present one, and later the one that the session left before.
+    for next in ["new-1", "new-2"] {
+        assert_eq!(send(&by_hand, &first).stderr, "");
+        for id in [&*first, next] {
+            assert_eq!(send(&one, id).stderr, "");
+            assert_eq!(world.session("one")["conversation"], *id);
+        }
+    }
+    let refused = send(&two, &first);
+    let _ = refused.error_says("agents-army resume one");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_list_of_the_conversations_leaves_a_line_in_the_log() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    let send = |agent: &support::Agent, id: &str| {
+        let text = serde_json::json!({ "session_id": id }).to_string();
+        agent.run_with_stdin(&["event", "started"], &text).ok()
+    };
+    assert_eq!(send(&by_hand, "later-1").stderr, "");
+    assert_ne!(send(&one, "later-1").stderr, "");
+    let file = world.state_dir().join("conversations.json");
+    // The next event writes what a full disk refused.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert_eq!(send(&by_hand, "later-2").stderr, "");
+    fs::remove_dir(&file).unwrap();
+    assert_eq!(send(&by_hand, "later-2").stderr, "");
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    world.service.stop();
+    fs::write(&file, "[{").unwrap();
+    world.start_service();
+    let log = world.read("~/.local/state/agents-army/log/service.log");
+    let lines = log
+        .lines()
+        .filter(|line| line.contains("a session can take"));
+    let lines: Vec<&str> = lines.collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains("conversations.json"), "{log}");
+    // Nobody knows the earlier ones, and each new one counts.
     assert_eq!(send(&one, "later-1").stderr, "");
-    assert_eq!(world.session("one")["conversation"], "later-1");
+    assert_eq!(send(&by_hand, "later-3").stderr, "");
+    assert_ne!(send(&one, "later-3").stderr, "");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[{");
 }
 
 /// The agent gets its text on stdout, and the user the line on stderr.
