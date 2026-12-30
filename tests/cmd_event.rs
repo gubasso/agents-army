@@ -840,6 +840,86 @@ fn an_item_shows_the_time_of_its_last_failure() {
     );
 }
 
+/// The title, the two times, the number of the failures, and the id of the only item.
+fn only_failure(world: &World) -> (Vec<String>, u64) {
+    let items = world.pending();
+    assert_eq!(items.len(), 1, "{items:?}");
+    let part = |name: &str| items[0][name].as_str().unwrap().to_owned();
+    let parts = ["title", "since", "last", "id"].map(part);
+    (parts.to_vec(), counts(world)[0])
+}
+
+/// The log is closed for a while, and its line comes later.
+// VERIFIES program:failure-without-a-screen-is-seen
+// VERIFIES inbox:history-is-kept
+#[test]
+fn an_earlier_failure_takes_the_title_of_an_open_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let _ = agent.run(&["event", "later"]).ok();
+    let (before, _) = only_failure(&world);
+    let at = "2026-12-29T09:12:00Z";
+    let line = format!("{at}\tfailed-with-no-service\tone\tagents-army event tool\tno disk\n");
+    fs::write(failures(&world, "one"), line).unwrap();
+    world.service.stop();
+    world.start_service();
+    let title = "failure: agents-army event tool: no disk";
+    let wanted = [title, at, &before[2], &before[3]].map(str::to_owned);
+    assert_eq!(only_failure(&world), (wanted.to_vec(), 2));
+
+    // The file has the new title, and its history both.
+    let items = world.state_dir().join("items");
+    let file = format!("{}.md", before[3]);
+    let content = |title: &str| format!("# {}: {title}\n", before[3]);
+    assert_eq!(
+        fs::read_to_string(items.join(&file)).unwrap(),
+        content(title)
+    );
+    let versions = wait_for("both versions", || {
+        let form = ["log", "--reverse", "--format=%s", "items"];
+        let is_there = items.join(".git/refs/heads/items").exists();
+        let log = is_there.then(|| shop.git_in(&items, &form))?;
+        (log.lines().count() == 2).then_some(log)
+    });
+    assert!(versions.ends_with("an earlier failure"), "{versions}");
+    let of = |version: &str| shop.git_in(&items, &["show", &format!("{version}:{file}")]);
+    assert_eq!(of("items~1").trim_end(), content(&before[0]).trim_end());
+    assert_eq!(of("items").trim_end(), content(title).trim_end());
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn the_failures_of_one_start_count_in_the_order_of_their_times() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    // The log has the later one.
+    let _ = agent.run(&["event", "later"]).ok();
+    let at = "2026-12-29T09:12:00Z";
+    let line = format!("{at}\tfailed-with-no-service\tone\tagents-army event tool\tno disk\n");
+    fs::write(failures(&world, "one"), line).unwrap();
+    world.start_service();
+    let (parts, count) = only_failure(&world);
+    let title = "failure: agents-army event tool: no disk";
+    assert_eq!([&*parts[0], &*parts[1], &*parts[3]], [title, at, "w1"]);
+    assert_eq!(count, 2);
+    let last = kept_failures(&world)[0]["last"].clone();
+    assert_eq!(last["command"], "agents-army event later");
+    assert_eq!(last["at"], *parts[2]);
+    // The item had this title from its start.
+    let items = world.state_dir().join("items");
+    let log = wait_for("history of the item", || {
+        let is_there = items.join(".git/refs/heads/items").exists();
+        is_there.then(|| shop.git_in(&items, &["log", "--format=%s", "items"]))
+    });
+    assert_eq!(log.lines().count(), 1, "{log}");
+    world.service.stop();
+    world.start_service();
+    assert_eq!(only_failure(&world), (parts, 2));
+}
+
 /// Nobody can read the text, and the kind of the event is known.
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]

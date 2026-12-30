@@ -110,22 +110,47 @@ impl Failures {
     /// The first item with no number as it is with this one. It counts after
     /// [`Self::take_the_number`].
     pub fn numbered(&self, number: u64) -> Result<Option<Numbered>, StateError> {
+        let with_it = self.with(|one| one.number.is_none(), |one| one.number = Some(number))?;
+        Ok(with_it.map(|(item, changes)| Numbered {
+            item,
+            holder: Holder::Failures,
+            changes,
+        }))
+    }
+
+    /// The first item whose file has an earlier title, and what else changes with a new
+    /// file. It counts after [`Self::take_the_title`].
+    pub fn retitled(&self) -> Result<Option<(Item, Vec<Change>)>, StateError> {
+        self.with(|one| one.has_a_new_title, |one| one.has_a_new_title = false)
+    }
+
+    /// The first item that `counts` accepts as it is after a change, with the change of the
+    /// file that holds it.
+    fn with(
+        &self,
+        counts: impl Fn(&Failed) -> bool,
+        change: impl FnOnce(&mut Failed),
+    ) -> Result<Option<(Item, Vec<Change>)>, StateError> {
         let mut waiting = self.all();
-        let Some(one) = waiting.iter_mut().find(|one| one.number.is_none()) else {
+        let Some(one) = waiting.iter_mut().find(|one| counts(one)) else {
             return Ok(None);
         };
-        one.number = Some(number);
+        change(one);
         let item = Item::failure(None, one);
         let log = self.log.get();
         let mut changes = Vec::new();
         if self.is_kept {
             changes.push(write(FILE.into(), &Kept { waiting, log })?);
         }
-        Ok(item.map(|item| Numbered {
-            item,
-            holder: Holder::Failures,
-            changes,
-        }))
+        Ok(item.map(|item| (item, changes)))
+    }
+
+    /// The file of the first item with a new title has it now.
+    pub fn take_the_title(&self) {
+        let mut waiting = self.waiting.borrow_mut();
+        if let Some(one) = waiting.iter_mut().find(|one| one.has_a_new_title) {
+            one.has_a_new_title = false;
+        }
     }
 
     /// Give this number to an item where the state has it.
@@ -245,11 +270,58 @@ pub fn take_the_lines(service: &Service) {
     own.problems.replace(now);
 }
 
+/// The lines of one look, from the log and from each file. They count together, because the
+/// earliest one of them all is the first failure of its item.
+struct Found {
+    new: Vec<New>,
+    /// How far this look read the log.
+    log: u64,
+    /// The removal of each file.
+    changes: Vec<Change>,
+    /// The places of these lines, for an error.
+    places: Vec<String>,
+    /// Whether a file that an earlier service moved goes away, so that the present one of
+    /// its session has a place.
+    makes_room: bool,
+}
+
 fn problems_of_a_look(service: &Service) -> BTreeSet<String> {
     let mut problems = BTreeSet::new();
-    if let Err(error) = take_from_the_log(service) {
+    let mut found = Found {
+        new: Vec::new(),
+        log: service.failures.log.get(),
+        changes: Vec::new(),
+        places: Vec::new(),
+        makes_room: false,
+    };
+    if let Err(error) = read_the_log(service, &mut found) {
         problems.insert(format!("the failures in the log wait: {error}"));
     }
+    problems.extend(read_the_files(service, &mut found));
+    let Found {
+        new,
+        log,
+        changes,
+        places,
+        makes_room,
+    } = found;
+    if places.is_empty() {
+        // A second look at these lines finds nothing too, so the state can stay.
+        service.failures.log.set(log);
+    } else if let Err(error) = service.failures.keep(service, new, log, changes) {
+        let places = places.join(", ");
+        problems.insert(format!("the failures in {places} wait: {error}"));
+        return problems;
+    }
+    if makes_room {
+        return problems_of_a_look(service);
+    }
+    problems
+}
+
+/// Move the file of each session out of its folder, and read it.
+fn read_the_files(service: &Service, found: &mut Found) -> BTreeSet<String> {
+    let mut problems = BTreeSet::new();
     let sessions = match service.sessions.all() {
         Ok(sessions) => sessions,
         Err(error) => {
@@ -262,18 +334,21 @@ fn problems_of_a_look(service: &Service) -> BTreeSet<String> {
         problems.insert(error.to_string());
         Vec::new()
     });
-    let take = |name: &str| take_a_file(service, &sessions, name).err();
-    problems.extend(moved.iter().filter_map(|name| take(name)));
+    let mut read = |name: &str| read_a_file(service, &sessions, name, found).err();
+    let waiting: Vec<String> = moved.iter().filter_map(|name| read(name)).collect();
+    let makes_room = waiting.len() < moved.len();
+    problems.extend(waiting);
     for session in &sessions {
         let name = format!("{}.{}", session.id.0, session.name);
         match move_out(service, session, &name) {
-            Ok(true) => problems.extend(take(&name)),
+            Ok(true) => problems.extend(read(&name)),
             Ok(false) => {}
             Err(error) => {
                 problems.insert(format!("the failures of `{}` stay: {error}", session.name));
             }
         }
     }
+    found.makes_room = makes_room;
     problems
 }
 
@@ -289,28 +364,34 @@ fn move_out(service: &Service, session: &Session, name: &str) -> io::Result<bool
     failure_files::move_out(&scratch, session.name.as_str(), &to)
 }
 
-/// Take the lines of a file that a service moved, and remove it.
-fn take_a_file(service: &Service, sessions: &[Session], name: &str) -> Result<(), String> {
-    let place = Path::new(MOVED).join(name);
-    let file = service.folders.state.join(&place);
-    let taken = match failure_files::read_moved(&file) {
-        Ok(Some(start)) => take_the_start(service, sessions, name, &place, &start),
-        Ok(None) => {
-            tracing::warn!("`{}` is no plain file", place.display());
-            failure_files::remove_moved(&file).map_err(|error| error.to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    };
-    taken.map_err(|why| format!("the failures in `{}` wait: {why}", place.display()))
-}
-
-fn take_the_start(
+/// Read the lines of a file that a service moved.
+fn read_a_file(
     service: &Service,
     sessions: &[Session],
     name: &str,
-    place: &Path,
-    start: &[u8],
+    found: &mut Found,
 ) -> Result<(), String> {
+    let place = Path::new(MOVED).join(name);
+    let file = service.folders.state.join(&place);
+    let taken = match failure_files::read_moved(&file) {
+        Ok(Some(start)) => {
+            found
+                .new
+                .extend(new_of_a_file(service, sessions, name, &start));
+            found.places.push(format!("`{}`", place.display()));
+            found.changes.push(Change::Remove(place.clone()));
+            Ok(())
+        }
+        Ok(None) => {
+            tracing::warn!("`{}` is no plain file", place.display());
+            failure_files::remove_moved(&file)
+        }
+        Err(error) => Err(error),
+    };
+    taken.map_err(|error| format!("the failures in `{}` wait: {error}", place.display()))
+}
+
+fn new_of_a_file(service: &Service, sessions: &[Session], name: &str, start: &[u8]) -> Vec<New> {
     let (id, old_name) = name.split_once('.').unwrap_or((name, name));
     let session = sessions.iter().find(|session| session.id.0 == id);
     // The name of a session can change, and its item goes with it.
@@ -338,9 +419,7 @@ fn take_the_start(
         is_a_gap: place == known,
         ..new_of(group.clone(), line)
     });
-    let (log, removal) = (service.failures.log.get(), Change::Remove(place.to_owned()));
-    let kept = (service.failures).keep(service, new.collect(), log, vec![removal]);
-    kept.map_err(|error| error.to_string())
+    new.collect()
 }
 
 /// A line that a session wrote, whatever it says.
@@ -369,16 +448,14 @@ fn time_of(at: &str) -> String {
     }
 }
 
-/// Take the failures of events that a command wrote into the log.
-fn take_from_the_log(service: &Service) -> Result<(), String> {
+/// Read the failures of events that a command wrote into the log.
+fn read_the_log(service: &Service, found: &mut Found) -> Result<(), String> {
     let file: PathBuf = service.folders.log_file();
     let counts = |line: &str| Line::parse(line).is_some_and(|line| needs_an_item(&line));
-    let own = &service.failures;
     let (lines, log) =
-        failure_files::read_log(&file, own.log.get(), counts).map_err(|error| error.to_string())?;
+        failure_files::read_log(&file, found.log, counts).map_err(|error| error.to_string())?;
     if lines.is_empty() {
-        // A second look at these lines finds nothing too, so the state can stay.
-        own.log.set(log);
+        found.log = log;
         return Ok(());
     }
     let people = People::look(service).map_err(|error| error.to_string())?;
@@ -397,6 +474,8 @@ fn take_from_the_log(service: &Service) -> Result<(), String> {
         };
         new_of(group, line)
     });
-    let kept = own.keep(service, new.collect(), log, Vec::new());
-    kept.map_err(|error| error.to_string())
+    found.new.extend(new);
+    found.log = log;
+    found.places.push("the log".to_owned());
+    Ok(())
 }

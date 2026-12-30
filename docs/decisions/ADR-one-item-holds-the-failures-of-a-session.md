@@ -26,7 +26,7 @@ Enforced by `program:failure-without-a-screen-is-seen`.
 
 - Good: a hook that fails all day makes one item.
 - Bad: only the log has the failures between the first and the last one.
-- Bad: an older line that comes late counts, and changes neither the first time nor the last one.
+- Bad: an older line that comes late takes the title, so the title of an open item can change. The file of the item then gets a new version.
 
 ## Status
 

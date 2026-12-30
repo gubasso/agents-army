@@ -140,6 +140,8 @@ pub struct Failed {
     pub last: OneFailure,
     /// Whether later failures are missing, because a file was too large.
     pub misses_some: bool,
+    /// Whether the file of the item still has an earlier title.
+    pub has_a_new_title: bool,
 }
 
 /// Which failures share one item.
@@ -174,8 +176,10 @@ pub struct New {
     pub is_a_gap: bool,
 }
 
-/// Add failures to the items that wait. A new item has no number yet.
-pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>) {
+/// Add failures to the items that wait, in the order of their times. A new item has no
+/// number yet.
+pub fn add(waiting: &mut Vec<Failed>, mut new: Vec<New>) {
+    new.sort_by(|one, other| one.failure.at.cmp(&other.failure.at));
     // A session can give thousands of lines at one time.
     let places = waiting.iter().enumerate();
     let mut places: BTreeMap<Group, usize> = places
@@ -194,6 +198,7 @@ pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>) {
             first: one.failure.clone(),
             last: one.failure,
             misses_some: one.is_a_gap,
+            has_a_new_title: false,
         });
     }
 }
@@ -206,7 +211,13 @@ impl Failed {
             return;
         }
         self.count += 1;
-        // A file can hold an older line than the log.
+        // The service can learn of an earlier failure after a later one.
+        if new.failure.at < self.first.at {
+            let title = |one: &OneFailure| (one.command.clone(), one.error.clone());
+            let is_another = title(&new.failure) != title(&self.first);
+            self.has_a_new_title |= is_another && self.number.is_some();
+            self.first = new.failure.clone();
+        }
         if new.failure.at >= self.last.at {
             self.last = new.failure;
         }
@@ -358,7 +369,7 @@ mod tests {
             new(&one, "6", "c"),
             // It is as late as the last one, and came after it.
             new(&one, "6", "d"),
-            // An older line changes no time.
+            // An earlier one takes the title, and never the last time.
             new(&one, "1", "e"),
             new(&same("x"), "8", "x"),
         ];
@@ -370,7 +381,7 @@ mod tests {
         };
         let shown: Vec<_> = all.iter().map(short).collect();
         let wanted = [
-            (5, "2 caller-2 a, 6 caller-6 d"),
+            (5, "1 caller-1 e, 6 caller-6 d"),
             (1, "3 caller-3 a, 3 caller-3 a"),
             (2, "5 caller-5 c, 6 caller-6 d"),
             (2, "5 caller-5 x, 8 caller-8 x"),

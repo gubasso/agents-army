@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 use tokio::time::sleep;
 
 use super::Service;
-use super::items::{self, NewVersion};
+use super::items::{self, Drawn, NewVersion};
 use super::numbers::{Numbers, look_again};
 use super::records::write_number;
 use super::sessions::Sessions;
@@ -72,7 +72,7 @@ pub struct Numbered {
     pub changes: Vec<Change>,
 }
 
-/// Give each item that has no number its own one. Without a last number, the look for it
+/// Give each item that has no number its own one, and each new title to its file. Without a last number, the look for it
 /// starts, and gives them after that.
 pub fn number_each(service: &Service) {
     match try_to_number(service) {
@@ -87,6 +87,12 @@ pub fn number_each(service: &Service) {
 
 /// Whether each item has a number now.
 fn try_to_number(service: &Service) -> Result<bool, StateError> {
+    // An earlier failure can take the title of an item. The history keeps both titles.
+    while let Some((item, changes)) = service.failures.retitled()? {
+        let drawn = keep_the_file(service, &item, "an earlier failure", changes)?;
+        service.failures.take_the_title();
+        service.items.take(drawn);
+    }
     let numbers = &service.waits.numbers;
     let mut is_known = false;
     loop {
@@ -127,14 +133,8 @@ fn keep(service: &Service, number: u64, next: Numbered) -> Result<(), StateError
         holder,
         mut changes,
     } = next;
-    let drawn = service.items.draw_up(NewVersion {
-        content: Some(format!("# {}: {}\n", item.id, item.title)),
-        what: format!("{}: a new item", item.id),
-        ..of_the_program(item.id)
-    })?;
     changes.push(write_number(FOLDER, number));
-    changes.extend(drawn.changes.iter().cloned());
-    service.sessions.commit(&changes)?;
+    let drawn = keep_the_file(service, &item, "a new item", changes)?;
     service.waits.numbers.raise(number);
     service.waits.files.borrow_mut().insert(number);
     match holder {
@@ -144,6 +144,24 @@ fn keep(service: &Service, number: u64, next: Numbered) -> Result<(), StateError
     }
     service.items.take(drawn);
     Ok(())
+}
+
+/// Write the file of an item in one change with others. This is the only place that gives
+/// such an item to the history.
+fn keep_the_file(
+    service: &Service,
+    item: &Item,
+    what: &str,
+    mut changes: Vec<Change>,
+) -> Result<Drawn, StateError> {
+    let drawn = service.items.draw_up(NewVersion {
+        content: Some(format!("# {}: {}\n", item.id, item.title)),
+        what: format!("{}: {what}", item.id),
+        ..of_the_program(item.id.clone())
+    })?;
+    changes.extend(drawn.changes.iter().cloned());
+    service.sessions.commit(&changes)?;
+    Ok(drawn)
 }
 
 fn of_the_program(id: String) -> NewVersion {
