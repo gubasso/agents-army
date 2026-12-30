@@ -101,6 +101,10 @@ pub struct Plan {
     pub leaves_notices: bool,
     /// The plugin of the agent holds each text back, and the agent gets none.
     pub holds_texts: bool,
+    /// After the key Esc, the agent refuses each text of its plugin until the user
+    /// types something. The plugin then sends one notice of each text in another
+    /// way, and this tells whether the agent takes it.
+    pub second_way: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -204,6 +208,9 @@ pub enum Order {
         on: bool,
     },
     StopPlugin,
+    RefuseTextsAfterAStop {
+        notices: bool,
+    },
     /// Open this conversation, or a new one. No event tells it, but the title does.
     OpenConversation {
         id: Option<String>,

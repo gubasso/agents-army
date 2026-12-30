@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, Way, World, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Doing, Output, Way, World, marked, never_within, wait_for,
 };
 
 /// A story with every part that a refresh needs. The findings hold a mark.
@@ -549,6 +549,43 @@ fn asks_for_the_story(agent: &Agent, after: &str) {
     });
 }
 
+// VERIFIES refresh:superior-sees-the-generation
+#[test]
+fn superior_sees_the_generation() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let mut worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let headings = |text: &str| {
+        let _ = worker.run(&["message", "captain-shop", text]).ok();
+        let message = captain.wait_for_message(text);
+        message.lines().next().unwrap().to_owned()
+    };
+    let first = headings("info: the login is red");
+    assert!(first.ends_with(" from worker-login, worker]"), "{first}");
+    let _ = captain.wait_until_idle();
+
+    for (number, text) in [(2, "done: the login works"), (3, "done: the door works")] {
+        let (messages, turns) = (captain.messages(), captain.turns());
+        accept(&worker, "The cause is the cache.");
+        worker.end_turn();
+        worker = next_of(&world, "worker-login", &worker);
+        wait_for_generation(&world, "worker-login", number);
+        world.wait_for_session("worker-login", "state", "idle");
+        never_within(
+            Duration::from_secs(1),
+            "a message about the refresh",
+            || (captain.messages() != messages || captain.turns() != turns).then_some(()),
+        );
+        let _ = worker.run(&["message", "captain-shop", text]).ok();
+        let message = captain.wait_for_message(text);
+        let first = message.lines().next().unwrap();
+        let sender = format!(" from worker-login, generation {number}, worker]");
+        assert!(first.ends_with(&sender), "{first}");
+        let _ = captain.wait_until_idle();
+    }
+}
+
 // VERIFIES refresh:stopped-refresh-waits
 #[test]
 fn a_sent_text_makes_the_story_old() {
@@ -814,6 +851,55 @@ fn rules_from_a_hook_are_read_again() {
     assert!(start.unwrap().contains(request), "{text}");
     let story = text.find("The cause is the cache.");
     assert!(text.find(request) < story, "{text}");
+}
+
+// VERIFIES refresh:compaction-gives-the-story-back
+#[test]
+fn a_missing_part_comes_before_the_request() {
+    const LONGEST: u32 = 40_000;
+    let world = World::new();
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin.with_a_longest_text(LONGEST));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let first = open_silent(&world, &captain, "worker-robin", "robin", &shop.dir);
+    accept(&first, "The cause is the cache.");
+    first.end_turn();
+    let worker = next_of(&world, "worker-robin", &first);
+    world.wait_for_session("worker-robin", "state", "idle");
+
+    let long = "Look at each door. ".repeat(3_000);
+    worker.start_turn(&long);
+    worker.end_turn();
+    world.wait_for_session("worker-robin", "state", "idle");
+    let text = text_after_the_compaction(&worker, "agents-army whoami --rules");
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    for part in ["agents-army whoami --words", "agents-army handoff show"] {
+        assert!(lines[0].contains(part), "no `{part}` in {}", lines[0]);
+    }
+    assert!(lines[0].contains(|letter: char| letter.is_ascii_digit()));
+    assert!(
+        lines[1].contains("agents-army whoami --rules"),
+        "{}",
+        lines[1]
+    );
+    let length = text.len();
+    assert!(
+        length <= usize::try_from(LONGEST).unwrap(),
+        "{length} bytes"
+    );
+    // The two commands of the first line give the parts whole.
+    let words = worker.run(&["whoami", "--words"]).ok();
+    let whole = marked(long.trim_end());
+    let holds_it = words.stdout.lines().any(|line| line.trim_end() == whole);
+    assert!(holds_it, "{} bytes", words.stdout.len());
+    let _ = worker
+        .run(&["handoff", "show"])
+        .ok()
+        .says("The cause is the cache.");
 }
 
 // VERIFIES refresh:earlier-generations-stay

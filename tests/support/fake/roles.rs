@@ -222,7 +222,16 @@ fn sudo(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
 
 /// Run a program and wait for it.
 pub fn run(argv: &[String], stdin: &str) -> Value {
-    let started = Command::new(&argv[0])
+    finish(argv, &mut Command::new(&argv[0]), stdin)
+}
+
+/// Run a command that stays when the terminal of its agent closes.
+pub fn run_in_the_background(argv: &[String]) -> Value {
+    finish(argv, Command::new(&argv[0]).process_group(0), "")
+}
+
+fn finish(argv: &[String], command: &mut Command, stdin: &str) -> Value {
+    let started = command
         .args(&argv[1..])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

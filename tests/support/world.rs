@@ -684,6 +684,31 @@ impl World {
         self.enable_agent("caged", &words, "claude");
     }
 
+    /// Install the command `caged-wait`: `agents-army message wait --exit-code 7` in
+    /// a sandbox with a list of processes of its own. It keeps each result for
+    /// [`World::caged_waits`], also after the end of its agent.
+    #[track_caller]
+    pub fn install_caged_wait(&self) {
+        self.install("cage", Role::Cage);
+        let folder = self.path("~/waits");
+        make_folder(&folder);
+        let script = format!(
+            "#!{}\n\
+             text=$(cage --own-processes -- agents-army message wait --exit-code 7)\n\
+             code=$?\n\
+             printf '%s\\n%s' \"$code\" \"$text\" > \"{folder}/new-$$\"\n\
+             mv \"{folder}/new-$$\" \"{folder}/$$\"\n\
+             printf '%s' \"$text\"\n\
+             exit $code\n",
+            self.bin("sh").display(),
+            folder = folder.display()
+        );
+        let place = self.bin("caged-wait");
+        fs::write(&place, script)
+            .and_then(|()| fs::set_permissions(&place, fs::Permissions::from_mode(0o755)))
+            .unwrap_or_else(|error| panic!("caged-wait: {error}"));
+    }
+
     /// Each run of one command in the own sandbox of an agent: its arguments in
     /// `argv`, its folder in `dir`, and `AGENTS_ARMY_SOCKET` in `socket`.
     #[track_caller]
@@ -693,6 +718,24 @@ impl World {
         let text = fs::read_to_string(file).unwrap_or_default();
         let calls = text.lines().map(serde_json::from_str);
         calls.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// The exit code and the output of each run of `caged-wait` that ended.
+    #[track_caller]
+    #[must_use]
+    pub fn caged_waits(&self) -> Vec<(String, String)> {
+        let folder = self.path("~/waits");
+        let entries = fs::read_dir(&folder).unwrap_or_else(|error| panic!("waits: {error}"));
+        let names = entries.flatten().map(|entry| entry.path());
+        let is_new = |path: &PathBuf| path.to_string_lossy().contains("/new-");
+        names
+            .filter(|path| !is_new(path))
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .map(|text| {
+                let (code, text) = text.split_once('\n').unwrap_or((&text, ""));
+                (code.to_owned(), text.to_owned())
+            })
+            .collect()
     }
 
     /// No systemd of the user answers, as in a container.
@@ -762,6 +805,41 @@ impl World {
         self.install_shell_program("ignoring-service", &ignore);
         let program = self.bin("ignoring-service").display().to_string();
         self.write(unit, &text.replace(start, &program));
+    }
+
+    /// Let a test change the actions of `lark` and `roost` with
+    /// [`World::before_the_action`].
+    #[track_caller]
+    pub fn script_the_actions(&self) {
+        let of_lark = ["list", "open", "focus", "close", "screen", "type"];
+        let of_roost = ["desktops", "place", "focus"];
+        for (kind, name, names) in [
+            ("terminals", "lark", &of_lark[..]),
+            ("desktops", "roost", &of_roost),
+        ] {
+            let program = format!("own-{name}");
+            let text = format!(
+                "part=~/on-{name}-\"$1\"\nif [ -e \"$part\" ]; then . \"$part\"; fi\n\
+                 exec {name} \"$1\"\n"
+            );
+            self.install_shell_program(&program, &text);
+            let file = format!("~/.config/agents-army/{kind}/{name}.toml");
+            self.write(&file, &actions(&program, names));
+        }
+    }
+
+    /// Run these lines of a shell script before each such action, such as
+    /// `lark-close`. An `exit` there ends the action.
+    #[track_caller]
+    pub fn before_the_action(&self, action: &str, lines: &str) {
+        self.write(&format!("~/on-{action}"), lines);
+    }
+
+    /// The action works as before again.
+    #[track_caller]
+    pub fn mend_the_action(&self, action: &str) {
+        let part = self.path(&format!("~/on-{action}"));
+        fs::remove_file(part).unwrap_or_else(|error| panic!("{action}: {error}"));
     }
 
     /// Write the profile of `lark` with these actions only.
@@ -996,10 +1074,17 @@ impl World {
         self.idle_agent(name)
     }
 
+    /// Wait until the agent of a new session ended its first turn, and the list
+    /// shows it as idle. Each of the two has to come, so a program that shows a
+    /// new session as idle too early fails only the tests of that rule.
     #[track_caller]
     fn idle_agent(&self, session: &str) -> Agent {
+        let agent = self.agent(session);
+        wait_for(&format!("end of the first turn of `{session}`"), || {
+            (agent.turns() > 0).then_some(())
+        });
         self.wait_for_session(session, "state", "idle");
-        self.agent(session)
+        agent
     }
 
     // --- What runs -----------------------------------------------------------
@@ -1025,6 +1110,17 @@ impl World {
             .into_iter()
             .filter(|fake| fake.hello.argv.get(1).is_some_and(|word| word == "queue"))
             .filter_map(|fake| fake.hello.argv.get(3).cloned())
+            .collect()
+    }
+
+    /// The value of a variable in each command of [`World::queued`].
+    #[must_use]
+    pub fn queued_with(&self, variable: &str) -> Vec<Option<String>> {
+        self.registry
+            .all(Role::Agent)
+            .into_iter()
+            .filter(|fake| fake.hello.argv.get(1).is_some_and(|word| word == "queue"))
+            .map(|fake| fake.hello.env.get(variable).cloned())
             .collect()
     }
 

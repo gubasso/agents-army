@@ -2,13 +2,17 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
 
 use crate::dashboard;
 use crate::handoff::{ready, refresh};
 use crate::support::{
-    Agent, BRIEF, BROWSER, Output, Project, Pty, WIDE, World, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, BROWSER, Output, Project, Pty, WIDE, World, is_running,
+    never_within, wait_for,
 };
+use crate::{service, sessions};
 
 /// The time in which a window that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -883,6 +887,178 @@ fn a_host_with_no_systemd_opens_only_here() {
     assert!(service.runs());
 }
 
+/// The lines of an action that gives no answer until the test mends it. They write
+/// the process of each such command to `~/slow`.
+fn slow(action: &str) -> String {
+    format!("echo $$ >> ~/slow\nwhile [ -e ~/on-{action} ]; do sleep 0.05; done\n")
+}
+
+/// The program ended each command that gave no answer.
+#[track_caller]
+fn slow_commands_ended(world: &World) {
+    let slow = world.read("~/slow");
+    assert!(!slow.is_empty());
+    for pid in slow.lines() {
+        let pid = pid.parse().unwrap();
+        wait_for("end of the slow command", || {
+            (!is_running(pid)).then_some(())
+        });
+    }
+}
+
+/// The command stops at the terminal that gives no answer in 10 seconds.
+#[track_caller]
+fn stops_at_the_slow_terminal(world: &World, dir: &Path, words: &[&str]) -> Output {
+    world.before_the_action("lark-list", &slow("lark-list"));
+    let start = Instant::now();
+    let output = world.user_in(dir, words).ends_with(1);
+    let time = start.elapsed();
+    assert!(time >= Duration::from_secs(9), "{time:?}");
+    let output = output.error_says("lark").error_says("10 s");
+    let error = output.stderr.to_lowercase();
+    assert!(!error.contains("no terminal"), "{output}");
+    slow_commands_ended(world);
+    world.mend_the_action("lark-list");
+    output
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_slow_terminal() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    // This profile stands before the one that answers.
+    world.install_shell_program("finch", &slow("finch-list"));
+    world.write("~/on-finch-list", "");
+    let actions = ["list", "open", "focus", "close", "screen", "type"];
+    let lines = actions.map(|action| format!("{action} = [\"finch\", \"{action}\"]\n"));
+    let file = "~/.config/agents-army/terminals/finch.toml";
+    world.write(file, &format!("[actions]\n{}", lines.concat()));
+
+    let dir = shop.dir.display().to_string();
+    let words = ["open", "worker", &dir, "--new", "--brief", "-"];
+    let output = captain.run_with_stdin(&words, BRIEF).ends_with(1);
+    let output = output
+        .error_says("finch")
+        .error_says("10 s")
+        .error_says("places.terminal");
+    let error = output.stderr.to_lowercase();
+    assert!(!error.contains("no terminal"), "{output}");
+    slow_commands_ended(&world);
+    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.agents().len(), 1);
+    let tabs = world.terminal.tabs();
+    let sessions = tabs.iter().filter(|tab| tab.session.is_some());
+    assert_eq!(sessions.count(), 1);
+    assert_eq!(world.terminal.windows().len(), 1);
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_slow_terminal_opens_nothing() {
+    let world = World::new();
+    world.script_the_actions();
+    world.configure("[places]\nterminal = \"lark\"\n");
+    let shop = world.project("shop");
+    let words = ["open", "captain"];
+    let output = stops_at_the_slow_terminal(&world, &shop.dir, &words);
+    let mut steps = output.stderr.lines();
+    let first = steps.find(|line| line.starts_with("next:"));
+    assert!(first.is_some_and(|step| step.contains("again")), "{output}");
+    assert!(world.terminal.windows().is_empty());
+    assert!(world.session_names().is_empty());
+    assert!(world.agents().is_empty());
+
+    // The terminal answers now, so the same command works.
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("captain-shop", "state", "idle");
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_slow_terminal_closes_no_tab() {
+    let world = World::new();
+    world.script_the_actions();
+    // The hook at the start gives the rules, so the opening waits for its report.
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin.without_its_settings());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let words = ["open", "worker", "--new", "--name", "worker-robin"];
+    let words = [&words[..], &["--agent", "robin"]].concat();
+    let mut open = world.command(&words).dir(&shop.dir).start();
+    let worker = world.agent("worker-robin");
+    let tab = world.terminal.tab_of("worker-robin");
+    world.before_the_action("lark-list", &slow("lark-list"));
+    // The program gives up a `list` in this time, and the opening goes on.
+    never_within(Duration::from_secs(11), "the end of the opening", || {
+        (!open.runs()).then_some(())
+    });
+    world.mend_the_action("lark-list");
+    let input = json!({ "hook": "on_start", "session_id": worker.conversation() });
+    let _ = worker
+        .run_with_stdin(&["event", "started"], &input.to_string())
+        .ok();
+    let _ = open.wait().ok();
+    assert!(worker.runs());
+    assert_eq!(world.terminal.tab_of("worker-robin").id, tab.id);
+    assert!(captain.runs());
+    assert_eq!(world.session("captain-shop")["state"], "idle");
+}
+
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_slow_terminal_refuses_a_restart() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let conversation = worker.conversation();
+    let tab = world.terminal.tab_of("worker-shop").id;
+    let words = ["restart", "worker-shop"];
+    let _ = stops_at_the_slow_terminal(&world, &shop.dir, &words);
+    // The old process runs on, in its tab.
+    assert!(worker.runs());
+    assert_eq!(world.agents().len(), 1);
+    assert_eq!(world.terminal.tab_of("worker-shop").id, tab);
+    assert_eq!(world.session("worker-shop")["state"], "idle");
+
+    let _ = world.user(&words).ok();
+    wait_for("end of the old process", || (!worker.runs()).then_some(()));
+    world.wait_for_session("worker-shop", "state", "idle");
+    assert_eq!(world.agent("worker-shop").conversation(), conversation);
+}
+
+// VERIFIES places:any-terminal-works
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn an_event_waits_for_a_slow_terminal() {
+    let world = World::new();
+    world.script_the_actions();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let there = by_hand.conversation();
+    let name = world.unknown_session(&blog.dir);
+    world.before_the_action("lark-list", &slow("lark-list"));
+    let start = Instant::now();
+    let output = service::event(&worker, "started", &there);
+    let time = start.elapsed().as_secs();
+    assert!((9..19).contains(&time), "{time} seconds");
+    slow_commands_ended(&world);
+    world.mend_the_action("lark-list");
+    assert_eq!(output.stderr.lines().count(), 1, "{output}");
+    // The program does not know whether the agent has a tab.
+    let output = output.error_says(&name).error_says("Projects/blog");
+    let output = output.error_says(&by_hand.pid().to_string());
+    let line = output.stderr.replace(&name, "").to_lowercase();
+    for wrong in ["agents-army focus", " tab", "closed"] {
+        assert!(!line.contains(wrong), "{output}");
+    }
+    assert_eq!(output.stdout.trim(), "", "{output}");
+}
+
 // VERIFIES places:profile-adds-a-terminal
 #[test]
 fn profile_adds_a_terminal() {
@@ -936,6 +1112,199 @@ fn profile_adds_a_terminal() {
         let line = format!("{desktop} place");
         assert!(log.lines().any(|known| known == line), "{log}");
     }
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn an_action_ends_after_20_seconds() {
+    let world = World::new();
+    world.script_the_actions();
+    world.configure(ROOST);
+    let shop = world.project("shop");
+    world.before_the_action("roost-place", &slow("roost-place"));
+    let words = ["open", "captain", "--desktop", "3"];
+    let start = Instant::now();
+    let output = world.user_in(&shop.dir, &words).ok();
+    let time = start.elapsed();
+    assert!(time >= Duration::from_secs(19), "{time:?}");
+    let _ = output
+        .error_says("warning")
+        .error_says("place")
+        .error_says("20 s");
+    slow_commands_ended(&world);
+    // The end of the command ends no window and no tab.
+    world.wait_for_session("captain-shop", "state", "idle");
+    assert!(world.agent("captain-shop").runs());
+    let _ = world.terminal.tab_of("captain-shop");
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_failed_desktop_stops_no_opening() {
+    for action in ["roost-desktops", "roost-place"] {
+        // In one world, the second session can get a tab in the first window.
+        let world = World::new();
+        world.script_the_actions();
+        world.configure(ROOST);
+        let shop = world.project("shop");
+        world.before_the_action(action, "echo 1 > ~/ran\nexit 3\n");
+        let words = ["open", "captain", "--desktop", "3"];
+        let output = world.user_in(&shop.dir, &words).ok();
+        assert!(world.path("~/ran").exists(), "no {action}");
+        let _ = output.error_says("warning");
+        world.wait_for_session("captain-shop", "state", "idle");
+        let _ = world.terminal.tab_of("captain-shop");
+    }
+}
+
+// VERIFIES places:focus-command-moves-only-for-the-user
+#[test]
+fn a_failed_focus_possibly_worked() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let focus = ["focus", "captain-shop"];
+    for lines in ["exit 3\n", "lark focus > /dev/null\nexit 3\n"] {
+        world.before_the_action("lark-focus", lines);
+        let output = world.user(&focus).ends_with(1);
+        let _ = output.error_says("possibly").error_says("in front");
+    }
+    world.mend_the_action("lark-focus");
+    let _ = world.user(&focus).ok();
+}
+
+/// The action `open` fails, and its tab opens when the test removes `~/late`. Then
+/// the file `~/came` is there.
+const LATE: &str = "input=$(</dev/stdin)\n\
+    (while [ -e ~/late ]; do sleep 0.05; done\n\
+    printf '%s' \"$input\" | lark open; echo 1 > ~/came\n\
+    ) < /dev/null > /dev/null 2>&1 &\n\
+    exit 3\n";
+
+/// The tab that the terminal still had to open is there now.
+#[track_caller]
+fn the_late_tab_comes(world: &World) {
+    world.mend_the_action("lark-open");
+    fs::remove_file(world.path("~/late")).unwrap();
+    wait_for("late tab", || world.path("~/came").exists().then_some(()));
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_tab_that_comes_too_late_starts_no_agent() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.write("~/late", "");
+    world.before_the_action("lark-open", LATE);
+    let words = ["open", "worker", "--new", "--name", "worker-shop"];
+    let _ = world.user_in(&shop.dir, &words).refused();
+    assert_eq!(world.session_names(), ["captain-shop"]);
+
+    the_late_tab_comes(&world);
+    wait_for("end of the late tab", || {
+        (!has_a_tab(&world, "worker-shop")).then_some(())
+    });
+    never_within(A_MOMENT, "an agent in the late tab", || {
+        (world.agents().len() != 1).then_some(())
+    });
+    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert!(captain.runs());
+
+    // The name is free, and the next opening works.
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("worker-shop", "state", "idle");
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_tab_that_comes_too_late() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let words = [
+        "task",
+        "add",
+        "add-login",
+        "--summary",
+        "A login.",
+        "--order",
+        "Build the login.",
+        "--done-when",
+        "It opens.",
+    ];
+    let _ = captain.run(&words).ok();
+    let lines = format!("cat > ~/request\n{}", slow("lark-open"));
+    world.before_the_action("lark-open", &lines);
+    let start = Instant::now();
+    let output = captain.run(&["task", "start", "add-login"]).ends_with(1);
+    let time = start.elapsed();
+    assert!(time >= Duration::from_secs(19), "{time:?}");
+    let output = output.error_says("20 s").error_says("late");
+    let mut words = output
+        .stderr
+        .split(|letter: char| !letter.is_alphanumeric());
+    assert!(words.any(|word| word == "open"), "{output}");
+    slow_commands_ended(&world);
+    world.mend_the_action("lark-open");
+
+    // The terminal opens the tab only now.
+    let open = "lark open < ~/request > /dev/null";
+    let terminal = world.in_terminal(&["bash", "-c", open]);
+    let _ = terminal.wait_for_the_end();
+    never_within(A_MOMENT, "an agent in the late tab", || {
+        (world.agents().len() != 1).then_some(())
+    });
+    assert_eq!(world.session_names(), ["captain-shop"]);
+    let list = captain.run(&["task", "list", "--json"]).ok().json();
+    assert_eq!(list["tasks"][0]["status"], "todo", "{list}");
+
+    let _ = captain.run(&["task", "start", "add-login"]).ok();
+    let worker = world.agent("worker-add-login");
+    let _ = worker.wait_for_message("Build the login.");
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn an_agent_of_a_failed_opening_ends() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    world.write("~/hold", "");
+    let lines = "lark open > /dev/null\nwhile [ -e ~/hold ]; do sleep 0.05; done\nexit 3\n";
+    world.before_the_action("lark-open", lines);
+    let words = ["open", "worker", "--new", "--name", "worker-shop"];
+    let open = world.command(&words).dir(&shop.dir).start();
+    let agent = world.agent("worker-shop");
+    fs::remove_file(world.path("~/hold")).unwrap();
+    let output = open.wait();
+    assert_eq!(output.code, 1, "{output}");
+    wait_for("end of the agent", || (!agent.runs()).then_some(()));
+    wait_for("end of the session", || {
+        (world.session_names() == ["captain-shop"]).then_some(())
+    });
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_late_first_tab_stays() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    world.write("~/late", "");
+    world.before_the_action("lark-open", LATE);
+    let words = ["open", "captain"];
+    let _ = world.user_in(&shop.dir, &words).refused();
+    assert!(world.session_names().is_empty());
+    the_late_tab_comes(&world);
+    never_within(Duration::from_secs(1), "the end of the window", || {
+        (world.terminal.windows().len() != 1).then_some(())
+    });
+    assert!(world.agents().is_empty());
 }
 
 // VERIFIES places:focus-command-moves-only-for-the-user

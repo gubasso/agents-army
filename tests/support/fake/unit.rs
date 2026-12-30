@@ -145,6 +145,10 @@ pub fn systemd_run(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> 
         return Err(wrong(&format!("Failed to find executable {program}")));
     }
     if scope {
+        // It leaves the unit of its caller before the program starts.
+        let folder = root.join(SCOPES);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(std::process::id().to_string()), "")?;
         let mut holder = Command::new(std::env::current_exe()?);
         holder.args([HOLD, &std::process::id().to_string()]);
         if let Some(dir) = &unit.dir {
@@ -182,6 +186,7 @@ fn hold_a_scope(root: &Path, argv: &[String]) -> io::Result<i32> {
     rustix::process::set_child_subreaper(Some(own))?;
     let main = Command::new(&argv[1]).args(&argv[2..]).spawn()?;
     let main = Pid::from_child(&main);
+    ends_with_its_caller(main, &argv[0], folder.join(format!("{}.code", argv[0])));
     // The streams belong to the program, and somebody waits for their end.
     let nothing = fs::File::options()
         .read(true)
@@ -202,6 +207,20 @@ fn hold_a_scope(root: &Path, argv: &[String]) -> io::Result<i32> {
             Err(_) => return Ok(0),
         }
     }
+}
+
+/// The real `systemd-run --scope` becomes the first program, so a signal that ends
+/// the one ends the other. Here they are two processes.
+fn ends_with_its_caller(main: Pid, caller: &str, code: PathBuf) {
+    let caller = PathBuf::from(format!("/proc/{caller}"));
+    thread::spawn(move || {
+        while caller.exists() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if !code.exists() {
+            let _ = rustix::process::kill_process(main, rustix::process::Signal::KILL);
+        }
+    });
 }
 
 /// An option and its value, from `--name=value`, `--name`, or `-xvalue`.

@@ -123,7 +123,8 @@ pub fn beside_terminal(argv: &[OsString]) -> io::Result<i32> {
 
 /// The sandbox `cage`. It closes each folder of `--close`, except the parts
 /// that `--open` and `--write` name, and it closes the network with
-/// `--no-network`.
+/// `--no-network`. With `--own-processes`, the command sees no process from
+/// outside.
 ///
 /// It refuses to start when a folder to open does not exist, except the one of
 /// `--open-if-there`.
@@ -136,6 +137,7 @@ pub fn cage(argv: &[String]) -> io::Result<i32> {
     let mut closed = Vec::new();
     let mut opened = Vec::new();
     let mut flags = UnshareFlags::NEWNS;
+    let mut own_processes = false;
     for option in options {
         if let Some(path) = option.strip_prefix("--close=") {
             closed.push(PathBuf::from(path));
@@ -150,6 +152,8 @@ pub fn cage(argv: &[String]) -> io::Result<i32> {
             opened.push((PathBuf::from(path), true));
         } else if option == "--no-network" {
             flags |= UnshareFlags::NEWNET;
+        } else if option == "--own-processes" {
+            own_processes = true;
         } else {
             return Err(io::Error::other(format!("cage: unknown option {option}")));
         }
@@ -186,6 +190,10 @@ pub fn cage(argv: &[String]) -> io::Result<i32> {
     }
     // The folder can lie below a mount of this function, so enter it again.
     std::env::set_current_dir(&dir)?;
+    if own_processes {
+        let command: Vec<OsString> = command.iter().map(OsString::from).collect();
+        return isolate(&command);
+    }
     Err(io::Error::other(format!(
         "cage: {}: {}",
         command[0],

@@ -487,6 +487,7 @@ fn unplanned_restart_is_offered() {
     assert_eq!(item(&world, "worker-add-login"), None);
 
     let chain = ["captain-shop", "worker-add-cart", "worker-add-login"];
+    let mut ids = Vec::new();
     for with_the_key in [true, false] {
         let file = format!("news-{with_the_key}.rs");
         world.restart_the_host();
@@ -495,6 +496,9 @@ fn unplanned_restart_is_offered() {
         for task in ["add-login", "add-cart"] {
             let item = offered(&world, &format!("worker-{task}"));
             assert_eq!(item["title"], format!("{task}: A door."));
+            // The number of an item that ended names no later one.
+            assert!(!ids.contains(&item["id"]), "{item} after {ids:?}");
+            ids.push(item["id"].clone());
             let inbox = dashboard::open(&world, &[item["id"].as_str().unwrap()]);
             // The name of the session holds the name of the task.
             inbox.wait_until(&format!("task {task}"), |screen| {

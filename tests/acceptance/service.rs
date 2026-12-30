@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::dashboard::{self, script, wait_for_the_script};
 use crate::handoff;
+use crate::sessions;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, is_running, never_within,
     wait_for,
@@ -799,6 +800,9 @@ fn update_waits_for_the_scripts() {
     wait_for_the_script(&world, "push-the-login", "interrupted");
 }
 
+/// A whole command ends before this time, also where no service runs.
+const TEN_SECONDS: Duration = Duration::from_secs(10);
+
 // VERIFIES service:missing-service-is-named
 #[test]
 fn missing_service_is_named() {
@@ -839,6 +843,85 @@ fn missing_service_is_named() {
         .collect();
     world.write(unit, &lines.join("\n"));
     in_time(&world, 15, "agents-army");
+}
+
+/// No command until now asked systemd to start something.
+#[track_caller]
+fn starts_no_unit(world: &World) {
+    let calls = world.systemctl_calls();
+    let starts = |word: &String| {
+        let verbs = [
+            "start",
+            "restart",
+            "try-restart",
+            "reload-or-restart",
+            "--now",
+        ];
+        verbs.contains(&word.as_str())
+    };
+    assert!(!calls.iter().flatten().any(starts), "{calls:?}");
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_session_names_the_way_to_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    world.service.stop();
+    let in_time = |words: &[&str]| {
+        let start = Instant::now();
+        let output = worker.start(words, "").wait().refused();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+        output
+    };
+    let output = in_time(&["list"]);
+    assert!(
+        output.stderr.contains("agents-army doctor service"),
+        "{output}"
+    );
+    assert!(output.stderr.contains("user"), "{output}");
+    let output = in_time(&["service", "run"]);
+    assert!(!world.service.is_active());
+    let _ = world.user(&["list"]).failed();
+    assert!(output.stdout.is_empty(), "{output}");
+    starts_no_unit(&world);
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn no_session_starts_the_unit() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    world.service.stop();
+    // The two commands that start the unit are for the user only.
+    for words in [&["service", "restart"][..], &["setup"]] {
+        let start = Instant::now();
+        let output = worker.run(words).refused();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+        assert!(!world.service.is_active(), "{words:?}");
+    }
+    starts_no_unit(&world);
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_host_with_no_systemd_runs_the_service_by_hand() {
+    // The cause is the missing systemd, with a unit and with none.
+    for world in [World::before_setup(), World::without_service()] {
+        world.without_systemd();
+        let start = Instant::now();
+        let output = world.user(&["list"]).refused();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+        assert!(
+            output.stderr.contains("agents-army service run"),
+            "{output}"
+        );
+        let mut service = world.command(&["service", "run"]).start();
+        let _ = world.user(&["list"]).ok();
+        assert!(service.runs());
+    }
 }
 
 /// Each path below a folder that another user of the host can open.
@@ -1092,7 +1175,7 @@ fn a_damaged_number_comes_back() {
 
 /// The program calls `agents-army event` for the agent with this conversation.
 #[track_caller]
-fn event(agent: &Agent, kind: &str, conversation: &str) -> Output {
+pub fn event(agent: &Agent, kind: &str, conversation: &str) -> Output {
     let event = json!({ "hook": kind, "session_id": conversation });
     agent
         .run_with_stdin(&["event", kind], &event.to_string())
@@ -1113,6 +1196,13 @@ fn talk(world: &World, id: &str) -> String {
 /// The note of `doctor service` on a conversation that is not an own one.
 #[track_caller]
 fn has_a_note(world: &World, session: &str, other: Option<&str>, next: &str) {
+    let (found, result) = note(world, session, other, next);
+    assert!(found, "no note on {session} and {other:?} in {result}");
+}
+
+/// Whether `doctor service` has this note now, and what it printed.
+#[track_caller]
+fn note(world: &World, session: &str, other: Option<&str>, next: &str) -> (bool, Value) {
     let result = world.user(&["doctor", "service", "--json"]).json();
     let checks = result["checks"].as_array().unwrap();
     let found = checks.iter().any(|check| {
@@ -1123,7 +1213,85 @@ fn has_a_note(world: &World, session: &str, other: Option<&str>, next: &str) {
             && other.is_none_or(|other| text.contains(other))
             && step.contains(next)
     });
-    assert!(found, "no note on {session} and {other:?} in {result}");
+    (found, result)
+}
+
+/// A worker, and a note on its event with the conversation of the general.
+#[track_caller]
+fn worker_with_a_note(world: &World) -> (Agent, String) {
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    for agent in [&general, &worker] {
+        agent.start_turn("Look at the door.");
+        agent.end_turn();
+    }
+    world.wait_for_session("worker-shop", "state", "idle");
+    let there = general.conversation();
+    gives_a_note(world, &worker, &there);
+    (worker, there)
+}
+
+const RESUME_THE_GENERAL: &str = "agents-army resume general";
+
+#[track_caller]
+fn gives_a_note(world: &World, worker: &Agent, there: &str) {
+    let _ = event(worker, "started", there);
+    has_a_note(world, "worker-shop", Some("general"), RESUME_THE_GENERAL);
+}
+
+#[track_caller]
+fn the_note_goes_away(world: &World) {
+    wait_for("end of the note", || {
+        let (found, _) = note(world, "worker-shop", Some("general"), RESUME_THE_GENERAL);
+        (!found).then_some(())
+    });
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_note_stays_until_an_own_conversation() {
+    let world = World::new();
+    let (worker, there) = worker_with_a_note(&world);
+    let stays = || {
+        has_a_note(&world, "worker-shop", Some("general"), RESUME_THE_GENERAL);
+    };
+    // This event names no conversation.
+    let nothing = json!({ "hook": "on_stop" }).to_string();
+    let _ = worker
+        .run_with_stdin(&["event", "turn_ended"], &nothing)
+        .ok();
+    stays();
+    world.service.stop();
+    world.start_service();
+    stays();
+    let _ = event(&worker, "started", &worker.conversation());
+    the_note_goes_away(&world);
+
+    gives_a_note(&world, &worker, &there);
+    worker.kill();
+    world.wait_for_session("worker-shop", "state", "ended");
+    the_note_goes_away(&world);
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_note_ends_with_its_process() {
+    let world = World::new();
+    let (worker, there) = worker_with_a_note(&world);
+    let _ = world.user(&["restart", "worker-shop"]).ok();
+    assert!(!worker.runs());
+    the_note_goes_away(&world);
+
+    let worker = world.agent("worker-shop");
+    world.wait_for_session("worker-shop", "state", "idle");
+    let _ = handoff::ready(&worker, "refresh");
+    worker.start_turn("Go on in a fresh context.");
+    gives_a_note(&world, &worker, &there);
+    let _ = handoff::refresh(&world, "worker-shop", &worker);
+    the_note_goes_away(&world);
 }
 
 // VERIFIES service:file-is-read-as-the-caller
@@ -1183,7 +1351,9 @@ fn an_event_gives_only_an_own_conversation() {
     world.wait_for_session("worker-shop", "state", "idle");
     has(&own);
 
-    let items = world.pending();
+    // The empty window of the retired captain can have a question of its own.
+    let mut items = world.pending();
+    items.retain(|item| item["session"] == "worker-shop");
     assert!(items.is_empty(), "{items:?}");
 
     // A new conversation is an own one, with a file and before it has one.
@@ -1382,4 +1552,142 @@ fn an_agent_of_the_user_has_each_conversation() {
     let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
     let _ = world.user(&resume).ok();
     assert_eq!(world.agent("captain-shop").conversation(), two);
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn two_conversations_that_the_user_had_by_hand() {
+    let world = World::new();
+    let [shop, blog, wiki] = ["shop", "blog", "wiki"].map(|name| world.project(name));
+    let old = talk(&world, "0b5e2f7a-1c3d-4e5f-8a9b-0c1d2e3f4a5b");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    let first = worker.conversation();
+    let refused = |id: &str, own: &str| {
+        let output = event(&worker, "started", id);
+        assert_eq!(world.session("worker-shop")["conversation"], own);
+        assert_eq!(output.stdout.trim(), "", "{output}");
+        assert_eq!(output.stderr.lines().count(), 1, "{output}");
+        output
+    };
+
+    // This conversation is older than the worker, and its file changed since then.
+    let adopt = "agents-army adopt --conversation";
+    let _ = talk(&world, &old);
+    let _ = refused(&old, &first).error_says(adopt);
+
+    // Each agent of the user begins after the worker, so its file is newer.
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let there = by_hand.conversation();
+    let name = world.unknown_session(&blog.dir);
+    let _ = refused(&there, &first);
+    // The agent goes on with another conversation, and then it ends.
+    by_hand.open_conversation(None);
+    by_hand.start_turn("The word is wren.");
+    by_hand.end_turn();
+    let next = by_hand.conversation();
+    assert_ne!(next, there);
+    world.wait_for_session(&name, "conversation", &next);
+    let _ = refused(&there, &first).error_says(adopt);
+    by_hand.end();
+    wait_for("end of the agent", || (!by_hand.runs()).then_some(()));
+    let _ = refused(&there, &first).error_says(adopt);
+    world.service.stop();
+    world.start_service();
+    for id in [&there, &next] {
+        let _ = refused(id, &first).error_says(adopt);
+    }
+
+    // An earlier conversation of the worker stays its own one, also after the user
+    // went on with it in another agent.
+    let second = talk(&world, "1c6f3a8b-2d4e-4f60-9bac-1d2e3f4a5b6c");
+    let goes_to = |id: &str| {
+        let output = event(&worker, "started", id);
+        assert_eq!(output.stderr, "", "{output}");
+        assert_eq!(world.session("worker-shop")["conversation"], id);
+    };
+    goes_to(&second);
+    let _ = continues(&world, &wiki.dir, &first);
+    let name = world.unknown_session(&wiki.dir);
+    assert_eq!(world.session(&name)["conversation"], first);
+    goes_to(&first);
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn an_agent_by_hand_is_named_with_its_place() {
+    let world = World::new();
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let [shop, blog, wiki] = ["shop", "blog", "wiki"].map(|name| world.project(name));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    world.wait_for_session("worker-shop", "state", "idle");
+    let own = worker.conversation();
+    let line = |id: &str| {
+        let output = event(&worker, "started", id);
+        assert_eq!(world.session("worker-shop")["conversation"], own);
+        assert_eq!(output.stderr.lines().count(), 1, "{output}");
+        output
+    };
+    // A number in the name or in the id is no place.
+    let holds = |output: &Output, name: &str, id: &str, part: &str| {
+        let text = output.stderr.replace(name, "").replace(id, "");
+        let mut words = text.split(|letter: char| !letter.is_alphanumeric());
+        assert!(words.any(|word| word == part), "no `{part}` in {output}");
+    };
+
+    let by_hand = sessions::by_hand(&world, &blog.dir);
+    let there = by_hand.conversation();
+    let name = world.unknown_session(&blog.dir);
+    let tabs = world.terminal.tabs();
+    let tab = tabs.iter().find(|tab| tab.dir == blog.dir).unwrap();
+    world.desktop.move_window(&tab.desktop_window, Some("7"));
+    let focus = format!("agents-army focus {name}");
+    let output = line(&there).error_says(&focus);
+    for part in [&tab.window, &tab.id, "7"] {
+        holds(&output, &name, &there, part);
+    }
+    has_a_note(&world, "worker-shop", Some(&name), &focus);
+    // The user can take this step.
+    let _ = world.user(&["focus", &name]).ok();
+    assert_eq!(world.terminal.front().unwrap().id, tab.id);
+
+    // The agent goes on with another conversation.
+    by_hand.open_conversation(None);
+    by_hand.start_turn("The word is wren.");
+    by_hand.end_turn();
+    world.wait_for_session(&name, "conversation", &by_hand.conversation());
+    let adopt = "agents-army adopt --conversation";
+    let output = line(&there).error_says(adopt);
+    assert!(!output.stderr.contains("agents-army focus"), "{output}");
+    by_hand.end();
+    wait_for("end of the agent", || (!by_hand.runs()).then_some(()));
+    let output = line(&there).error_says(adopt);
+    assert!(!output.stderr.contains("agents-army focus"), "{output}");
+    has_a_note(&world, "worker-shop", None, adopt);
+
+    // No profile knows this terminal, so the program finds no tab.
+    let terminal = world.in_terminal_with(&["claude"], &wiki.dir, WIDE, &[]);
+    let by_hand = world.agent_on(&terminal);
+    by_hand.wait_until_idle();
+    by_hand.start_turn("The word is wren.");
+    by_hand.end_turn();
+    let there = by_hand.conversation();
+    let name = world.unknown_session(&wiki.dir);
+    let output = line(&there).error_says(&name).error_says("Projects/wiki");
+    let process = by_hand.pid().to_string();
+    holds(&output, &name, &there, &process);
+    assert!(!output.stderr.contains("agents-army focus"), "{output}");
+    let result = world.user(&["doctor", "service", "--json"]).json();
+    let mut checks = result["checks"].as_array().unwrap().iter();
+    let found = checks.any(|check| {
+        let text = format!("{} {}", check["text"], check["next"]);
+        let parts = ["worker-shop", &name, "Projects/wiki", &process];
+        check["result"] == "note"
+            && parts.iter().all(|part| text.contains(part))
+            && !text.contains("agents-army focus")
+    });
+    assert!(found, "no note with the process in {result}");
 }

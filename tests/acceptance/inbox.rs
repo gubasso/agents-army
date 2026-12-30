@@ -257,6 +257,34 @@ fn a_number_is_used_once() {
     }
 }
 
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn a_number_of_a_stuck_item_never_comes_back() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let mut last = 0;
+    for _ in 0..3 {
+        captain.wait_for_the_user(Wait::Permission);
+        let stuck = world.wait_for_item("stuck", Some("captain-shop"));
+        world.terminal.tab_of("captain-shop").main().keys("y");
+        let id = id_of(&stuck);
+        wait_for("end of the item", || {
+            item(&world, id).is_none().then_some(())
+        });
+        let number = number_of(id, 'w');
+        assert!(number > last, "{number} after {last}");
+        last = number;
+        world.service.stop();
+        world.start_service();
+    }
+    // The program makes the item of a failure itself.
+    let _ = captain.run_with_stdin(&["event", "swim"], "{}").ok();
+    let failure = world.wait_for_item("stuck", Some("captain-shop"));
+    let number = number_of(id_of(&failure), 'w');
+    assert!(number > last, "{number} after {last}");
+}
+
 // VERIFIES inbox:tabs-split-the-kinds
 #[test]
 fn tabs_split_the_kinds() {

@@ -52,7 +52,12 @@ struct Options {
 }
 
 pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
-    match argv.get(1).map(String::as_str) {
+    // Some programs that start an agent take the words of that agent behind `--`.
+    let first = argv[1..]
+        .iter()
+        .map(String::as_str)
+        .find(|word| *word != "--");
+    match first {
         Some("--version") => {
             println!("{name} 1.4.0");
             return Ok(0);
@@ -137,6 +142,8 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         wake,
         plugin: None,
         kept: VecDeque::new(),
+        stopped: false,
+        refused: Vec::new(),
     };
     let result = agent.live(&options, &input);
     if let Some(before) = before {
@@ -278,6 +285,10 @@ struct Agent {
     plugin: Option<Child>,
     /// The texts that the plugin got, and that the agent did not get yet.
     kept: VecDeque<Value>,
+    /// The user stopped a turn and typed nothing since then.
+    stopped: bool,
+    /// The texts that the agent refused after that.
+    refused: Vec<Value>,
 }
 
 impl Agent {
@@ -399,6 +410,7 @@ impl Agent {
                 io::stdout().flush()?;
             }
             Order::StopPlugin => self.stop_the_plugin()?,
+            Order::RefuseTextsAfterAStop { notices } => self.plan.second_way = Some(notices),
             Order::LongTurns { on } => self.plan.long_turns = on,
             Order::LeaveNotices { on } => self.plan.leaves_notices = on,
             Order::OnNextMessage { argv } => self.next.push_back(argv),
@@ -423,6 +435,9 @@ impl Agent {
             Doing::Starting | Doing::Idle => self.turn(role, text),
             Doing::Working => {
                 self.take(role, text)?;
+                if role == "user" {
+                    self.user_typed()?;
+                }
                 self.do_what_comes_next()
             }
             Doing::WaitingForTheUser => {
@@ -446,7 +461,44 @@ impl Agent {
         self.set(Doing::Working)?;
         let context = self.event("prompt", &json!({ "prompt": text }))?;
         self.take(role, text)?;
-        self.take_context(&context)
+        self.take_context(&context)?;
+        if role == "user" {
+            self.user_typed()?;
+        }
+        Ok(())
+    }
+
+    /// The agent takes texts of the plugin again. The plugin gives each one that it
+    /// refused, unless the session read it already.
+    fn user_typed(&mut self) -> io::Result<()> {
+        if !std::mem::take(&mut self.stopped) || self.refused.is_empty() {
+            return Ok(());
+        }
+        let argv = ["agents-army", "message", "list", "--json"].map(str::to_owned);
+        let list = roles::run(&argv, "");
+        let list: Value = serde_json::from_str(list["stdout"].as_str().unwrap_or_default())?;
+        let messages = list["messages"].as_array().cloned().unwrap_or_default();
+        for line in std::mem::take(&mut self.refused) {
+            let read = |entry: &Value| entry["id"] == line["id"] && entry["delivered"] == true;
+            if !messages.iter().any(read) {
+                self.kept.push_back(line);
+            }
+        }
+        self.give_the_kept()
+    }
+
+    /// The agent refused this text of the plugin, so the plugin sends its notice.
+    fn refuse(&mut self, line: Value) -> io::Result<()> {
+        let first = line["first_line"].as_str().unwrap_or_default();
+        let first = first.trim_end_matches(']').to_owned();
+        let id = line["id"].as_str().unwrap_or_default();
+        let notice =
+            format!("{first}, not shown yet]\nRead it with `agents-army message show {id}`.");
+        self.refused.push(line);
+        if self.plan.second_way == Some(true) {
+            return self.receive("message", &notice);
+        }
+        Ok(())
     }
 
     fn do_what_comes_next(&mut self) -> io::Result<()> {
@@ -491,7 +543,7 @@ impl Agent {
         }
         let wake = self.wake.clone();
         thread::spawn(move || {
-            let result = roles::run(&argv, "");
+            let result = roles::run_in_the_background(&argv);
             if result["code"] == WAKES_UP {
                 let text = result["stdout"].as_str().unwrap_or_default().trim_end();
                 // The agent can have ended.
@@ -545,6 +597,9 @@ impl Agent {
     fn plugin_gets(&mut self, line: Value) -> io::Result<()> {
         self.write(&json!({ "role": "plugin", "text": line.to_string() }))?;
         if line["cut"] != true {
+            if self.stopped {
+                return self.refuse(line);
+            }
             self.kept.push_back(line);
             return self.give_the_kept();
         }
@@ -662,6 +717,7 @@ impl Agent {
                     self.interrupt()?;
                 }
             } else if key == '\x1b' {
+                self.stopped = self.plan.second_way.is_some() && self.state.doing == Doing::Working;
                 self.interrupt()?;
             } else if key == '\r' {
                 let line = std::mem::take(&mut self.typed);

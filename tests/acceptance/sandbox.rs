@@ -3,10 +3,14 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, BRIEF, Output, Service, World, wait_for};
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Output, Service, Way, World, never_within, processes, wait_for,
+};
 
 const PYTHON_FOLDER: &str = "~/.local/share/agents-army/python";
 
@@ -489,4 +493,135 @@ fn closed_rules_fail_only_for_an_agent_that_reads_them() {
         });
         assert!(named, "no `{result}` with {folder} in {output}");
     }
+}
+
+/// The commands `agents-army message wait` that run now, without what starts them.
+fn waits() -> Vec<i32> {
+    let is_one = |argv: &[String]| {
+        let starts = ["--own-processes", "first-process"];
+        let waits = argv.windows(2).any(|two| two == ["message", "wait"]);
+        waits && !argv.iter().any(|word| starts.contains(&word.as_str()))
+    };
+    let all = processes().into_iter();
+    all.filter(|process| is_one(&process.argv))
+        .map(|process| process.pid)
+        .collect()
+}
+
+/// A captain whose one command waits where its agent does not show, and a worker.
+#[track_caller]
+fn waits_unseen(world: &World) -> (Agent, Agent, i32) {
+    world.install_caged_wait();
+    let robin = AgentProfile::new("robin").way(Way::EventOrWait);
+    world.install_agent(&robin.with_waits_in_a_cage());
+    let shop = world.project("shop");
+    let words = [
+        "open",
+        "captain",
+        "--agent",
+        "robin",
+        "--name",
+        "captain-shop",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let captain = world.agent("captain-shop");
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = captain.wait_until_idle();
+    world.wait_for_session("captain-shop", "state", "idle");
+    // The command of the last turn takes the place of each earlier one.
+    let wait = wait_for("one command that waits", || {
+        let ended = world.caged_waits().len();
+        let all = waits();
+        (all.len() == 1 && ended == usize::try_from(captain.turns()).ok()?).then(|| all[0])
+    });
+    (captain, worker, wait)
+}
+
+#[track_caller]
+fn sends(worker: &Agent, text: &str) {
+    let _ = worker.run(&["message", "captain-shop", text]).ok();
+}
+
+// VERIFIES sandbox:commands-work-the-same-inside
+#[test]
+fn a_hidden_agent_gets_its_message() {
+    let world = World::new();
+    let (captain, worker, wait) = waits_unseen(&world);
+    let known = world.caged_waits().len();
+    world.service.stop();
+    world.start_service();
+    never_within(Duration::from_secs(2), "end of the command", || {
+        (waits() != [wait]).then_some(())
+    });
+    assert_eq!(world.caged_waits().len(), known);
+
+    let text = "info: the door is open";
+    sends(&worker, text);
+    let _ = captain.wait_for_message(text);
+    wait_for("output of the command", || {
+        let ended = world.caged_waits();
+        let mut ended = ended.iter();
+        ended
+            .any(|(code, output)| code == "7" && output.contains(text))
+            .then_some(())
+    });
+    assert!(!waits().contains(&wait));
+}
+
+// VERIFIES sandbox:commands-work-the-same-inside
+#[test]
+fn a_hidden_command_ends_with_its_agent() {
+    let world = World::new();
+    let (captain, worker, wait) = waits_unseen(&world);
+    let known = world.caged_waits().len();
+    world.service.stop();
+    captain.kill();
+    never_within(Duration::from_secs(1), "end of the command", || {
+        (waits() != [wait]).then_some(())
+    });
+    // The command looks for the service again only after the next process waits.
+    let earlier = Pid::from_raw(wait).unwrap();
+    kill_process(earlier, Signal::STOP).unwrap();
+    world.start_service();
+    world.wait_for_session("captain-shop", "state", "ended");
+    let _ = world.user(&["resume", "captain-shop"]).ok();
+    let next = world.agent("captain-shop");
+    world.wait_for_session("captain-shop", "state", "idle");
+    let of_the_next = || {
+        let mut all = waits();
+        all.retain(|pid| *pid != wait);
+        all
+    };
+    let new = wait_for("command of the next process", || {
+        let ended = world.caged_waits().len() - known;
+        let all = of_the_next();
+        (all.len() == 1 && ended == usize::try_from(next.turns()).ok()?).then(|| all[0])
+    });
+    kill_process(earlier, Signal::CONT).unwrap();
+    wait_for("end of the earlier command", || {
+        (!waits().contains(&wait)).then_some(())
+    });
+    never_within(Duration::from_secs(1), "end of the new command", || {
+        (of_the_next() != [new]).then_some(())
+    });
+    let text = "info: the door is open";
+    sends(&worker, text);
+    let _ = next.wait_for_message(text);
+
+    let with_the_text = || {
+        let ended = world.caged_waits();
+        let holds = |(_, output): &&(String, String)| output.contains(text);
+        ended.iter().filter(holds).count()
+    };
+    wait_for("output of the new command", || {
+        (with_the_text() == 1).then_some(())
+    });
+    let ended = world.caged_waits();
+    let silent = |(code, output): &&(String, String)| code == "0" && output.is_empty();
+    assert_eq!(
+        ended.len(),
+        ended.iter().filter(silent).count() + 1,
+        "{ended:?}"
+    );
+    assert!(ended.len() > known + 1, "{ended:?}");
 }

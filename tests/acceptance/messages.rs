@@ -1,15 +1,16 @@
 //! The rules of `docs/specs/SPEC-messages.md`.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::process::Signal;
 use serde_json::Value;
 
 use crate::dashboard;
+use crate::handoff::{ready, refresh};
 use crate::support::{
     Agent, AgentProfile, BRIEF, Background, Doing, Output, SOON, WIDE, Wait, Way, World,
-    look_until, marked, never_within, processes, signal, wait_for,
+    look_until, marked, never_within, processes, signal, wait_for, wait_up_to,
 };
 use crate::times;
 
@@ -883,6 +884,105 @@ fn is_not_certain(message: &str) -> bool {
     first.starts_with("[message ") && first.ends_with(", sender not certain]")
 }
 
+/// The heading of a message or an answer, and a line with its time below it.
+#[track_caller]
+fn heading(output: Output, time: &str) -> String {
+    let output = output.ok();
+    let mut lines = output.stdout.lines();
+    let first = lines.next().unwrap_or_default().to_owned();
+    let below = lines.next().unwrap_or_default();
+    let below = below
+        .strip_prefix(time)
+        .and_then(|rest| rest.strip_suffix('.'));
+    let below = below.unwrap_or_else(|| panic!("no line `{time}` in {output}"));
+    let form = below
+        .chars()
+        .map(|sign| if sign.is_ascii_digit() { '0' } else { sign });
+    assert_eq!(form.collect::<String>(), "0000-00-00 00:00", "{output}");
+    first
+}
+
+// VERIFIES messages:sender-is-shown
+#[test]
+fn a_heading_names_the_receiver() {
+    let world = World::new();
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let sent = "Sent on ";
+
+    // A message to the user, which another session reads.
+    let line = "info: the heron sings";
+    let _ = send(&worker, "user", line);
+    let id = newest(&worker, line);
+    let shown = heading(captain.run(&["message", "show", &id]), sent);
+    assert_eq!(
+        shown,
+        format!("[message {id} from worker-shop, worker, to user, not to you]")
+    );
+
+    // An answer.
+    let question = captain.ask("Which bird?");
+    let answer = ["message", "show", &question];
+    for output in [
+        captain.run(&answer),
+        other.run(&answer),
+        world.user(&answer),
+    ] {
+        let output = output.refused();
+        assert_eq!(output.stdout, "", "{output}");
+    }
+    let _ = world.user(&["answer", &question, "1"]).ok();
+    let first = format!("[answer to {question} from the user");
+    for (output, end) in [
+        (captain.run(&answer), "]"),
+        (other.run(&answer), ", to captain-shop, not to you]"),
+        (world.user(&answer), ", to captain-shop]"),
+    ] {
+        assert_eq!(heading(output, "Answered on "), format!("{first}{end}"));
+    }
+
+    // Nobody knows who sent it.
+    let line = "the build is green";
+    let words = ["message", "captain-shop", line];
+    let _ = world.command(&words).with_no_terminal().run().ok();
+    let _ = captain.wait_for_message(line);
+    let id = newest(&captain, line);
+    let shown = heading(other.run(&["message", "show", &id]), sent);
+    let expected = format!("[message {id}, sender not certain, to captain-shop, not to you]");
+    assert_eq!(shown, expected);
+
+    // The sender is no longer the superior.
+    let line = "order: paint the cart";
+    let _ = send(&captain, "worker-shop", line);
+    let _ = worker.wait_for_message(line);
+    worker.wait_until_idle();
+    let id = newest(&worker, line);
+    let _ = world.user(&["move", "worker-shop", "captain-blog"]).ok();
+    let shown = heading(
+        world.agent("worker-shop").run(&["message", "show", &id]),
+        sent,
+    );
+    let expected = format!("[message {id} from captain-shop, captain, your superior then]");
+    assert_eq!(shown, expected);
+
+    // Another generation of the sender.
+    let _ = captain.wait_until_idle();
+    captain.start_turn("Go on in a fresh context.");
+    let _ = ready(&captain, "refresh");
+    let next = refresh(&world, "captain-shop", &captain);
+    let line = "info: the cart is red";
+    let _ = send(&next, "captain-blog", line);
+    let _ = other.wait_for_message(line);
+    let id = newest(&other, line);
+    let shown = heading(other.run(&["message", "show", &id]), sent);
+    assert_eq!(
+        shown,
+        format!("[message {id} from captain-shop, generation 2, captain]")
+    );
+}
+
 // VERIFIES messages:unsure-sender-is-named
 #[test]
 fn unsure_sender_is_named() {
@@ -1380,6 +1480,37 @@ fn order_can_cut_a_turn() {
     let _ = worker.wait_for_message("order: with no plugin");
 }
 
+/// The worker refreshes in the turn that the captain waits for.
+#[track_caller]
+fn worker_goes_on_after_a_refresh(world: &World, captain: &Agent, dir: &Path) {
+    let worker = world.open_under(captain, "worker-heron", "worker", dir);
+    worker.long_turns(true);
+    let idle = "info: worker-heron is idle";
+    let words = [
+        "message",
+        "worker-heron",
+        "--tell-when-idle",
+        "order: the nest",
+    ];
+    let _ = captain.run(&words).ok();
+    let _ = worker.wait_for_message("order: the nest");
+    let _ = ready(&worker, "refresh");
+    let _ = worker.run(&["refresh"]).ok();
+    world.long_turns_from_the_start("claude");
+    worker.end_turn();
+    let next = wait_for("next generation", || {
+        let agent = world.agent("worker-heron");
+        (agent.pid() != worker.pid()).then_some(agent)
+    });
+    let _ = next.wait_until(Doing::Working);
+    never_within(A_MOMENT, "a message about the refresh", || {
+        (count(captain, "info: worker-heron") > 0).then_some(())
+    });
+    next.end_turn();
+    let _ = captain.wait_for_message(idle);
+    assert_eq!(count(captain, "info: worker-heron"), 1);
+}
+
 // VERIFIES messages:idle-is-told-once
 #[test]
 fn idle_is_told_once() {
@@ -1463,6 +1594,18 @@ fn idle_is_told_once() {
     back.end_turn();
     told("info: worker-robin is idle", 2);
 
+    // A refresh is no end either.
+    worker_goes_on_after_a_refresh(&world, &captain, &shop.dir);
+
+    // A sender that is not certain gets neither of the two options.
+    let list = || captain.run(&["message", "list", "--json"]).ok().json();
+    let before = list();
+    for option in ["--tell-when-idle", "--cut"] {
+        let words = ["message", "worker-robin", option, "order: rest"];
+        let _ = world.command(&words).with_no_terminal().run().ends_with(2);
+    }
+    assert_eq!(list(), before);
+
     // Only a session asks for it, and only for another session.
     let known = world.pending();
     let words = ["message", "captain-shop", "--tell-when-idle"];
@@ -1476,6 +1619,341 @@ fn idle_is_told_once() {
     let _ = captain.run(&["message", "captain-shop"]).ends_with(2);
     assert_eq!(world.pending(), known);
     assert_eq!(count(&captain, "info: rest"), 0);
+}
+
+/// A captain asks, with no message, when a session is idle.
+#[track_caller]
+fn asks_for_idle(captain: &Agent, name: &str) {
+    let words = ["message", name, "--tell-when-idle"];
+    let _ = captain.run(&words).ok();
+}
+
+/// This many messages about a session came, and no more in a moment.
+#[track_caller]
+fn hears_of(captain: &Agent, text: &str, times: usize) {
+    wait_for(&format!("`{text}` {times} times"), || {
+        (count(captain, text) == times).then_some(())
+    });
+    never_within(A_MOMENT, "one more message", || {
+        (count(captain, text) != times).then_some(())
+    });
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn the_first_turn_counts_for_the_answer() {
+    let world = World::new();
+    // No event tells the begin of a turn.
+    world.install_agent(&AgentProfile::new("robin").without("prompt"));
+    world.long_turns_from_the_start("robin");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    for (name, asks_early) in [("worker-one", true), ("worker-two", false)] {
+        let of_it = format!("info: {name}");
+        let words = [
+            "open", "worker", &dir, "--new", "--name", name, "--agent", "robin", "--brief", "-",
+        ];
+        let opening = world.hold_the_next_opening(true);
+        let run = captain.start(&words, BRIEF);
+        opening.wait_until_it_starts();
+        if asks_early {
+            asks_for_idle(&captain, name);
+            hears_of(&captain, &of_it, 0);
+        }
+        opening.go_on();
+        let _ = run.wait().ok();
+        if !asks_early {
+            asks_for_idle(&captain, name);
+        }
+        let worker = world.agent(name);
+        let _ = worker.wait_until(Doing::Working);
+        hears_of(&captain, &of_it, 0);
+        worker.end_turn();
+        hears_of(&captain, &format!("{of_it} is idle"), 1);
+        worker.start_turn("Go on.");
+        worker.end_turn();
+        hears_of(&captain, &of_it, 1);
+    }
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_start_with_no_turn_gives_the_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    worker.end();
+    world.wait_for_session("worker-shop", "state", "ended");
+    let opening = world.hold_the_next_opening(true);
+    let resume = world.command(&["resume", "worker-shop"]).start();
+    opening.wait_until_it_starts();
+    asks_for_idle(&captain, "worker-shop");
+    hears_of(&captain, "info: worker-shop", 0);
+    opening.go_on();
+    let _ = resume.wait().ok();
+    hears_of(&captain, "info: worker-shop is idle", 1);
+    assert_eq!(count(&captain, "info: worker-shop"), 1);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn an_unknown_state_answers_at_the_next_end() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("turn_ended"));
+    let silent = AgentProfile::new("owl").without_its_settings();
+    world.install_agent(&silent.without("conversation"));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+
+    // Nothing tells the end of a turn here, so only the end of the agent counts.
+    let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
+    asks_for_idle(&captain, "worker-robin");
+    robin.start_turn("Go on.");
+    robin.end_turn();
+    hears_of(&captain, "info: worker-robin", 0);
+    robin.kill();
+    hears_of(&captain, "info: worker-robin ended", 1);
+
+    // No event came until now, and the next one tells the end of a turn.
+    let owl = open_with(&world, &captain, "worker-owl", "owl", &shop.dir);
+    asks_for_idle(&captain, "worker-owl");
+    hears_of(&captain, "info: worker-owl", 0);
+    let id = owl.conversation();
+    let input = format!(r#"{{ "hook": "on_stop", "session_id": "{id}" }}"#);
+    let _ = owl.run_with_stdin(&["event", "turn_ended"], &input).ok();
+    hears_of(&captain, "info: worker-owl is idle", 1);
+}
+
+/// During the start of a command, the captain asks when the session is idle. Then
+/// the agent fails.
+#[track_caller]
+fn asks_in_a_failed_start(world: &World, captain: &Agent, name: &str, words: &[&str]) {
+    let opening = world.hold_the_next_opening(true);
+    let run = world.command(words).start();
+    opening.wait_until_it_starts();
+    asks_for_idle(captain, name);
+    hears_of(captain, &format!("info: {name}"), 0);
+    world.program_fails("claude", "Please log in");
+    opening.go_on();
+    let output = run.wait();
+    assert_ne!(output.code, 0, "{output}");
+}
+
+/// The answer to the question in a failed start comes once.
+#[track_caller]
+fn tells_of_a_failed_start(world: &World, captain: &Agent, name: &str, words: &[&str]) {
+    asks_in_a_failed_start(world, captain, name, words);
+    hears_of(captain, &format!("info: {name} ended"), 1);
+    world.program_works("claude");
+}
+
+/// One answer comes. It has the name of the request, and also the name that the
+/// session has now when it is another one.
+#[track_caller]
+fn hears_both_names(world: &World, captain: &Agent, asked: &str, earlier: &str) {
+    let one = format!("info: {asked} ended");
+    let both = format!("info: {asked}, now {earlier}, ended");
+    let names = world.session_names();
+    let is_listed = |name: &str| names.iter().any(|listed| listed == name);
+    let answers = || {
+        // The list can lack an agent with no rank that ended.
+        let one = if is_listed(earlier) {
+            0
+        } else {
+            count(captain, &one)
+        };
+        let both = if is_listed(asked) {
+            0
+        } else {
+            count(captain, &both)
+        };
+        one + both
+    };
+    wait_for("answer", || (answers() == 1).then_some(()));
+    hears_of(captain, &format!("info: {asked}"), 1);
+    hears_of(captain, &format!("info: {earlier}"), 0);
+}
+
+/// The session comes back, or another one has its name now. No second answer
+/// comes at the end of its turn.
+#[track_caller]
+fn hears_no_more(world: &World, captain: &Agent, name: &str, words: &[&str]) {
+    let _ = world.user(words).ok();
+    world.wait_for_session(name, "state", "idle");
+    let agent = world.agent(name);
+    agent.start_turn("Go on.");
+    agent.end_turn();
+    world.wait_for_session(name, "state", "idle");
+    hears_of(captain, &format!("info: {name}"), 1);
+}
+
+/// A captain, and its idle worker `worker-shop`.
+#[track_caller]
+fn captain_and_worker(world: &World) -> (Agent, Agent) {
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    (captain, worker)
+}
+
+const RESUME: [&str; 2] = ["resume", "worker-shop"];
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_opening_is_told_as_an_end() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = [
+        "open",
+        "worker",
+        &dir,
+        "--new",
+        "--name",
+        "worker-shop",
+        "--superior",
+        "captain-shop",
+    ];
+    tells_of_a_failed_start(&world, &captain, "worker-shop", &words);
+    assert_eq!(world.session_names(), ["captain-shop"]);
+    hears_no_more(&world, &captain, "worker-shop", &words);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_resume_is_told_as_an_end() {
+    let world = World::new();
+    let (captain, worker) = captain_and_worker(&world);
+    worker.end();
+    world.wait_for_session("worker-shop", "state", "ended");
+    tells_of_a_failed_start(&world, &captain, "worker-shop", &RESUME);
+    hears_no_more(&world, &captain, "worker-shop", &RESUME);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_restart_is_told_as_an_end() {
+    let world = World::new();
+    let (captain, _) = captain_and_worker(&world);
+    let words = ["restart", "worker-shop"];
+    tells_of_a_failed_start(&world, &captain, "worker-shop", &words);
+    hears_no_more(&world, &captain, "worker-shop", &RESUME);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_promotion_is_told_as_an_end() {
+    let world = World::new();
+    let (captain, _) = captain_and_worker(&world);
+    let words = ["promote", "worker-shop", "lieutenant"];
+    tells_of_a_failed_start(&world, &captain, "worker-shop", &words);
+    hears_no_more(&world, &captain, "worker-shop", &RESUME);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_adoption_is_told_as_an_end() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let tab = world.in_lark(&blog.dir, &["claude"]);
+    let agent = world.agent_on(tab.main());
+    let _ = agent.wait_until_idle();
+    agent.start_turn("Look at the door.");
+    agent.end_turn();
+    let unknown = world.unknown_session(&blog.dir);
+    world.wait_for_session(&unknown, "state", "idle");
+    let words = ["adopt", &unknown, "worker", "--name", "worker-blog"];
+    asks_in_a_failed_start(&world, &captain, "worker-blog", &words);
+    hears_both_names(&world, &captain, "worker-blog", &unknown);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_promotion_can_tell_two_names() {
+    let world = World::new();
+    let (captain, _) = captain_and_worker(&world);
+    let words = ["promote", "worker-shop", "lieutenant"];
+    let words = [&words[..], &["--name", "lieutenant-shop"]].concat();
+    asks_in_a_failed_start(&world, &captain, "lieutenant-shop", &words);
+    hears_both_names(&world, &captain, "lieutenant-shop", "worker-shop");
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_failed_refresh_is_told_as_an_end() {
+    let world = World::new();
+    let (captain, worker) = captain_and_worker(&world);
+    worker.start_turn("Go on in a fresh context.");
+    let _ = ready(&worker, "refresh");
+    let _ = worker.run(&["refresh"]).ok();
+    asks_for_idle(&captain, "worker-shop");
+    world.program_fails("claude", "Please log in");
+    worker.end_turn();
+    hears_of(&captain, "info: worker-shop ended", 1);
+    world.program_works("claude");
+    hears_no_more(&world, &captain, "worker-shop", &RESUME);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_refresh_that_waits_gives_the_answer() {
+    let world = World::new();
+    let (captain, worker) = captain_and_worker(&world);
+    worker.start_turn("Go on in a fresh context.");
+    let _ = ready(&worker, "refresh");
+    let _ = worker.run(&["refresh"]).ok();
+    asks_for_idle(&captain, "worker-shop");
+    // The unsent text stops the refresh, and the agent runs on with no turn.
+    let tab = world.terminal.tab_of("worker-shop");
+    tab.main().keys("please also check");
+    let _ = tab.main().shows("please also check");
+    hears_of(&captain, "info: worker-shop", 0);
+    worker.end_turn();
+    hears_of(&captain, "info: worker-shop is idle", 1);
+    assert!(worker.runs());
+
+    // The refresh goes on, and its new process gives no second answer.
+    tab.main().keys("\x15");
+    wait_for("next generation", || {
+        (world.session("worker-shop")["generation"] == 2).then_some(())
+    });
+    world.wait_for_session("worker-shop", "state", "idle");
+    hears_of(&captain, "info: worker-shop", 1);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn a_missing_report_is_no_failed_start() {
+    let world = World::new();
+    // The hook at the start gives the rules, so its report has to come.
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin.without_its_settings());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let words = [
+        "open",
+        "worker",
+        "--new",
+        "--name",
+        "worker-robin",
+        "--agent",
+        "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).refused();
+    assert_eq!(world.session("worker-robin")["state"], "starting");
+    asks_for_idle(&captain, "worker-robin");
+    hears_of(&captain, "info: worker-robin", 0);
+    // The agent ends before its report, so now the start failed.
+    world.agent("worker-robin").kill();
+    hears_of(&captain, "info: worker-robin ended", 1);
 }
 
 /// The stuck item of a text that waits for this session, with these words.
@@ -1588,6 +2066,90 @@ fn a_stopped_turn_is_no_pause() {
     assert!(doctor.lines().any(|line| line.contains(known)), "{doctor}");
 }
 
+const TYPE_A_TEXT: &str = "type one text in this session";
+
+/// The agent refuses each text of its plugin after Esc, and takes one notice.
+// VERIFIES messages:idle-session-wakes-up
+#[test]
+fn a_notice_that_the_user_stopped_comes_once() {
+    let world = World::new();
+    let profile = AgentProfile::new("robin")
+        .way(Way::Plugin)
+        .with_stops(false);
+    let (captain, worker) = with_a_plugin(&world, &profile);
+    worker.refuses_texts_after_a_stop(true);
+    worker.leaves_notices(true);
+    stops_the_turn(&world, "worker-robin", &worker);
+    worker.long_turns(true);
+    let notice_of = |line: &str| {
+        let _ = send(&captain, "worker-robin", line);
+        let id = newest(&captain, line);
+        wait_for("notice", || {
+            let mut notices = worker.notices().into_iter();
+            notices.find(|notice| notice.contains(&id))
+        });
+        world.wait_for_session("worker-robin", "state", "working");
+        id
+    };
+
+    // The turn of the notice runs, so nothing waits for the user.
+    let first = notice_of("info: the bell is blue");
+    never_within(A_MOMENT, "an item", || world.pending().pop());
+    world.terminal.tab_of("worker-robin").main().keys("\x1b");
+    worker.wait_until_idle();
+    waits_for_a_text(&world, "worker-robin", TYPE_A_TEXT, &[&first]);
+    let known = (worker.plugin_lines().len(), worker.turns());
+    never_within(A_MOMENT, "the same text again", || {
+        ((worker.plugin_lines().len(), worker.turns()) != known).then_some(())
+    });
+
+    // The next message is a new one, and the session reads it.
+    let second = notice_of("info: the bell is small");
+    let shown = worker.run(&["message", "show", &second]).ok().stdout;
+    holds_the_text(&shown, "info: the bell is small");
+    worker.end_turn();
+    world.wait_for_session("worker-robin", "state", "idle");
+    waits_for_a_text(&world, "worker-robin", TYPE_A_TEXT, &[&first]);
+    let items = world.pending();
+    assert!(
+        !items
+            .iter()
+            .any(|item| item["title"].as_str().unwrap().contains(&second))
+    );
+
+    types(&world, "worker-robin", "Go on.");
+    let _ = worker.wait_for_message("the bell is blue");
+    worker.end_turn();
+    no_item_waits(&world);
+    assert_eq!(count(&worker, "the bell is blue"), 1);
+    assert_eq!(count(&worker, "the bell is small"), 0);
+}
+
+/// The agent takes no notice either, and tells it to nobody.
+// VERIFIES messages:idle-session-wakes-up
+#[test]
+fn a_refused_notice_is_an_item() {
+    let world = World::new();
+    let profile = AgentProfile::new("robin")
+        .way(Way::Plugin)
+        .with_stops(false);
+    let (captain, worker) = with_a_plugin(&world, &profile);
+    worker.refuses_texts_after_a_stop(false);
+    stops_the_turn(&world, "worker-robin", &worker);
+    let turns = worker.turns();
+    let _ = send(&captain, "worker-robin", "info: the bell is blue");
+    let id = newest(&captain, "info: the bell is blue");
+    // The notice has 20 seconds to arrive.
+    wait_up_to(Duration::from_secs(40), "an item", || world.pending().pop());
+    waits_for_a_text(&world, "worker-robin", TYPE_A_TEXT, &[&id]);
+    let _ = captain.run(&["message", "list"]).ok().says(TYPE_A_TEXT);
+    assert_eq!(worker.turns(), turns);
+    types(&world, "worker-robin", "Go on.");
+    let _ = worker.wait_for_message("the bell is blue");
+    no_item_waits(&world);
+    assert_eq!(count(&worker, "the bell is blue"), 1);
+}
+
 /// The answer of an event takes only a number of bytes.
 // VERIFIES messages:message-arrives-once
 #[test]
@@ -1647,6 +2209,84 @@ fn an_answer_holds_whole_texts_or_a_start() {
     }
 }
 
+/// The agent can still give an earlier notice itself, for a number of seconds.
+// VERIFIES messages:message-arrives-once
+#[test]
+fn a_new_process_first_waits_for_the_old_notice() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").way(Way::EventOrCommand);
+    world.install_agent(&robin.with_an_interval(5));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
+    world.wait_for_session("worker-robin", "state", "idle");
+    worker.leaves_notices(true);
+    let line = "info: the bell is blue";
+    let _ = send(&captain, "worker-robin", line);
+    let id = newest(&captain, line);
+    let notices = || {
+        let mut queued = world.queued();
+        queued.retain(|notice| notice.contains(&id));
+        queued.len()
+    };
+    wait_for("first notice", || (notices() == 1).then_some(()));
+    worker.wait_until_idle();
+    world.wait_for_session("worker-robin", "state", "idle");
+    worker.kill();
+    world.wait_for_session("worker-robin", "state", "ended");
+    // The interval runs from the start of the new process, which comes later.
+    let before = Instant::now();
+    let _ = captain.run(&["resume", "worker-robin"]).ok();
+    let time = wait_up_to(Duration::from_secs(40), "second notice", || {
+        (notices() > 1).then(|| before.elapsed())
+    });
+    assert!(time >= Duration::from_secs(5), "{time:?}");
+    let _ = world.agent("worker-robin").wait_for_message(line);
+    assert_eq!(notices(), 2);
+}
+
+/// This profile has no way beside the plugin.
+// VERIFIES messages:message-never-answers-a-prompt
+#[test]
+fn only_the_plugin_brings_a_text() {
+    let world = World::new();
+    let profile = AgentProfile::new("robin").way(Way::OnlyPlugin);
+    let (captain, worker) = with_a_plugin(&world, &profile);
+    let _ = send(&captain, "worker-robin", "info: the bell is blue");
+    let _ = worker.wait_for_message("the bell is blue");
+    worker.wait_until_idle();
+
+    worker.stop_plugin();
+    let line = "info: the bell is small";
+    let _ = send(&captain, "worker-robin", line);
+    worker.start_turn("Go on.");
+    worker.end_turn();
+    never_within(A_MOMENT, "a text with an event", || {
+        (count(&worker, line) > 0).then_some(())
+    });
+    let id = newest(&worker, line);
+    let shown = worker.run(&["message", "show", &id]).ok().stdout;
+    holds_the_text(&shown, line);
+    assert_eq!(entry_with(&captain, line)["delivered"], true);
+}
+
+// VERIFIES messages:idle-session-wakes-up
+#[test]
+fn a_terminal_with_no_title_holds_no_text_back() {
+    let world = World::new();
+    world.script_the_actions();
+    world.install_agent(&AgentProfile::new("robin").way(Way::EventOrCommand));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
+    world.wait_for_session("worker-robin", "state", "idle");
+    world.before_the_action("lark-list", "exit 3\n");
+    let line = "order: with no title";
+    let _ = send(&captain, "worker-robin", line);
+    let _ = worker.wait_for_message(line);
+    no_item_waits(&world);
+}
+
 // VERIFIES messages:idle-session-wakes-up
 #[test]
 fn another_conversation_gets_no_text() {
@@ -1674,6 +2314,10 @@ fn another_conversation_gets_no_text() {
         let _ = worker.wait_for_message(line);
         worker.wait_until_idle();
         world.wait_for_session("worker-robin", "state", "idle");
+        let doctor = world.user(&["doctor", "agents"]).stdout;
+        let mut lines = doctor.lines();
+        let is_off = lines.any(|line| line.contains("worker-robin") && line.contains("title"));
+        assert_eq!(is_off, !title.ends_with("..."), "`{title}`: {doctor}");
     }
     no_item_waits(&world);
 

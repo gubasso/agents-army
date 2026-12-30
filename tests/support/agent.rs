@@ -35,6 +35,8 @@ pub enum Way {
     /// Through a plugin of the agent, which runs `agents-army message wait --json`
     /// and can end a turn. While it does not run, with the answer to an event.
     Plugin,
+    /// Only through the plugin of [`Way::Plugin`]. No event carries a message.
+    OnlyPlugin,
     /// Never by itself. The session reads each message with
     /// `agents-army message show`.
     OnlyShow,
@@ -53,6 +55,9 @@ const RESUME_WITH_A_TURN: &str = "resume = [\"--resume={conversation}\", \"--nam
 /// The same two, where the hook at the start of the agent gives the rules.
 const START_WITH_THE_HOOK: &str = "start = [\"--name={name}\", \"--\", \"{message}\"]\n";
 const RESUME_WITH_THE_HOOK: &str = "resume = [\"--resume={conversation}\", \"--name={name}\"]\n";
+
+/// The start where the hook gives the rules, and the plugin the first message.
+const START_WITH_BOTH: &str = "start = [\"--id={conversation}\", \"--name={name}\"]\n";
 
 /// The start with an id of the program, where the plugin gives the first message.
 const START_WITH_AN_ID: &str =
@@ -73,6 +78,8 @@ live = { alive = "yes" }
 pub struct AgentProfile {
     pub name: String,
     way: Way,
+    /// The command that waits in the background for [`Way::EventOrWait`].
+    wait: &'static str,
     start: &'static str,
     resume: &'static str,
     lacks: Vec<String>,
@@ -83,6 +90,10 @@ pub struct AgentProfile {
     after_stop: &'static str,
     /// The field `message.longest`.
     longest: Option<u32>,
+    /// The field `message.variables`.
+    variables: &'static [&'static str],
+    /// The field `message.interval`.
+    interval: Option<u32>,
     /// The field `message.notice`, or an empty text.
     notice: &'static str,
     tokens_in_two_fields: bool,
@@ -116,6 +127,8 @@ impl AgentProfile {
         Self {
             name: name.to_owned(),
             way: Way::Command,
+            // The agent wakes up only after this exit code.
+            wait: "agents-army message wait --exit-code 7",
             start: START,
             resume: RESUME,
             lacks: Vec::new(),
@@ -123,6 +136,8 @@ impl AgentProfile {
             more_events: Vec::new(),
             after_stop: "",
             longest: None,
+            variables: &[],
+            interval: None,
             notice: "",
             tokens_in_two_fields: false,
             path_in_two_fields: false,
@@ -163,6 +178,25 @@ impl AgentProfile {
     pub const fn with_an_id_and_a_plugin(mut self) -> Self {
         self.start = START_WITH_AN_ID;
         self.way = Way::Plugin;
+        self
+    }
+
+    /// The answer to `started` gives the rules, and the plugin gives the first
+    /// message.
+    #[must_use]
+    pub const fn with_rules_from_its_hook_and_a_plugin(mut self) -> Self {
+        self.start = START_WITH_BOTH;
+        self.resume = RESUME_WITH_THE_HOOK;
+        self.way = Way::Plugin;
+        self
+    }
+
+    /// With [`Way::EventOrWait`]: `agents-army message wait` runs in a sandbox with
+    /// a list of processes of its own, where the agent does not show. It needs
+    /// [`World::install_caged_wait`](super::World::install_caged_wait).
+    #[must_use]
+    pub const fn with_waits_in_a_cage(mut self) -> Self {
+        self.wait = "caged-wait";
         self
     }
 
@@ -239,6 +273,21 @@ impl AgentProfile {
         self
     }
 
+    /// `<agent> queue` gets these variables as they were at the start of the agent.
+    /// It needs a way with this command.
+    #[must_use]
+    pub const fn with_variables(mut self, names: &'static [&'static str]) -> Self {
+        self.variables = names;
+        self
+    }
+
+    /// The agent looks for a new text of `<agent> queue` in this number of seconds.
+    #[must_use]
+    pub const fn with_an_interval(mut self, seconds: u32) -> Self {
+        self.interval = Some(seconds);
+        self
+    }
+
     /// The user possibly did not type an entry that starts with one of these
     /// texts. A `*` stands for any text inside one line.
     #[must_use]
@@ -302,17 +351,19 @@ impl AgentProfile {
             .collect();
         if self.way == Way::EventOrWait {
             for own in ["on_start_wait", "on_stop_wait"] {
-                // The agent wakes up only after this exit code.
-                let command = "agents-army message wait --exit-code 7".to_owned();
-                settings.insert(own, command);
+                settings.insert(own, self.wait.to_owned());
             }
         }
-        if self.way == Way::Plugin {
+        if self.has_a_plugin() {
             let command = "agents-army message wait --json".to_owned();
             settings.insert("plugin", command);
         }
         self.settings_installed
             .then(|| serde_json::to_string_pretty(&settings).unwrap_or_default())
+    }
+
+    const fn has_a_plugin(&self) -> bool {
+        matches!(self.way, Way::Plugin | Way::OnlyPlugin)
     }
 
     /// The table that tells how to read the files of a conversation.
@@ -360,12 +411,19 @@ impl AgentProfile {
             Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
             Way::OnlyShow => "",
             Way::Plugin => "way = \"event\"\nown_words = \"plugin\"\n",
+            Way::OnlyPlugin => "way = \"plugin\"\nown_words = \"plugin\"\n",
             Way::Terminal => "way = \"terminal\"\n",
         };
         if matches!(self.way, Way::Command | Way::EventOrCommand) {
             text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";
+            if !self.variables.is_empty() {
+                let _ = writeln!(text, "variables = {:?}", self.variables);
+            }
+            if let Some(seconds) = self.interval {
+                let _ = writeln!(text, "interval = {seconds}");
+            }
         }
-        if self.way == Way::Plugin && self.has("message.cut") {
+        if self.has_a_plugin() && self.has("message.cut") {
             text += "cut = true\n";
         }
         text += self.after_stop;
@@ -377,7 +435,7 @@ impl AgentProfile {
         for (event, _) in self.events() {
             match event {
                 // A text that waits there goes to the plugin, which starts too.
-                "started" if self.way == Way::Plugin => {}
+                "started" if self.has_a_plugin() && self.start != START_WITH_BOTH => {}
                 "started" | "prompt" | "step" | "compacted" => {
                     let _ = writeln!(text, "{event} = '{{ \"context\": \"{{message}}\" }}'");
                 }
@@ -394,12 +452,15 @@ impl AgentProfile {
     fn tools_table(&self) -> String {
         let mut text = String::new();
         if self.has("tool") {
-            text += "\n[tools]\nedit = [\"write_file\", \"edit_file\"]\nmenu = [\"ask_user\"]\n";
-            text += if self.path_in_two_fields {
-                "path = [\"input.target\", \"input.path\"]\n"
-            } else {
-                "path = \"input.path\"\n"
-            };
+            text += "\n[tools]\nmenu = [\"ask_user\"]\n";
+            if self.has("tools.edit") {
+                text += "edit = [\"write_file\", \"edit_file\"]\n";
+                text += if self.path_in_two_fields {
+                    "path = [\"input.target\", \"input.path\"]\n"
+                } else {
+                    "path = \"input.path\"\n"
+                };
+            }
             text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
         }
         text
@@ -850,6 +911,15 @@ impl Agent {
     #[track_caller]
     pub fn holds_texts(&self, on: bool) {
         self.fake.order(Order::HoldTexts { on });
+    }
+
+    /// From now on, the agent refuses each text of its plugin after the key Esc,
+    /// until the user types something. The plugin then starts a turn with one notice
+    /// of each text, and gives the text itself after the user typed. Without
+    /// `notices`, the agent drops each notice too, and tells it to nobody.
+    #[track_caller]
+    pub fn refuses_texts_after_a_stop(&self, notices: bool) {
+        self.fake.order(Order::RefuseTextsAfterAStop { notices });
     }
 
     /// The user opens this conversation, or a new one, between two turns. No event

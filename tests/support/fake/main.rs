@@ -70,7 +70,9 @@ fn play() -> io::Result<i32> {
     let name = program
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    if name == "fake-program" {
+    // A fake that isolates a command starts its own file for the first process.
+    let is_first = argv.get(1).is_some_and(|word| word == "first-process");
+    if name == "fake-program" || is_first {
         // Its error goes to the output of the test, so it needs the words.
         return in_a_namespace(&argv).map_err(|error| {
             let words: Vec<_> = argv.iter().map(|word| word.to_string_lossy()).collect();

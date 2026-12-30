@@ -98,8 +98,29 @@ fn coordinators_delegate() {
         assert!(text.contains(word), "no `{word}` in {doctor}");
     }
 
+    a_profile_without_edit_tools_denies_none(&world);
     the_first_field_with_a_path_counts(&world);
     the_user_allows_edits();
+}
+
+/// The agent reports each tool, but its profile names none that edits a file.
+#[track_caller]
+fn a_profile_without_edit_tools_denies_none(world: &World) {
+    world.install_agent(&AgentProfile::new("owl").without("tools.edit"));
+    world.configure("[ranks.captain]\nagent = \"owl\"\n");
+    let forum = world.project("forum");
+    let captain = world.open("captain-forum", "captain", &forum.dir);
+    assert_eq!(captain.program(), "owl");
+    assert!(captain.rules().contains("Do no task yourself"));
+    let file = forum.dir.join("README.md");
+    captain.start_turn("Correct the first page.");
+    assert_eq!(captain.edit_file(&file, "Another text.\n"), None);
+    captain.end_turn();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Another text.\n");
+    let doctor = world.user(&["doctor", "agents"]);
+    let mut lines = doctor.stdout.lines();
+    let named = lines.any(|line| line.contains("owl") && line.contains("tools.edit"));
+    assert!(named, "{doctor}");
 }
 
 /// The profile names two fields for the path of an edited file.

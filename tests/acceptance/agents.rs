@@ -1,7 +1,7 @@
 //! The acceptance tests of `SPEC-agents.md`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -499,6 +499,156 @@ fn session_gets_the_rules_of_its_rank() {
     let _ = has_the_rules(&world.agent("worker-one"), of_lieutenant, later);
 }
 
+const ONLY_THESE: &str = "Only these rules of `agents-army` count now. Its earlier ones in this \
+    conversation no longer count, also one that is missing here. Rules from elsewhere, such as \
+    an `AGENTS.md`, stay.";
+const WHEN_CUT: &str = "If a notice says that this text was cut, run `agents-army whoami --rules` \
+    before anything else.";
+
+/// The newest text with the rules that a hook gave.
+#[track_caller]
+fn rules_of_the_hook(agent: &Agent) -> String {
+    wait_for("rules of the hook", || {
+        let mut known = agent.context().into_iter();
+        known.rfind(|entry| entry.text.contains(ONLY_THESE))
+    })
+    .text
+}
+
+// VERIFIES agents:session-gets-the-rules-of-its-rank
+#[test]
+fn a_hook_gives_the_present_rules() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
+    let file = "~/.config/agents-army/rules/mine.toml";
+    let rule = "Paint the button blue.";
+    let other = "Drink some water.";
+    let text = format!("[drink-water]\ntext = \"{other}\"\n\n[paint-it]\ntext = \"{rule}\"\n");
+    world.write(file, &text);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let first = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
+    let given = |agent: &Agent| {
+        let text = rules_of_the_hook(agent);
+        let lines: Vec<&str> = text.lines().take(2).collect();
+        assert_eq!(lines, [ONLY_THESE, WHEN_CUT]);
+        assert!(text.contains(other), "{text}");
+        text
+    };
+    assert!(given(&first).contains(rule));
+
+    // The user turns the rule off, and the same conversation goes on.
+    world.write(file, &format!("{text}off = true\n"));
+    first.start_turn("Go on.");
+    first.end_turn();
+    let _ = captain.run(&["restart", "worker-robin"]).ok();
+    world.wait_for_session("worker-robin", "state", "idle");
+    let next = world.agent("worker-robin");
+    assert_eq!(next.conversation(), first.conversation());
+    assert!(!given(&next).contains(rule));
+    let printed = next.run(&["whoami", "--rules"]).ok().stdout;
+    let cut = "If a notice says that this output was cut, read the rest before anything else.";
+    let lines: Vec<&str> = printed.lines().take(2).collect();
+    assert_eq!(lines, [ONLY_THESE, cut]);
+    assert!(!printed.contains(rule), "{printed}");
+}
+
+/// A host with a rule that no answer of the hook of `robin` can take.
+fn with_a_long_rule(profile: AgentProfile) -> World {
+    let world = World::new();
+    world.install_agent(&profile.with_a_longest_text(LONGEST));
+    let rule = format!("{}{LAST_WORDS}", "Look at each door. ".repeat(300));
+    let text = format!("[look-at-it]\ntext = \"{rule}\"\n");
+    world.write("~/.config/agents-army/rules/mine.toml", &text);
+    world
+}
+
+const LONGEST: u32 = 4000;
+const LAST_WORDS: &str = "Then paint the last one.";
+
+// VERIFIES agents:session-gets-the-rules-of-its-rank
+#[test]
+fn long_rules_come_before_the_first_message() {
+    let world = with_a_long_rule(AgentProfile::new("robin").with_rules_from_its_hook());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let worker = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
+    let text = rules_of_the_hook(&worker);
+    assert!(
+        text.len() <= usize::try_from(LONGEST).unwrap(),
+        "{} bytes",
+        text.len()
+    );
+    assert!(!text.contains(LAST_WORDS));
+    let first = text.lines().next().unwrap();
+    assert!(first.contains("agents-army whoami --rules"), "{first}");
+    assert!(
+        first.contains(|letter: char| letter.is_ascii_digit()),
+        "{first}"
+    );
+    assert_eq!(text.lines().nth(1), Some(ONLY_THESE));
+
+    // The agent read the notice of its first message and tried to show it.
+    let notice = worker.notices().remove(0);
+    let id = notice.split(' ').nth(1).unwrap().to_owned();
+    let words = ["message", "show", &id];
+    let _ = worker
+        .run(&words)
+        .refused()
+        .error_says("agents-army whoami --rules");
+    assert!(
+        !worker
+            .context()
+            .iter()
+            .any(|entry| entry.text.contains("Do the work."))
+    );
+    let _ = worker.run(&["whoami", "--rules"]).ok().says(LAST_WORDS);
+    let _ = worker.run(&words).ok().says("Do the work.");
+}
+
+// VERIFIES agents:session-gets-the-rules-of-its-rank
+#[test]
+fn a_plugin_waits_for_long_rules() {
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook_and_a_plugin();
+    let world = with_a_long_rule(robin);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let worker = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
+    let first = wait_for("text of the plugin", || {
+        worker.plugin_lines().into_iter().next()
+    });
+    let text = first["text"].as_str().unwrap();
+    assert!(text.contains("agents-army whoami --rules"), "{text}");
+    let has_the_brief = || {
+        let mut lines = worker.plugin_lines().into_iter();
+        lines.find(|line| line["text"].as_str().unwrap().contains("Do the work."))
+    };
+    never_within(Duration::from_secs(1), "the first message", has_the_brief);
+    let _ = worker.run(&["whoami", "--rules"]).ok().says(LAST_WORDS);
+    let _ = wait_for("first message", has_the_brief);
+}
+
+// VERIFIES agents:session-gets-the-rules-of-its-rank
+#[test]
+fn a_resumed_agent_gets_only_the_fixed_text() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").with_a_first_turn();
+    world.install_agent(&robin);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let more = ["--agent", "robin"];
+    let worker = open_with(&world, &captain, "worker-robin", &shop.dir, &more);
+    worker.kill();
+    world.wait_for_session("worker-robin", "state", "ended");
+    let _ = captain.run(&["resume", "worker-robin"]).ok();
+    let back = world.agent("worker-robin");
+    let fixed = "Your session is open again. Wait for the next message.";
+    assert_eq!(back.argv().last().map(String::as_str), Some(fixed));
+}
+
 // VERIFIES agents:command-works-without-an-event
 #[test]
 fn command_works_without_an_event() {
@@ -624,6 +774,38 @@ fn gap_is_stated() {
     assert_eq!(world.session("worker-wren")["state"], "unknown");
 }
 
+// VERIFIES agents:gap-is-stated
+#[test]
+fn a_gap_of_a_field_is_stated() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin"));
+    let plugin = |name: &str| AgentProfile::new(name).way(Way::Plugin);
+    world.install_agent(&plugin("wren").without("message.cut"));
+    world.install_agent(&plugin("crane"));
+    // A line about an agent comes only while something uses it.
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for name in ["robin", "wren", "crane"] {
+        let session = format!("worker-{name}");
+        let _ = open_with(&world, &captain, &session, &shop.dir, &["--agent", name]);
+    }
+    let states = |agent: &str, field: &str| {
+        let field = field.replace('_', " ");
+        let gaps = gaps(&world, agent);
+        (gaps.iter().any(|line| line.contains(&field)), gaps)
+    };
+    for (agent, field, wanted) in [
+        ("robin", "message.own_words", true),
+        ("robin", "status.args", true),
+        ("wren", "message.cut", true),
+        ("wren", "message.own_words", false),
+        ("crane", "message.cut", false),
+    ] {
+        let (states, gaps) = states(agent, field);
+        assert_eq!(states, wanted, "`{field}` in {gaps:?}");
+    }
+}
+
 // VERIFIES agents:event-counts-for-its-own-session
 #[test]
 fn event_counts_for_its_own_session() {
@@ -652,6 +834,57 @@ fn event_counts_for_its_own_session() {
     assert_eq!(again.conversation(), conversation);
     event_of_another_agent_never_counts();
     event_below_a_launcher_counts();
+}
+
+// VERIFIES agents:event-counts-for-its-own-session
+#[test]
+fn a_second_start_changes_no_variable() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").way(Way::EventOrCommand);
+    world.install_agent(&robin.with_variables(&["CART_COLOR", "CART_SIZE"]));
+    // Only the agent has the variable, and not the command that gives a notice.
+    world.install_shell_program(
+        "robin-start",
+        "if [ \"$1\" != queue ]; then export CART_COLOR=red; fi\nexec robin \"$@\"\n",
+    );
+    world.enable_agent("robin", &["robin-start"], "robin");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = open_with(
+        &world,
+        &captain,
+        "worker-robin",
+        &shop.dir,
+        &["--agent", "robin"],
+    );
+    let gets = |line: &str| {
+        world.wait_for_session("worker-robin", "state", "idle");
+        let known = world.queued().len();
+        let _ = captain.run(&["message", "worker-robin", line]).ok();
+        let _ = worker.wait_for_message(line);
+        let _ = worker.wait_until_idle();
+        for (variable, value) in [("CART_COLOR", Some("red")), ("CART_SIZE", None)] {
+            let values = world.queued_with(variable).split_off(known);
+            assert!(!values.is_empty());
+            assert!(
+                values.iter().all(|own| own.as_deref() == value),
+                "{variable}: {values:?}"
+            );
+        }
+    };
+    gets("info: the first cart");
+
+    worker.start_turn("Go on.");
+    let event = json!({
+        "hook": "on_start",
+        "session_id": worker.conversation(),
+        "dir": shop.dir,
+    });
+    let line =
+        format!("printf '%s' '{event}' | CART_COLOR=blue CART_SIZE=9 agents-army event started");
+    let _ = worker.run_program(&["bash", "-c", &line]).ok();
+    worker.end_turn();
+    gets("info: the second cart");
 }
 
 /// A launcher starts a script, the script starts the agent, and both stay. They
@@ -1247,9 +1480,9 @@ fn agents_stay_quiet() {
     assert_eq!(turn(&general), 0);
 }
 
-// VERIFIES agents:broken-profile-stops-only-itself
-#[test]
-fn a_wrong_value_names_the_allowed_ones() {
+/// An opening refuses this wrong `message.way`, and its error names each of these.
+#[track_caller]
+fn a_wrong_way_names(allowed: &[&str]) {
     let world = World::new();
     let robin = AgentProfile::new("robin");
     world.install_agent(&robin);
@@ -1269,14 +1502,26 @@ fn a_wrong_value_names_the_allowed_ones() {
     let output = output
         .error_says("agents/robin.toml")
         .error_says("message.way");
-    for allowed in ["event", "command"] {
+    for allowed in allowed {
         let mut words = output.stderr.split(|sign: char| !sign.is_alphanumeric());
         assert!(
-            words.any(|word| word == allowed),
+            words.any(|word| word == *allowed),
             "no `{allowed}` in {output}"
         );
     }
     assert!(world.sessions().is_empty());
+}
+
+// VERIFIES agents:broken-profile-stops-only-itself
+#[test]
+fn a_wrong_value_names_the_allowed_ones() {
+    a_wrong_way_names(&["event", "command"]);
+}
+
+// VERIFIES agents:broken-profile-stops-only-itself
+#[test]
+fn a_wrong_way_names_the_plugin_too() {
+    a_wrong_way_names(&["event", "command", "plugin"]);
 }
 
 // VERIFIES agents:broken-profile-stops-only-itself
@@ -1504,64 +1749,126 @@ fn a_test_with_no_answer_is_no_yes() {
     // A tool that prints its arguments and works gives no yes.
     install("echoes", "echo \"$@\"; echo 'echoes: done' >&2; exit 0");
     refuses("echoes", "0", "echoes: done");
+
+    // The test waits 10 seconds for an answer.
+    install("hangs", "exec sleep 600");
+    let words = [
+        "open", "captain", &dir, "--new", "--agent", "hangs", "--tab",
+    ];
+    let start = Instant::now();
+    let _ = world.user(&words).refused().error_says(NO_ANSWER);
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(30), "{time:?}");
+    assert!(world.sessions().is_empty());
 }
 
-/// The folders that both forms of Codex close, when this one is its own.
-fn closed_folders(codex: &Path) -> Vec<String> {
-    vec![codex.display().to_string()]
+/// The folders that both forms close, when this one is the folder of Codex: that
+/// folder, the folder of all accounts of codex-session, and the runtime folder of
+/// the user. The second one has no real path while it does not exist.
+fn closed_folders(world: &World, codex: &Path) -> Vec<String> {
+    let accounts = fs::canonicalize(world.path(ACCOUNTS));
+    let accounts = accounts.unwrap_or_else(|_| PathBuf::from(ACCOUNTS));
+    let runtime = fs::canonicalize(world.runtime_dir().parent().unwrap()).unwrap();
+    [codex, &accounts, &runtime]
+        .map(|folder| folder.display().to_string())
+        .to_vec()
+}
+
+const ACCOUNTS: &str = "~/.local/state/codex-session/accounts";
+
+/// The error shows the options for a user with an own profile, and both forms.
+#[track_caller]
+fn shows_two_forms(output: &Output, closed: &[String]) {
+    for text in [
+        // A user with a fitting profile of their own.
+        r#"default_permissions="<name of the profile>""#,
+        // What only one of the forms holds.
+        r#"permissions.agents-army.extends=":workspace""#,
+        r#"permissions.agents-army.extends=":read-only""#,
+        r#"":root"="write""#,
+        r#""/.git"="write""#,
+        r#""/.agents"="write""#,
+        r#""/.codex"="write""#,
+        r#""/.aws"="write""#,
+        // A skill in a closed folder cannot be read.
+        "~/.agents/skills",
+    ] {
+        assert!(output.stderr.contains(text), "no `{text}` in {output}");
+    }
+    for text in [
+        r#"shell_environment_policy.set.JUST_TEMPDIR="{scratch}""#,
+        "permissions.agents-army.network.enabled=true",
+        r#"default_permissions="agents-army""#,
+    ] {
+        let forms = output.stderr.matches(text).count();
+        assert!(forms >= 2, "`{text}` is not in both forms: {output}");
+    }
+    // The user with an own profile needs this option too.
+    let all = output
+        .stderr
+        .matches("features.shell_snapshot=false")
+        .count();
+    assert!(all >= 3, "{output}");
+
+    // Each line refuses the same folders, also the one for an own profile.
+    let with = |profile: &str| -> Vec<&str> {
+        let start = format!("permissions.{profile}.filesystem=");
+        let lines = output.stderr.lines();
+        lines.filter(|line| line.contains(&start)).collect()
+    };
+    let (own, forms) = (with("<name of the profile>"), with("agents-army"));
+    // The error can name the forms again in another place.
+    assert_eq!(own.len(), 1, "{output}");
+    assert!(forms.len() >= 2, "{output}");
+    let opens_it = r#""{scratch}"="write""#;
+    assert!(own[0].contains(opens_it), "{}", own[0]);
+    assert!(forms.iter().any(|form| form.contains(opens_it)), "{output}");
+    for form in own.into_iter().chain(forms) {
+        for folder in closed {
+            let text = format!(r#""{folder}"="deny""#);
+            assert!(form.contains(&text), "no `{text}` in {form}");
+        }
+        assert!(form.contains(r#""{socket_dir}"="write""#), "{form}");
+    }
 }
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
 fn codex_gets_two_forms_for_its_sandbox() {
     let world = World::new();
-    world.install_agent_program("codex");
-    world.enable_agent("codex", &["codex"], "codex");
+    for name in ["codex", "codex-session"] {
+        world.install_agent_program(name);
+        world.enable_agent(name, &[name], name);
+    }
     let shop = world.project("shop");
     let dir = shop.dir.display().to_string();
-    let folders = ["~/accounts/one", "~/accounts/two"].map(|path| {
+    let folders = ["~/folders/one", "~/folders/two"].map(|path| {
         world.write(&format!("{path}/config.toml"), "");
         world.path(path)
     });
-    std::os::unix::fs::symlink(&folders[0], world.path("~/.codex")).unwrap();
-    let login = world.read("~/.bash_profile");
-    for (codex, variable) in folders.iter().zip([None, Some("CODEX_HOME")]) {
-        if let Some(name) = variable {
-            let line = format!("export {name}='{}'\n", codex.display());
-            world.write("~/.bash_profile", &format!("{login}{line}"));
-        }
-        let words = [
-            "open", "captain", &dir, "--new", "--agent", "codex", "--tab",
-        ];
+    symlink(&folders[0], world.path("~/.codex")).unwrap();
+    let shows = |name: &str, codex: &Path| {
+        let words = ["open", "captain", &dir, "--new", "--agent", name, "--tab"];
         let output = world.user(&words).refused().never_says(NO_ANSWER);
         assert!(world.sessions().is_empty());
-        for text in [
-            // A user with a fitting profile of their own.
-            r#"default_permissions="<name of the profile>""#,
-            r#"permissions.<name of the profile>.filesystem={"{scratch}"="write"}"#,
-            // Both forms, and what only one of them holds.
-            "permissions.agents-army.network.enabled=true",
-            r#"default_permissions="agents-army""#,
-            "features.shell_snapshot=false",
-            r#"permissions.agents-army.extends=":workspace""#,
-            r#""{scratch}"="write""#,
-            r#"permissions.agents-army.extends=":read-only""#,
-            r#"":root"="write""#,
-            r#""/.git"="write""#,
-            r#""/.agents"="write""#,
-            r#""/.codex"="write""#,
-            r#""/.aws"="write""#,
-            // A skill in a closed folder cannot be read.
-            "~/.agents/skills",
-        ] {
-            assert!(output.stderr.contains(text), "no `{text}` in {output}");
-        }
-        for folder in closed_folders(codex) {
-            let closes = format!(r#""{folder}"="deny""#);
-            let forms = output.stderr.matches(&closes).count();
-            assert!(forms >= 2, "`{closes}` is not in both forms: {output}");
-        }
-    }
+        shows_two_forms(&output, &closed_folders(&world, codex));
+    };
+
+    // No session of codex-session ran on this host until now.
+    assert!(!world.path(ACCOUNTS).exists());
+    shows("codex", &folders[0]);
+    shows("codex-session", &folders[0]);
+
+    // The real path counts, for a link and for a folder that the user names.
+    let accounts = world.path(ACCOUNTS);
+    fs::create_dir_all(accounts.parent().unwrap()).unwrap();
+    fs::create_dir_all(world.path("~/disk/accounts")).unwrap();
+    symlink(world.path("~/disk/accounts"), &accounts).unwrap();
+    let login = world.read("~/.bash_profile");
+    let line = format!("export CODEX_HOME='{}'\n", folders[1].display());
+    world.write("~/.bash_profile", &format!("{login}{line}"));
+    shows("codex", &folders[1]);
+    shows("codex-session", &folders[1]);
 }
 
 /// The items on a brief that nobody read.

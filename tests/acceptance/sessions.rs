@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, UserRun, WIDE,
-    Wait, World, ignored_signals, is_running, marked, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, UserCommand,
+    UserRun, WIDE, Wait, World, ignored_signals, is_running, marked, never_within, wait_for,
+    wait_up_to,
 };
 use crate::{handoff, service};
 
@@ -43,7 +44,7 @@ fn opened(world: &World, open: impl FnOnce() -> Output) -> String {
 /// The user starts the agent `claude` by hand in a new window of `lark`, and
 /// tells it a word.
 #[track_caller]
-fn by_hand(world: &World, dir: &Path) -> Agent {
+pub fn by_hand(world: &World, dir: &Path) -> Agent {
     let tab = world.in_lark(dir, &["claude"]);
     let agent = world.agent_on(tab.main());
     agent.wait_until_idle();
@@ -329,7 +330,8 @@ const BROKEN_PROFILES: [(&str, &str); 2] = [
 ];
 
 /// A session that nobody can show still fits.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn hidden_session_is_reused() {
     let world = World::new();
     world.configure(BOTH_PROFILES);
@@ -397,7 +399,8 @@ fn end_without_a_retirement(world: &World, name: &str) {
 }
 
 /// An ended session that fits comes back with its old conversation.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn ended_captain_comes_back() {
     let world = World::new();
     let shop = world.project("shop");
@@ -479,7 +482,8 @@ fn is_name(word: &str, name: &str) -> bool {
 }
 
 /// Nothing tells two ended workers of one folder apart, so none gets a brief.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn ended_worker_comes_back_with_no_brief() {
     let world = World::new();
     let shop = world.project("shop");
@@ -529,7 +533,8 @@ fn ended_worker_comes_back_with_no_brief() {
 }
 
 /// An aide fits by its scope, also after it ended.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn ended_aide_comes_back() {
     let world = World::new();
     let shop = world.project("shop");
@@ -624,18 +629,11 @@ fn fitting_session_is_reused() {
     add_task(&captain, "add-door");
     let of_the_task = opened(&world, || captain.run(&["task", "start", "add-door"]));
     assert_eq!(of_the_task, "worker-add-door");
-
-    any_worker_of_the_project_fits_for_the_user();
-    ended_captain_comes_back();
-    ended_worker_comes_back_with_no_brief();
-    ended_aide_comes_back();
-    captain_below_a_colonel_fits();
-    scope_finds_its_aide();
-    hidden_session_is_reused();
 }
 
 /// The user names the general, and the captain stands below its colonel.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn captain_below_a_colonel_fits() {
     let world = World::new();
     let shop = world.project("shop");
@@ -653,7 +651,8 @@ fn captain_below_a_colonel_fits() {
 
 /// Two forms of one scope give one name. They are one scope for the user, and
 /// for a session only when the case alone differs.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn scope_finds_its_aide() {
     let world = World::new();
     let shop = world.project("shop");
@@ -682,7 +681,8 @@ fn scope_finds_its_aide() {
 
 /// The user names no superior, so each worker and each lieutenant of the project
 /// fits. Of several ones, the program takes one.
-#[track_caller]
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
 fn any_worker_of_the_project_fits_for_the_user() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1426,7 +1426,21 @@ fn a_brief_with_no_certain_sender_says_so() {
         assert_eq!(author_lines(&text).len(), 1, "{text}");
     }
 
-    let is_not_certain = |reader: &Agent, command: &str| {
+    // What the program asks for only with a brief of the user.
+    let home = world.path("~/").display().to_string();
+    let asks = |reader: &Agent, name: &str| {
+        let lines = sentences(&reader.first_message(), &home).into_iter();
+        lines
+            .map(|line| line.replace(name, "one"))
+            .collect::<Vec<_>>()
+    };
+    let pond = world.open("pond", "captain", &world.project("pond").dir);
+    let with_none = asks(&pond, "pond");
+    let mut request = asks(&reader, "wiki");
+    request.retain(|line| !with_none.contains(line));
+    assert!(!request.is_empty(), "{with_none:?}");
+
+    let is_not_certain = |reader: &Agent, name: &str, command: &str| {
         let part = format!(
             "\nThe brief, sender not certain:\n{}",
             marked(BRIEF.trim_end())
@@ -1436,13 +1450,16 @@ fn a_brief_with_no_certain_sender_says_so() {
             assert!(text.contains(&part), "no `{part}` in {text}");
             assert_eq!(author_lines(text).len(), 1, "{text}");
         }
+        let own = asks(reader, name);
+        let follows = request.iter().all(|line| own.contains(line));
+        assert!(!follows, "{request:?} in {message}");
         // The session first asks whether this order is one.
         for part in ["confirm", command] {
             assert!(message.contains(part), "no `{part}` in {message}");
         }
     };
     let far = in_a_script(&["with-the-brief", "setsid"], "blog");
-    is_not_certain(&far, "agents-army ask");
+    is_not_certain(&far, "blog", "agents-army ask");
     let alone = |words: &[&str], name: &str| {
         let command = world.command(words).stdin(BRIEF).with_no_terminal();
         let _ = command.run().ok();
@@ -1450,7 +1467,7 @@ fn a_brief_with_no_certain_sender_says_so() {
     };
     let own = words("forum");
     let own: Vec<&str> = own[1..].iter().map(String::as_str).collect();
-    is_not_certain(&alone(&own, "forum"), "agents-army ask");
+    is_not_certain(&alone(&own, "forum"), "forum", "agents-army ask");
     let _ = world.open("captain-shop", "captain", &shop.dir);
     let dir = shop.dir.display().to_string();
     let words = [
@@ -1465,7 +1482,7 @@ fn a_brief_with_no_certain_sender_says_so() {
         "--brief",
         "-",
     ];
-    is_not_certain(&alone(&words, "helper"), "agents-army message");
+    is_not_certain(&alone(&words, "helper"), "helper", "agents-army message");
 }
 
 /// The line of a text that shows the scope of a session. A text that repeats it
@@ -1523,6 +1540,23 @@ const OPENED: [(&str, &[&str]); 6] = [
     ("worker", &["--superior", "captain-shop"]),
 ];
 
+/// The sentences of a first message. The brief itself, the home, and the numbers
+/// are out.
+fn sentences(message: &str, home: &str) -> Vec<String> {
+    // The line with the author can also hold what the program asks for.
+    let is_of_the_brief = |line: &&str| {
+        let of_somebody = line.starts_with("The brief of ") && !line.contains(". ");
+        let names_only_the_author = of_somebody || *line == "The brief, sender not certain:";
+        line.starts_with('>') || names_only_the_author
+    };
+    let own = message.lines().filter(|line| !is_of_the_brief(line));
+    let own: Vec<&str> = own.collect();
+    let lines = own.join("\n").replace(home, "~/").replace(". ", ".\n");
+    let lines = lines.lines().map(str::trim).filter(|line| !line.is_empty());
+    let lines = lines.map(|line| line.replace(|letter: char| letter.is_ascii_digit(), ""));
+    lines.collect()
+}
+
 /// The sentences of each first message, when the user opens each rank with this
 /// brief. The brief itself, the folder of the test, and the numbers are out, so
 /// two worlds give the same lines for the same case.
@@ -1536,24 +1570,12 @@ fn first_messages(brief: Option<&str>) -> Vec<(&'static str, String, Vec<String>
         let given = brief.map_or(&[][..], |_| &["--brief", "-"]);
         let before = chain(&world);
         let command = world.command(&[&words[..], given].concat()).dir(&shop.dir);
-        let _ = command.stdin(brief.unwrap_or_default()).run().ok();
+        let command = command.stdin(brief.unwrap_or_default()).in_a_terminal();
+        let _ = command.run().ok();
         let mut new = chain(&world);
         new.retain(|name| !before.contains(name));
         let message = world.agent(&new[0]).first_message();
-        // The line with the author can also hold what the program asks for.
-        let is_of_the_brief = |line: &&str| {
-            let of_somebody = line.starts_with("The brief of ") && !line.contains(". ");
-            let names_only_the_author = of_somebody || *line == "The brief, sender not certain:";
-            line.starts_with('>') || names_only_the_author
-        };
-        let own: Vec<&str> = message
-            .lines()
-            .filter(|line| !is_of_the_brief(line))
-            .collect();
-        let lines = own.join("\n").replace(&home, "~/").replace(". ", ".\n");
-        let lines = lines.lines().map(str::trim).filter(|line| !line.is_empty());
-        let lines = lines.map(|line| line.replace(|letter: char| letter.is_ascii_digit(), ""));
-        let lines = lines.collect();
+        let lines = sentences(&message, &home);
         (*rank, message, lines)
     };
     OPENED.iter().map(open).collect()
@@ -1718,12 +1740,13 @@ fn start_is_confirmed() {
     a_silent_window_ends_no_opening();
 }
 
-/// The hook of the agent reports its start late.
+/// The hook of the agent reports an event late.
 #[track_caller]
-fn reports_its_start(agent: &Agent) {
-    let event = json!({ "hook": "on_start", "session_id": agent.conversation() });
-    let words = ["event", "started"];
-    let _ = agent.run_with_stdin(&words, &event.to_string()).ok();
+fn reports(agent: &Agent, event: &str, hook: &str) {
+    let input = json!({ "hook": hook, "session_id": agent.conversation() });
+    let _ = agent
+        .run_with_stdin(&["event", event], &input.to_string())
+        .ok();
 }
 
 /// The stuck item of a session with a missing report.
@@ -1736,6 +1759,35 @@ fn missing_report(world: &World, session: &str) -> Value {
             item["kind"] == "stuck" && item["session"] == session && title.starts_with("events: ")
         })
     })
+}
+
+// VERIFIES sessions:one-process-for-one-conversation
+#[test]
+fn a_failed_close_can_still_end_the_process() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let conversation = worker.conversation();
+    let restart = ["restart", "worker-shop"];
+
+    // The process runs on, so no new one starts.
+    world.before_the_action("lark-close", "exit 3\n");
+    let start = Instant::now();
+    let output = world.user(&restart).ends_with(1);
+    let time = start.elapsed();
+    assert!(time >= Duration::from_secs(14), "{time:?}");
+    let output = output.error_says(&worker.pid().to_string());
+    let _ = output.error_says("can still end");
+    assert!(worker.runs());
+    assert_eq!(world.agents().len(), 1);
+
+    // The action fails after its work, and the process is what counts.
+    world.before_the_action("lark-close", "lark close > /dev/null\nexit 3\n");
+    let _ = world.user(&restart).ok();
+    assert!(!worker.runs());
+    world.wait_for_session("worker-shop", "state", "idle");
+    assert_eq!(world.agent("worker-shop").conversation(), conversation);
 }
 
 // VERIFIES sessions:start-is-confirmed
@@ -1751,14 +1803,23 @@ fn a_missing_report_keeps_the_session() {
     add_task(&captain, "add-login");
     let name = "worker-add-login";
 
+    // The time for the report begins when the agent runs, and not before.
+    let opening = world.hold_the_next_opening(true);
+    let run = captain.start(&["task", "start", "add-login"], "");
+    opening.wait_until_it_starts();
+    never_within(Duration::from_secs(8), "the end of the opening", || {
+        run.ended().then_some(())
+    });
+    opening.go_on();
+    let _ = world.agent(name);
     let start = Instant::now();
-    let _ = captain
-        .run(&["task", "start", "add-login"])
+    let _ = run
+        .wait()
         .refused()
         .error_says(name)
         .error_says("no report; look in the tab for a question");
     let took = start.elapsed().as_secs();
-    assert!((15..40).contains(&took), "{took} seconds");
+    assert!((17..40).contains(&took), "{took} seconds");
     let worker = world.agent(name);
     assert_eq!(world.session(name)["state"], "starting");
     assert_eq!(task_status(&captain, "add-login"), "doing");
@@ -1781,12 +1842,13 @@ fn a_missing_report_keeps_the_session() {
         texts.into_iter().find(|text| text.contains("the door"))
     });
     assert_eq!(world.session(name)["state"], "starting");
-    reports_its_start(&worker);
-    let _ = worker.wait_for_message("the door is open");
-    // The report also frees its brief, which the agent reads now.
+    reports(&worker, "started", "on_start");
+    // The report also frees its brief, which the agent reads now. The other
+    // message waits for the end of this turn, and only an event tells it here.
     let _ = worker.wait_for_message("Build that part.");
-    // No event tells the end of its turn, so it does not have to be idle.
-    assert_ne!(world.session(name)["state"], "starting");
+    world.wait_for_session(name, "state", "working");
+    reports(&worker, "turn_ended", "on_stop");
+    let _ = worker.wait_for_message("the door is open");
     wait_for("end of the item", || {
         world.pending().is_empty().then_some(())
     });
@@ -2250,6 +2312,321 @@ fn list_shows_the_real_state() {
     let line = line_of(&world, "silent");
     assert!(line.matches("unknown").count() >= 2, "{line}");
     live_leaves_out_a_start(&world, &shop.dir);
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_hidden_agent_runs_until_its_command_ends() {
+    let world = World::new();
+    // The process of the agent has none of the names in its profile.
+    world.install_agent(&AgentProfile::new("robin").process(&["wren"]));
+    world.install_command("tidy-up");
+    world.install_shell_program("wrap", "robin \"$@\"\ntidy-up\n");
+    world.enable_agent_with("robin", &["wrap"], "robin", &[]);
+    let shop = world.project("shop");
+    let words = [
+        "open", "worker", "--new", "--name", "far", "--agent", "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("far", "state", "idle");
+    world.agent("far").kill();
+    let rest = world.running_command("tidy-up");
+    never_within(Duration::from_secs(2), "end of the session", || {
+        (world.session("far")["state"] == "ended").then_some(())
+    });
+    rest.end(0);
+    world.wait_for_session("far", "state", "ended");
+}
+
+// --- The state of a new process ----------------------------------------------
+
+/// An agent that tells the end of a turn and not its begin. So only the first
+/// text of the program shows that a turn runs.
+fn tells_no_begin(name: &str) -> AgentProfile {
+    AgentProfile::new(name).without("prompt")
+}
+
+/// The words of the user that open a worker with an agent of the test.
+const fn opens<'a>(name: &'a str, agent: &'a str) -> [&'a str; 7] {
+    ["open", "worker", "--new", "--name", name, "--agent", agent]
+}
+
+/// The list shows this state now, and no other one for a moment.
+#[track_caller]
+fn stays(world: &World, name: &str, state: &str) {
+    never_within(A_MOMENT, "another state", || {
+        let now = world.session(name)["state"].clone();
+        (now != state).then_some(now)
+    });
+}
+
+/// While the tab of a command does not open, the list shows this state. Then the
+/// command ends well.
+#[track_caller]
+fn shows_until_the_start(world: &World, name: &str, state: &str, command: UserCommand) {
+    let opening = world.hold_the_next_opening(true);
+    let run = command.start();
+    opening.wait_until_it_starts();
+    stays(world, name, state);
+    opening.go_on();
+    let _ = run.wait().ok();
+}
+
+/// The turn that the first text began goes on until the agent ends it.
+#[track_caller]
+fn works_until_the_end(world: &World, name: &str) -> Agent {
+    stays(world, name, "working");
+    let agent = world.agent(name);
+    let _ = agent.wait_until(Doing::Working);
+    stays(world, name, "working");
+    agent.end_turn();
+    world.wait_for_session(name, "state", "idle");
+    stays(world, name, "idle");
+    agent
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_new_session_works_until_its_first_turn_ends() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    // Here the plugin gives the first message.
+    world.install_agent(&tells_no_begin("wren").with_an_id_and_a_plugin());
+    let shop = world.project("shop");
+    for agent in ["robin", "wren"] {
+        world.long_turns_from_the_start(agent);
+        let name = format!("worker-{agent}");
+        let command = world.command(&opens(&name, agent)).dir(&shop.dir);
+        shows_until_the_start(&world, &name, "starting", command);
+        let _ = works_until_the_end(&world, &name);
+
+        // A wait for the user shows in this turn too.
+        let name = format!("second-{agent}");
+        let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
+        stays(&world, &name, "working");
+        let second = world.agent(&name);
+        let _ = second.wait_until(Doing::Working);
+        second.wait_for_the_user(Wait::Permission);
+        world.wait_for_session(&name, "state", "stuck");
+        world.terminal.tab_of(&name).main().keys("y");
+        let _ = second.wait_until(Doing::Working);
+        second.end_turn();
+        world.wait_for_session(&name, "state", "idle");
+
+        // The turn ends with its agent.
+        let name = format!("third-{agent}");
+        let _ = world.user_in(&shop.dir, &opens(&name, agent)).ok();
+        stays(&world, &name, "working");
+        world.agent(&name).kill();
+        world.wait_for_session(&name, "state", "ended");
+    }
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn idle_does_not_say_that_the_message_was_read() {
+    let world = World::new();
+    world.leaves_notices_from_the_start("claude");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    assert!(worker.messages().is_empty(), "{:?}", worker.messages());
+    stays(&world, "worker-shop", "idle");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_turn_with_no_sign_of_its_end_is_unknown() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without("turn_ended"));
+    let silent = AgentProfile::new("owl").without_its_settings();
+    world.install_agent(&silent.without("conversation"));
+    let shop = world.project("shop");
+    for agent in ["robin", "owl"] {
+        world.long_turns_from_the_start(agent);
+        let _ = world.user_in(&shop.dir, &opens(agent, agent)).ok();
+        stays(&world, agent, "unknown");
+        let _ = world.agent(agent).wait_until(Doing::Working);
+        stays(&world, agent, "unknown");
+    }
+    let robin = world.agent("robin");
+    robin.end_turn();
+    stays(&world, "robin", "unknown");
+    robin.start_turn("Go on.");
+    stays(&world, "robin", "unknown");
+
+    // With the first event, the program sees the turns of this agent.
+    let owl = world.agent("owl");
+    reports(&owl, "started", "on_start");
+    world.wait_for_session("owl", "state", "working");
+    stays(&world, "owl", "working");
+    reports(&owl, "turn_ended", "on_stop");
+    world.wait_for_session("owl", "state", "idle");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn missing_events_end_the_first_turn() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    world.long_turns_from_the_start("robin");
+    let shop = world.project("shop");
+    let _ = world.user_in(&shop.dir, &opens("robin", "robin")).ok();
+    stays(&world, "robin", "working");
+    let robin = world.agent("robin");
+    let _ = robin.wait_until(Doing::Working);
+    robin.says_to_the_user("The door is open.");
+    robin.end_turn();
+    let _ = world.wait_for_item("stuck", Some("robin"));
+    world.wait_for_session("robin", "state", "idle");
+}
+
+// VERIFIES sessions:fitting-session-is-reused
+#[test]
+fn a_session_in_its_first_turn_does_not_fit() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    world.long_turns_from_the_start("robin");
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let folder = login.display().to_string();
+    let words = [
+        "open", "worker", &folder, "--agent", "robin", "--brief", "-",
+    ];
+    let first = opened(&world, || captain.run_with_stdin(&words, BRIEF));
+    let second = opened(&world, || captain.run_with_stdin(&words, BRIEF));
+    let _ = works_until_the_end(&world, &second);
+
+    // The second one is idle now, and the first one still works.
+    let before = chain(&world);
+    let output = captain.run_with_stdin(&words, BRIEF).refused();
+    let _ = output.error_says(&second);
+    assert_eq!(chain(&world), before);
+    stays(&world, &first, "working");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_worker_of_a_task_works_from_its_start_on() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    world.long_turns_from_the_start("robin");
+    world.configure("[ranks.worker]\nagent = \"robin\"\n");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_task(&captain, "add-login");
+    let opening = world.hold_the_next_opening(true);
+    let start = captain.start(&["task", "start", "add-login"], "");
+    opening.wait_until_it_starts();
+    stays(&world, "worker-add-login", "starting");
+    opening.go_on();
+    let _ = start.wait().ok();
+    let _ = works_until_the_end(&world, "worker-add-login");
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_resumed_session_works_only_with_a_text() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    // The command that goes on with a conversation holds a fixed text.
+    world.install_agent(&tells_no_begin("owl").with_a_first_turn());
+    world.install_agent(&tells_no_begin("wren").with_an_id_and_a_plugin());
+    let shop = world.project("shop");
+    let ended = |agent: &str| {
+        let _ = world.user_in(&shop.dir, &opens(agent, agent)).ok();
+        world.wait_for_session(agent, "state", "idle");
+        end_without_a_retirement(&world, agent);
+        world.long_turns_from_the_start(agent);
+    };
+    for (agent, text) in [
+        ("robin", None),
+        ("owl", None),
+        ("wren", None),
+        ("wren", Some("mind the wet paint")),
+    ] {
+        if text.is_none() {
+            ended(agent);
+        }
+        let mut words = vec!["resume", agent];
+        words.extend(text.into_iter().flat_map(|_| ["--message", "-"]));
+        let command = world.command(&words).in_a_terminal();
+        let command = command.stdin(text.unwrap_or_default());
+        shows_until_the_start(&world, agent, "starting", command);
+        if text.is_some() || agent == "owl" {
+            let _ = works_until_the_end(&world, agent);
+        } else {
+            stays(&world, agent, "idle");
+            end_without_a_retirement(&world, agent);
+        }
+    }
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_restarted_session_works_only_with_a_text() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    world.install_agent(&tells_no_begin("owl").with_a_first_turn());
+    let shop = world.project("shop");
+    for agent in ["robin", "owl"] {
+        let _ = world.user_in(&shop.dir, &opens(agent, agent)).ok();
+        world.wait_for_session(agent, "state", "idle");
+        world.long_turns_from_the_start(agent);
+        let command = world.command(&["restart", agent]);
+        shows_until_the_start(&world, agent, "starting", command);
+        if agent == "owl" {
+            let _ = works_until_the_end(&world, agent);
+        } else {
+            stays(&world, agent, "idle");
+        }
+    }
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_refresh_shows_until_the_next_start() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    let shop = world.project("shop");
+    let _ = world.user_in(&shop.dir, &opens("robin", "robin")).ok();
+    world.wait_for_session("robin", "state", "idle");
+    let robin = world.agent("robin");
+    robin.start_turn("Go on in a fresh context.");
+    let _ = handoff::ready(&robin, "refresh");
+    let _ = robin.run(&["refresh"]).ok();
+    world.long_turns_from_the_start("robin");
+    let opening = world.hold_the_next_opening(true);
+    robin.end_turn();
+    opening.wait_until_it_starts();
+    stays(&world, "robin", "refreshing");
+    opening.go_on();
+    wait_for("turn of the next generation", || {
+        let state = world.session("robin")["state"].clone();
+        assert!(state == "refreshing" || state == "working", "{state}");
+        (state == "working").then_some(())
+    });
+    let next = works_until_the_end(&world, "robin");
+    assert_ne!(next.pid(), robin.pid());
+}
+
+// VERIFIES sessions:promotion-takes-everything-along
+#[test]
+fn no_promotion_comes_in_the_first_turn() {
+    let world = World::new();
+    world.install_agent(&tells_no_begin("robin"));
+    world.long_turns_from_the_start("robin");
+    let shop = world.project("shop");
+    let _ = world.user_in(&shop.dir, &opens("robin", "robin")).ok();
+    let words = ["promote", "robin", "lieutenant"];
+    let _ = world.user(&words).refused();
+    let session = world.session("robin");
+    assert_eq!(session["rank"], "worker", "{session}");
+    assert_eq!(session["state"], "working", "{session}");
+    let robin = works_until_the_end(&world, "robin");
+    let _ = world.user(&words).ok();
+    assert_eq!(world.session("robin")["rank"], "lieutenant");
+    assert!(!robin.runs());
 }
 
 // VERIFIES sessions:session-comes-back-as-it-was
