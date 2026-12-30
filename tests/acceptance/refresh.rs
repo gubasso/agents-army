@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::closing::DRAFT;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Way, World, marked, never_within, wait_for,
 };
@@ -641,7 +642,7 @@ fn stopped_refresh_waits() {
     let _ = tab.main().shows("please also check");
     captain.end_turn();
     let item = world.wait_for_item("stuck", Some("captain-shop"));
-    assert_eq!(item["title"], "draft: please also check");
+    assert_eq!(item["title"], DRAFT);
     goes_on(&world, "captain-shop", &captain, &conversation);
 
     // The program goes on by itself when the line is empty.

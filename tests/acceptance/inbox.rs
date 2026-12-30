@@ -6,6 +6,7 @@ use std::{fs, thread};
 
 use serde_json::{Value, json};
 
+use crate::closing::{self, DRAFT, HARBOR};
 use crate::dashboard::{
     self, BOXES, answer, change, changes_with, confirm, edit, end, escape, filter, go_to_box,
     holds_a_time, id_of, last_line, leave, new_part, open, open_item, script, script_item,
@@ -913,6 +914,79 @@ fn message_keeps_the_item_open() {
     assert_eq!(ready["no_track"], json!(["build-it"]));
 }
 
+/// The close of the captain is refused for the text `blue harbor 42`. This gives
+/// the id of its item.
+#[track_caller]
+fn unsent_harbor(world: &World) -> String {
+    closing::type_into(world, "captain-shop", &format!("{HARBOR} 42"));
+    let output = world.user(&["restart", "captain-shop"]);
+    closing::unsent(world, "captain-shop", output)
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn the_item_of_an_unsent_text_ends() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let id = unsent_harbor(&world);
+    let inbox = open_item(&world, &id, "draft: ");
+    inbox.shows("blue harbor 42");
+    closing::is_in_no_file(&world, &shop);
+    closing::clears_the_line(&world, "captain-shop");
+    inbox.hides(HARBOR);
+    inbox.close();
+
+    let inbox = open(&world, &[]);
+    go_to_box(&inbox, "Done");
+    // The only item of this box is open.
+    inbox.shows(DRAFT);
+    never_within(Duration::from_secs(1), "the text in `Done`", || {
+        let screen = inbox.screen();
+        screen.contains(HARBOR).then_some(screen)
+    });
+    inbox.close();
+    world.service.stop();
+    closing::is_in_no_file(&world, &shop);
+}
+
+// VERIFIES inbox:history-is-kept
+// VERIFIES closing:unsent-text-stops-a-close
+#[test]
+fn an_unsent_text_shows_only_in_its_open_item() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let question = captain.ask("Which door?");
+    let id = unsent_harbor(&world);
+
+    // The list names the item, and another one is open.
+    let inbox = open_item(&world, &question, "Which door?");
+    inbox.shows("draft: ").hides(HARBOR).close();
+    let inbox = open_item(&world, &id, "draft: ");
+    inbox.shows("blue harbor 42").close();
+
+    // The program reads the line again each time, also after a restart.
+    closing::type_into(&world, "captain-shop", " and 43");
+    world.service.stop();
+    world.start_service();
+    let inbox = open_item(&world, &id, "draft: ");
+    inbox.shows("42 and 43").close();
+    closing::is_in_no_file(&world, &shop);
+
+    world.before_the_action("lark-screen", "exit 3\n");
+    let inbox = open_item(&world, &id, "draft: ");
+    // The rest of this line, `look in the tab`, can stand on the next one.
+    inbox.wait_until("the reason for no text", |screen| {
+        screen.contains("cannot read the text here:") && !screen.contains(HARBOR)
+    });
+    inbox.close();
+    world.mend_the_action("lark-screen");
+    let inbox = open_item(&world, &id, "draft: ");
+    inbox.shows("42 and 43").close();
+}
+
 // VERIFIES inbox:history-is-kept
 #[test]
 fn history_is_kept() {
@@ -1034,7 +1108,7 @@ fn go_to_a_stuck_session() {
     tab.main().keys("a red heron");
     tab.main().shows("a red heron");
     let _ = world.user(&["restart", "worker-shop"]).failed();
-    let terminal = go("draft: a red heron");
+    let terminal = go(DRAFT);
     inbox.shows("a red heron");
     terminal.keys("\r");
     gone();

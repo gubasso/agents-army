@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::dashboard;
 use crate::handoff::{ready, refresh};
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, Pty, WIDE, Way, World, is_running, marked,
+    Agent, AgentProfile, BRIEF, Doing, Output, Project, Pty, WIDE, Way, World, is_running, marked,
     never_within, wait_for, wait_up_to,
 };
 
@@ -370,10 +370,144 @@ fn go_before_a_close() {
 
 /// The user types a text into the tab of a session, and does not send it.
 #[track_caller]
-fn type_into(world: &World, session: &str, text: &str) {
+pub fn type_into(world: &World, session: &str, text: &str) {
     let tab = world.terminal.tab_of(session);
     tab.main().keys(text);
     let _ = tab.main().shows(text);
+}
+
+/// The start of the text `blue harbor 42` that the user does not send. A list can
+/// cut a long text at its end.
+pub const HARBOR: &str = "blue harbor";
+
+/// The title of the item for an unsent text. It never holds the text.
+pub const DRAFT: &str = "draft: unsent text in the input line";
+
+/// Each object in the history of the items: the message of each commit, and each
+/// file, also one that no commit names now.
+#[track_caller]
+fn history_of_the_items(world: &World, project: &Project) -> Option<String> {
+    let dir = world.state_dir().join("items");
+    let words = ["cat-file", "--batch-all-objects", "--batch"];
+    dir.exists().then(|| project.git_in(&dir, &words))
+}
+
+/// The unsent text is in no file of the program, and not in the history of the
+/// items.
+#[track_caller]
+pub fn is_in_no_file(world: &World, project: &Project) {
+    for folder in ["~/.local", "~/.cache", "~/../run/agents-army"] {
+        for (path, (_, content)) in world.snapshot_if_any(folder).unwrap_or_default() {
+            let holds = String::from_utf8_lossy(&content).contains(HARBOR);
+            assert!(!holds, "`{HARBOR}` in {}", path.display());
+        }
+    }
+    let log = world.read("~/../service.log");
+    assert!(!log.contains(HARBOR), "`{HARBOR}` in {log}");
+    let history = history_of_the_items(world, project).unwrap_or_default();
+    assert!(!history.contains(HARBOR), "`{HARBOR}` in {history}");
+}
+
+/// No list of the program shows the unsent text, to the user and to an agent.
+#[track_caller]
+fn is_in_no_list(world: &World, agents: &[&Agent]) {
+    for words in [
+        &["pending"][..],
+        &["pending", "--json"],
+        &["list"],
+        &["list", "--json"],
+    ] {
+        let _ = world.user(words).ok().never_says(HARBOR);
+        for agent in agents {
+            let _ = agent.run(words).ok().never_says(HARBOR);
+        }
+    }
+}
+
+/// The refusal of a close for an unsent text, and the id of its item. The error
+/// names both, and what the user does.
+#[track_caller]
+pub fn unsent(world: &World, session: &str, output: Output) -> String {
+    let output = output.refused().error_says("closing/unsent-text");
+    let item = world.wait_for_item("stuck", Some(session));
+    assert_eq!(item["title"], DRAFT);
+    let id = item["id"].as_str().unwrap();
+    let output = output.error_says(session).error_says(id);
+    let words = output.stderr.to_lowercase();
+    for part in ["tab", "send", "clear", "run the command again"] {
+        assert!(words.contains(part), "no `{part}` in {output}");
+    }
+    id.to_owned()
+}
+
+/// The user clears the input line, and the item goes away.
+#[track_caller]
+pub fn clears_the_line(world: &World, session: &str) {
+    world.terminal.tab_of(session).main().keys("\x15");
+    wait_for("end of the stuck item", || {
+        let items = world.pending();
+        let stuck = items.iter().any(|item| item["kind"] == "stuck");
+        (!stuck).then_some(())
+    });
+}
+
+// VERIFIES closing:unsent-text-stops-a-close
+#[test]
+fn a_refused_close_keeps_no_copy_of_the_text() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let agents = [&captain, &worker];
+    type_into(&world, "worker-shop", &format!("{HARBOR} 42"));
+    is_in_no_file(&world, &shop);
+    is_in_no_list(&world, &agents);
+
+    let retire = ["retire", "worker-shop", "--now"];
+    let output = captain.run(&retire).never_says(HARBOR);
+    let id = unsent(&world, "worker-shop", output);
+    assert!(worker.runs());
+    is_in_no_file(&world, &shop);
+    is_in_no_list(&world, &agents);
+
+    // A service that starts again finds the item, and no text with it.
+    world.service.stop();
+    is_in_no_file(&world, &shop);
+    world.start_service();
+    let item = world.wait_for_item("stuck", Some("worker-shop"));
+    assert_eq!(item["id"], *id);
+    assert_eq!(item["title"], DRAFT);
+    is_in_no_list(&world, &agents);
+    let output = captain.run(&retire).never_says(HARBOR);
+    assert_eq!(unsent(&world, "worker-shop", output), id);
+    is_in_no_file(&world, &shop);
+
+    clears_the_line(&world, "worker-shop");
+    is_in_no_list(&world, &agents);
+    // The service has no more work that a later write could finish.
+    world.service.stop();
+    is_in_no_file(&world, &shop);
+    let history = history_of_the_items(&world, &shop);
+    assert!(history.is_some_and(|text| !text.is_empty()), "no history");
+}
+
+// VERIFIES closing:unsent-text-stops-a-close
+#[test]
+fn a_notification_shows_no_unsent_text() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    type_into(&world, "captain-shop", &format!("{HARBOR} 42"));
+    let _ = world.user(&["restart", "captain-shop"]).refused();
+    wait_for("notification", || desktop.shown().pop());
+    // The program can still replace it.
+    never_within(Duration::from_secs(1), "the text in a notification", || {
+        let shown = format!("{:?}", desktop.shown());
+        shown.contains(HARBOR).then_some(shown)
+    });
+    assert!(captain.runs());
 }
 
 // VERIFIES closing:unsent-text-stops-a-close
@@ -389,11 +523,8 @@ fn unsent_text_stops_a_close() {
     type_into(&world, "captain-shop", text);
 
     let stops = |output: Output| {
-        let output = output.refused().error_says("closing/unsent-text");
-        let _ = output.says(text);
+        let _ = unsent(&world, "captain-shop", output.never_says(text));
         assert!(captain.runs());
-        let item = world.wait_for_item("stuck", Some("captain-shop"));
-        assert_eq!(item["title"], format!("draft: {text}"));
         let _ = world.terminal.tab_of("captain-shop").main().shows(text);
     };
     let restart = ["restart", "captain-shop", "--order", &order];
@@ -402,12 +533,7 @@ fn unsent_text_stops_a_close() {
     stops(world.user(&["retire", "captain-shop", "--now"]));
 
     // The user clears the line, and the authorization still serves.
-    world.terminal.tab_of("captain-shop").main().keys("\x15");
-    wait_for("end of the stuck item", || {
-        let items = world.pending();
-        let stuck = items.iter().any(|item| item["kind"] == "stuck");
-        (!stuck).then_some(())
-    });
+    clears_the_line(&world, "captain-shop");
     let _ = general.run(&restart).ok();
     assert!(!captain.runs());
 

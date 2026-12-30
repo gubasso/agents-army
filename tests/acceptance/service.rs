@@ -1662,8 +1662,15 @@ fn an_agent_by_hand_is_named_with_its_place() {
     let adopt = "agents-army adopt --conversation";
     let output = line(&there).error_says(adopt);
     assert!(!output.stderr.contains("agents-army focus"), "{output}");
+    has_a_note(&world, "worker-shop", Some(&name), adopt);
     by_hand.end();
     wait_for("end of the agent", || (!by_hand.runs()).then_some(()));
+    // An ended agent has no name that the user could still use.
+    wait_for("note with no name", || {
+        let (found, _) = note(&world, "worker-shop", Some(&name), "");
+        (!found).then_some(())
+    });
+    has_a_note(&world, "worker-shop", None, adopt);
     let output = line(&there).error_says(adopt);
     assert!(!output.stderr.contains("agents-army focus"), "{output}");
     has_a_note(&world, "worker-shop", None, adopt);

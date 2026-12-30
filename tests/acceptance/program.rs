@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -1554,6 +1554,173 @@ fn fail_behind_a_sandbox(world: &World, worker: &Agent) -> PathBuf {
     file
 }
 
+/// The time of a line of the log.
+#[track_caller]
+fn time_of(line: &str) -> String {
+    let time = line.split_whitespace().next().unwrap().to_owned();
+    times::is_utc(&Value::from(&*time));
+    time
+}
+
+/// The same failure at another time, with one more word at the end of its error.
+#[track_caller]
+fn failed_at(line: &str, time: &str, word: &str) -> String {
+    let line = line.replacen(&time_of(line), time, 1);
+    format!("{} {word}\n", line.trim_end())
+}
+
+/// The failure of a session with no service, as its line in the log.
+#[track_caller]
+fn fails_with_no_service(world: &World, agent: &Agent) -> String {
+    let _ = agent.run(&["event", "turn_ended"]).ok();
+    let name = agent.session().unwrap();
+    let mut lines = log_lines(world, "event turn_ended");
+    lines.retain(|line| line.contains(name));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.remove(0)
+}
+
+/// Write the lines that the session could not write into the log.
+#[track_caller]
+fn leave_in_the_scratch_folder(agent: &Agent, lines: &[String]) {
+    let scratch = Path::new(agent.env("AGENTS_ARMY_SCRATCH").unwrap());
+    fs::write(scratch.join("failures.log"), lines.concat()).unwrap();
+}
+
+/// The item of a session has these times, and its title holds this word.
+#[track_caller]
+fn began_with(item: &Value, word: &str, since: &str, last: &str) {
+    assert!(item["title"].as_str().unwrap().contains(word), "{item}");
+    assert_eq!(item["since"], since, "{item}");
+    assert_eq!(item["last"], last, "{item}");
+}
+
+/// Two times long before each test. Both have the same date in each time zone.
+const EARLY: &str = "2020-02-03T12:05:06Z";
+const LESS_EARLY: &str = "2021-02-03T12:05:06Z";
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn failures_count_in_the_order_of_their_times() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    world.service.stop();
+    // The failure of the captain is later than the one of the worker.
+    let of_worker = fails_with_no_service(&world, &worker);
+    let first = time_of(&of_worker);
+    let seconds = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let before = seconds();
+    wait_for("next second", || (seconds() > before).then_some(()));
+    let of_captain = fails_with_no_service(&world, &captain);
+    let last = time_of(&of_captain);
+    assert!(last > first, "{last} after {first}");
+
+    // For one session, the earliest failure is in its own file, and there it is not
+    // the first line. For the other one, it is in the log.
+    leave_in_the_scratch_folder(
+        &captain,
+        &[
+            failed_at(&of_captain, LESS_EARLY, "wren"),
+            failed_at(&of_captain, EARLY, "heron"),
+        ],
+    );
+    leave_in_the_scratch_folder(&worker, &[failed_at(&of_worker, &last, "wren")]);
+    world.start_service();
+    let item = failures_of(&world, Some("captain-shop"));
+    began_with(&item, "heron", EARLY, &last);
+    let item = failures_of(&world, Some("worker-login"));
+    began_with(&item, "", &first, &last);
+    assert!(!item["title"].as_str().unwrap().contains("wren"), "{item}");
+}
+
+/// The worker has an item for a hook that failed. The next start of the service
+/// then finds an earlier failure, whose error ends with `heron`.
+#[track_caller]
+fn an_earlier_failure_comes(world: &World, worker: &Agent) -> Value {
+    let first = failures_of(world, Some("worker-login"));
+    assert!(
+        first["title"].as_str().unwrap().contains("swim-1"),
+        "{first}"
+    );
+    let line = log_lines(world, "event swim-1").remove(0);
+    world.service.stop();
+    leave_in_the_scratch_folder(worker, &[failed_at(&line, EARLY, "heron")]);
+    world.start_service();
+    let item = wait_for("earlier failure", || {
+        let item = failures_of(world, Some("worker-login"));
+        (item["since"] != first["since"]).then_some(item)
+    });
+    began_with(&item, "heron", EARLY, first["last"].as_str().unwrap());
+    assert_eq!(item["id"], first["id"], "{item}");
+    item
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn an_earlier_failure_becomes_the_first_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let _ = worker.run_with_stdin(&["event", "swim-1"], "{}").ok();
+    let item = an_earlier_failure_comes(&world, &worker);
+
+    // The program also kept the new title and times for its next start.
+    world.service.stop();
+    world.start_service();
+    let kept = failures_of(&world, Some("worker-login"));
+    for field in ["id", "title", "since", "last"] {
+        assert_eq!(kept[field], item[field], "{kept}");
+    }
+
+    // A later failure changes only the last time.
+    let _ = worker.run_with_stdin(&["event", "swim-2"], "{}").ok();
+    never_within(ONE_SECOND, "another first failure", || {
+        let now = failures_of(&world, Some("worker-login"));
+        let same = |field: &&str| now[*field] == item[*field];
+        (!["id", "title", "since"].iter().all(same)).then_some(now)
+    });
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn an_earlier_failure_shows_no_notification() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let _ = worker.run_with_stdin(&["event", "swim-1"], "{}").ok();
+    let shown = one_notification(&desktop, &["worker-login"]);
+    desktop.close(shown.id);
+    let _ = an_earlier_failure_comes(&world, &worker);
+    never_within(ONE_SECOND, "notification", || desktop.shown().pop());
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn an_earlier_failure_shows_in_full() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let _ = worker.run_with_stdin(&["event", "swim-1"], "{}").ok();
+    let item = an_earlier_failure_comes(&world, &worker);
+    let id = item["id"].as_str().unwrap();
+    let inbox = dashboard::open(&world, &[id, "--tab", "stuck"]);
+    inbox.shows("Failures: 2");
+    inbox.wait_until("the first error below its time", |screen| {
+        let below = screen.split_once(&EARLY[..10]);
+        below.is_some_and(|(_, below)| below.contains("heron"))
+    });
+    dashboard::end(&inbox);
+}
+
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
 fn a_cut_log_makes_one_failure() {
@@ -1566,9 +1733,8 @@ fn a_cut_log_makes_one_failure() {
     // The limit cuts the only line, so the item has only this cause. Its time is the
     // one of the item, and not the one of the line.
     let line = fs::read_to_string(&file).unwrap();
-    let failed = line.split_whitespace().next().unwrap().to_owned();
-    times::is_utc(&Value::from(&*failed));
-    let line = line.replacen(&failed, "2020-02-03T04:05:06Z", 1);
+    let failed = time_of(&line);
+    let line = line.replacen(&failed, EARLY, 1);
     let text = format!("{}{}\n", line.trim_end(), "r".repeat(70 * 1024));
     fs::write(&file, text).unwrap();
     world.start_service();
