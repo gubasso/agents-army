@@ -18,6 +18,7 @@
 - `src/domain/` holds the pure rules, with no I/O, no async code, and no clock. It imports no other folder of the program.
 - `src/adapters/` is the only code that touches the file system, a process, systemd, a terminal, or a desktop.
 - `src/ui/` holds the output of the commands. No other folder prints.
+- An agent stays as the user configured it. Set, recommend, and check only what a feature needs and a list names: `program:agent-stays-as-configured`.
 - The crate forbids `unsafe`.
 - Add a crate with `cargo add`, and never edit its version by hand.
 
