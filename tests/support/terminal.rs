@@ -69,6 +69,8 @@ struct State {
     next: u32,
     start: Vec<String>,
     interruption: Option<Interruption>,
+    /// The program of the next new window, which runs already.
+    next_program: Option<Fake>,
     /// The program of this window runs, and answers no action.
     silent: Option<String>,
 }
@@ -115,6 +117,11 @@ impl Terminal {
             tab,
             act: Box::new(act),
         });
+    }
+
+    /// The next new window belongs to this program.
+    pub(super) fn set_next_program(&self, program: Fake) {
+        self.state().next_program = Some(program);
     }
 
     /// The program of the window with this session answers nothing, or it answers
@@ -497,6 +504,11 @@ impl Terminal {
         let position: Option<usize> =
             serde_json::from_value(input["position"].clone()).map_err(|_| wrong("position"))?;
         self.must_answer(input["window"].as_str())?;
+        let program = if input["window"].is_null() {
+            self.state().next_program.take().or(program)
+        } else {
+            program
+        };
         let interruption = self.state().interruption.take();
         let mut act_after = None;
         if let Some(Interruption { tab, act }) = interruption {

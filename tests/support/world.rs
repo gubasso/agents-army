@@ -791,6 +791,19 @@ impl World {
         fs::write(file, "").unwrap_or_else(|error| panic!("lark: {error}"));
     }
 
+    /// The next new window of `lark` belongs to a program that this session started,
+    /// so each program in its tabs runs below the agent of the session.
+    #[track_caller]
+    pub fn the_next_window_starts_in(&self, agent: &Agent) {
+        let word = format!("of-{}", agent.pid());
+        let _ = agent.start_program(&["lark", "window", &word]);
+        let program = wait_for("program of the window", || {
+            let mut all = self.registry.all(Role::Window).into_iter();
+            all.find(|fake| fake.hello.argv.get(2) == Some(&word))
+        });
+        self.terminal.set_next_program(program);
+    }
+
     /// The service starts with ignored signals, as below a program that ignores
     /// them. Call this before the service starts.
     #[track_caller]

@@ -129,6 +129,8 @@ impl Registry {
             match serde_json::from_str(&line)? {
                 ToWorld::Hello(_) => break,
                 ToWorld::Call { stdin } => {
+                    // A test can read it while it holds the answer back.
+                    fake.shared().stdin = Some(stdin.clone());
                     let answers = lock(&self.answers).get(&fake.hello.name).cloned();
                     let answer = answers.map_or_else(
                         || Answer {
@@ -138,7 +140,6 @@ impl Registry {
                         },
                         |answers| answers(&fake.hello, &stdin),
                     );
-                    fake.shared().stdin = Some(stdin);
                     write(&fake.stream, &ToFake::Answer(answer))?;
                 }
                 ToWorld::Agent(state) => fake.shared().agent = Some(state),

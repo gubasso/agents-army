@@ -1,5 +1,6 @@
 //! The rules of `docs/specs/SPEC-service.md`.
 
+use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
@@ -14,8 +15,8 @@ use crate::dashboard::{self, script, wait_for_the_script};
 use crate::handoff;
 use crate::sessions;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, is_running, never_within,
-    wait_for,
+    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, family, is_running,
+    never_within, wait_for,
 };
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
@@ -984,6 +985,238 @@ fn state_is_private() {
     for folder in [state, world.runtime_dir()] {
         assert_eq!(open_to_others(&folder), Vec::<PathBuf>::new());
     }
+}
+
+/// The words of a user who opens a worker.
+const OPENS_A_WORKER: [&str; 5] = ["open", "worker", "--new", "--name", "worker-shop"];
+/// A value of the environment of the user that nobody else has to see.
+const KEY: &str = "blue-ink-27";
+
+/// The files of the starts that wait, with their content: each plain file beside the
+/// sockets that belongs to no session.
+#[track_caller]
+fn starts(world: &World) -> BTreeMap<PathBuf, String> {
+    let sessions = world.runtime_dir().join("sessions");
+    let files = world.snapshot(&world.runtime_dir().display().to_string());
+    let plain = |mode: u32| mode & 0o170_000 == 0o100_000;
+    files
+        .into_iter()
+        .filter(|(path, (mode, _))| plain(*mode) && !path.starts_with(&sessions))
+        .map(|(path, (_, content))| (path, String::from_utf8_lossy(&content).into_owned()))
+        .collect()
+}
+
+/// Open the first captain of a project. Each start of this opening is over, also the
+/// one of the first tab with the programs of the user.
+#[track_caller]
+fn open_the_captain(world: &World, project: &Project) -> Agent {
+    let captain = world.open("captain-shop", "captain", &project.dir);
+    wait_for("end of the first starts", || {
+        starts(world).is_empty().then_some(())
+    });
+    captain
+}
+
+/// No log and no item holds the value.
+#[track_caller]
+fn no_record_holds_the_key(world: &World) {
+    for folder in ["log", "items"] {
+        let folder = format!("{STATE}/{folder}");
+        for (path, (_, content)) in world.snapshot_if_any(&folder).unwrap_or_default() {
+            let holds = String::from_utf8_lossy(&content).contains(KEY);
+            assert!(!holds, "`{KEY}` in {}", path.display());
+        }
+    }
+    assert!(!world.read("~/../service.log").contains(KEY));
+}
+
+/// The environment of each new session holds the value.
+#[track_caller]
+fn the_login_shell_sets_the_key(world: &World) {
+    let login = world.read("~/.bash_profile");
+    let text = format!("{login}export SHOP_KEY={KEY}\n");
+    world.write("~/.bash_profile", &text);
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_start_is_private_and_goes_with_its_tab() {
+    // The host lets others read a new file, so the program has to close it.
+    rustix::process::umask(Mode::from_raw_mode(0o022));
+    let world = World::new();
+    the_login_shell_sets_the_key(&world);
+    let shop = world.project("shop");
+    let captain = open_the_captain(&world, &shop);
+
+    let opening = world.hold_the_next_opening(true);
+    let words = [&OPENS_A_WORKER[..], &["--brief", "-"]].concat();
+    let open = captain.start(&words, BRIEF);
+    opening.wait_until_it_starts();
+    assert!(!starts(&world).is_empty(), "no file of the start");
+    assert_eq!(open_to_others(&world.runtime_dir()), Vec::<PathBuf>::new());
+
+    opening.go_on();
+    let output = open.wait().ok();
+    assert!(!output.text().contains(KEY), "{output}");
+    // The tab deletes the file before its agent runs.
+    let worker = world.agent("worker-shop");
+    assert_eq!(starts(&world), BTreeMap::new());
+    assert_eq!(worker.env("SHOP_KEY"), Some(KEY));
+    no_record_holds_the_key(&world);
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_start_holds_no_text() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = open_the_captain(&world, &shop);
+    let opening = world.hold_the_next_opening(true);
+    let words = [&OPENS_A_WORKER[..], &["--brief", "-"]].concat();
+    let brief = "## Order\n\nThe heron sings.\n\n## Done when\n\nIt sings at noon.\n";
+    let open = captain.start(&words, brief);
+    opening.wait_until_it_starts();
+    let waiting = starts(&world);
+    assert!(!waiting.is_empty(), "no file of the start");
+    opening.go_on();
+    let _ = open.wait().ok();
+    let worker = world.agent("worker-shop");
+    for text in [brief.to_owned(), worker.first_message(), worker.rules()] {
+        for line in text.lines().filter(|line| line.len() > 12) {
+            for (path, start) in &waiting {
+                assert!(!start.contains(line), "`{line}` in {}", path.display());
+            }
+        }
+    }
+}
+
+// VERIFIES service:state-is-private
+#[test]
+fn a_start_goes_with_its_opening() {
+    let world = World::new();
+    the_login_shell_sets_the_key(&world);
+    let shop = world.project("shop");
+    // The window exists, so the next tab is the one of the worker.
+    let captain = open_the_captain(&world, &shop);
+    let opens = || world.command(&OPENS_A_WORKER).dir(&shop.dir).start();
+
+    let opening = world.hold_the_next_opening(false);
+    let open = opens();
+    opening.wait_until_it_starts();
+    assert!(!starts(&world).is_empty(), "no file of the start");
+    opening.go_on();
+    let output = open.wait().refused();
+    assert!(!output.text().contains(KEY), "{output}");
+    assert_eq!(starts(&world), BTreeMap::new());
+
+    // The service cannot delete it at a crash, so the next one does.
+    let opening = world.hold_the_next_opening(true);
+    let open = opens();
+    opening.wait_until_it_starts();
+    assert!(!starts(&world).is_empty(), "no file of the start");
+    world.service.crash();
+    world.service.wait_until_ready();
+    wait_for("end of the earlier start", || {
+        starts(&world).is_empty().then_some(())
+    });
+    // The tab comes only now, and its start is gone.
+    opening.go_on();
+    never_within(Duration::from_millis(500), "an agent in the tab", || {
+        (world.agents().len() != 1).then_some(())
+    });
+    assert!(captain.runs());
+    open.kill();
+    no_record_holds_the_key(&world);
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_tab_takes_only_a_start_that_waits() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = open_the_captain(&world, &shop);
+    let opening = world.hold_the_next_opening(true);
+    let open = world.command(&OPENS_A_WORKER).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    let waiting = starts(&world);
+    let (file, content) = waiting.first_key_value().expect("no file of the start");
+
+    // The command of the tab, from the request to the terminal.
+    let mut requests = world.actions_of("lark").into_iter();
+    let (_, request) = requests.rfind(|(action, _)| action == "open").unwrap();
+    let command: Vec<String> = serde_json::from_value(request["commands"][0].clone()).unwrap();
+    let names_it = |word: &String| Path::new(word).file_name() == file.file_name();
+    let place = command.iter().rposition(names_it);
+    let place = place.unwrap_or(command.len() - 1);
+    // It works for each caller, so a session and the user get the same answer.
+    let starts_nothing = |command: &[String]| {
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        let _ = captain.run_program(&words).refused();
+        assert_eq!(world.in_terminal(&words).wait_for_the_end(), 1);
+    };
+
+    // Nobody prepared these files, also not the one that looks like a start. Each
+    // one stands in the folder of this test.
+    let folder = file.parent().unwrap();
+    let name = file.file_name().unwrap().display();
+    let copy = folder.join(format!("copy-{name}"));
+    let link = folder.join(format!("link-{name}"));
+    let beside = folder.with_file_name("letter");
+    let [letter, target] = ["~/letter", "~/target"].map(|path| world.path(path));
+    for path in [&copy, &beside, &letter, &target] {
+        fs::write(path, content).unwrap();
+    }
+    symlink(&target, &link).unwrap();
+    let below = folder.join("../letter");
+    let own = fs::canonicalize(world.path("~/..")).unwrap();
+    for path in [&copy, &link, &letter, &below] {
+        assert!(fs::canonicalize(path).unwrap().starts_with(&own));
+        let mut other = command.clone();
+        other[place] = path.display().to_string();
+        starts_nothing(&other);
+    }
+    for path in [&copy, &link, &beside, &letter, &target] {
+        assert_eq!(&fs::read_to_string(path).unwrap(), content);
+    }
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(&fs::read_to_string(file).unwrap(), content);
+    assert_eq!(world.agents().len(), 1);
+
+    // The start still waits for its tab, and it works one time.
+    opening.go_on();
+    let _ = open.wait().ok();
+    let worker = world.agent("worker-shop");
+    starts_nothing(&command);
+    assert!(worker.runs());
+    assert_eq!(world.agents().len(), 2);
+}
+
+// VERIFIES service:session-has-a-fixed-list
+// VERIFIES sessions:unknown-session-is-offered-first
+#[test]
+fn a_session_opens_in_a_terminal_of_another_session() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    world.the_next_window_starts_in(&other);
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let below = family(other.pid());
+    assert!(below.iter().any(|process| process.pid == captain.pid()));
+
+    // Its agent is the one of its own session, and no part of the other one.
+    assert_eq!(world.session_names().len(), 2);
+    for (agent, name) in [(&captain, "captain-shop"), (&other, "captain-blog")] {
+        let own = agent.run(&["whoami", "--json"]).ok().json();
+        assert_eq!(own["session"]["name"], name);
+    }
+    captain.start_turn("The word is heron.");
+    world.wait_for_session("captain-shop", "state", "working");
+    assert_eq!(world.session("captain-blog")["state"], "idle");
+    captain.end_turn();
+    world.wait_for_session("captain-shop", "state", "idle");
+    captain.kill();
+    world.wait_for_session("captain-shop", "state", "ended");
+    assert_eq!(world.session("captain-blog")["state"], "idle");
 }
 
 // VERIFIES service:damaged-file-stops-only-itself
