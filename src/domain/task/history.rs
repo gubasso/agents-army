@@ -30,6 +30,8 @@ pub struct StatusChange {
     /// The session that got the task, where `to` is `doing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Why the owner sent the task back or opened it again, and null for each other change.
+    pub reason: Option<String>,
 }
 
 impl History {
@@ -68,5 +70,48 @@ impl History {
         let known = self.were_done();
         let new = tasks.filter(|task| !known.contains(*task));
         self.done_by_hand.extend(new.map(ToOwned::to_owned));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // VERIFIES tasks:history-keeps-each-change
+    #[test]
+    fn a_change_keeps_its_reason() {
+        let mut history = History::default();
+        let at = "2026-12-28T09:12:00Z";
+        for (from, to, reason) in [
+            (Status::Todo, Status::Doing, None),
+            (Status::Review, Status::Doing, Some("The limit fails at 0.")),
+        ] {
+            history.add(
+                "north",
+                StatusChange {
+                    at: at.to_owned(),
+                    by: "captain-shop".to_owned(),
+                    from,
+                    to,
+                    outcome: None,
+                    session: None,
+                    reason: reason.map(ToOwned::to_owned),
+                },
+            );
+        }
+        let kept = serde_json::to_value(&history).unwrap();
+        let change = |from: &str, reason: Option<&str>| {
+            json!({
+                "at": at, "by": "captain-shop", "from": from, "to": "doing", "reason": reason,
+            })
+        };
+        let wanted = [
+            change("todo", None),
+            change("review", Some("The limit fails at 0.")),
+        ];
+        assert_eq!(kept["changes"]["north"], json!(wanted));
+        assert_eq!(serde_json::from_value::<History>(kept).unwrap(), history);
     }
 }

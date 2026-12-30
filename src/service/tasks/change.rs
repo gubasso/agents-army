@@ -289,6 +289,7 @@ fn after(
             to: new.to,
             outcome: new.outcome,
             session: None,
+            reason: None,
         };
         history.add(&new.task, change);
     }

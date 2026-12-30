@@ -986,7 +986,10 @@ fn a_task_that_nobody_does_closes_with_a_record() {
 
     let history = fs::read(folder.join("task-history.json")).unwrap();
     let history: Value = serde_json::from_slice(&history).unwrap();
-    let record = |at: &Value, by: &str, outcome: &str| json!([{ "at": at, "by": by, "from": "todo", "to": "closed", "outcome": outcome }]);
+    let record = |at: &Value, by: &str, outcome: &str| {
+        json!([{ "at": at, "by": by, "from": "todo", "to": "closed", "outcome": outcome,
+            "reason": null }])
+    };
     let cut = listed(&captain, "cut-it");
     let expected = json!({
         "store-it": record(&closed["closed_at"], "captain-shop", "reshaped"),
