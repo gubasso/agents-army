@@ -94,6 +94,16 @@ async fn place_of(
     })
 }
 
+/// The desktop of a tab, where the configuration names a desktop that knows it.
+pub async fn known_desktop(
+    service: &Service,
+    configuration: &Configuration,
+    found: &Found,
+) -> Option<String> {
+    let desktop = places::desktop(&service.folders, configuration, NOT_SHOWN);
+    desktop_of(desktop.ok()?.as_ref(), found).await
+}
+
 /// The desktop of a tab, where the desktop knows one.
 async fn desktop_of(desktop: Option<&Named<Desktop>>, found: &Found) -> Option<String> {
     let window = found.desktop_window.as_ref()?;

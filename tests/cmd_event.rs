@@ -363,6 +363,77 @@ fn an_agent_of_the_user_has_its_place_in_the_line() {
     );
 }
 
+/// The line of the event and the note about the conversation of an agent of the user, in a
+/// world with a desktop. `check` gets both, the place without the desktop, and the desktop.
+fn with_a_desktop(actions: &[&str], check: impl Fn(&World, &dyn Fn() -> [String; 2], &str, &str)) {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let lines = actions.iter().map(|line| format!("{line}\n"));
+    if !actions.is_empty() {
+        let file = "~/.config/agents-army/desktops/roost.toml";
+        world.write(file, &format!("[actions]\n{}", lines.collect::<String>()));
+    }
+    let one = world.open("one", "worker", &shop.dir);
+    let tab = world.in_lark(&shop.dir, &["claude"]);
+    let by_hand = world.agent_on(tab.main());
+    by_hand.wait_until_idle();
+    assert_eq!(told(&by_hand, "started", "later-1"), "");
+    let texts = || {
+        let line = told(&one, "prompt", "later-1");
+        let all = notes(&world);
+        assert_eq!(all.len(), 1, "{all:?}");
+        [line, all[0].0.clone()]
+    };
+    let place = format!(
+        "the tab `{}` of the window `{}` in `lark`",
+        tab.id, tab.window
+    );
+    let desktop = world.desktop.desktop_of(&tab.desktop_window).unwrap();
+    check(&world, &texts, &place, &desktop);
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn the_place_of_an_agent_of_the_user_has_its_desktop() {
+    with_a_desktop(&[], |_, texts, place, desktop| {
+        let whole = format!("{place} on the desktop `{desktop}`");
+        for text in texts() {
+            assert!(text.contains(&whole), "{text}");
+        }
+    });
+}
+
+/// The tab still helps the user.
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_desktop_that_fails_or_hangs_leaves_the_tab_in_the_line() {
+    let action = "desktops = [\"roost-now\"]";
+    with_a_desktop(&[action], |world, texts, place, _| {
+        let has_only_the_tab = |text: &str| {
+            assert!(text.contains(place), "{text}");
+            assert!(!text.contains("desktop"), "{text}");
+        };
+        world.install_shell_program("roost-now", "echo >> ~/asked; exit 1\n");
+        for text in texts() {
+            has_only_the_tab(&text);
+        }
+        assert_eq!(world.read("~/asked").lines().count(), 2);
+        let gate = world.path("~/gate");
+        let made = std::process::Command::new("mkfifo").arg(&gate).status();
+        assert!(made.unwrap().success());
+        world.install_shell_program("roost-now", "read -r word < ~/gate\n");
+        let start = Instant::now();
+        for text in texts() {
+            has_only_the_tab(&text);
+        }
+        // Each of the two has 10 seconds, and the action of a desktop has 20.
+        assert!(start.elapsed() < Duration::from_secs(30));
+    });
+}
+
 /// The event counts before the look for the tab, and the command waits for its line.
 // VERIFIES service:file-is-read-as-the-caller
 #[test]

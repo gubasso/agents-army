@@ -72,8 +72,8 @@ pub struct Numbered {
     pub changes: Vec<Change>,
 }
 
-/// Give each item that has no number its own one, and each new title to its file. Without a last number, the look for it
-/// starts, and gives them after that.
+/// Give each item that has no number its own one, and each new title to its file. Without a
+/// last number, the look for it starts, and gives them after that.
 pub fn number_each(service: &Service) {
     match try_to_number(service) {
         Ok(true) => {}

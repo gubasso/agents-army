@@ -11,6 +11,7 @@ use super::focus::{self, Found, Target};
 use crate::adapters::files::{self, Birth};
 use crate::adapters::processes;
 use crate::adapters::state::StateError;
+use crate::config::Configuration;
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::check::{Finding, HostCheck, HostCheckName, Look};
 use crate::domain::own_conversation::{self as domain, Holder, Made, NotOwn};
@@ -174,13 +175,17 @@ async fn explain(
                 return (format!("belongs to {}", Holder::Ended), adopt());
             };
             let found = timeout_at(end, find(service, other)).await;
-            if let Ok(Some(Found {
-                terminal, place, ..
-            })) = found
-            {
+            if let Ok(Some((found, configuration))) = found {
+                let desktop = focus::known_desktop(service, &configuration, &found);
+                // The tab counts also where the desktop is slow.
+                let desktop = timeout_at(end, desktop).await.ok().flatten();
+                let desktop = desktop.map(|name| format!(" on the desktop `{name}`"));
                 let why = format!(
-                    "belongs to `{name}` in the tab `{}` of the window `{}` in `{}`",
-                    place.tab, place.window, terminal.name
+                    "belongs to `{name}` in the tab `{}` of the window `{}` in `{}`{}",
+                    found.place.tab,
+                    found.place.window,
+                    found.terminal.name,
+                    desktop.unwrap_or_default()
                 );
                 return (why, run(&["agents-army", "focus", name]));
             }
@@ -205,8 +210,9 @@ async fn explain(
 }
 
 /// The tab of an agent of the user, where a terminal tells it.
-async fn find(service: &Service, agent: &ByHand) -> Option<Found> {
+async fn find(service: &Service, agent: &ByHand) -> Option<(Found, Configuration)> {
     let target = Target::ByHand(agent);
     let configuration = focus::configuration_of(service, target).ok()?;
-    focus::find(service, target, &configuration).await.ok()
+    let found = focus::find(service, target, &configuration).await.ok()?;
+    Some((found, configuration))
 }
