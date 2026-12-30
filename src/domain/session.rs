@@ -21,10 +21,9 @@ pub struct Session {
     /// The id of the agent in `agents.list`. Each new process takes the present
     /// command of this entry.
     pub agent: String,
-    /// The name of the profile that its running agent has. An older version of the
-    /// program kept none, because the agent had the name of its profile.
-    #[serde(default)]
-    pub profile: Option<String>,
+    /// The name of the profile that says how to talk to its running agent. A change of
+    /// the list counts only for the next process.
+    pub profile: String,
     pub state: State,
     /// The folder where the session works.
     pub dir: PathBuf,
@@ -37,47 +36,31 @@ pub struct Session {
     /// The tab, where the session runs in one.
     pub tab: Option<Tab>,
     /// Whether an event of the agent arrived.
-    #[serde(default)]
     pub has_events: bool,
     /// The process of the agent that sent its last event.
-    #[serde(default)]
     pub process: Option<ProcessId>,
     /// The process of its tab, which asked the service before it became the agent, or the
     /// one of the caller in a terminal of the user.
-    #[serde(default)]
     pub first: Option<ProcessId>,
     /// Why it waits for the user, in the state `stuck`.
-    #[serde(default)]
     pub wait: Option<Wait>,
     /// The unsent text that stops a message.
-    #[serde(default)]
     pub draft: Option<Draft>,
-    /// What its agent got last. An older version of the program kept none.
-    #[serde(default)]
-    pub instructions: Option<Instructions>,
+    /// What its agent got last.
+    pub instructions: Instructions,
     /// The desktop that the user asked for. A later start in a tab takes it.
-    #[serde(default)]
     pub desktop: Option<String>,
     /// Whether its opening failed, and only its process still has to end.
-    #[serde(default)]
     pub is_given_up: bool,
 }
 
 /// What an agent got last. Whoever gives it a new brief or new rules changes them
 /// here too.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instructions {
     /// The text of the brief, or `None` where the user gives the order.
     pub order: Option<String>,
     pub rules: Vec<Rule>,
-}
-
-impl Session {
-    /// The profile that says how to talk to its running agent. A change of the list
-    /// counts only for the next process.
-    pub fn profile(&self) -> &str {
-        self.profile.as_deref().unwrap_or(&self.agent)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -385,7 +368,7 @@ mod tests {
             rank,
             superior,
             agent: "robin".to_owned(),
-            profile: None,
+            profile: "robin".to_owned(),
             state: State::Idle,
             dir: dir.into(),
             project: Some("/shop".into()),
@@ -397,7 +380,7 @@ mod tests {
             process: None,
             wait: None,
             draft: None,
-            instructions: None,
+            instructions: Instructions::default(),
             desktop: None,
             first: None,
             is_given_up: false,

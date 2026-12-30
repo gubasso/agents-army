@@ -178,7 +178,7 @@ pub fn list(service: &Service) -> Answer {
             in_use: live.any(|session| match &command {
                 Some(_) => session.agent == name,
                 // No entry has it any more, and a session can still run with it.
-                None => session.profile() == profile,
+                None => session.profile == profile,
             }),
             name: name.to_owned(),
             command,

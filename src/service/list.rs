@@ -93,7 +93,7 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
         return Ok(Reply::Me(Me {
             session: listed(&people.sessions, session),
             scope_line: Some(scope_line(service, session)),
-            instructions: session.instructions.clone(),
+            instructions: Some(session.instructions.clone()),
         }));
     }
     let mut by_hand = people.by_hand.iter();

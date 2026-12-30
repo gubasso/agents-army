@@ -338,7 +338,7 @@ fn create(
         rank: draft.rank,
         superior: new.superior.clone(),
         agent: new.agent.id.clone(),
-        profile: Some(new.agent.profile().to_owned()),
+        profile: new.agent.profile().to_owned(),
         state: if new.profile.tells_its_start() {
             State::Starting
         } else {
@@ -354,7 +354,7 @@ fn create(
         process: None,
         wait: None,
         draft: None,
-        instructions: Some(instructions),
+        instructions,
         desktop: draft.order.desktop.clone(),
         first,
         is_given_up: false,

@@ -190,7 +190,7 @@ fn take_of_a_session(
         return Ok(None);
     };
     let socket = service.sessions.socket_of(session);
-    let loaded = profile::load::<Agent>(&service.folders, session.profile());
+    let loaded = profile::load::<Agent>(&service.folders, &session.profile);
     // The session goes on with a profile that got a mistake later.
     let profile = loaded.and_then(|loaded| loaded.content.ok());
     let tells_turns = profile

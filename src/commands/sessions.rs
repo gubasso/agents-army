@@ -170,31 +170,17 @@ pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
 }
 
 fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
+    // An agent that the user started by hand got neither an order nor rules.
     let (session, kept) = (&me.session, me.instructions.as_ref());
-    if session.rank.is_none() {
-        if args.rules {
-            let why = format!(
-                "`{}` has no rank, and the program knows no rules that it got",
-                session.name
-            );
-            return Err(
-                Failure::new(Exit::Failed, "sessions/no-rank", NOT_KNOWN, why)
-                    .next("Run `agents-army whoami` with no `--rules`."),
-            );
-        }
-    } else if kept.is_none() {
+    if args.rules && kept.is_none() {
         let why = format!(
-            "an older version of the program opened `{}`, and kept neither its order nor its rules",
+            "`{}` has no rank, and the program knows no rules that it got",
             session.name
         );
-        if args.rules {
-            let rank = session.rank.map_or("<rank>", Rank::name);
-            let failure = Failure::new(Exit::Failed, "sessions/not-kept", NOT_KNOWN, why);
-            return Err(failure.next(format!(
-                "Run `agents-army rules show {rank}`, which shows the rules of a new session."
-            )));
-        }
-        ui::warn(&[format!("The order is not known: {why}.")]);
+        return Err(
+            Failure::new(Exit::Failed, "sessions/no-rank", NOT_KNOWN, why)
+                .next("Run `agents-army whoami` with no `--rules`."),
+        );
     }
     let order = kept.and_then(|kept| kept.order.as_deref());
     let rules = kept.filter(|_| args.rules).map(|kept| &kept.rules[..]);

@@ -134,9 +134,11 @@ mod tests {
             id => serde_json::json!({ "session": id }),
         };
         serde_json::from_value(serde_json::json!({
-            "id": id, "name": id, "rank": rank, "superior": superior,
-            "agent": "robin", "state": "idle", "dir": "/shop", "project": null,
-            "scope": null, "generation": 1, "conversation": null, "tab": null,
+            "id": id, "name": format!("s-{id}"), "rank": rank, "superior": superior,
+            "agent": "robin", "profile": "robin", "state": "idle", "dir": "/shop",
+            "project": null, "scope": null, "generation": 1, "conversation": null,
+            "tab": null, "has_events": false, "is_given_up": false,
+            "instructions": { "order": null, "rules": [] },
         }))
         .unwrap()
     }

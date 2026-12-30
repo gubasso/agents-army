@@ -152,7 +152,7 @@ struct Search {
 impl Search {
     /// The search, or `None` where the agent reports no event or tells no file.
     fn of(service: &Service, session: &Session) -> Option<Self> {
-        let loaded = profile::load::<Agent>(&service.folders, session.profile())?;
+        let loaded = profile::load::<Agent>(&service.folders, &session.profile)?;
         let profile = loaded.content.ok().filter(Agent::has_events)?;
         let home = service.folders.home.display().to_string();
         let scratch = service.folders.scratch(session.name.as_str());
@@ -242,9 +242,10 @@ mod tests {
         let session = |state: &str, has_events: bool| -> Session {
             serde_json::from_value(serde_json::json!({
                 "id": "1", "name": "one", "rank": "worker", "superior": "user",
-                "agent": "robin", "state": state, "dir": "/shop", "project": null,
+                "agent": "robin", "profile": "robin", "state": state, "dir": "/shop", "project": null,
                 "scope": null, "generation": 1, "conversation": null, "tab": null,
-                "has_events": has_events,
+                "has_events": has_events, "is_given_up": false,
+                "instructions": { "order": null, "rules": [] },
             }))
             .unwrap()
         };

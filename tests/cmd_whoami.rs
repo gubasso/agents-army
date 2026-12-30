@@ -242,33 +242,3 @@ fn json_holds_no_control_character() {
     }
     assert_eq!(whoami.json()["order"], brief);
 }
-
-// VERIFIES agents:session-gets-the-rules-of-its-rank
-#[test]
-fn a_record_with_no_order_and_no_rules_says_so() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let worker = world.open("one", "worker", &shop.dir);
-    let folders = fs::read_dir(world.state_dir().join("sessions")).unwrap();
-    let folders: Vec<_> = folders.map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(folders.len(), 1);
-    let file = folders[0].join("session.json");
-    let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let kept = record.as_object_mut().unwrap().remove("instructions");
-    assert!(kept.is_some());
-    fs::write(&file, record.to_string()).unwrap();
-
-    // It is no session without an order, so the program tells the difference.
-    let me = worker.run(&["whoami", "--json"]).ok();
-    let me = me.error_says("The order is not known").json();
-    assert_eq!(me["session"]["name"], "one");
-    assert_eq!(me.get("order"), Some(&Value::Null));
-    // The rules of now are perhaps not the ones that it got.
-    for more in [&["--rules"][..], &["--rules", "--json"]] {
-        let words = [&["whoami"][..], more].concat();
-        let _ = worker
-            .run(&words)
-            .ends_with(1)
-            .error_says("agents-army rules show worker");
-    }
-}

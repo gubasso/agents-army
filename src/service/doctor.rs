@@ -86,10 +86,7 @@ pub async fn of_the_service(service: &Service, what: HostLook) -> Answer {
             let sessions = service.sessions.all();
             let sessions = sessions.map(|sessions| InUse {
                 ids: sessions.iter().map(|one| one.agent.clone()).collect(),
-                profiles: sessions
-                    .iter()
-                    .map(|one| one.profile().to_owned())
-                    .collect(),
+                profiles: sessions.iter().map(|one| one.profile.clone()).collect(),
             });
             let sessions = sessions.map_err(|error| error.to_string());
             agents(&service.folders, sessions, false).await

@@ -315,6 +315,44 @@ fn an_agent_stays_known_until_its_process_ends() {
 
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
+fn a_record_of_another_form_stops_only_its_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    for name in ["one", "two", "three"] {
+        let _ = world.open(name, "worker", &shop.dir);
+    }
+    world.service.stop();
+    let folder = world.state_dir().join("sessions");
+    let mut damaged = Vec::new();
+    for record in fs::read_dir(folder).unwrap() {
+        let file = record.unwrap().path().join("session.json");
+        let text = fs::read(&file).unwrap();
+        let mut record: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let name = record["name"].as_str().unwrap().to_owned();
+        match &*name {
+            "one" => assert!(record.as_object_mut().unwrap().remove("profile").is_some()),
+            "two" => record["name"] = "two--2".into(),
+            _ => continue,
+        }
+        fs::write(&file, record.to_string()).unwrap();
+        damaged.push((file, record.to_string()));
+    }
+    assert_eq!(damaged.len(), 2);
+    world.start_service();
+    let sessions = world.sessions();
+    let with_a_rank = sessions.iter().filter(|one| !one["rank"].is_null());
+    let names: Vec<_> = with_a_rank.map(|one| &one["name"]).collect();
+    assert_eq!(names, ["three"]);
+    let log = fs::read_to_string(world.state_dir().join("log/service.log")).unwrap();
+    for (file, text) in damaged {
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        let place = file.strip_prefix(world.state_dir()).unwrap();
+        assert!(log.contains(&place.display().to_string()), "{log}");
+    }
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
 fn a_damaged_list_of_the_agents_stays_as_it_is() {
     let world = World::new();
     let shop = world.project("shop");

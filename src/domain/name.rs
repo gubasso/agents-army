@@ -92,16 +92,8 @@ impl fmt::Display for SessionName {
 impl TryFrom<String> for SessionName {
     type Error = NoName;
 
-    /// The name of a record. An older version of the program had a wider form, and its
-    /// sessions keep their names.
     fn try_from(text: String) -> Result<Self, NoName> {
-        let is_sign = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        let is_right = (1..=LONGEST).contains(&text.len()) && text.bytes().all(is_sign);
-        if is_right {
-            Ok(Self(text))
-        } else {
-            Err(NoName::Form(None))
-        }
+        Self::parse(&text)
     }
 }
 
@@ -258,12 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn a_record_keeps_a_name_of_an_older_form() {
-        for text in ["worker", "a--1-"] {
-            let name: SessionName = serde_json::from_value(text.into()).unwrap();
-            assert_eq!(name.as_str(), text);
-        }
-        for text in ["", "a/b", "A"] {
+    fn a_record_holds_only_a_name_that_a_session_can_have() {
+        let name: SessionName = serde_json::from_value("worker-1".into()).unwrap();
+        assert_eq!(name.as_str(), "worker-1");
+        for text in ["", "a/b", "A", "a--1", "a-", "worker"] {
             assert!(serde_json::from_value::<SessionName>(text.into()).is_err());
         }
     }

@@ -147,7 +147,7 @@ impl People {
             return Some(Receiver {
                 target: Target::Session(session),
                 agent: Some(&session.agent),
-                profile: Some(session.profile()),
+                profile: Some(&session.profile),
                 state: session.state,
                 has_events: session.has_events,
                 conversation: session.conversation.as_deref(),

@@ -179,7 +179,7 @@ fn adopted(
     let (choices, profiles, dir) = match target {
         Target::Session(own) => {
             let own_one = enabled.iter().filter(|one| one.id == own.agent);
-            (own_one.collect(), vec![own.profile().to_owned()], &own.dir)
+            (own_one.collect(), vec![own.profile.clone()], &own.dir)
         }
         Target::ByHand(own) => (own.choices(&enabled), own.profiles.clone(), &own.dir),
     };
