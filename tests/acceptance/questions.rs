@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-questions.md`.
+//! The rules of `docs/specs/SPEC-questions.md`.
 
 use std::path::Path;
 use std::time::Duration;

@@ -507,7 +507,7 @@ mod tests {
     // VERIFIES rules:shipped-set-is-complete
     #[test]
     fn each_shipped_file_holds_its_rule() {
-        let contract = include_str!("../../_docs/specs/SPEC-rules/shipped-rules.md");
+        let contract = include_str!("../../docs/specs/SPEC-rules/shipped-rules.md");
         let mut ranks = Vec::new();
         let mut wanted = Vec::new();
         for line in contract.lines() {

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-board.md`.
+//! The rules of `docs/specs/SPEC-board.md`.
 
 use std::time::Duration;
 

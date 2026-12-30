@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-recovery.md`.
+//! The rules of `docs/specs/SPEC-recovery.md`.
 
 use std::fs;
 use std::time::Duration;

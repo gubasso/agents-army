@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-config.md`.
+//! The rules of `docs/specs/SPEC-config.md`.
 
 use std::fs::{self, Permissions, read_dir, set_permissions};
 use std::os::unix::fs::PermissionsExt;

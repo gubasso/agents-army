@@ -69,7 +69,7 @@ target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes
 
 The questions need `git`, which keeps the history of each item in the state folder.
 
-A captain or a lieutenant keeps the work of its scope in a task file, `tasks.yaml` in the state folder. You can edit the file by hand. [The contract of the tasks](./_docs/specs/SPEC-tasks/interface-contract.md) states its fields. In a session of its owner, these commands read it, and everybody else names the owner with `--owner`:
+A captain or a lieutenant keeps the work of its scope in a task file, `tasks.yaml` in the state folder. You can edit the file by hand. [The contract of the tasks](./docs/specs/SPEC-tasks/interface-contract.md) states its fields. In a session of its owner, these commands read it, and everybody else names the owner with `--owner`:
 
 ```bash
 target/debug/agents-army task list --owner captain-shop     # each domain, and the tasks by status
@@ -109,7 +109,7 @@ command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}",
 profile = "codex"
 ```
 
-A session then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./_docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./_docs/specs/SPEC-places/interface-contract.md) state the fields.
+A session then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./docs/specs/SPEC-places/interface-contract.md) state the fields.
 
 The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. These commands show it:
 
@@ -129,7 +129,7 @@ agent = "codex-safe"
 watch = ["justfile", ".envrc"] # this list alone counts for the project
 ```
 
-Each session gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./_docs/specs/SPEC-rules/interface-contract.md) states its form:
+Each session gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./docs/specs/SPEC-rules/interface-contract.md) states its form:
 
 ```bash
 target/debug/agents-army rules show captain # the rules of a rank, each with its source
@@ -159,8 +159,8 @@ The devshell of `flake.nix` supplies the tools. [`host-requirements.toml`](./hos
 
 ## Where to look
 
-- [`_docs/specs/`](./_docs/specs/): what the program does, one spec for each area.
-- [`_docs/decisions/`](./_docs/decisions/): why it is built this way.
+- [`docs/specs/`](./docs/specs/): what the program does, one spec for each area.
+- [`docs/decisions/`](./docs/decisions/): why it is built this way.
 - [`AGENTS.md`](./AGENTS.md): the conventions of the code, the tests, and the tools.
 - [`SECURITY.md`](./SECURITY.md): how to report a vulnerability.
 

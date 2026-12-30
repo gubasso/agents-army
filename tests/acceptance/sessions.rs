@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-sessions.md`.
+//! The rules of `docs/specs/SPEC-sessions.md`.
 
 use std::fs;
 use std::os::unix::fs::symlink;

@@ -67,8 +67,8 @@ repos:
     hooks:
       - id: md-toc
         args: [-p, -c, --skip-lines, '1', github, -l, '3']
-        files: '^_docs/specs/SPEC-.*\.md$'
-        exclude: '^_docs/specs/SPEC-(budget-debt|comparison-docs|decision-records|docs-format|docs-foundations|docs-specs|guides|instance|known-issues|spec-to-code|tracking|writing-policy|writing-style)\.md$'
+        files: '^docs/specs/SPEC-.*\.md$'
+        exclude: '^docs/specs/SPEC-(budget-debt|comparison-docs|decision-records|docs-format|docs-foundations|docs-specs|guides|instance|known-issues|spec-to-code|tracking|writing-policy|writing-style)\.md$'
 
   # It reports a typo and fixes none, because a fix can rename an identifier.
   - repo: https://github.com/crate-ci/typos
@@ -294,7 +294,7 @@ repos:
         name: 'decision record filename shape'
         entry: sdd gate adr-filename-shape
         language: system
-        files: '^_docs/decisions/[^/]*\.md$'
+        files: '^docs/decisions/[^/]*\.md$'
       - id: adr-word-cap
         name: 'decision record word cap'
         entry: sdd gate adr-word-cap
@@ -366,7 +366,7 @@ repos:
         name: 'known issue filename shape'
         entry: sdd gate ki-filename-shape
         language: system
-        files: '^_docs/reference/known-issues/[^/]*\.md$'
+        files: '^docs/reference/known-issues/[^/]*\.md$'
       - id: ki-filing
         name: 'known issue filing state'
         entry: sdd gate ki-filing
@@ -406,20 +406,20 @@ repos:
         name: 'documents state the present'
         entry: sdd gate no-self-narration
         language: system
-        files: '^_docs/(?:specs|decisions|guides|reference|explanation)/(?:.*/)?[^/]*\.md$'
+        files: '^docs/(?:specs|decisions|guides|reference|explanation)/(?:.*/)?[^/]*\.md$'
         types: [markdown]
-        exclude: '^_docs/decisions/.*$'
+        exclude: '^docs/decisions/.*$'
       - id: prose-stays-unwrapped
         name: 'prose lines stay unwrapped'
         entry: sdd gate prose-stays-unwrapped
         language: system
-        files: '^_docs/(?:specs|decisions|guides|reference|explanation)/(?:.*/)?[^/]*\.md$'
+        files: '^docs/(?:specs|decisions|guides|reference|explanation)/(?:.*/)?[^/]*\.md$'
         types: [markdown]
       - id: spec-requirement-parts
         name: 'spec requirement parts'
         entry: sdd gate spec-requirement-parts
         language: system
-        files: '^_docs/specs/SPEC-[^/]*\.md$'
+        files: '^docs/specs/SPEC-[^/]*\.md$'
       - id: spec-rule-id-unique
         name: 'spec rule IDs are unique'
         entry: sdd gate spec-rule-id-unique
@@ -436,7 +436,7 @@ repos:
         name: 'spec trailing section'
         entry: sdd gate spec-trailing-section
         language: system
-        files: '^_docs/specs/SPEC-[^/]*\.md$'
+        files: '^docs/specs/SPEC-[^/]*\.md$'
       - id: spec-verify-hooks-exist
         name: 'spec hook references exist'
         entry: sdd gate spec-verify-hooks-exist

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-tasks.md`.
+//! The rules of `docs/specs/SPEC-tasks.md`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

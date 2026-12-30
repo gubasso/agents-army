@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-doctor.md`.
+//! The rules of `docs/specs/SPEC-doctor.md`.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

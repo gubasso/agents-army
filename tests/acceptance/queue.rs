@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-queue.md`.
+//! The rules of `docs/specs/SPEC-queue.md`.
 
 use std::fs;
 use std::time::Duration;

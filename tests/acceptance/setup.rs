@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-setup.md`.
+//! The rules of `docs/specs/SPEC-setup.md`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

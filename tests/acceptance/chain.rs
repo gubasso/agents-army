@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-chain.md`.
+//! The rules of `docs/specs/SPEC-chain.md`.
 
 use std::fs;
 use std::path::Path;

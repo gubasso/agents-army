@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-closing.md`.
+//! The rules of `docs/specs/SPEC-closing.md`.
 
 use std::path::Path;
 use std::time::Duration;

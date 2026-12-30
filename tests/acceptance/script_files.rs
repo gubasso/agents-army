@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-script-files.md`.
+//! The rules of `docs/specs/SPEC-script-files.md`.
 
 use std::fs;
 use std::net::TcpListener;

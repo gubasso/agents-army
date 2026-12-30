@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-places.md`.
+//! The rules of `docs/specs/SPEC-places.md`.
 
 use std::fs;
 use std::path::Path;

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-rules.md`.
+//! The rules of `docs/specs/SPEC-rules.md`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,7 +17,7 @@ const RANKS: [&str; 6] = [
 ];
 
 /// The contract with the text of each rule.
-const LIST: &str = include_str!("../../_docs/specs/SPEC-rules/shipped-rules.md");
+const LIST: &str = include_str!("../../docs/specs/SPEC-rules/shipped-rules.md");
 
 /// The text with each run of white space as one space.
 fn flat(text: &str) -> String {

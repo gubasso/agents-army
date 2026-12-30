@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-prompts.md`.
+//! The rules of `docs/specs/SPEC-prompts.md`.
 
 use std::cell::Cell;
 use std::fmt::Write as _;

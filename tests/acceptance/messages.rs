@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-messages.md`.
+//! The rules of `docs/specs/SPEC-messages.md`.
 
 use std::path::Path;
 use std::time::Duration;

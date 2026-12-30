@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn the_example_of_the_contract_is_right() {
-        let contract = include_str!("../../../_docs/specs/SPEC-agents/interface-contract.md");
+        let contract = include_str!("../../../docs/specs/SPEC-agents/interface-contract.md");
         let example = contract.split("```toml\n").nth(1).unwrap();
         let agent = agent(example.split("```\n").next().unwrap());
         assert_eq!(agent.start[0], "--name={name}");

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-inbox.md`.
+//! The rules of `docs/specs/SPEC-inbox.md`.
 
 use std::path::Path;
 use std::time::Duration;

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-skills.md`.
+//! The rules of `docs/specs/SPEC-skills.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

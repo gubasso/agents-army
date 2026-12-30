@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-service.md`.
+//! The rules of `docs/specs/SPEC-service.md`.
 
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};

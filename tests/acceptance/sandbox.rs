@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-sandbox.md`.
+//! The rules of `docs/specs/SPEC-sandbox.md`.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;

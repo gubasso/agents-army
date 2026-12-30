@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-scripts.md`.
+//! The rules of `docs/specs/SPEC-scripts.md`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

@@ -1,4 +1,4 @@
-//! The rules of `_docs/specs/SPEC-handoff.md`.
+//! The rules of `docs/specs/SPEC-handoff.md`.
 
 use std::fs;
 use std::path::Path;
