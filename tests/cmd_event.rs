@@ -434,6 +434,43 @@ fn a_desktop_that_fails_or_hangs_leaves_the_tab_in_the_line() {
     });
 }
 
+/// The look for one agent takes no time from the look for another one.
+// VERIFIES service:file-is-read-as-the-caller
+// VERIFIES doctor:category-runs-alone
+#[test]
+fn a_desktop_that_hangs_leaves_each_note_its_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let file = "~/.config/agents-army/desktops/roost.toml";
+    world.write(file, "[actions]\ndesktops = [\"roost-now\"]\n");
+    world.install_shell_program("roost-now", "exit 1\n");
+    let wanted = ["one", "two"].map(|name| {
+        let session = world.open(name, "worker", &shop.dir);
+        let tab = world.in_lark(&shop.dir, &["claude"]);
+        let by_hand = world.agent_on(tab.main());
+        by_hand.wait_until_idle();
+        let id = format!("later-{name}");
+        assert_eq!(told(&by_hand, "started", &id), "");
+        let _ = told(&session, "prompt", &id);
+        let place = format!("the tab `{}` of the window `{}`", tab.id, tab.window);
+        (format!("the agent of `{name}` is in"), place)
+    });
+    let gate = world.path("~/gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    world.install_shell_program("roost-now", "read -r word < ~/gate\n");
+    let start = Instant::now();
+    let all = notes(&world);
+    // One look has 10 seconds, so two that follow each other have 20.
+    assert!(start.elapsed() < Duration::from_secs(18));
+    assert_eq!(all.len(), wanted.len(), "{all:?}");
+    for ((text, _), (session, place)) in all.iter().zip(&wanted) {
+        assert!(text.starts_with(session), "{all:?}");
+        assert!(text.contains(place), "{all:?}");
+    }
+}
+
 /// The event counts before the look for the tab, and the command waits for its line.
 // VERIFIES service:file-is-read-as-the-caller
 #[test]
