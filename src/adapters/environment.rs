@@ -103,8 +103,9 @@ fn variables(output: &[u8]) -> Option<Variables> {
     Some(own.collect())
 }
 
-/// Add these variables of the desktop session, which the service has.
-pub fn add_of_the_desktop(variables: &mut Variables, names: &[String]) {
+/// Add these variables of this process. The service has the ones of the desktop session,
+/// and a command has the ones of its terminal.
+pub fn add_own(variables: &mut Variables, names: &[String]) {
     for name in names {
         // A name with one of these signs is no variable, and the read of it fails.
         if name.is_empty() || name.contains(['=', '\0']) {

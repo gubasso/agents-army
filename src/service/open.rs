@@ -205,10 +205,15 @@ fn open_here(
         Plan::Fits(session) => return Ok(Ended::Fits(session)),
         Plan::New(new) => new,
     };
-    give_the_desktop(&mut variables, &new);
+    environment::remove_the_marks_of_a_wrapper(&mut variables);
     // The caller keeps its process when it becomes the agent.
     let first = process_of(caller_pid, NOT_OPENED)?;
-    let (session, start) = create(service, draft, &new, variables, Some(first))?;
+    let (session, mut start) = create(service, draft, &new, variables, Some(first))?;
+    // The caller reads their values itself, so no other variable leaves its terminal.
+    let mut names = wanted_variables(&new);
+    let places = agents::places_of(service, &session);
+    names.retain(|name| places.iter().all(|(place, _)| place != name));
+    start.of_the_terminal = names;
     Ok(Ended::Opened(Box::new(Opened {
         start: Some(start),
         ..opened(&session, &new)
@@ -263,9 +268,12 @@ async fn open_in_a_tab(
 
 /// Add what a program needs to show itself on this desktop.
 fn give_the_desktop(variables: &mut Variables, new: &New) {
-    let wanted = new.configuration.texts(&["run", "variables"]);
-    environment::add_of_the_desktop(variables, &wanted);
+    environment::add_own(variables, &wanted_variables(new));
     environment::remove_the_marks_of_a_wrapper(variables);
+}
+
+fn wanted_variables(new: &New) -> Vec<String> {
+    new.configuration.texts(&["run", "variables"])
 }
 
 fn opened(session: &Session, new: &New) -> Opened {
@@ -428,6 +436,7 @@ fn create(
         id: session.id.clone(),
         command,
         env,
+        of_the_terminal: Vec::new(),
     };
     Ok((session, start))
 }

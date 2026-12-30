@@ -1090,6 +1090,38 @@ fn a_message_too_long_for_a_program_opens_nothing() {
 
 // --- Places ------------------------------------------------------------------
 
+// VERIFIES sessions:environment-is-clean
+#[test]
+fn a_session_in_a_terminal_takes_only_the_named_variables_of_it() {
+    let world = World::new();
+    world.configure(
+        "[run]\nvariables = [\"SHOP_COLOR\", \"DBUS_SESSION_BUS_ADDRESS\", \"SHOP_SIZE\", \
+         \"AGENTS_ARMY_SCRATCH\", \"CLAUDE_SESSION_REENTRY\"]\n",
+    );
+    let shop = world.project("shop");
+    let words = ["agents-army", "open", "worker", "--here", "--name=here"];
+    let own = [
+        ("SHOP_COLOR", "blue"),
+        ("SHOP_TOOLS", "1"),
+        // The service has another one.
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere"),
+        ("AGENTS_ARMY_SCRATCH", "/nowhere"),
+        ("CLAUDE_SESSION_REENTRY", "1"),
+    ];
+    let terminal = world.in_terminal_with(&words, &shop.dir, support::WIDE, &own);
+    let agent = world.agent_on(&terminal);
+    assert_eq!(agent.env("SHOP_COLOR"), Some("blue"));
+    assert_eq!(
+        agent.env("DBUS_SESSION_BUS_ADDRESS"),
+        Some("unix:path=/nowhere")
+    );
+    for name in ["SHOP_TOOLS", "SHOP_SIZE", "CLAUDE_SESSION_REENTRY"] {
+        assert_eq!(agent.env(name), None, "{name}");
+    }
+    // The program names the places of a session itself.
+    assert_ne!(agent.env("AGENTS_ARMY_SCRATCH"), Some("/nowhere"));
+}
+
 // VERIFIES places:caller-gives-the-place
 #[test]
 fn a_terminal_of_the_user_holds_the_session() {

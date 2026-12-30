@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{client, help};
-use crate::adapters::{files, process};
+use crate::adapters::{environment, files, process};
 use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, StartArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
 use crate::domain::session::SessionId;
@@ -125,7 +125,10 @@ pub fn start(args: StartArgs) -> Result<Exit, Failure> {
 
 /// Start the agent in the place of this process. It returns only after an error.
 fn become_the_agent(socket: &Path, opened: &Opened, start: &Start) -> Result<Exit, Failure> {
-    let error = process::become_program(&start.command, &start.env, Path::new(&opened.dir));
+    let mut env = start.env.clone();
+    environment::add_own(&mut env, &start.of_the_terminal);
+    environment::remove_the_marks_of_a_wrapper(&mut env);
+    let error = process::become_program(&start.command, &env, Path::new(&opened.dir));
     let id = start.id.clone();
     let request = Request::NotStarted { id };
     let gone = client::call(socket, &request, None, NOT_OPENED);

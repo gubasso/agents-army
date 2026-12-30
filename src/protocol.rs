@@ -430,6 +430,8 @@ pub struct Start {
     /// The program and its arguments.
     pub command: Vec<String>,
     pub env: Variables,
+    /// The names of the variables that the agent takes from the terminal of the caller.
+    pub of_the_terminal: Vec<String>,
 }
 
 /// A session of `list`, with its fields in their order.
