@@ -103,6 +103,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
         Some("unit") => unit::unit(rest),
         Some("on-terminal") => isolate::on_terminal(rest),
         Some("beside-terminal") => isolate::beside_terminal(rest),
+        Some("own-session") => isolate::own_session(rest),
         _ => Err(usage()),
     }
 }

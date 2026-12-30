@@ -519,6 +519,15 @@ impl World {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
 
+    /// Put the command `setsid` on the `PATH`. It starts a program that has no
+    /// terminal.
+    #[track_caller]
+    pub fn install_setsid(&self) {
+        let fake = fake_program();
+        let line = format!("exec \"{}\" own-session \"$@\"\n", fake.display());
+        self.install_shell_program("setsid", &line);
+    }
+
     /// Install an agent and enable it: its program, its settings, its profile,
     /// and an entry of `agents.list` with its name as the id and as the command.
     #[track_caller]

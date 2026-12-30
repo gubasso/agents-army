@@ -1620,26 +1620,31 @@ fn an_answer_holds_whole_texts_or_a_start() {
     assert!(longest <= Some(LONGEST), "{longest:?} bytes");
     world.wait_for_session("worker-robin", "state", "idle");
 
-    // A longer text arrives as its start. A letter of it has two bytes.
-    let line = "info: the long one";
-    let text = format!("{line}\n{}the last words", "\u{e4}".repeat(LONGEST));
-    let _ = send(&captain, "worker-robin", &text);
-    let id = newest(&captain, line);
-    worker.start_turn("Go on.");
-    let start = worker.wait_for_message(line);
-    worker.end_turn();
-    assert!(start.len() <= LONGEST, "{} bytes", start.len());
-    assert!(!start.contains("the last words"));
-    let first = start.lines().next().unwrap();
-    let command = format!("agents-army message show {id}");
-    assert!(first.contains(&command), "{first}");
-    let rest = first.replace(&id, "");
-    assert!(
-        rest.contains(|sign: char| sign.is_ascii_digit()),
-        "no number in {first}"
-    );
-    let shown = worker.run(&["message", "show", &id]).ok().stdout;
-    holds_the_text(&shown, &text);
+    // A longer text arrives as its start. A letter of it has two bytes, and the
+    // second text has one byte more, so one of the two limits is inside a letter.
+    for (line, more) in [("info: the long one", ""), ("info: the next one", "a")] {
+        let text = format!("{line}\n{more}{}the last words", "\u{e4}".repeat(LONGEST));
+        let _ = send(&captain, "worker-robin", &text);
+        let id = newest(&captain, line);
+        worker.start_turn("Go on.");
+        let start = worker.wait_for_message(line);
+        worker.end_turn();
+        world.wait_for_session("worker-robin", "state", "idle");
+        assert!(start.len() <= LONGEST, "{} bytes", start.len());
+        let (first, below) = start.split_once('\n').unwrap();
+        let below = below.trim_end();
+        assert!(marked(&text).starts_with(below), "{start}");
+        assert!(below.len() > LONGEST * 3 / 4, "{} bytes", below.len());
+        let command = format!("agents-army message show {id}");
+        assert!(first.contains(&command), "{first}");
+        let rest = first.replace(&id, "");
+        assert!(
+            rest.contains(|sign: char| sign.is_ascii_digit()),
+            "no number in {first}"
+        );
+        let shown = worker.run(&["message", "show", &id]).ok().stdout;
+        holds_the_text(&shown, &text);
+    }
 }
 
 // VERIFIES messages:idle-session-wakes-up

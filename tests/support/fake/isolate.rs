@@ -103,6 +103,13 @@ pub fn on_terminal(argv: &[OsString]) -> io::Result<i32> {
     Err(Command::new(&argv[0]).args(&argv[1..]).exec())
 }
 
+/// `own-session <program>...`: become a program that has no terminal, also where
+/// its caller has one.
+pub fn own_session(argv: &[OsString]) -> io::Result<i32> {
+    rustix::process::setsid()?;
+    Err(Command::new(&argv[0]).args(&argv[1..]).exec())
+}
+
 /// `beside-terminal <path> <program>...`: as [`on_terminal`], but the program
 /// keeps its three streams, as in a pipe of a shell. The test holds the terminal
 /// open until the program ended.

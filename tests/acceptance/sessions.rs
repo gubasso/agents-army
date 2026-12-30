@@ -1326,6 +1326,12 @@ fn has_the_brief(message: &str, author: &str, brief: &str) {
     assert!(message.contains(&part), "no `{part}` in {message}");
 }
 
+/// The lines of a text that name the author of a brief.
+fn author_lines(text: &str) -> Vec<&str> {
+    let lines = text.lines();
+    lines.filter(|line| line.starts_with("The brief")).collect()
+}
+
 /// The user opens a session with a brief in a terminal.
 #[track_caller]
 fn open_with_a_brief(world: &World, rank: &str, dir: &Path) -> Agent {
@@ -1338,30 +1344,128 @@ fn open_with_a_brief(world: &World, rank: &str, dir: &Path) -> Agent {
     world.agent("reader")
 }
 
-// VERIFIES sessions:brief-is-the-first-message
-#[test]
-fn whoami_names_the_author_of_the_brief() {
-    let world = World::new();
-    let (shop, blog) = (world.project("shop"), world.project("blog"));
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    let _ = world.open("captain-blog", "captain", &blog.dir);
-    let folder = shop.dir.display().to_string();
+/// A captain opens the worker `builder` with a brief.
+#[track_caller]
+fn open_a_builder(world: &World, captain: &Agent, dir: &Path) -> Agent {
+    let folder = dir.display().to_string();
     let words = [
         "open", "worker", &folder, "--new", "--name", "builder", "--brief", "-",
     ];
     let _ = captain.run_with_stdin(&words, BRIEF).ok();
     let builder = world.agent("builder");
     let _ = builder.first_message();
-    let whoami = || world.agent("builder").run(&["whoami"]).ok().stdout;
-    has_the_brief(&whoami(), "captain-shop, your superior", BRIEF);
+    builder
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn an_earlier_superior_stays_the_author() {
+    let world = World::new();
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open("captain-blog", "captain", &blog.dir);
+    let _ = open_a_builder(&world, &captain, &shop.dir);
     world.wait_for_session("builder", "state", "idle");
     let _ = world.user(&["move", "builder", "captain-blog"]).ok();
-    has_the_brief(&whoami(), "captain-shop, your superior then", BRIEF);
+    let whoami = world.agent("builder").run(&["whoami"]).ok().stdout;
+    has_the_brief(&whoami, "captain-shop, your superior then", BRIEF);
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn whoami_names_the_author_of_the_brief() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let builder = open_a_builder(&world, &captain, &shop.dir);
+    let whoami = builder.run(&["whoami"]).ok().stdout;
+    has_the_brief(&whoami, "captain-shop, your superior", BRIEF);
 
     // The user is the direct superior here, and a line above says so.
     let reader = open_with_a_brief(&world, "captain", &world.project("wiki").dir);
     has_the_brief(&reader.first_message(), "the user", BRIEF);
     has_the_brief(&reader.run(&["whoami"]).ok().stdout, "the user", BRIEF);
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn a_brief_with_no_certain_sender_says_so() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.write("~/brief.md", BRIEF);
+    world.install_setsid();
+    world.install_shell_program("with-the-brief", "cat ~/brief.md | \"$@\"\n");
+    let words = |name: &str| -> Vec<String> {
+        let dir = world.project(name).dir.display().to_string();
+        let words = [
+            "agents-army",
+            "open",
+            "captain",
+            &dir,
+            "--new",
+            "--name",
+            name,
+            "--tab",
+            "--brief",
+            "-",
+        ];
+        words.map(str::to_owned).to_vec()
+    };
+    let in_a_script = |before: &[&str], name: &str| {
+        let words = words(name);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let terminal = world.in_terminal(&[before, &words].concat());
+        assert_eq!(terminal.wait_for_the_end(), 0, "{}", terminal.screen());
+        world.agent(name)
+    };
+
+    // The terminal is the sign of the user, whatever the stdin of the command is.
+    let reader = in_a_script(&["with-the-brief"], "wiki");
+    for text in [reader.first_message(), reader.run(&["whoami"]).ok().stdout] {
+        has_the_brief(&text, "the user", BRIEF);
+        assert_eq!(author_lines(&text).len(), 1, "{text}");
+    }
+
+    let is_not_certain = |reader: &Agent, command: &str| {
+        let part = format!(
+            "\nThe brief, sender not certain:\n{}",
+            marked(BRIEF.trim_end())
+        );
+        let message = reader.first_message();
+        for text in [&message, &reader.run(&["whoami"]).ok().stdout] {
+            assert!(text.contains(&part), "no `{part}` in {text}");
+            assert_eq!(author_lines(text).len(), 1, "{text}");
+        }
+        // The session first asks whether this order is one.
+        for part in ["confirm", command] {
+            assert!(message.contains(part), "no `{part}` in {message}");
+        }
+    };
+    let far = in_a_script(&["with-the-brief", "setsid"], "blog");
+    is_not_certain(&far, "agents-army ask");
+    let alone = |words: &[&str], name: &str| {
+        let command = world.command(words).stdin(BRIEF).with_no_terminal();
+        let _ = command.run().ok();
+        world.agent(name)
+    };
+    let own = words("forum");
+    let own: Vec<&str> = own[1..].iter().map(String::as_str).collect();
+    is_not_certain(&alone(&own, "forum"), "agents-army ask");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = [
+        "open",
+        "worker",
+        &dir,
+        "--new",
+        "--name",
+        "helper",
+        "--superior",
+        "captain-shop",
+        "--brief",
+        "-",
+    ];
+    is_not_certain(&alone(&words, "helper"), "agents-army message");
 }
 
 /// The line of a text that shows the scope of a session. A text that repeats it
@@ -1438,7 +1542,8 @@ fn first_messages(brief: Option<&str>) -> Vec<(&'static str, String, Vec<String>
         let message = world.agent(&new[0]).first_message();
         // The line with the author can also hold what the program asks for.
         let is_of_the_brief = |line: &&str| {
-            let names_only_the_author = line.starts_with("The brief of ") && !line.contains(". ");
+            let of_somebody = line.starts_with("The brief of ") && !line.contains(". ");
+            let names_only_the_author = of_somebody || *line == "The brief, sender not certain:";
             line.starts_with('>') || names_only_the_author
         };
         let own: Vec<&str> = message
