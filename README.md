@@ -168,7 +168,7 @@ The devshell of `flake.nix` supplies the tools. [`host-requirements.toml`](./hos
 
 - The job `gate` of CI is the one check that the trunk requires. CI runs the two hook stages and holds no check of its own.
 - `lychee-system` checks the links at the push stage and stays out of CI, because an outside site can block a CI runner.
-- `host-tests` needs systemd, a desktop, and paid agents, so it runs only by hand.
+- `just host-test` runs the tests that need systemd, a desktop, and paid agents. Only a person starts it, and without this recipe, each of these tests ends with an error.
 - The workflow `mutants` is a weekly report on the tests of `src/domain/`. It blocks nothing.
 
 ## License

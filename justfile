@@ -39,7 +39,7 @@ acceptance *args:
 # Run the tests with a real desktop. They open windows, use paid agents, and leave a trust entry of a temporary folder in the file of the agent.
 host-test *args:
     cargo build
-    cargo nextest run --test host {{ args }}
+    AGENTS_ARMY_HOST_TESTS=1 cargo nextest run --test host {{ args }}
 
 # Report the mutants of src/domain/ that no test notices, in target/mutants.out/.
 mutants:

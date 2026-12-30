@@ -45,6 +45,21 @@ pub struct Stage {
     pub created: Created,
 }
 
+/// The recipe `host-test` alone sets this variable, for its own run.
+const STARTED_BY_A_PERSON: &str = "AGENTS_ARMY_HOST_TESTS";
+
+/// End a test that nobody started on purpose, such as with a bare `cargo nextest run`.
+/// Each test that opens a window, or starts a unit or an agent, calls it before it
+/// touches anything.
+#[track_caller]
+pub fn only_for_a_person() {
+    assert!(
+        env::var_os(STARTED_BY_A_PERSON).is_some_and(|value| value == "1"),
+        "this test opens windows, starts units, or uses a paid agent. A person starts it \
+         with `just host-test`."
+    );
+}
+
 /// Look until there is a value, or fail with what the test waited for.
 #[track_caller]
 pub fn wait_for<T>(what: &str, limit: Duration, mut look: impl FnMut() -> Option<T>) -> T {
@@ -66,6 +81,7 @@ fn is_there(pid: &Value) -> bool {
 impl Stage {
     /// The folders of the test, with no window.
     pub fn new() -> Self {
+        only_for_a_person();
         let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let short = TempDir::new_in("/tmp").unwrap();
         let homes = [

@@ -120,17 +120,6 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [pre-push]
-      # local-only: the tests open windows and use paid agents, and a CI runner
-      # has no desktop. No git hook starts the manual stage.
-      # owner: devshell (project-environment) the recipe runs the host tests of the crate.
-      - id: host-tests
-        name: tests with a real desktop
-        entry: just host-test
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-        groups: [local-only]
       # owner: devshell (project-environment) cargo deny is a cargo subcommand that reads the lock file of the crate.
       - id: cargo-deny
         name: cargo deny

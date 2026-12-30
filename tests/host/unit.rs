@@ -20,7 +20,7 @@ use rustix::process::{Pid, Signal, pidfd_send_signal};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::stage::{kill, own_process, program, terminals_in, wait_for};
+use crate::stage::{kill, only_for_a_person, own_process, program, terminals_in, wait_for};
 
 /// A rule gives a new start this long.
 const RESTART: Duration = Duration::from_secs(5);
@@ -135,6 +135,7 @@ fn must(words: &[&str]) {
 impl Unit {
     /// The unit of the program, with the folders of the test and one change.
     fn install(change: impl FnOnce(&Path, String) -> String) -> Self {
+        only_for_a_person();
         let folder = tempfile::Builder::new().prefix("aa-").tempdir_in("/tmp");
         let folder = folder.unwrap();
         let text = include_str!("../../assets/systemd/agents-army.service");
