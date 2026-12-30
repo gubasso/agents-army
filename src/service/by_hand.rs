@@ -110,6 +110,18 @@ impl LastPrograms {
     }
 }
 
+/// The programs of each profile, for a command that asks no service. A profile whose
+/// `process` nobody can read counts as the shipped one with its name, or not at all.
+pub fn readable_programs(folders: &Folders) -> Vec<Known> {
+    let names = profile::names::<Agent>(folders).into_iter();
+    let known = names.filter_map(|agent| {
+        let process = profile::programs_in::<Agent>(folders, &agent, PROCESS)
+            .or_else(|| profile::shipped_programs::<Agent>(&agent, PROCESS))?;
+        Some(Known { agent, process })
+    });
+    known.collect()
+}
+
 /// The profiles as they are now.
 pub struct Profiles {
     all: BTreeMap<String, Agent>,

@@ -127,7 +127,7 @@ fn a_session_whose_agent_does_not_run_yet_is_not_live() {
 fn a_tab_that_is_no_agent_yet_is_not_live() {
     // The process of a tab runs the program until it becomes the agent. This one runs
     // the program for longer, because it waits for its stdin.
-    let still_the_program = &["agents-army", "adapter", "kitty", "focus"][..];
+    let still_the_program = &["agents-army", "message", "one", "-"][..];
     for (becomes, is_live) in [(still_the_program, false), (&["sleep", "600"], true)] {
         let world = World::new();
         let shop = world.project("shop");

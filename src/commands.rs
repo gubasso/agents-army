@@ -105,7 +105,7 @@ fn dispatch(command: Command) -> Result<Exit, Failure> {
         Command::Task(command) => tasks::run(command),
         Command::Agent(command) => agent::run(command),
         Command::Event(args) => agent::event(&args),
-        Command::Adapter(command) => Ok(adapter::run(command)),
+        Command::Adapter(command) => adapter::run(command),
         Command::Config(command) => config::run(command),
         Command::Rules(command) => rules::run(command),
         Command::Doctor(command) => doctor::run(command),

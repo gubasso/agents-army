@@ -7,11 +7,16 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::sessions::Sessions;
+use crate::adapters::files;
+use crate::adapters::folders::Folders;
 use crate::adapters::processes::{Processes, id_of_the_boot};
 use crate::domain::process::ProcessId;
 
 /// The file of the state with these agents.
 pub const FILE: &str = "agents.json";
+
+/// The most bytes of the file that a command with no service reads.
+const LARGEST: u64 = 1024 * 1024;
 
 /// The names of the profiles that an agent had at the last look.
 pub type Seen = BTreeMap<ProcessId, Vec<String>>;
@@ -21,6 +26,28 @@ pub type Seen = BTreeMap<ProcessId, Vec<String>>;
 pub struct Kept {
     boot: Option<String>,
     agents: Vec<(ProcessId, Vec<String>)>,
+}
+
+impl Kept {
+    /// The agents that can still run.
+    fn of_this_boot(self, boot: Option<&String>) -> Vec<(ProcessId, Vec<String>)> {
+        if self.boot.as_ref() == boot {
+            self.agents
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// The agents that a service saw, for a command that asks none. A file that nobody can
+/// read names none.
+pub fn kept_in(folders: &Folders) -> Vec<ProcessId> {
+    let text = files::read(&folders.state.join(FILE), LARGEST);
+    let kept = text.ok().flatten();
+    let kept = kept.and_then(|text| serde_json::from_slice::<Kept>(&text).ok());
+    let agents = kept.unwrap_or_default();
+    let agents = agents.of_this_boot(id_of_the_boot().as_ref()).into_iter();
+    agents.map(|(id, _)| id).collect()
 }
 
 #[derive(Debug)]
@@ -41,10 +68,7 @@ impl SeenAgents {
             }
         };
         let boot = id_of_the_boot();
-        let mut agents = all.agents;
-        if all.boot != boot {
-            agents.clear();
-        }
+        let agents = all.of_this_boot(boot.as_ref());
         Self {
             boot,
             all: RefCell::new(agents.into_iter().collect()),

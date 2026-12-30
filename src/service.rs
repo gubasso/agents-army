@@ -15,6 +15,7 @@ mod failures;
 mod focus;
 mod health;
 mod host;
+mod inside;
 mod items;
 mod list;
 mod messages;
@@ -35,6 +36,7 @@ mod tasks;
 mod waits;
 
 pub use host::LIMIT_OF_A_LOOK;
+pub use inside::is_inside_a_session;
 
 use std::fs;
 use std::io;

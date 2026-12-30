@@ -13,9 +13,9 @@ use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+use rustix::fs::{AtFlags, CWD, FileType, Mode, Timespec, Timestamps, mknodat, utimensat};
 use serde_json::{Value, json};
-use support::{Output, UserCommand, World, wait_for};
+use support::{Agent, Output, UserCommand, World, wait_for};
 
 /// The remote control of one kitty, which the test answers.
 struct Remote {
@@ -536,4 +536,140 @@ fn a_kitty_with_no_complete_window_does_not_stay() {
     });
     let _ = refused.failed().error_says("no names here");
     assert_eq!(fs::read_dir(desk.sockets()).unwrap().count(), 0);
+}
+
+// --- Who can call an action --------------------------------------------------
+
+/// Each of these actions, with what it says to a caller that it accepts. Two of them read
+/// no input, and the other one gets none that it can use.
+const ACTIONS: [(&[&str], &str); 3] = [
+    (&["kitty", "list"], "`kitty` is missing"),
+    (&["kitty", "screen"], "stdin holds no input"),
+    (&["dwm", "desktops"], "X display"),
+];
+
+const ONLY_THE_USER: &str = "code: service/only-the-user";
+
+/// The line that makes a pipe the input of a program. Its other end stays open, so a
+/// program that reads it waits for ever.
+const WITH_AN_OPEN_INPUT: &str = "exec 3<> ~/input; exec \"$@\" <&3";
+
+/// Make the profile of `claude` wrong. The first text lets a reader find its programs, and
+/// the second one does not.
+fn damage_the_profile(world: &World, text: &str) {
+    let file = "~/.config/agents-army/agents/claude.toml";
+    let right = world.read(file);
+    world.write(file, &format!("{text}\n{right}"));
+}
+
+/// Run each action inside an agent, and tell whether each one was refused before it read
+/// its input.
+fn is_refused(agent: &Agent, before: &[&str]) {
+    for (action, _) in ACTIONS {
+        let own = ["agents-army", "adapter"];
+        let start = ["bash", "-c", WITH_AN_OPEN_INPUT, "-"];
+        let words = [&start[..], before, &own, action].concat();
+        let refused = agent.run_program(&words).refused();
+        let refused = refused.error_says(ONLY_THE_USER);
+        assert_eq!(refused.stdout, "", "{refused}");
+    }
+}
+
+fn is_accepted(world: &World) {
+    for (action, says) in ACTIONS {
+        let words = [&["adapter"], action].concat();
+        let output = world.command(&words).stdin("none").run().failed();
+        let _ = output.never_says(ONLY_THE_USER).error_says(says);
+    }
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn no_agent_calls_an_action_of_a_terminal_or_a_desktop() {
+    for damage in [None, Some("unknown = 1"), Some("= no TOML")] {
+        let world = World::new();
+        let shop = world.project("shop");
+        let input = world.path("~/input");
+        mknodat(CWD, &input, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+        let session = world.open("one", "worker", &shop.dir);
+        let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+        // The service saw both agents before the mistake.
+        assert_eq!(world.sessions().len(), 2);
+        if let Some(text) = damage {
+            damage_the_profile(&world, text);
+        }
+        let without = ["env", "-u", "AGENTS_ARMY_SOCKET"];
+        let each_one = || {
+            is_refused(&session, &[]);
+            is_refused(&session, &without);
+            is_refused(&by_hand, &without);
+            is_accepted(&world);
+        };
+        each_one();
+        world.service.stop();
+        each_one();
+    }
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn a_damaged_list_of_the_agents_refuses_nobody() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let session = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let file = world.state_dir().join("agents.json");
+    for text in ["no JSON", "{\"boot\": 1}", ""] {
+        fs::write(&file, text).unwrap();
+        is_accepted(&world);
+        let words = ["agents-army", "adapter", "dwm", "desktops"];
+        let refused = session.run_program(&words).refused();
+        let _ = refused.error_says(ONLY_THE_USER);
+    }
+}
+
+// VERIFIES service:session-has-a-fixed-list
+#[test]
+fn the_service_calls_each_action_also_when_a_session_started_it() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let calls: Vec<String> = ACTIONS
+        .iter()
+        .map(|(action, _)| format!("agents-army adapter {} < ~/none", action.join(" ")))
+        .collect();
+    let probe = format!(
+        "if [ \"$1\" = list ]; then ({}) > ~/new 2>&1; mv ~/new ~/said; fi\nexec lark \"$1\"\n",
+        calls.join("; ")
+    );
+    world.write("~/none", "none");
+    world.install_shell_program("probe", &probe);
+    let actions = ["list", "open"].map(|one| format!("{one} = [\"probe\", \"{one}\"]\n"));
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    world.write(file, &format!("[actions]\n{}", actions.concat()));
+    let is_accepted = || {
+        let _ = fs::remove_file(world.path("~/said"));
+        let _ = world.user(&["config", "get", "places.terminal"]).ok();
+        let said = world.read("~/said");
+        assert!(!said.contains(ONLY_THE_USER), "{said}");
+        for (_, says) in ACTIONS {
+            assert!(said.contains(says), "no `{says}` in {said}");
+        }
+    };
+    is_accepted();
+    let session = world.open("one", "worker", &shop.dir);
+    for damage in [None, Some("unknown = 1")] {
+        if let Some(text) = damage {
+            damage_the_profile(&world, text);
+        }
+        world.service.stop();
+        let service = session.start_program(&["agents-army", "service", "run"]);
+        world.service.wait_until_ready();
+        is_accepted();
+        assert!(!service.ended());
+        let own = support::processes().into_iter();
+        let mut own = own.filter(|one| one.argv.ends_with(&["service", "run"].map(str::to_owned)));
+        support::signal(own.next().unwrap().pid, rustix::process::Signal::TERM);
+        let _ = service.wait();
+        world.start_service();
+    }
 }

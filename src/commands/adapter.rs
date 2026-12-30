@@ -1,22 +1,35 @@
 //! The actions of the shipped terminal and desktop profiles. Each one reads one
-//! JSON object from stdin and prints one.
+//! JSON object from stdin and prints one. The service calls them, and no session does.
 
 use std::io;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::client;
 use crate::adapters::action::Input;
 use crate::adapters::{dwm, files, json, kitty};
 use crate::cli::adapter::{AdapterCommand, Dwm, Kitty};
 use crate::domain::text::visible;
-use crate::protocol::Exit;
+use crate::protocol::{Exit, Failure};
 use crate::ui;
 
 /// The most bytes that an action gets.
 const LARGEST: u64 = 16 * 1024 * 1024;
 
-pub fn run(command: AdapterCommand) -> Exit {
+pub fn run(command: AdapterCommand) -> Result<Exit, Failure> {
+    // A new tab can stand in a terminal that a session started.
+    let is_for_each_caller = matches!(command, AdapterCommand::Kitty(Kitty::Start { .. }));
+    if !is_for_each_caller && client::is_a_session() {
+        let what = "The action did not run.";
+        let why = "only the user can do this";
+        return Err(Failure::new(
+            Exit::Failed,
+            "service/only-the-user",
+            what,
+            why,
+        ));
+    }
     let done = match command {
         AdapterCommand::Kitty(action) => match action {
             Kitty::List => kitty::list().and_then(print),
@@ -34,11 +47,11 @@ pub fn run(command: AdapterCommand) -> Exit {
         },
     };
     match done {
-        Ok(()) => Exit::Done,
+        Ok(()) => Ok(Exit::Done),
         // The program that called the action shows the text as the cause.
         Err(why) => {
             ui::message(&format!("{}\n", visible(&why)));
-            Exit::Failed
+            Ok(Exit::Failed)
         }
     }
 }

@@ -1,6 +1,7 @@
 //! The running processes of this user, as `/proc` shows them.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt as _;
@@ -230,6 +231,28 @@ pub fn runs_this_program(id: ProcessId) -> bool {
     let own = program("self").map(|file| (file.dev(), file.ino()));
     let other = program(&id.pid.to_string()).map(|file| (file.dev(), file.ino()));
     other.is_some() && own == other
+}
+
+/// Whether a process is the service of this program. An update can replace the file of a
+/// service that runs, so the name of the file counts.
+pub fn is_the_service(process: &Process) -> bool {
+    let words = process.command.iter().skip(1);
+    let words = words.filter(|word| !word.starts_with('-')).take(2);
+    let own = program_name("self");
+    words.eq(["service", "run"]) && own.is_some() && own == program_name(&process.pid.to_string())
+}
+
+fn program_name(of: &str) -> Option<OsString> {
+    let file = fs::read_link(format!("/proc/{of}/exe")).ok()?;
+    without_the_end(&file).file_name().map(OsString::from)
+}
+
+/// The kernel adds this end to the path of a file that is gone.
+fn without_the_end(path: &Path) -> &Path {
+    let text = path
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"));
+    text.map_or(path, Path::new)
 }
 
 /// The outermost process above this one whose variable names this path. After the end

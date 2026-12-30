@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::runtime_folder;
 use crate::adapters::{folders, socket};
 use crate::protocol::{Answer, Exit, Failure, Reply, Request, decode, encode};
-use crate::service::too_large;
+use crate::service::{is_inside_a_session, too_large};
 use crate::ui;
 
 /// The code of a service that runs and gives no answer.
@@ -104,6 +104,11 @@ pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 pub fn own_socket() -> Option<PathBuf> {
     let socket = std::env::var_os(SOCKET)?;
     (!socket.is_empty()).then(|| socket.into())
+}
+
+/// Whether a session runs this command, also where no service answers.
+pub fn is_a_session() -> bool {
+    is_inside_a_session(own_socket().is_some())
 }
 
 /// The socket of the caller. A session names its own one, so only the user needs
