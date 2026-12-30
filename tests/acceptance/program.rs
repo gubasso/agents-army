@@ -1563,8 +1563,12 @@ fn a_cut_log_makes_one_failure() {
     world.configure("[agents]\ndefault = \"caged\"\n");
     let worker = world.open("worker-login", "worker", &shop.dir);
     let file = fail_behind_a_sandbox(&world, &worker);
-    // The limit cuts the only line, so the item has only this cause.
+    // The limit cuts the only line, so the item has only this cause. Its time is the
+    // one of the item, and not the one of the line.
     let line = fs::read_to_string(&file).unwrap();
+    let failed = line.split_whitespace().next().unwrap().to_owned();
+    times::is_utc(&Value::from(&*failed));
+    let line = line.replacen(&failed, "2020-02-03T04:05:06Z", 1);
     let text = format!("{}{}\n", line.trim_end(), "r".repeat(70 * 1024));
     fs::write(&file, text).unwrap();
     world.start_service();
@@ -1572,6 +1576,7 @@ fn a_cut_log_makes_one_failure() {
     let title = first["title"].as_str().unwrap();
     assert!(!title.contains("rrr"), "{first}");
     times::is_utc(&first["since"]);
+    assert!(first["since"].as_str().unwrap() >= &*failed, "{first}");
     assert_eq!(first["last"], first["since"], "{first}");
     // A time can have no part of a second.
     never_within(ONE_SECOND * 2, "another item", || {

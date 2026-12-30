@@ -1178,7 +1178,7 @@ fn a_failed_focus_possibly_worked() {
 /// the file `~/came` is there.
 const LATE: &str = "input=$(</dev/stdin)\n\
     (while [ -e ~/late ]; do sleep 0.05; done\n\
-    printf '%s' \"$input\" | lark open; echo 1 > ~/came\n\
+    printf '%s' \"$input\" | lark open && echo 1 > ~/came\n\
     ) < /dev/null > /dev/null 2>&1 &\n\
     exit 3\n";
 
@@ -1254,7 +1254,7 @@ fn a_tab_that_comes_too_late() {
     // The terminal opens the tab only now.
     let open = "lark open < ~/request > /dev/null";
     let terminal = world.in_terminal(&["bash", "-c", open]);
-    let _ = terminal.wait_for_the_end();
+    assert_eq!(terminal.wait_for_the_end(), 0, "no late tab");
     never_within(A_MOMENT, "an agent in the late tab", || {
         (world.agents().len() != 1).then_some(())
     });
