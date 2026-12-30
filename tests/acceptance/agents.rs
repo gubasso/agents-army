@@ -1249,6 +1249,38 @@ fn agents_stay_quiet() {
 
 // VERIFIES agents:broken-profile-stops-only-itself
 #[test]
+fn a_wrong_value_names_the_allowed_ones() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin");
+    world.install_agent(&robin);
+    let (field, wrong) = ("way = \"command\"", "way = \"heron\"");
+    let text = robin.toml().replacen(field, wrong, 1);
+    let line = text.lines().position(|line| line == wrong).unwrap() + 1;
+    world.write(PROFILE, &text);
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--new", "--agent", "robin"];
+    let output = world.user_in(&shop.dir, &words).ends_with(78);
+    let file = world.path(PROFILE).display().to_string();
+    let place = [format!("{file}:{line}"), format!("line {line}")];
+    assert!(
+        place.iter().any(|place| output.stderr.contains(place)),
+        "{output}"
+    );
+    let output = output
+        .error_says("agents/robin.toml")
+        .error_says("message.way");
+    for allowed in ["event", "command"] {
+        let mut words = output.stderr.split(|sign: char| !sign.is_alphanumeric());
+        assert!(
+            words.any(|word| word == allowed),
+            "no `{allowed}` in {output}"
+        );
+    }
+    assert!(world.sessions().is_empty());
+}
+
+// VERIFIES agents:broken-profile-stops-only-itself
+#[test]
 fn broken_profile_stops_only_itself() {
     let world = World::new();
     let robin = AgentProfile::new("robin");

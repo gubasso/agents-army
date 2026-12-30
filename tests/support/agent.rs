@@ -81,6 +81,8 @@ pub struct AgentProfile {
     more_events: Vec<(&'static str, &'static str)>,
     /// The field `message.after_stop`, or an empty text.
     after_stop: &'static str,
+    /// The field `message.longest`.
+    longest: Option<u32>,
     /// The field `message.notice`, or an empty text.
     notice: &'static str,
     tokens_in_two_fields: bool,
@@ -120,6 +122,7 @@ impl AgentProfile {
             settings_installed: true,
             more_events: Vec::new(),
             after_stop: "",
+            longest: None,
             notice: "",
             tokens_in_two_fields: false,
             path_in_two_fields: false,
@@ -226,6 +229,13 @@ impl AgentProfile {
     #[must_use]
     pub const fn with_the_prompt(mut self) -> Self {
         self.prompt = Some("prompt");
+        self
+    }
+
+    /// The agent takes this number of bytes whole from one answer.
+    #[must_use]
+    pub const fn with_a_longest_text(mut self, bytes: u32) -> Self {
+        self.longest = Some(bytes);
         self
     }
 
@@ -339,6 +349,47 @@ impl AgentProfile {
         text
     }
 
+    /// The table that tells how a message arrives.
+    fn message_table(&self) -> String {
+        let mut text = "\n[message]\n".to_owned();
+        text += match self.way {
+            Way::Command => "way = \"command\"\n",
+            Way::Event => "way = \"event\"\n",
+            Way::EventOrCommand => "way = \"event\"\nwhen_idle = \"command\"\n",
+            Way::EventOrTerminal => "way = \"event\"\nwhen_idle = \"terminal\"\n",
+            Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
+            Way::OnlyShow => "",
+            Way::Plugin => "way = \"event\"\nown_words = \"plugin\"\n",
+            Way::Terminal => "way = \"terminal\"\n",
+        };
+        if matches!(self.way, Way::Command | Way::EventOrCommand) {
+            text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";
+        }
+        if self.way == Way::Plugin && self.has("message.cut") {
+            text += "cut = true\n";
+        }
+        text += self.after_stop;
+        if let Some(bytes) = self.longest {
+            let _ = writeln!(text, "longest = {bytes}");
+        }
+        text += self.notice;
+        text += "\n[message.answers]\n";
+        for (event, _) in self.events() {
+            match event {
+                // A text that waits there goes to the plugin, which starts too.
+                "started" if self.way == Way::Plugin => {}
+                "started" | "prompt" | "step" | "compacted" => {
+                    let _ = writeln!(text, "{event} = '{{ \"context\": \"{{message}}\" }}'");
+                }
+                "turn_ended" => {
+                    text += "turn_ended = '{ \"continue\": true, \"context\": \"{message}\" }'\n";
+                }
+                _ => {}
+            }
+        }
+        text
+    }
+
     /// The table that tells how to read a call of a tool.
     fn tools_table(&self) -> String {
         let mut text = String::new();
@@ -383,39 +434,7 @@ impl AgentProfile {
             text += "input_line = '^> ?(.*)$'\n";
         }
         text += "\n[version]\nlowest = \"1.0.0\"\nargs = [\"--version\"]\n";
-        text += "\n[message]\n";
-        text += match self.way {
-            Way::Command => "way = \"command\"\n",
-            Way::Event => "way = \"event\"\n",
-            Way::EventOrCommand => "way = \"event\"\nwhen_idle = \"command\"\n",
-            Way::EventOrTerminal => "way = \"event\"\nwhen_idle = \"terminal\"\n",
-            Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
-            Way::OnlyShow => "",
-            Way::Plugin => "way = \"event\"\nown_words = \"plugin\"\n",
-            Way::Terminal => "way = \"terminal\"\n",
-        };
-        if matches!(self.way, Way::Command | Way::EventOrCommand) {
-            text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";
-        }
-        if self.way == Way::Plugin && self.has("message.cut") {
-            text += "cut = true\n";
-        }
-        text += self.after_stop;
-        text += self.notice;
-        text += "\n[message.answers]\n";
-        for (event, _) in self.events() {
-            match event {
-                // A text that waits there goes to the plugin, which starts too.
-                "started" if self.way == Way::Plugin => {}
-                "started" | "prompt" | "step" | "compacted" => {
-                    let _ = writeln!(text, "{event} = '{{ \"context\": \"{{message}}\" }}'");
-                }
-                "turn_ended" => {
-                    text += "turn_ended = '{ \"continue\": true, \"context\": \"{message}\" }'\n";
-                }
-                _ => {}
-            }
-        }
+        text += &self.message_table();
         text += &self.conversation_table();
         text += "\n[events]\n";
         for (event, own) in self.events() {

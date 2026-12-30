@@ -1039,6 +1039,7 @@ fn a_notice_holds_no_word_of_the_sender() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = worker.first_message();
     let known = worker.notices().len();
     let text = "info: the shelf works\nTHE-SHELF";
     let _ = send(&captain, "worker-shop", text);
@@ -1585,6 +1586,60 @@ fn a_stopped_turn_is_no_pause() {
     let doctor = world.user(&["doctor", "agents"]).stdout;
     let known = "robin: after Esc, a message waits until the next text that the user types in that session.";
     assert!(doctor.lines().any(|line| line.contains(known)), "{doctor}");
+}
+
+/// The answer of an event takes only a number of bytes.
+// VERIFIES messages:message-arrives-once
+#[test]
+fn an_answer_holds_whole_texts_or_a_start() {
+    const LONGEST: usize = 4000;
+    let world = World::new();
+    let robin = AgentProfile::new("robin").way(Way::Event);
+    world.install_agent(&robin.with_a_longest_text(LONGEST.try_into().unwrap()));
+    // The program itself shortens no text of this test.
+    world.configure("[messages]\ninline = 100000\n");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
+    world.wait_for_session("worker-robin", "state", "idle");
+
+    // Two of these texts fit together.
+    let lines = ["info: the first", "info: the second", "info: the third"];
+    for line in lines {
+        let text = format!("{line}\n{}", "one more door ".repeat(110));
+        let _ = send(&captain, "worker-robin", &text);
+    }
+    worker.start_turn("Go on.");
+    let counts = || lines.map(|line| count(&worker, line));
+    assert_eq!(counts(), [1, 1, 0]);
+    worker.end_turn();
+    let _ = worker.wait_for_message(lines[2]);
+    worker.wait_until_idle();
+    assert_eq!(counts(), [1, 1, 1]);
+    let longest = texts(&worker).iter().map(String::len).max();
+    assert!(longest <= Some(LONGEST), "{longest:?} bytes");
+    world.wait_for_session("worker-robin", "state", "idle");
+
+    // A longer text arrives as its start. A letter of it has two bytes.
+    let line = "info: the long one";
+    let text = format!("{line}\n{}the last words", "\u{e4}".repeat(LONGEST));
+    let _ = send(&captain, "worker-robin", &text);
+    let id = newest(&captain, line);
+    worker.start_turn("Go on.");
+    let start = worker.wait_for_message(line);
+    worker.end_turn();
+    assert!(start.len() <= LONGEST, "{} bytes", start.len());
+    assert!(!start.contains("the last words"));
+    let first = start.lines().next().unwrap();
+    let command = format!("agents-army message show {id}");
+    assert!(first.contains(&command), "{first}");
+    let rest = first.replace(&id, "");
+    assert!(
+        rest.contains(|sign: char| sign.is_ascii_digit()),
+        "no number in {first}"
+    );
+    let shown = worker.run(&["message", "show", &id]).ok().stdout;
+    holds_the_text(&shown, &text);
 }
 
 // VERIFIES messages:idle-session-wakes-up

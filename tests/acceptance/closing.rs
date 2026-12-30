@@ -845,6 +845,26 @@ fn the_help_tells_the_end_of_a_command_in_the_background() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+fn an_interrupt_ends_the_turn_too() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("claude").with_stops(false));
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look for the cause.");
+    world.wait_for_session("worker-shop", "state", "working");
+    let mut restart = world.command(&["restart", "worker-shop"]).start();
+    never_within(Duration::from_secs(1), "the end of the turn", || {
+        (!restart.runs() || !worker.runs()).then_some(())
+    });
+    world.terminal.tab_of("worker-shop").main().keys("\x1b");
+    let _ = restart.wait().ok();
+    let next = world.agent("worker-shop");
+    assert_ne!(next.pid(), worker.pid());
+    assert_eq!(next.conversation(), worker.conversation());
+}
+
+// VERIFIES closing:close-waits-for-the-turn
+#[test]
 fn a_command_in_the_background_holds_no_restart() {
     let world = World::new();
     world.install_command("copy");

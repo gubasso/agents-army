@@ -1158,16 +1158,16 @@ fn an_event_gives_only_an_own_conversation() {
         (gone.conversation(), Some("captain-wiki")),
         (old, None),
     ] {
-        let answer = event(&worker, "started", &id);
+        let output = event(&worker, "started", &id);
         has(&own);
-        let answer = answer.json()["context"].as_str().unwrap_or("").to_owned();
-        assert_eq!(answer.lines().count(), 1, "{answer}");
+        assert_eq!(output.stderr.lines().count(), 1, "{output}");
+        assert_eq!(output.stdout.trim(), "", "{output}");
         let next = other.map_or_else(
             || "agents-army adopt --conversation".to_owned(),
             |other| format!("agents-army resume {other}"),
         );
         if other.is_none() {
-            assert!(answer.contains(&next), "{answer}");
+            let _ = output.error_says(&next);
         }
         has_a_note(&world, "worker-shop", other, &next);
     }
@@ -1176,9 +1176,15 @@ fn an_event_gives_only_an_own_conversation() {
     let there = general.conversation();
     let _ = event(&worker, "prompt", &there);
     world.wait_for_session("worker-shop", "state", "working");
-    let _ = event(&worker, "turn_ended", &there);
+    let output = event(&worker, "turn_ended", &there);
+    // A line on stdout could begin the next turn, again and again.
+    assert_eq!(output.stdout.trim(), "", "{output}");
+    assert_eq!(output.stderr.lines().count(), 1, "{output}");
     world.wait_for_session("worker-shop", "state", "idle");
     has(&own);
+
+    let items = world.pending();
+    assert!(items.is_empty(), "{items:?}");
 
     // A new conversation is an own one, with a file and before it has one.
     let next = talk(&world, "1c6f3a8b-2d4e-4f60-9bac-1d2e3f4a5b6c");
@@ -1254,6 +1260,38 @@ fn the_first_event_gives_no_conversation_of_another() {
     assert_eq!(world.session("captain-shop")["conversation"], json!(there));
     let _ = event(&worker, "started", &worker.conversation());
     assert_eq!(conversation(), json!(worker.conversation()));
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_conversation_in_another_session_does_not_come_back() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    captain.start_turn("Look at the door.");
+    captain.end_turn();
+    let own = captain.conversation();
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    other.start_turn("The word is heron.");
+    other.end_turn();
+    let there = other.conversation();
+    world.wait_for_session("captain-blog", "state", "idle");
+    other.end();
+    world.wait_for_session("captain-blog", "state", "ended");
+
+    // The user goes on with that conversation inside the agent of the captain.
+    let _ = event(&captain, "started", &there);
+    let _ = event(&captain, "prompt", &there);
+    world.wait_for_session("captain-shop", "state", "working");
+    let _ = event(&captain, "turn_ended", &there);
+    world.wait_for_session("captain-shop", "state", "idle");
+    let known = world.agents().len();
+    let resume = ["resume", "captain-blog"];
+    let _ = world.user(&resume).refused().error_says("captain-shop");
+    assert_eq!(world.agents().len(), known);
+    assert!(captain.runs());
+    assert_eq!(world.session("captain-shop")["conversation"], own);
+    assert_eq!(world.session("captain-blog")["state"], "ended");
 }
 
 /// The user continues a conversation in an agent of their own.

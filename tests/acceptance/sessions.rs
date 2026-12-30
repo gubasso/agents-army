@@ -1326,6 +1326,44 @@ fn has_the_brief(message: &str, author: &str, brief: &str) {
     assert!(message.contains(&part), "no `{part}` in {message}");
 }
 
+/// The user opens a session with a brief in a terminal.
+#[track_caller]
+fn open_with_a_brief(world: &World, rank: &str, dir: &Path) -> Agent {
+    let dir = dir.display().to_string();
+    let words = [
+        "open", rank, &dir, "--new", "--name", "reader", "--brief", "-",
+    ];
+    let command = world.command(&words).stdin(BRIEF);
+    let _ = command.in_a_terminal().run().ok();
+    world.agent("reader")
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn whoami_names_the_author_of_the_brief() {
+    let world = World::new();
+    let (shop, blog) = (world.project("shop"), world.project("blog"));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open("captain-blog", "captain", &blog.dir);
+    let folder = shop.dir.display().to_string();
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "builder", "--brief", "-",
+    ];
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let builder = world.agent("builder");
+    let _ = builder.first_message();
+    let whoami = || world.agent("builder").run(&["whoami"]).ok().stdout;
+    has_the_brief(&whoami(), "captain-shop, your superior", BRIEF);
+    world.wait_for_session("builder", "state", "idle");
+    let _ = world.user(&["move", "builder", "captain-blog"]).ok();
+    has_the_brief(&whoami(), "captain-shop, your superior then", BRIEF);
+
+    // The user is the direct superior here, and a line above says so.
+    let reader = open_with_a_brief(&world, "captain", &world.project("wiki").dir);
+    has_the_brief(&reader.first_message(), "the user", BRIEF);
+    has_the_brief(&reader.run(&["whoami"]).ok().stdout, "the user", BRIEF);
+}
+
 /// The line of a text that shows the scope of a session. A text that repeats it
 /// shows no other one.
 #[track_caller]
