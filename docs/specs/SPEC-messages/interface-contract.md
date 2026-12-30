@@ -142,6 +142,14 @@ The brief of captain-shop, your superior:
 > The tests of the cart pass.
 ```
 
+The line stands directly above the brief, in the first message and in the output of `agents-army whoami`. It has one of these forms:
+
+- `The brief of captain-shop, your superior:` for a session. When that session is no longer the superior of the reader, it says `your superior then`.
+- `The brief of the user:` for the user, also when the user is the direct superior, because a line above names the superior.
+- `The brief, sender not certain:` for a brief with no certain sender.
+
+The brief of a task is the one of its owner, also when the user starts the task. The program writes the brief of an adoption or a promotion itself, so that one has no such line and no marks.
+
 ## Configuration keys
 
 | Key               | Type    | Default | Allowed values  | Rule                                     |
