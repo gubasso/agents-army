@@ -32,13 +32,15 @@ fn world_with_one() -> (World, Agent) {
 #[track_caller]
 fn world_with(change: impl Fn(&str) -> String) -> (World, Agent) {
     let world = World::new();
-    let robin = AgentProfile::new("robin").way(support::Way::EventOrTerminal);
+    let robin = AgentProfile::new("robin").way(support::Way::Event);
     world.install_agent(&robin);
-    let (own, wanted) = ("when_idle = \"terminal\"", "when_idle = \"wait\"");
+    // The test itself starts each command, so the settings of the agent start none.
+    let own = "way = \"event\"\n";
+    let wanted = format!("{own}when_idle = \"wait\"\n");
     let profile = robin.toml();
     assert!(profile.contains(own), "{profile}");
     let place = "~/.config/agents-army/agents/robin.toml";
-    world.write(place, &change(&profile.replace(own, wanted)));
+    world.write(place, &change(&profile.replace(own, &wanted)));
     let shop = world.project("shop");
     let words = ["open", "worker", "--new", "--name=one", "--agent=robin"];
     let _ = world.user_in(&shop.dir, &words).ok();

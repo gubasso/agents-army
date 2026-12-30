@@ -48,7 +48,10 @@ start = ["{rules}", "{message}"]
 process = ["agent"]
 
 [message]
-way = "terminal"
+way = "event"
+
+[message.answers]
+prompt = "{message}"
 "#;
 
 /// The tab of the session is the only one in its window.
