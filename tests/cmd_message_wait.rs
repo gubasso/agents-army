@@ -447,7 +447,8 @@ fn the_command_prints_no_more_than_the_agent_takes() {
         assert!(profile.contains(own), "{profile}");
         profile.replace(own, &format!("{own}longest = 400\n"))
     });
-    let long = format!("{} the end", "é".repeat(500));
+    // With the line end, one more character has no place.
+    let long = format!("a{} the end", "é".repeat(500));
     let _ = world.user(&["message", "one", &long]).ok();
     let _ = world.user(&["message", "one", "The next part."]).ok();
     let words = ["message", "wait", "--exit-code", "2"];
