@@ -1,2 +1,2 @@
 [refresh-at-a-clean-point]
-text = "You decide on your own refresh, and need no permission. Refresh when a scope ends and the next one needs little of your context, or when your context is large. Never stop in the middle of a problem. The quality of the work comes first."
+text = "You decide on your own refresh, and need no permission. Refresh when a scope ends and the next one needs little of your context, or when your context is large. Never stop in the middle of a problem. The quality of the work comes first. Wait first for each command that you still run in the background, or stop it at a safe point, because it ends half done with your process. Leave `agents-army message wait` alone: the program starts it again in the new process."

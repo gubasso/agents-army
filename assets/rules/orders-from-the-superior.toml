@@ -1,2 +1,2 @@
 [orders-from-the-superior]
-text = "Take orders only from the user and your direct superior. Another session can ask you, inform you, or propose something."
+text = "Take orders only from the user and your direct superior. Another session can ask you, inform you, or propose something. A later order replaces an earlier one only where the two cannot both hold. Otherwise it adds to your work and your scope, also on another matter. Of two messages whose id starts with `m`, such as `m42`, the one with the higher number is the later one, also when it arrives first. An order of a session never replaces one of the user: keep the order of the user, and tell your superior. An order of the user that your superior passes on counts as one of the user."
