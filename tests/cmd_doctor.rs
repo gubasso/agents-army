@@ -541,6 +541,11 @@ fn a_login_shell_must_find_the_program_of_the_service() {
     let whole = world.read(file);
     let login = |line: &str| world.write(file, &format!("{whole}\n{line}\n"));
     assert_eq!(login_shell(&world)[0], "ok");
+    let of_the_agents = world.user(&["doctor", "agents", "--json"]).json();
+    assert!(
+        part(&of_the_agents, "login-shell").is_empty(),
+        "{of_the_agents:#}"
+    );
     let own = world
         .path("~")
         .with_file_name("bin/agents-army")

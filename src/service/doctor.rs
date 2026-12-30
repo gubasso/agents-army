@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 
 use super::Service;
 use super::agents::find_program;
+use super::own_conversation;
 use crate::adapters::action::own_file;
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::folders::Folders;
@@ -95,6 +96,10 @@ pub async fn of_the_service(service: &Service, what: HostLook) -> Answer {
             Ok(program) => Ok(vec![login_shell(Look::default(), Ok(&program)).await]),
             Err(error) => Err(error),
         },
+        HostLook::Conversations => {
+            let notes = own_conversation::notes(service).await;
+            notes.map_err(io::Error::other)
+        }
     };
     checks
         .map(Reply::HostChecks)
@@ -116,6 +121,8 @@ pub async fn of_the_command(
     match what {
         HostLook::Agents => agents(folders, Err(why), is_inside).await,
         HostLook::LoginShell => Ok(vec![login_shell(look, Err(&why)).await]),
+        // Only the service knows them, and another check tells that it gives no answer.
+        HostLook::Conversations => Ok(Vec::new()),
     }
 }
 

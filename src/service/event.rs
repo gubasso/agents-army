@@ -1,15 +1,12 @@
 //! What the agent of a session reports.
 
-use std::time::{Duration, UNIX_EPOCH};
-
 use serde_json::Value;
 
 use super::by_hand::{Profiles, leads_to};
 use super::people::People;
 use super::sessions::failed;
-use super::{Caller, Given, Service, messages, pending, waits};
+use super::{Caller, Given, Service, messages, own_conversation, pending, waits};
 use crate::adapters::clock;
-use crate::adapters::files::{self, Birth};
 use crate::adapters::json;
 use crate::adapters::processes::{self, Process};
 use crate::config::profile::{
@@ -18,13 +15,10 @@ use crate::config::profile::{
 };
 use crate::domain::conversation::field as field_of;
 use crate::domain::message::BETWEEN;
-use crate::domain::own_conversation::{self, Holder, Made, NotOwn};
-use crate::domain::owner_by_hand::Owner;
+use crate::domain::own_conversation::{NotOwn, Stray};
 use crate::domain::party::PartyId;
-use crate::domain::path_pattern::Below;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
 use crate::domain::session::{Event, Session, State};
-use crate::domain::text::in_a_shell;
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Exit, Failure, Reply};
 
@@ -44,7 +38,7 @@ const HOW_TO_ASK: &str = "The user does not see a menu of this session. Ask them
 
 /// Take an event, and give what the agent gets for it. The kind of an event counts also
 /// where nobody can read its text, and the agent then gets nothing.
-pub fn take(
+pub async fn take(
     service: &Service,
     caller: &Caller,
     pid: Option<u32>,
@@ -94,6 +88,14 @@ pub fn take(
     if let Some(mistake) = mistake {
         return Err(not_read(&mistake));
     }
+    // The event is kept, and no text is on its way yet. So this look can take its time.
+    let warning = match taken.warning {
+        Some(Warning::Line(line)) => Some(line),
+        Some(Warning::NotOwn(name, id, why)) => {
+            Some(own_conversation::line(service, &sessions, &name, &id, &why).await)
+        }
+        None => None,
+    };
     let mut given = if let Some(denial) = taken.denial {
         // A waiting text comes with the next event.
         Reply::ForTheAgent(denial).into()
@@ -101,7 +103,7 @@ pub fn take(
         let people = People::look(service).map_err(not_kept)?;
         texts(service, &people, &taken.from, event, &report)
     };
-    if let Some(warning) = taken.warning {
+    if let Some(warning) = warning {
         let text = match given.reply {
             Reply::ForTheAgent(text) => Some(text),
             _ => None,
@@ -126,7 +128,13 @@ struct Taken {
     /// The answer that denies the tool of the event.
     denial: Option<String>,
     /// Why the conversation of the event does not count.
-    warning: Option<String>,
+    warning: Option<Warning>,
+}
+
+enum Warning {
+    Line(String),
+    /// The session with this name keeps its own conversation, and not the one with this id.
+    NotOwn(String, String, NotOwn),
 }
 
 /// Each text that waits for an agent at its event, as one text.
@@ -245,13 +253,24 @@ fn take_of_a_session(
         .and_then(Agent::conversation_field)
         .and_then(|field| named(report, field));
     let files = profile.as_ref().and_then(Agent::conversation_files);
-    let own = conversation.map(|id| {
-        let start = sender.or(session.process).or(session.first);
-        own_conversation(service, sessions, session, start, files, id?)
-    });
-    let (conversation, warning) = match own.transpose() {
-        Ok(own) => (own, None),
-        Err(why) => (None, Some(why)),
+    let agent = sender.or(session.process).or(session.first);
+    let (conversation, stray, warning) = match conversation {
+        None => (None, None, None),
+        Some(Err(line)) => (None, None, Some(Warning::Line(line))),
+        Some(Ok(id)) => {
+            match own_conversation::check(service, sessions, session, agent, files, &id) {
+                Ok(()) => (Some(id), None, None),
+                Err(why) => {
+                    let name = session.name.to_string();
+                    let warning = Warning::NotOwn(name, id.clone(), why);
+                    let stray = Stray {
+                        conversation: id,
+                        process: agent,
+                    };
+                    (None, Some(stray), Some(warning))
+                }
+            }
+        }
     };
     let told = profile
         .as_ref()
@@ -283,9 +302,12 @@ fn take_of_a_session(
                 session.conversations.push(own.clone());
             }
             session.conversation = Some(own);
+            session.stray = None;
         }
+        session.stray = stray.or_else(|| session.stray.take());
         if event == Event::Ended {
             session.draft = None;
+            session.stray = None;
         }
     })?;
     Ok(Some(Taken {
@@ -293,89 +315,6 @@ fn take_of_a_session(
         denial,
         warning,
     }))
-}
-
-/// The conversation of an event, where it is the own one of its session, or a line with
-/// the reason. `start` is the process of the agent, and `files` comes from its profile.
-fn own_conversation(
-    service: &Service,
-    sessions: &[Session],
-    session: &Session,
-    start: Option<ProcessId>,
-    files: Option<&str>,
-    id: String,
-) -> Result<String, String> {
-    let home = service.folders.home.display().to_string();
-    let made = || {
-        let Some(place) = files.and_then(|files| Below::of(files, &id, &home)) else {
-            return Made::Unknown;
-        };
-        let start = start.map_or_else(
-            || UNIX_EPOCH + Duration::from_millis(session.id.time()),
-            processes::start_of,
-        );
-        match files::birth(&place) {
-            Birth::NoFile => Made::AfterTheStart,
-            Birth::At(time) if time >= start => Made::AfterTheStart,
-            Birth::At(_) => Made::BeforeTheStart,
-            Birth::Unknown => Made::Unknown,
-        }
-    };
-    let by_hand = || {
-        // An agent can have ended since the last look.
-        let _ = service.by_hand.look(service, sessions);
-        let counts = |one: &Owner| one.had(&id);
-        let all = service.by_hand.holders(service, None, counts);
-        let all = all.into_iter().map(|(agent, own)| {
-            let is_in_it = agent != Holder::Ended && own.is_in(&id);
-            (agent, is_in_it)
-        });
-        // The user can go to the one that runs with it now.
-        let (agent, is_in_it) = all.min_by_key(|(_, is_in_it)| !is_in_it)?;
-        Some(NotOwn::OfAnAgent { agent, is_in_it })
-    };
-    let why = match own_conversation::check(session, sessions, &id, by_hand, made) {
-        Ok(()) => return Ok(id),
-        Err(why) => why,
-    };
-    let adopt = [
-        "agents-army",
-        "adopt",
-        "--conversation",
-        &id,
-        "--agent",
-        &session.agent,
-    ];
-    let adopt = in_a_shell(&adopt.map(str::to_owned));
-    let (why, next) = match why {
-        NotOwn::Of(other) => (
-            format!("belongs to `{other}`"),
-            format!("agents-army resume {other}"),
-        ),
-        NotOwn::OfAnAgent {
-            agent: Holder::Named(name),
-            is_in_it: true,
-        } => (
-            format!("belongs to `{name}`"),
-            format!("agents-army focus {name}"),
-        ),
-        // It goes on with another one, so no window shows this one.
-        NotOwn::OfAnAgent {
-            agent: Holder::Named(_),
-            ..
-        } => (
-            "is not free: an agent that you started by hand had it".to_owned(),
-            adopt,
-        ),
-        NotOwn::OfAnAgent { agent, .. } => (format!("belongs to {agent}"), adopt),
-        NotOwn::Old => ("is older than the agent".to_owned(), adopt),
-        NotOwn::Unsure => ("has a start that nobody can tell".to_owned(), adopt),
-    };
-    Err(format!(
-        "`{}` keeps its own conversation, because `{id}` {why}. To go on with that one, run \
-         `{next}`.",
-        session.name
-    ))
 }
 
 /// The id of the conversation in the field of an event, or a line for an id that the

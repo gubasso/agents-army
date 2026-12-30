@@ -21,9 +21,6 @@ const LONGEST: u64 = 16 * 1024 * 1024;
 /// How long the text of an event can take to its end.
 const TEXT_LIMIT: Duration = Duration::from_secs(5);
 
-/// How long an agent waits for the answer to its event.
-const LIMIT: Duration = Duration::from_secs(10);
-
 pub fn run(command: AgentCommand) -> Result<Exit, Failure> {
     match command {
         AgentCommand::List { json } => list(json),
@@ -65,7 +62,8 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         kind: args.kind,
         text: String::from_utf8_lossy(&text).into_owned(),
     };
-    let reply = client::call(&socket, &request, Some(LIMIT), NOT_KEPT)?;
+    // The answer comes after a look for a tab, and the texts for the agent come with it.
+    let reply = client::call(&socket, &request, None, NOT_KEPT)?;
     let (answer, warning) = match reply {
         Reply::ForTheAgent(answer) => (Some(answer), None),
         Reply::Warned { text, warning } => (text, Some(warning)),

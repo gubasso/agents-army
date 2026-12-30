@@ -205,7 +205,7 @@ impl Numbers {
                 .join(self.record())
                 .display()
                 .to_string(),
-            highest: self.last.get(),
+            highest: (self.ends.get() > 0).then(|| self.last.get()),
             closed: closed.map(|closed| (closed.place.display().to_string(), closed.why)),
         };
         if self.runs.get() {

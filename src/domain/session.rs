@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::name::SessionName;
+use super::own_conversation::Stray;
 use super::party::Party;
 use super::process::ProcessId;
 use super::rank::Rank;
@@ -37,6 +38,8 @@ pub struct Session {
     /// The id of each conversation that it had, with the present one. No other session
     /// has one of them.
     pub conversations: Vec<String>,
+    /// The one of its agent now, where that is not an own one.
+    pub stray: Option<Stray>,
     /// The tab, where the session runs in one.
     pub tab: Option<Tab>,
     /// Whether an event of the agent arrived.
@@ -394,6 +397,7 @@ mod tests {
             generation: 1,
             conversation: None,
             conversations: Vec::new(),
+            stray: None,
             tab: None,
             has_events: false,
             process: None,

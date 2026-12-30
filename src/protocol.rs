@@ -288,8 +288,8 @@ pub struct LostNumber {
     pub letter: char,
     /// The file that holds the number.
     pub record: String,
-    /// The highest number that the program found until now.
-    pub highest: u64,
+    /// The highest number that the program found, or `None` before the end of a look.
+    pub highest: Option<u64>,
     /// The place that nobody can use, and why. `None` while the program looks.
     pub closed: Option<(String, String)>,
 }

@@ -20,6 +20,7 @@ mod list;
 mod messages;
 mod numbers;
 mod open;
+mod own_conversation;
 mod owners_by_hand;
 mod pending;
 mod people;
@@ -433,7 +434,7 @@ async fn handle(
     request: Request,
 ) -> Result<Given, Failure> {
     match request {
-        Request::Event { kind, text } => event::take(service, caller, pid, kind, &text),
+        Request::Event { kind, text } => event::take(service, caller, pid, kind, &text).await,
         Request::Message { to, text } => messages::send(service, caller, pid, &to, &text)
             .await
             .map(Given::from),

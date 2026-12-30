@@ -2,7 +2,19 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
+use super::process::ProcessId;
 use super::session::Session;
+
+/// The last conversation that the events of an agent gave, where it is not the own one of its
+/// session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stray {
+    pub conversation: String,
+    /// The agent, where one is known. The word counts until its end.
+    pub process: Option<ProcessId>,
+}
 
 /// When the file of a conversation was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

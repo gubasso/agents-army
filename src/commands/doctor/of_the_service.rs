@@ -46,6 +46,8 @@ pub fn run(as_json: bool) -> Result<Exit, Failure> {
     checks.push(of_the_desktop(&host.desktop, &looker, &wants(&health)));
     let waits = "The command waits for your login shell.\n";
     checks.extend(look(HostLook::LoginShell, waits)?);
+    let waits = "The command waits for your terminal.\n";
+    checks.extend(look(HostLook::Conversations, waits)?);
     show(&checks, as_json)
 }
 
@@ -295,22 +297,23 @@ fn of_a_number(lost: &LostNumber) -> Check {
         highest,
         closed,
     } = lost;
+    let found = highest.map_or_else(
+        || "No look for the highest number ended yet.".to_owned(),
+        |highest| format!("The highest number that the program found is {highest}."),
+    );
     let start =
         format!("`{record}` does not tell the last number of the ids with the letter `{letter}`");
     let (text, next) = match closed {
         None => (
             format!("{start}, and the program looks for it now"),
             format!(
-                "Wait, and run the command again. The program writes `{record}` itself. The \
-                 highest number that it found until now is {highest}."
+                "Wait, and run the command again. The program writes `{record}` itself. \
+                 {found}"
             ),
         ),
         Some((place, why)) if place == record => (
             format!("{start}, and nobody can write it: {why}"),
-            format!(
-                "Make sure that this user can write `{record}`. The highest number that the \
-                 program found is {highest}."
-            ),
+            format!("Make sure that this user can write `{record}`. {found}"),
         ),
         Some((place, why)) => (
             format!(
@@ -318,8 +321,8 @@ fn of_a_number(lost: &LostNumber) -> Check {
                  number there can be higher"
             ),
             format!(
-                "Repair `{place}`, or write the last number into `{record}`. The highest number \
-                 that the program found is {highest}."
+                "Repair `{place}`, or write the last number as one line into `{record}`. \
+                 {found}"
             ),
         ),
     };

@@ -392,7 +392,8 @@ fn only_who_needs_an_id_waits_for_a_long_look() {
         asking.ended().then_some(())
     });
     let shown = world.user(&["doctor", "service"]).ends_with(1);
-    let _ = shown.says("the program looks for it now").says("is 1.");
+    let shown = shown.says("the program looks for it now");
+    let _ = shown.says("No look for the highest number ended yet.");
     let _ = world.user(&["message", "one", "info: it works"]).ok();
     // The version of the answer waits for the look, and the answer does not.
     let _ = world.user(&["answer", "d1", "a heron"]).ok();

@@ -53,6 +53,8 @@ pub enum HostLook {
     Agents,
     /// The program that a new login shell finds.
     LoginShell,
+    /// The conversation of each agent that runs.
+    Conversations,
 }
 
 /// The fixed names of the checks that need such a look.
@@ -66,6 +68,7 @@ pub enum HostCheckName {
     Settings,
     Gap,
     LoginShell,
+    Conversation,
 }
 
 /// A check of the host, on its way from the service to the command.
@@ -82,7 +85,7 @@ impl From<HostCheck> for Check {
     fn from(own: HostCheck) -> Self {
         Self {
             category: match own.name {
-                HostCheckName::LoginShell => "service",
+                HostCheckName::LoginShell | HostCheckName::Conversation => "service",
                 _ => "agents",
             },
             name: match own.name {
@@ -93,6 +96,7 @@ impl From<HostCheck> for Check {
                 HostCheckName::Settings => "settings",
                 HostCheckName::Gap => "gap",
                 HostCheckName::LoginShell => "login-shell",
+                HostCheckName::Conversation => "conversation",
             },
             result: own.result,
             text: own.text,

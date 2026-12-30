@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{AgentProfile, Wait, Way, World, never_within, wait_for, wait_up_to};
+use support::{AgentProfile, WIDE, Wait, Way, World, never_within, wait_for, wait_up_to};
 
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
@@ -228,6 +228,164 @@ fn a_conversation_of_an_agent_of_the_user_stays_there() {
     world.service.stop();
     world.start_service();
     is_kept();
+}
+
+/// An event of this agent that names a conversation. The result is its stderr.
+fn told(agent: &support::Agent, event: &str, id: &str) -> String {
+    let text = serde_json::json!({ "session_id": id }).to_string();
+    agent.run_with_stdin(&["event", event], &text).ok().stderr
+}
+
+/// The text and the next step of each note about a conversation.
+fn notes(world: &World) -> Vec<(String, String)> {
+    let shown = world.user(&["doctor", "service", "--json"]).json();
+    let all = shown["checks"].as_array().unwrap().iter();
+    let own = all.filter(|one| one["check"] == "conversation");
+    let own = own.map(|one| {
+        assert_eq!(
+            (&one["category"], &one["result"]),
+            (&"service".into(), &"note".into())
+        );
+        let text = |field: &str| one[field].as_str().unwrap().to_owned();
+        (text("text"), text("next"))
+    });
+    own.collect()
+}
+
+// VERIFIES doctor:category-runs-alone
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_note_stands_while_an_agent_is_in_another_conversation() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &shop.dir);
+    assert_eq!(notes(&world), []);
+    let (own, other) = (one.conversation(), two.conversation());
+    let is_noted = || {
+        let all = notes(&world);
+        assert_eq!(all.len(), 1, "{all:?}");
+        let (text, next) = &all[0];
+        assert!(text.contains("`one`") && text.contains("`two`"), "{text}");
+        assert!(text.contains(&other), "{text}");
+        assert!(next.contains("`agents-army resume two`"), "{next}");
+    };
+    assert_ne!(told(&one, "prompt", &other), "");
+    is_noted();
+    // An event with no id tells nothing new, and the service can start again.
+    let _ = one.run_with_stdin(&["event", "turn_ended"], "{}").ok();
+    is_noted();
+    world.service.stop();
+    world.start_service();
+    is_noted();
+    assert_eq!(told(&one, "prompt", &own), "");
+    assert_eq!(notes(&world), []);
+
+    // No session had this one.
+    world.write("~/.claude/sessions/old-1.jsonl", "{}\n");
+    let late = world.open("late", "worker", &shop.dir);
+    assert_ne!(told(&late, "prompt", "old-1"), "");
+    let all = notes(&world);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(all[0].0.contains("`late`"), "{all:?}");
+    let adopt = "agents-army adopt --conversation old-1 --agent ";
+    assert!(all[0].1.contains(adopt), "{all:?}");
+    late.kill();
+    assert_eq!(notes(&world), []);
+}
+
+// VERIFIES doctor:category-runs-alone
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn an_agent_of_the_user_has_its_place_in_the_line() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let own = one.conversation();
+    let tab = world.in_lark(&shop.dir, &["claude"]);
+    let in_a_tab = world.agent_on(tab.main());
+    in_a_tab.wait_until_idle();
+    assert_eq!(told(&in_a_tab, "started", "in-a-tab"), "");
+    let name = world.unknown_session(&shop.dir);
+    let place = format!(
+        "the tab `{}` of the window `{}` in `lark`",
+        tab.id, tab.window
+    );
+    let focus = format!("`agents-army focus {name}`");
+    let line = told(&one, "prompt", "in-a-tab");
+    for part in [&name, &place, &focus] {
+        assert!(line.contains(part), "{line}");
+    }
+    let all = notes(&world);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].0.contains(&place) && all[0].1.contains(&focus),
+        "{all:?}"
+    );
+    // The next step follows the state at the time of the check.
+    in_a_tab.end();
+    let all = notes(&world);
+    assert!(
+        all[0]
+            .1
+            .contains("agents-army adopt --conversation in-a-tab"),
+        "{all:?}"
+    );
+    assert_eq!(told(&one, "prompt", &own), "");
+
+    // This terminal is no `lark`.
+    let blog = world.project("blog");
+    let terminal = world.in_terminal_with(&["claude"], &blog.dir, WIDE, &[]);
+    let alone = world.agent_on(&terminal);
+    alone.wait_until_idle();
+    assert_eq!(told(&alone, "started", "alone"), "");
+    let name = world.unknown_session(&blog.dir);
+    let line = told(&one, "prompt", "alone");
+    let (dir, process) = (
+        blog.dir.display().to_string(),
+        format!("process {}", alone.pid()),
+    );
+    let all = notes(&world);
+    assert_eq!(all.len(), 1, "{all:?}");
+    for text in [&line, &all[0].0] {
+        assert!(text.contains(&name) && text.contains(&dir), "{text}");
+        assert!(text.contains(&process), "{text}");
+    }
+    assert!(
+        !line.contains("agents-army") && !all[0].1.contains("agents-army"),
+        "{line} {all:?}"
+    );
+}
+
+/// The event counts before the look for the tab, and the command waits for its line.
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_terminal_that_hangs_stops_no_event() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let gate = world.path("~/gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let text = "if [ \"$1\" = list ] && [ -e ~/hangs ]; then read -r word < ~/gate; fi\n\
+                exec lark \"$1\"\n";
+    world.install_shell_program("lark-now", text);
+    let lines = ["list", "open", "focus"]
+        .map(|action| format!("{action} = [\"lark-now\", \"{action}\"]\n"));
+    let file = "~/.config/agents-army/terminals/lark.toml";
+    world.write(file, &format!("[actions]\n{}", lines.concat()));
+    world.configure("[places]\nterminal = \"lark\"\n");
+    let one = world.open("one", "worker", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    assert_eq!(told(&by_hand, "started", "later-1"), "");
+    world.write("~/hangs", "");
+    let text = serde_json::json!({ "session_id": "later-1" }).to_string();
+    let running = one.start(&["event", "prompt"], &text);
+    world.wait_for_session("one", "state", "working");
+    assert!(!running.ended());
+    let done = running.wait().ok();
+    let process = format!("process {}", by_hand.pid());
+    let _ = done.error_says(&process).never_says("agents-army focus");
 }
 
 /// A process id tells an agent only until the next start of the computer.

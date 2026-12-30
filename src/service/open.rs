@@ -367,6 +367,7 @@ fn create(
         generation: 1,
         conversation: None,
         conversations: Vec::new(),
+        stray: None,
         tab: None,
         has_events: false,
         process: None,
