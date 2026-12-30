@@ -696,6 +696,64 @@ fn an_agent_inside_a_session_changes_nothing() {
     world.wait_for_session("one", "state", "idle");
 }
 
+// VERIFIES agents:event-counts-for-its-own-session
+// VERIFIES chain:caller-is-session-or-user
+#[test]
+fn an_agent_in_a_terminal_of_another_session_counts_for_its_own() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let one = world.open("one", "worker", &shop.dir);
+    world.the_next_window_starts_in(&one);
+    let before = world.session("one");
+    // This agent runs a command before its first event. A command with no variable
+    // reaches the service as one of the user.
+    let agent = world.install_agent_at("claude", "~/agent/claude");
+    let first = format!(
+        "env -u AGENTS_ARMY_SOCKET agents-army whoami --json > ~/new 2>&1; mv ~/new ~/said\n\
+         until [ -e ~/go-on ]; do sleep 0.02; done\n\
+         exec {} \"$@\"\n",
+        agent.display()
+    );
+    world.install_shell_program("claude", &first);
+    let words = ["open", "worker", "--name=two"];
+    let open = world.command(&words).dir(&blog.dir).start();
+    let said = wait_for("the first command", || {
+        fs::read_to_string(world.path("~/said")).ok()
+    });
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["session"]["name"], "two");
+    assert_eq!(said["session"]["state"], "starting");
+    assert_eq!(world.session("one"), before);
+
+    world.write("~/go-on", "");
+    let _ = open.wait().ok();
+    let two = world.agent("two");
+    two.wait_until_idle();
+    world.wait_for_session("two", "state", "idle");
+    assert_eq!(world.session("two")["conversation"], two.conversation());
+    let words = [
+        "env",
+        "-u",
+        "AGENTS_ARMY_SOCKET",
+        "agents-army",
+        "whoami",
+        "--json",
+    ];
+    for (agent, name) in [(&one, "one"), (&two, "two")] {
+        let own = agent.run_program(&words).ok().json();
+        assert_eq!(own["session"]["name"], name);
+    }
+    two.start_turn("Look at the cart.");
+    world.wait_for_session("two", "state", "working");
+    assert_eq!(world.session("one"), before);
+    two.end_turn();
+    world.wait_for_session("two", "state", "idle");
+    two.end();
+    world.wait_for_session("two", "state", "ended");
+    assert_eq!(world.session("one"), before);
+    assert_eq!(world.session_names().len(), 2);
+}
+
 /// An install with a package manager has this form: a script with the name of the
 /// agent, which starts the binary with the same name.
 // VERIFIES agents:event-counts-for-its-own-session
