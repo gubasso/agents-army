@@ -17,6 +17,8 @@
   - [`program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard](#programfailure-without-a-screen-is-seen--a-failure-that-nobody-sees-reaches-the-dashboard)
   - [`program:wait-says-what-it-waits-for` — A command that waits says why](#programwait-says-what-it-waits-for--a-command-that-waits-says-why)
   - [`program:no-data-leaves-the-host` — The program sends no data away](#programno-data-leaves-the-host--the-program-sends-no-data-away)
+  - [`program:agent-stays-as-configured` — An agent stays as the user configured it](#programagent-stays-as-configured--an-agent-stays-as-the-user-configured-it)
+- [Unenforced](#unenforced)
 
 <!--TOC-->
 
@@ -253,3 +255,31 @@ The agents and the scripts that it starts use the network as their own programs 
 - THEN everything works, and the service tried no connection
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::no_data_leaves_the_host)'`
+
+### `program:agent-stays-as-configured` — An agent stays as the user configured it
+
+The program MUST set, recommend, and check of an agent, of its settings, and of a tool around it only what one of two lists names because a feature of the program needs it, or what protects its own state, messages, and sockets, and leave everything else as the user configured it.
+
+The contract of `SPEC-setup.md` lists what the user has to have or set. The contract of `SPEC-agents.md` lists what the program itself gives to an agent, in a start, a printed setting, a plugin, or an answer. Each entry names the feature that needs it, and a feature is a rule of these specs, not only the start of an agent. What stands in no list is the choice of the user, such as the model, the permissions, the files, the login, and the network of an agent. To protect files, logins, and the network is the work of the agent, or of a jail that the user chooses. Around an agent, the program protects only its own state, messages, and sockets. A key, an entry in `agents.list`, or a profile of the user can set more, because the user wrote it.
+
+#### Scenario: A profile that chooses a model
+
+- GIVEN a shipped profile whose `start` holds `--model`, which no list names
+- WHEN the tests of the program run
+- THEN a test fails, and names the profile and the argument
+
+#### Scenario: A user with settings of their own
+
+- GIVEN an agent whose own configuration names a model and a permission mode
+- WHEN the user opens a worker with it
+- THEN the agent starts with both, and no argument and no variable of the program names another one
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::agent_stays_as_configured)'`
+
+## Unenforced
+
+No command decides these rules, or a command decides only part of each. A reviewer confirms the rest.
+
+| Rule                                | Reviewer confirms                                                                                                                                                                                                                 |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `program:agent-stays-as-configured` | A new or changed text, check, or profile sets, recommends, or checks only what one of the two lists names, or what protects the state, the messages, and the sockets of the program. A new need has its entry, with what needs it |

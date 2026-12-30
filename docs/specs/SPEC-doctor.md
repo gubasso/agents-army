@@ -46,11 +46,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=doctor::category_runs_alo
 
 The program MUST change no file, no session, and no setting while it checks.
 
+A folder that a check makes for itself belongs to no session, and is gone when the check ends. A program that a check starts can still do its own work, as at each start of the user, such as the clean-up of old conversations by codex-session.
+
 #### Scenario: A broken unit
 
 - GIVEN a service that does not run
 - WHEN the user runs `agents-army doctor`
 - THEN the service still does not run, and the next step names the command that starts it
+
+#### Scenario: The test of a sandbox leaves nothing
+
+- GIVEN a Codex in use
+- WHEN the user runs `agents-army doctor agents`
+- THEN no session and no conversation is new, and no folder of the test is left
 
 Verify: `cargo nextest run --test acceptance -E 'test(=doctor::doctor_changes_nothing)'`
 
@@ -75,5 +83,11 @@ When every check is `ok`, `note`, or `skipped` because the host does not use it 
 - GIVEN a host without `pi`, and no configuration that names it
 - WHEN the user runs `agents-army doctor agents`
 - THEN the line of `pi` is a note, and the exit code is 0
+
+#### Scenario: A sandbox that closes the service
+
+- GIVEN an `agents.list` with `claude` and `codex`, and a Codex with its default sandbox
+- WHEN the user runs `agents-army doctor agents`
+- THEN the line of the test is `failed` and names the setting and the skill `setup`, and the exit code is 1
 
 Verify: `cargo nextest run --test acceptance -E 'test(=doctor::failure_shows_in_the_exit_code)'`
