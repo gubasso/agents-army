@@ -139,13 +139,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::message_keeps_the_
 
 When the user or a session changes an item, the program MUST record the change with its author and its time, and show the history on request.
 
-The items are files in a git repository that the program owns.
+The items are files in a git repository that the program owns. They never hold a text from the input line of an agent, by the contract.
 
 #### Scenario: Who changed the options
 
 - GIVEN an item that its session changed after a message of the user
 - WHEN the user opens the history
 - THEN it shows both versions, their authors, and their times
+
+#### Scenario: The item of an unsent text ends
+
+- GIVEN a refused close, and the dashboard that shows the unsent text `blue harbor 42` in its item
+- WHEN the user clears the input line, and then opens the item in `Done`
+- THEN it shows `draft: unsent text in the input line`, and no file of the state and no commit in the history holds `blue harbor 42`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=inbox::history_is_kept)'`
 

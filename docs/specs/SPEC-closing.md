@@ -81,9 +81,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::go_before_a_clos
 
 ### `closing:unsent-text-stops-a-close` — Text that the user did not send stops a close
 
-If the input line of a session holds text that nobody sent, then the program MUST close nothing, show the text, and list the session as stuck.
+If the input line of a session holds text that nobody sent, then the program MUST close nothing, show the text in the dashboard, and list the session as stuck.
 
-No option closes over it. Where the agent cannot show its input line, or the terminal does not give the screen, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
+No option closes over it. The error names the session and its item, and says what to do: go to the tab, send or clear the text, and run the command again. It never holds the text, because the caller can be another session, or a script whose output is kept. The interface contract of `SPEC-inbox.md` says where the text can stand. Where the agent cannot show its input line, or the terminal does not give the screen, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
 
 The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the session as usual. If a text of the user, a message, or an answer reaches the session in this time, the program asks it for its story again, as `refresh:stopped-refresh-waits` does after a sent text, before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
 
@@ -92,6 +92,12 @@ The command waits for the answer up to the time in `--wait`, and an adoption or 
 - GIVEN the user typed `please also check` in the tab of a captain, and did not send it
 - WHEN an authorized restart of that captain starts
 - THEN the captain runs on, and the stuck item shows `please also check`
+
+#### Scenario: A refused close keeps no copy of the text
+
+- GIVEN a worker, and the text `blue harbor 42` that the user typed in its tab and did not send
+- WHEN its captain retires it, and the user then clears the input line
+- THEN the error named the worker and its item and not the text, and no file of the state and no commit in the history of the items holds the text
 
 #### Scenario: A terminal that does not show the screen
 
