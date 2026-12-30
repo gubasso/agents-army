@@ -315,7 +315,7 @@ fn an_agent_stays_known_until_its_process_ends() {
 
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
-fn a_record_of_another_form_stops_only_its_session() {
+fn a_damaged_session_stops_only_itself() {
     let world = World::new();
     let shop = world.project("shop");
     for name in ["one", "two", "three"] {
@@ -340,8 +340,8 @@ fn a_record_of_another_form_stops_only_its_session() {
     assert_eq!(damaged.len(), 2);
     world.start_service();
     let sessions = world.sessions();
-    let with_a_rank = sessions.iter().filter(|one| !one["rank"].is_null());
-    let names: Vec<_> = with_a_rank.map(|one| &one["name"]).collect();
+    let ranked = sessions.iter().filter(|one| !one["rank"].is_null());
+    let names: Vec<_> = ranked.map(|one| &one["name"]).collect();
     assert_eq!(names, ["three"]);
     let log = fs::read_to_string(world.state_dir().join("log/service.log")).unwrap();
     for (file, text) in damaged {
