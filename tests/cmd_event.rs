@@ -10,6 +10,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde_json::Value;
 use support::{AgentProfile, Wait, Way, World, never_within, wait_for, wait_up_to};
 
 // VERIFIES sessions:list-shows-the-real-state
@@ -227,6 +228,37 @@ fn a_conversation_of_an_agent_of_the_user_stays_there() {
     world.service.stop();
     world.start_service();
     is_kept();
+}
+
+/// A process id tells an agent only until the next start of the computer.
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn an_agent_of_an_earlier_boot_has_its_conversation_as_an_ended_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    // Its conversation gets a file, which tells its profile.
+    by_hand.start_turn("Count the shelves.");
+    by_hand.end_turn();
+    let names = world.session_names();
+    let name = names.iter().find(|name| *name != "one").unwrap();
+    let id = by_hand.conversation();
+    assert_eq!(world.session(name)["conversation"], *id);
+    world.service.stop();
+    let file = world.state_dir().join("conversations.json");
+    let mut kept: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(kept[0]["boot"].is_string(), "{kept}");
+    kept[0]["boot"] = "an-earlier-one".into();
+    fs::write(&file, kept.to_string()).unwrap();
+    world.start_service();
+    // The same id and the same start belong to another agent now.
+    assert_eq!(world.session(name)["conversation"], Value::Null);
+    let text = serde_json::json!({ "session_id": id }).to_string();
+    let refused = one.run_with_stdin(&["event", "started"], &text).ok();
+    let refused = refused.error_says("belongs to an agent that you started by hand, which ended. ");
+    let _ = refused.error_says(&format!("agents-army adopt --conversation {id} "));
 }
 
 /// The user goes on with it by hand in a second terminal.
