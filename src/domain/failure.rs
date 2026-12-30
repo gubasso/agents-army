@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::party::PartyId;
+use super::session::SessionId;
 use super::text::{in_a_shell, visible};
 
-/// The first two words of the command that the settings of an agent run.
-const EVENT: &str = "agents-army event";
+/// The start of each command that the settings of an agent run.
+const OF_THE_SETTINGS: [&str; 2] = ["agents-army event", "agents-army message wait"];
 
 /// The most characters of a command or of an error that a line keeps.
 const LONGEST: usize = 2000;
@@ -113,67 +113,107 @@ pub fn needs_an_item(line: &Line) -> bool {
     match line.taken {
         Taken::ByTheService => false,
         // A command of the user shows its failure itself then.
-        Taken::ByNobody => is_an_event(&line.command),
+        Taken::ByNobody => is_of_the_settings(&line.command),
         Taken::NotKept => true,
     }
 }
 
 /// Whether the settings of an agent run this command, so that nobody reads its error.
-pub fn is_an_event(command: &str) -> bool {
-    let rest = command.strip_prefix(EVENT);
-    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+pub fn is_of_the_settings(command: &str) -> bool {
+    OF_THE_SETTINGS.into_iter().any(|start| {
+        let rest = command.strip_prefix(start);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
 }
 
-/// A failure that waits for the user.
+/// An item of failures that waits for the user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failed {
-    /// No wait, no draft, and no other failure has it.
+    /// No wait, no draft, and no other item of failures has it.
     pub number: u64,
-    #[serde(flatten)]
-    pub what: What,
-    /// The first and the last time.
-    pub first: String,
-    pub last: String,
+    pub group: Group,
+    /// How many failures came.
+    pub count: u64,
+    /// Its cause is the title.
+    pub first: OneFailure,
+    pub last: OneFailure,
+    /// Whether later failures are missing, because a file was too large.
+    pub misses_some: bool,
 }
 
-/// What failed. The same one makes no second item.
+/// Which failures share one item.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct What {
-    /// The session, or `None` for a command of the user.
-    pub of: Option<PartyId>,
-    /// The name of the session at that time.
-    pub name: Option<String>,
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// The commands that the settings of the agent of a session run.
+    OfASession(SessionId),
+    /// The same commands of all agents that are no session.
+    OfNoSession,
+    /// A command of the user with this error.
+    Same { command: String, error: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneFailure {
+    /// In UTC and in whole seconds.
+    pub at: String,
+    /// The name of the caller at that time.
+    pub caller: String,
     /// It is empty where no command failed.
     pub command: String,
     pub error: String,
 }
 
-/// Add failures to the ones that wait, with the numbers from `next` on. The result is
-/// the count of the new ones.
-pub fn add(waiting: &mut Vec<Failed>, new: Vec<(What, String)>, next: u64) -> u64 {
+/// A failure on its way to its item.
+#[derive(Clone, Debug)]
+pub struct New {
+    pub group: Group,
+    pub failure: OneFailure,
+    /// Whether it only tells that later failures are missing.
+    pub is_a_gap: bool,
+}
+
+/// Add failures to the items that wait. A new item gets the next number from `next` on.
+/// The result is the count of the new items.
+pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>, next: u64) -> u64 {
     // A session can give thousands of lines at one time.
-    let mut places: BTreeMap<What, usize> = waiting
-        .iter()
-        .enumerate()
-        .map(|(place, one)| (one.what.clone(), place))
+    let places = waiting.iter().enumerate();
+    let mut places: BTreeMap<Group, usize> = places
+        .map(|(place, one)| (one.group.clone(), place))
         .collect();
     let mut number = next;
-    for (what, at) in new {
-        if let Some(place) = places.get(&what) {
-            let known = &mut waiting[*place];
-            known.last = known.last.clone().max(at);
+    for one in new {
+        if let Some(place) = places.get(&one.group) {
+            waiting[*place].join(one);
             continue;
         }
-        places.insert(what.clone(), waiting.len());
+        places.insert(one.group.clone(), waiting.len());
         waiting.push(Failed {
             number,
-            what,
-            first: at.clone(),
-            last: at,
+            group: one.group,
+            count: 1,
+            first: one.failure.clone(),
+            last: one.failure,
+            misses_some: one.is_a_gap,
         });
         number += 1;
     }
     number - next
+}
+
+impl Failed {
+    fn join(&mut self, new: New) {
+        // Nobody knows how many failures a gap holds.
+        if new.is_a_gap {
+            self.misses_some = true;
+            return;
+        }
+        self.count += 1;
+        // A file can hold an older line than the log.
+        if new.failure.at >= self.last.at {
+            self.last = new.failure;
+        }
+    }
 }
 
 /// The complete lines of a file that a session wrote, and whether something is
@@ -257,36 +297,113 @@ mod tests {
         let (one, other) = (words(&long), words(&format!("{long}x")));
         assert!(one.len() < 2 * LONGEST + 40);
         assert_ne!(one, other);
-        assert!(is_an_event("agents-army event"));
-        assert!(is_an_event("agents-army event tool"));
-        assert!(!is_an_event("agents-army events"));
-        assert!(!is_an_event("agents-army message event"));
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
-    fn the_same_failure_adds_no_second_item() {
-        let what = |name: &str, error: &str| What {
-            of: None,
-            name: Some(name.to_owned()),
-            command: "agents-army event tool".to_owned(),
+    fn the_settings_of_an_agent_run_two_commands() {
+        for command in [
+            "agents-army event",
+            "agents-army event tool",
+            "agents-army message wait",
+            "agents-army message wait --exit-code 2",
+        ] {
+            assert!(is_of_the_settings(command), "{command}");
+        }
+        for command in [
+            "agents-army events",
+            "agents-army message event",
+            "agents-army message waiter",
+            "agents-army message",
+        ] {
+            assert!(!is_of_the_settings(command), "{command}");
+        }
+    }
+
+    fn new(group: &Group, at: &str, error: &str) -> New {
+        New {
+            group: group.clone(),
+            failure: OneFailure {
+                at: at.to_owned(),
+                caller: format!("caller-{at}"),
+                command: format!("agents-army event {at}"),
+                error: error.to_owned(),
+            },
+            is_a_gap: false,
+        }
+    }
+
+    fn of_a_session(id: &str) -> Group {
+        Group::OfASession(SessionId(id.to_owned()))
+    }
+
+    // VERIFIES program:failure-without-a-screen-is-seen
+    #[test]
+    fn each_group_has_one_item_with_its_first_and_its_last_failure() {
+        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let same = |error: &str| Group::Same {
+            command: "agents-army focus two".to_owned(),
             error: error.to_owned(),
         };
-        let at = |time: &str| time.to_owned();
         let mut all = Vec::new();
-        let new = vec![
-            (what("one", "a"), at("2")),
-            (what("one", "b"), at("3")),
-            (what("two", "a"), at("4")),
-            (what("one", "a"), at("5")),
+        let first = vec![
+            new(&one, "2", "a"),
+            new(&two, "3", "a"),
+            new(&one, "4", "b"),
+            new(&Group::OfNoSession, "5", "c"),
+            new(&same("x"), "5", "x"),
+            new(&same("y"), "5", "y"),
         ];
-        assert_eq!(add(&mut all, new, 7), 3);
-        let numbers: Vec<u64> = all.iter().map(|one| one.number).collect();
-        assert_eq!(numbers, [7, 8, 9]);
-        assert_eq!((&*all[0].first, &*all[0].last), ("2", "5"));
-        // An older line of a file changes no time to an earlier one.
-        assert_eq!(add(&mut all, vec![(what("one", "a"), at("1"))], 10), 0);
-        assert_eq!((&*all[0].first, &*all[0].last), ("2", "5"));
+        assert_eq!(add(&mut all, first, 7), 5);
+        let more = vec![
+            new(&Group::OfNoSession, "6", "d"),
+            new(&one, "6", "c"),
+            // It is as late as the last one, and came after it.
+            new(&one, "6", "d"),
+            // An older line changes no time.
+            new(&one, "1", "e"),
+            new(&same("x"), "8", "x"),
+        ];
+        assert_eq!(add(&mut all, more, 12), 0);
+        let short = |one: &Failed| {
+            let part = |own: &OneFailure| format!("{} {} {}", own.at, own.caller, own.error);
+            let ends = [part(&one.first), part(&one.last)];
+            (one.number, one.count, ends.join(", "))
+        };
+        let shown: Vec<_> = all.iter().map(short).collect();
+        let wanted = [
+            (7, 5, "2 caller-2 a, 6 caller-6 d"),
+            (8, 1, "3 caller-3 a, 3 caller-3 a"),
+            (9, 2, "5 caller-5 c, 6 caller-6 d"),
+            (10, 2, "5 caller-5 x, 8 caller-8 x"),
+            (11, 1, "5 caller-5 y, 5 caller-5 y"),
+        ];
+        let wanted = wanted.map(|(number, count, ends)| (number, count, ends.to_owned()));
+        assert_eq!(shown, wanted);
+        assert!(all.iter().all(|one| !one.misses_some));
+        // The user ended the item of the first session.
+        all.remove(0);
+        assert_eq!(add(&mut all, vec![new(&one, "9", "a")], 12), 1);
+        assert_eq!(
+            short(&all[4]),
+            (12, 1, "9 caller-9 a, 9 caller-9 a".to_owned())
+        );
+    }
+
+    // VERIFIES program:failure-without-a-screen-is-seen
+    #[test]
+    fn a_gap_adds_no_failure_to_an_item() {
+        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let gap = |group: &Group| New {
+            is_a_gap: true,
+            ..new(group, "9", "too large")
+        };
+        let mut all = Vec::new();
+        add(&mut all, vec![new(&one, "2", "a"), gap(&one), gap(&two)], 1);
+        let short = |one: &Failed| (one.count, one.last.error.clone(), one.misses_some);
+        let shown: Vec<_> = all.iter().map(short).collect();
+        let (known, alone) = ("a".to_owned(), "too large".to_owned());
+        assert_eq!(shown, [(1, known, true), (1, alone, true)]);
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen

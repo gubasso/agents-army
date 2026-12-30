@@ -10,6 +10,7 @@ use super::sessions::failed;
 use super::{Caller, Given, Service, messages, pending, stuck};
 use crate::adapters::clock;
 use crate::adapters::files::{self, Birth};
+use crate::adapters::json;
 use crate::adapters::processes::{self, Process};
 use crate::config::profile::{
     self,
@@ -25,7 +26,7 @@ use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
 use crate::domain::session::{Event, Session, State};
 use crate::domain::text::in_a_shell;
 use crate::domain::wait::{Wait, WaitKind};
-use crate::protocol::{Failure, Reply};
+use crate::protocol::{Exit, Failure, Reply};
 
 /// The variable that leads each process of a session to its socket.
 pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
@@ -41,7 +42,8 @@ const HOW_TO_ASK: &str = "The user does not see a menu of this session. Ask them
     `agents-army ask \"<question>\" --context \"<what they need to know>\" --option \"<one>\" \
     --option \"<other>\"`. The answer comes to you as a message.";
 
-/// Take an event, and give what the agent gets for it.
+/// Take an event, and give what the agent gets for it. The kind of an event counts also
+/// where nobody can read its text, and the agent then gets nothing.
 pub fn take(
     service: &Service,
     caller: &Caller,
@@ -51,7 +53,15 @@ pub fn take(
 ) -> Result<Given, Failure> {
     let not_kept = |error| failed("The event was not kept.", &error);
     let sessions = service.sessions.all().map_err(not_kept)?;
-    let report: Value = serde_json::from_str(text).unwrap_or_default();
+    let read = if text.trim().is_empty() {
+        Ok(Value::Null)
+    } else {
+        serde_json::from_str(text)
+    };
+    let (report, mistake) = match read {
+        Ok(report) => (report, None),
+        Err(error) => (Value::Null, Some(json::mistake(text.as_bytes(), &error))),
+    };
     let session = match caller {
         Caller::Session(id) => sessions.iter().find(|session| session.id == *id),
         Caller::User => None,
@@ -80,6 +90,9 @@ pub fn take(
             .messages
             .end_the_wait(&service.sessions, &taken.from);
     }
+    if let Some(mistake) = mistake {
+        return Err(not_read(&mistake));
+    }
     let mut given = if let Some(denial) = taken.denial {
         // A waiting text comes with the next event.
         Reply::ForTheAgent(denial).into()
@@ -95,6 +108,15 @@ pub fn take(
         given.reply = Reply::Warned { text, warning };
     }
     Ok(given)
+}
+
+fn not_read(mistake: &str) -> Failure {
+    let why = format!("nobody can read its text on stdin: {mistake}");
+    let what = "The text of the event was not read.";
+    Failure::new(Exit::Failed, "agents/event-text", what, why).next(
+        "Compare the settings of the agent with the ones of `agents-army agent settings \
+         <agent>`.",
+    )
 }
 
 /// An event that counts.

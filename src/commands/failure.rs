@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::client;
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::{clock, failure_files};
-use crate::domain::failure::{Line, Taken, command_of, in_one_line, is_an_event};
+use crate::domain::failure::{Line, Taken, command_of, in_one_line, is_of_the_settings};
 use crate::domain::name::USER;
 use crate::protocol::{Failure, Request};
 
@@ -46,7 +46,7 @@ fn write_alone(command: String, error: String) {
     };
     let (log, text) = (folders.log_file(), line.written());
     if failure_files::append(&log, &text).is_err()
-        && is_an_event(&line.command)
+        && is_of_the_settings(&line.command)
         && let Some(scratch) = scratch(&folders, session)
     {
         let _ = failure_files::append_in_the_scratch(&scratch, &text);

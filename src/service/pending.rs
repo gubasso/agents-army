@@ -4,6 +4,7 @@ use super::messages::caller_of;
 use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Service};
+use crate::domain::failure::Group;
 use crate::domain::item::{Item, ItemBox, in_order};
 use crate::domain::party::PartyId;
 use crate::domain::question::Question;
@@ -111,11 +112,17 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
         add(item, one.asker.id.clone(), helpers.collect());
     }
     for one in service.failures.all() {
-        let session = one.what.of.as_ref().and_then(|of| people.session(of));
-        let now = session.map(|session| session.name.to_string());
+        let of = match &one.group {
+            Group::OfASession(id) => Some(PartyId::Session(id.clone())),
+            Group::OfNoSession | Group::Same { .. } => None,
+        };
+        let now = of.as_ref().map(|of| {
+            let session = people.session(of);
+            session.map_or_else(|| one.last.caller.clone(), |one| one.name.to_string())
+        });
         all.push(Waiting {
-            item: Item::failure(now.or_else(|| one.what.name.clone()), &one),
-            of: one.what.of,
+            item: Item::failure(now, &one),
+            of,
             helpers: Vec::new(),
         });
     }
@@ -157,6 +164,7 @@ mod tests {
                 title: String::new(),
                 mark: None,
                 since: String::new(),
+                last: None,
             },
             of: of.map(party),
             helpers: helpers.iter().map(|id| party(id)).collect(),

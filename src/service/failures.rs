@@ -23,9 +23,10 @@ use super::{Caller, Service, stuck};
 use crate::adapters::state::{Change, StateError};
 use crate::adapters::{clock, failure_files, files};
 use crate::domain::failure::{
-    self, Failed, Line, Taken, What, in_one_line, is_an_event, needs_an_item,
+    self, Failed, Group, Line, New, OneFailure, Taken, in_one_line, is_of_the_settings,
+    needs_an_item,
 };
-use crate::domain::party::{Party, PartyId};
+use crate::domain::party::PartyId;
 use crate::domain::session::{Session, SessionId};
 use crate::protocol::{Answer, Reply};
 
@@ -60,9 +61,6 @@ pub struct Failures {
     /// What went wrong at the last look at the lines, so that the log tells it once.
     problems: RefCell<BTreeSet<String>>,
 }
-
-/// A failure and its time.
-type New = (What, String);
 
 impl Failures {
     pub fn load(sessions: &Sessions) -> Self {
@@ -128,11 +126,15 @@ pub fn take(
     };
     let of = session.or_else(|| people.caller(service, caller, pid));
     let (command, error) = (in_one_line(command), in_one_line(error));
-    let is_the_user = of.as_ref().is_some_and(|of| of.id == PartyId::User);
-    let makes_an_item = is_the_user || is_an_event(&command);
+    let group = match of.as_ref().map(|of| &of.id) {
+        id if is_of_the_settings(&command) => Some(of_an_agent(id)),
+        Some(PartyId::User) => Some(the_same(&command, &error)),
+        // The agent that runs a command reads its error.
+        _ => None,
+    };
     let line = Line {
         at: clock::now(),
-        taken: if makes_an_item && !service.failures.is_kept {
+        taken: if group.is_some() && !service.failures.is_kept {
             Taken::NotKept
         } else {
             Taken::ByTheService
@@ -142,9 +144,8 @@ pub fn take(
         error,
     };
     add_to_the_log(service, &line.written());
-    if makes_an_item {
-        let of = of.filter(|_| !is_the_user);
-        let new = vec![(what(of.as_ref(), line.command, line.error), line.at)];
+    if let Some(group) = group {
+        let new = vec![new_of(group, line)];
         let log = service.failures.log.get();
         let kept = service.failures.keep(service, new, log, Vec::new());
         kept.map_err(not_kept)?;
@@ -152,12 +153,31 @@ pub fn take(
     Ok(Reply::Nothing)
 }
 
-fn what(of: Option<&Party>, command: String, error: String) -> What {
-    What {
-        of: of.map(|of| of.id.clone()),
-        name: of.map(|of| of.name.clone()),
-        command,
-        error,
+/// The item of a command that the settings of an agent run.
+fn of_an_agent(id: Option<&PartyId>) -> Group {
+    match id {
+        Some(PartyId::Session(id)) => Group::OfASession(id.clone()),
+        _ => Group::OfNoSession,
+    }
+}
+
+fn the_same(command: &str, error: &str) -> Group {
+    Group::Same {
+        command: command.to_owned(),
+        error: error.to_owned(),
+    }
+}
+
+fn new_of(group: Group, line: Line) -> New {
+    New {
+        group,
+        failure: OneFailure {
+            at: line.at,
+            caller: line.caller,
+            command: line.command,
+            error: line.error,
+        },
+        is_a_gap: false,
     }
 }
 
@@ -260,39 +280,37 @@ fn take_the_start(
     let (id, old_name) = name.split_once('.').unwrap_or((name, name));
     let session = sessions.iter().find(|session| session.id.0 == id);
     // The name of a session can change, and its item goes with it.
-    let of = Party {
-        id: PartyId::Session(SessionId(id.to_owned())),
-        name: session.map_or(old_name, |one| one.name.as_str()).to_owned(),
-        rank: None,
-    };
+    let caller = session.map_or(old_name, |one| one.name.as_str());
     let limit = usize::try_from(failure_files::LARGEST).unwrap_or(usize::MAX);
     let (lines, is_cut) = failure::lines_up_to(start, limit);
-    let mut new: Vec<Line> = lines.iter().map(|line| of_a_session(line, &of)).collect();
+    let mut lines: Vec<Line> = lines.iter().map(|one| of_a_session(one, caller)).collect();
+    let known = lines.len();
     if is_cut {
-        new.push(Line {
+        lines.push(Line {
             at: clock::now(),
             taken: Taken::ByTheService,
-            caller: of.name.clone(),
+            caller: caller.to_owned(),
             command: String::new(),
             error: format!(
-                "`{}` of `{}` is larger than 64 KiB, so later failures are missing",
+                "`{}` of `{caller}` is larger than 64 KiB, so later failures are missing",
                 failure_files::NAME,
-                of.name
             ),
         });
     }
-    let lines: String = new.iter().map(Line::written).collect();
-    add_to_the_log(service, &lines);
-    let new = new
-        .into_iter()
-        .map(|line| (what(Some(&of), line.command, line.error), line.at));
+    let written: String = lines.iter().map(Line::written).collect();
+    add_to_the_log(service, &written);
+    let group = Group::OfASession(SessionId(id.to_owned()));
+    let new = lines.into_iter().enumerate().map(|(place, line)| New {
+        is_a_gap: place == known,
+        ..new_of(group.clone(), line)
+    });
     let (log, removal) = (service.failures.log.get(), Change::Remove(place.to_owned()));
     let kept = (service.failures).keep(service, new.collect(), log, vec![removal]);
     kept.map_err(|error| error.to_string())
 }
 
 /// A line that a session wrote, whatever it says.
-fn of_a_session(line: &str, of: &Party) -> Line {
+fn of_a_session(line: &str, caller: &str) -> Line {
     let read = Line::parse(line);
     let (at, command, error) = read.map_or_else(
         || (String::new(), EVENT.to_owned(), line.to_owned()),
@@ -301,7 +319,7 @@ fn of_a_session(line: &str, of: &Party) -> Line {
     Line {
         at: time_of(&at),
         taken: Taken::ByTheService,
-        caller: of.name.clone(),
+        caller: caller.to_owned(),
         command: in_one_line(&command),
         error: in_one_line(&error),
     }
@@ -332,15 +350,18 @@ fn take_from_the_log(service: &Service) -> Result<(), String> {
     let people = People::look(service).map_err(|error| error.to_string())?;
     let new = lines.iter().filter_map(|line| Line::parse(line));
     let new = new.map(|line| {
-        // An agent that the user started by hand has no session.
-        let of = people.find(&line.caller);
-        let of = of.filter(|of| matches!(of.id, PartyId::Session(_)));
-        let what = what(
-            of.as_ref(),
-            in_one_line(&line.command),
-            in_one_line(&line.error),
-        );
-        (what, time_of(&line.at))
+        let line = Line {
+            at: time_of(&line.at),
+            command: in_one_line(&line.command),
+            error: in_one_line(&line.error),
+            ..line
+        };
+        let group = if is_of_the_settings(&line.command) {
+            of_an_agent(people.find(&line.caller).map(|of| of.id).as_ref())
+        } else {
+            the_same(&line.command, &line.error)
+        };
+        new_of(group, line)
     });
     let kept = own.keep(service, new.collect(), log, Vec::new());
     kept.map_err(|error| error.to_string())

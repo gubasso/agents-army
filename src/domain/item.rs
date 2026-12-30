@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::failure::{Failed, What};
+use super::failure::{Failed, OneFailure};
 use super::question::Question;
 use super::text::visible;
 use super::wait::{Draft, Wait, WaitKind};
@@ -21,6 +21,8 @@ pub struct Item {
     pub mark: Option<String>,
     /// When it began to wait, in UTC and in whole seconds.
     pub since: String,
+    /// When a failure came the last time. Every other item has none.
+    pub last: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,7 @@ impl Item {
             title: visible(&format!("{}: {text}", wait.kind.name())),
             mark: None,
             since: wait.since.clone(),
+            last: None,
         }
     }
 
@@ -79,12 +82,13 @@ impl Item {
             title: visible(&format!("draft: {}", draft.text)),
             mark: None,
             since: draft.since.clone(),
+            last: None,
         }
     }
 
-    /// The item of a failure. `session` is the present name.
+    /// The item of one or more failures. `session` is the present name.
     pub fn failure(session: Option<String>, failed: &Failed) -> Self {
-        let What { command, error, .. } = &failed.what;
+        let OneFailure { command, error, .. } = &failed.first;
         let command = if command.is_empty() {
             String::new()
         } else {
@@ -97,7 +101,8 @@ impl Item {
             session,
             title: visible(&format!("failure: {command}{error}")),
             mark: None,
-            since: failed.first.clone(),
+            since: failed.first.at.clone(),
+            last: Some(failed.last.at.clone()),
         }
     }
 
@@ -115,6 +120,7 @@ impl Item {
             title: visible(&question.content.question),
             mark: None,
             since: question.at.clone(),
+            last: None,
         }
     }
 

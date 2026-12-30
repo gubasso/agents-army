@@ -585,6 +585,19 @@ fn titles(world: &World) -> Vec<String> {
         .collect()
 }
 
+/// The numbers of the items and the failures that they hold, from the file of the state.
+fn kept_failures(world: &World) -> Vec<Value> {
+    let text = fs::read_to_string(world.state_dir().join("failures.json")).unwrap();
+    let kept: Value = serde_json::from_str(&text).unwrap();
+    kept["waiting"].as_array().unwrap().clone()
+}
+
+/// How many failures each item holds.
+fn counts(world: &World) -> Vec<u64> {
+    let all = kept_failures(world).into_iter();
+    all.map(|one| one["count"].as_u64().unwrap()).collect()
+}
+
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
 fn a_failed_event_is_one_item_of_its_session() {
@@ -596,30 +609,135 @@ fn a_failed_event_is_one_item_of_its_session() {
     let title = item["title"].as_str().unwrap();
     let start = "failure: agents-army event no-such-event: ";
     assert!(title.starts_with(start), "{title}");
-    let _ = agent.run(&["event", "no-such-event"]).ok();
-    assert_eq!(world.pending(), std::slice::from_ref(&item));
+    assert_eq!(item["last"], item["since"]);
+    let other = world.open("two", "captain", &shop.dir);
+    let _ = other.run(&["event", "another"]).ok();
+    let _ = world.wait_for_item("stuck", Some("two"));
+    // Another text joins the item, whose title and first time stay.
+    let _ = agent.run(&["event", "one-more"]).ok();
+    let without_the_last = |items: Vec<Value>| -> Vec<Value> {
+        let mut items = items;
+        for item in &mut items {
+            assert!(item["last"].as_str() >= item["since"].as_str(), "{item}");
+            item["last"] = Value::Null;
+        }
+        items
+    };
+    let items = without_the_last(world.pending());
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0]["title"], item["title"]);
+    assert_eq!(items[0]["since"], item["since"]);
+    assert_eq!(counts(&world), [2, 1]);
 
     // No service runs, so the command writes the line, and shows it once.
     world.service.stop();
     for _ in 0..2 {
         let _ = agent.run(&["event", "tool"]).ok();
-        let _ = agent.run(&["focus", "two"]).refused();
-        let alone = world.command(&["focus", "two"]).with_no_terminal();
+        let _ = agent.run(&["focus", "three"]).refused();
+        let alone = world.command(&["focus", "three"]).with_no_terminal();
         let _ = alone.run().refused();
     }
     world.start_service();
+    assert_eq!(without_the_last(world.pending()), items);
+    assert_eq!(counts(&world), [4, 1]);
+    let last = kept_failures(&world)[0]["last"].clone();
+    assert_eq!(last["command"], "agents-army event tool");
+    assert_eq!(last["caller"], "one");
+    assert!(last["error"].as_str().unwrap().contains("does not run"));
     let items = world.pending();
-    assert_eq!(items.len(), 2, "{items:?}");
-    assert_eq!(items[0], item);
-    assert_eq!(items[1]["session"], "one");
-    let title = items[1]["title"].as_str().unwrap();
-    assert!(title.contains("agents-army event tool: "), "{title}");
-    assert!(title.contains("does not run"), "{title}");
-    assert_ne!(items[0]["id"], items[1]["id"]);
     // A later start reads no line again.
     world.service.stop();
     world.start_service();
     assert_eq!(world.pending(), items);
+    assert_eq!(counts(&world), [4, 1]);
+}
+
+/// The last time comes from the last failure.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn an_item_shows_the_time_of_its_last_failure() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let line = |time: &str, error: &str| {
+        format!("{time}\tfailed-with-no-service\tone\tagents-army event tool\t{error}\n")
+    };
+    let (first, last) = ("2026-12-29T09:12:00Z", "2026-12-29T10:30:00Z");
+    let lines = line(first, "no disk") + &line(last, "no socket");
+    fs::write(failures(&world, "one"), lines).unwrap();
+    world.start_service();
+    let items = world.pending();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(
+        items[0]["title"],
+        "failure: agents-army event tool: no disk"
+    );
+    assert_eq!(
+        (&items[0]["since"], &items[0]["last"]),
+        (&first.into(), &last.into())
+    );
+}
+
+/// Nobody can read the text, and the kind of the event is known.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn an_event_with_a_broken_text_is_a_failure() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    agent.start_turn("Go on.");
+    for text in ["{ secret", "no JSON"] {
+        let shown = agent.run_with_stdin(&["event", "turn_ended"], text).ok();
+        let shown = shown.error_says("no JSON object at line 1");
+        assert_eq!(shown.stdout, "");
+        assert!(!shown.stderr.contains("secret"), "{shown}");
+    }
+    assert_eq!(world.session("one")["state"], "idle");
+    let titles = titles(&world);
+    assert_eq!(titles.len(), 1, "{titles:?}");
+    assert!(titles[0].starts_with("failure: agents-army event turn_ended: "));
+    assert!(!titles[0].contains("secret"), "{titles:?}");
+    assert_eq!(counts(&world), [2]);
+    // Another kind of value has no fields, and an agent can send no text.
+    for text in ["[]", "\"x\"", "", " \n"] {
+        let shown = agent.run_with_stdin(&["event", "tool"], text).ok();
+        assert_eq!(shown.stderr, "", "{text}");
+    }
+    assert_eq!(counts(&world), [2]);
+}
+
+/// Their callers stand in the item, because no session does.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn all_agents_that_are_no_session_share_one_item() {
+    let world = World::new();
+    let mut names = Vec::new();
+    let mut agents = Vec::new();
+    for project in ["shop", "blog"] {
+        let dir = world.project(project).dir;
+        let agent = world.agent_on(world.in_lark(&dir, &["claude"]).main());
+        agent.wait_until_idle();
+        names.push(world.unknown_session(&dir));
+        agents.push(agent);
+    }
+    let _ = agents[0].run(&["event", "first"]).ok();
+    let item = world.wait_for_item("stuck", None);
+    assert_eq!(item["session"], Value::Null);
+    let _ = agents[1].run(&["event", "second"]).ok();
+    // No agent called this one.
+    let alone = world.command(&["event", "third"]).with_no_terminal();
+    let _ = alone.run().ok();
+    let all = kept_failures(&world);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["count"], 3);
+    assert_eq!(all[0]["first"]["caller"], *names[0]);
+    assert_eq!(all[0]["last"]["caller"], "user");
+    world.service.stop();
+    let _ = agents[1].run(&["event", "fourth"]).ok();
+    world.start_service();
+    assert_eq!(counts(&world), [4]);
+    assert_eq!(world.pending()[0]["id"], item["id"]);
 }
 
 // VERIFIES program:failure-without-a-screen-is-seen
@@ -659,12 +777,11 @@ fn a_closed_log_leaves_the_line_to_the_scratch_folder() {
 
     world.start_service();
     let titles = titles(&world);
-    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert_eq!(titles.len(), 1, "{titles:?}");
     assert!(titles[0].contains("agents-army event tool: "), "{titles:?}");
-    assert!(
-        titles[1].contains("agents-army event prompt: "),
-        "{titles:?}"
-    );
+    let all = kept_failures(&world);
+    assert_eq!(all[0]["count"], 2);
+    assert_eq!(all[0]["last"]["command"], "agents-army event prompt");
     assert!(!failures(&world, "one").exists());
     let log = fs::read_to_string(&log).unwrap();
     assert!(log.contains("agents-army event prompt"), "{log}");
@@ -677,7 +794,6 @@ fn a_session_writes_only_data_about_itself() {
     let shop = world.project("shop");
     let _ = world.open("one", "worker", &shop.dir);
     let _ = world.open("two", "worker", &shop.dir);
-    let _ = world.open("three", "worker", &shop.dir);
     world.service.stop();
     let secret = world.path("~/secret");
     fs::write(&secret, "secret").unwrap();
@@ -689,44 +805,63 @@ fn a_session_writes_only_data_about_itself() {
         format!("{line}\nany\ttext\u{9b}\n"),
     )
     .unwrap();
-    // A line that the limit cuts is missing, and the item says it.
-    let large = format!("short\n{}\n", "x".repeat(64 * 1024));
-    fs::write(failures(&world, "three"), large).unwrap();
     world.start_service();
 
     let items = world.pending();
-    assert_eq!(items.len(), 4, "{items:?}");
-    assert!(items.iter().all(|item| item["session"] != "two"));
-    let of = |session: &str| -> Vec<&str> {
-        let own = items.iter().filter(|item| item["session"] == session);
-        own.map(|item| item["title"].as_str().unwrap()).collect()
-    };
-    assert_eq!(
-        of("one"),
-        [
-            "failure: agents-army open: \\u001b[2Jgone",
-            "failure: agents-army event: any\\ttext\\u009b"
-        ]
-    );
-    let three = of("three");
-    assert_eq!(three[0], "failure: agents-army event: short");
-    assert!(
-        three[1].contains("three") && three[1].contains("missing"),
-        "{three:?}"
-    );
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["session"], "one");
+    let title = "failure: agents-army open: \\u001b[2Jgone";
+    assert_eq!(items[0]["title"], title);
+    let all = kept_failures(&world);
+    assert_eq!(all[0]["count"], 2);
+    assert_eq!(all[0]["last"]["error"], "any\\ttext\\u009b");
     // No line tells a time that did not come yet.
-    assert!(
-        items
-            .iter()
-            .all(|item| item["since"].as_str().unwrap() < time)
-    );
+    assert!(items[0]["last"].as_str().unwrap() < time);
     assert_eq!(fs::read_to_string(&secret).unwrap(), "secret");
     let log = world.read("~/.local/state/agents-army/log/service.log");
     assert!(
         !log.contains(['\u{1b}', '\u{9b}']) && !log.contains("secret"),
         "{log}"
     );
-    assert!(log.contains("larger than 64 KiB"), "{log}");
+}
+
+/// The service reads the start of the file, so nobody knows how many are missing.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_file_that_is_too_large_leaves_a_word_in_the_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    let _ = world.open("two", "worker", &shop.dir);
+    let _ = agent.run(&["event", "first"]).ok();
+    let known = world.wait_for_item("stuck", Some("one"));
+    world.service.stop();
+    let long = "x".repeat(64 * 1024);
+    fs::write(failures(&world, "one"), format!("short\n{long}\n")).unwrap();
+    fs::write(failures(&world, "two"), format!("{long}x")).unwrap();
+    world.start_service();
+    let items = world.pending();
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(
+        (&items[0]["id"], &items[0]["title"]),
+        (&known["id"], &known["title"])
+    );
+    // No item was open, and no line is whole.
+    assert_eq!(items[1]["session"], "two");
+    let title = items[1]["title"].as_str().unwrap();
+    assert!(title.contains("later failures are missing"), "{title}");
+    assert_eq!(items[1]["since"], items[1]["last"]);
+    assert_eq!(counts(&world), [2, 1]);
+    assert!(
+        kept_failures(&world)
+            .iter()
+            .all(|one| one["misses_some"] == true)
+    );
+    let told = world.read("~/.local/state/agents-army/log/service.log");
+    assert_eq!(told.matches("larger than 64 KiB").count(), 2, "{told}");
+    // A later failure joins the item.
+    let _ = world.agent("two").run(&["event", "second"]).ok();
+    assert_eq!(counts(&world), [2, 2]);
 }
 
 /// The service can end between the move of a file, its items, and its removal.
@@ -743,14 +878,12 @@ fn a_crash_between_two_steps_makes_no_second_item() {
             "2026-12-29T09:12:00Z\tfailed-with-no-service\tone\tagents-army event tool\t{error}\n"
         )
     };
-    let start = |expected: &[&str]| {
+    let start = |count: u64, last: &str| {
         world.start_service();
-        let titles = titles(&world);
-        let wanted = expected.iter();
-        let wanted: Vec<String> = wanted
-            .map(|error| format!("failure: agents-army event tool: {error}"))
-            .collect();
-        assert_eq!(titles, wanted);
+        assert_eq!(titles(&world), ["failure: agents-army event tool: first"]);
+        let all = kept_failures(&world);
+        assert_eq!(all[0]["count"], count);
+        assert_eq!(all[0]["last"]["error"], last);
         assert!(!moved.exists());
         assert!(!failures(&world, "one").exists());
         world.service.stop();
@@ -761,24 +894,21 @@ fn a_crash_between_two_steps_makes_no_second_item() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(&moved, line("first")).unwrap();
     fs::write(failures(&world, "one"), line("second")).unwrap();
-    start(&["first", "second"]);
+    start(2, "second");
 
     // It ended in the middle of the change that has the items and the removal. The old
     // state is back, and the file with it.
     let state = |name: &str| world.state_dir().join(name);
-    let (kept, numbers) = (state("failures.json"), state("waits.json"));
-    let before = (fs::read(&kept).unwrap(), fs::read(&numbers).unwrap());
+    let (list, numbers) = (state("failures.json"), state("waits.json"));
+    let before = (fs::read(&list).unwrap(), fs::read(&numbers).unwrap());
     fs::write(&moved, line("third")).unwrap();
-    start(&["first", "second", "third"]);
-    fs::write(&kept, &before.0).unwrap();
+    start(3, "third");
+    fs::write(&list, &before.0).unwrap();
     fs::write(&numbers, &before.1).unwrap();
     fs::write(&moved, line("third")).unwrap();
-    start(&["first", "second", "third"]);
-
-    // The items are there, and the file came back.
-    fs::write(&moved, line("third")).unwrap();
-    start(&["first", "second", "third"]);
-    start(&["first", "second", "third"]);
+    start(3, "third");
+    // A later start takes nothing again.
+    start(3, "third");
 }
 
 // VERIFIES program:failure-without-a-screen-is-seen
@@ -803,12 +933,12 @@ fn a_moved_file_that_waits_loses_no_line() {
     world.service.stop();
     mode(0o600);
     world.start_service();
-    let titles = titles(&world);
-    assert_eq!(titles.len(), 2, "{titles:?}");
-    assert_eq!(titles[0], "failure: agents-army event: first");
+    assert_eq!(titles(&world), ["failure: agents-army event: first"]);
     // No session makes an item of any length.
-    assert!(titles[1].len() < 2100, "{}", titles[1].len());
-    assert!(titles[1].ends_with("(5000 bytes)"), "{}", titles[1]);
+    let last = kept_failures(&world)[0]["last"]["error"].clone();
+    let last = last.as_str().unwrap();
+    assert!(last.len() < 2100, "{}", last.len());
+    assert!(last.ends_with("(5000 bytes)"), "{last}");
 }
 
 /// The service knows how far it read its log, also after an item is gone.
@@ -872,9 +1002,9 @@ fn a_refused_change_leaves_the_moved_file() {
     fs::remove_dir(&kept).unwrap();
     fs::rename(&aside, &kept).unwrap();
     world.start_service();
-    let titles = titles(&world);
-    assert_eq!(titles.len(), 2, "{titles:?}");
-    assert_eq!(titles[1], "failure: agents-army event: second");
+    assert_eq!(counts(&world), [2]);
+    assert_eq!(titles(&world).len(), 1);
+    assert_eq!(kept_failures(&world)[0]["last"]["error"], "second");
     assert!(!moved.exists());
 }
 
@@ -892,6 +1022,7 @@ fn a_failure_that_the_service_took_is_not_read_again() {
     world.service.stop();
     world.start_service();
     assert_eq!(world.pending(), items);
+    assert_eq!(counts(&world), [1]);
 }
 
 // VERIFIES program:failure-without-a-screen-is-seen

@@ -139,7 +139,9 @@ fn a_menu_of_a_tool_waits_with_any_text() {
     for text in ["{\"reason\": [1]}", "[]", "\"x\"", "no JSON", ""] {
         let _ = agent.run(&["event", "prompt"]).ok();
         let _ = agent.run_with_stdin(&["event", "needs_user"], text).ok();
-        assert_eq!(world.pending()[0]["title"], "unknown: one", "{text}");
+        let items = world.pending();
+        let is_it = |item: &Value| item["title"] == "unknown: one";
+        assert!(items.iter().any(is_it), "{text}: {items:?}");
     }
 }
 
@@ -390,8 +392,14 @@ fn a_failure_of_the_user_without_a_terminal_is_one_item() {
     );
     assert!(title.contains("no session has the name `two`"), "{title}");
     assert!(first["id"].as_str().unwrap().starts_with('w'));
+    assert_eq!(first["last"], first["since"]);
     let _ = alone(&["focus", "two"]).refused();
-    assert_eq!(world.pending(), std::slice::from_ref(&first));
+    let again = world.pending();
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(
+        (&again[0]["id"], &again[0]["since"]),
+        (&first["id"], &first["since"])
+    );
     // Another command, another mistake, and a wrong use are other failures.
     let _ = alone(&["focus", "three"]).refused();
     let _ = alone(&["no-such-command"]).ends_with(2);
@@ -475,16 +483,14 @@ fn a_damaged_list_of_failures_loses_none() {
     for _ in 0..2 {
         world.start_service();
         let shown = titles();
-        assert_eq!(shown.len(), 5, "{shown:?}");
-        for part in [
-            "event first:",
-            "event tool:",
-            "event second:",
-            "focus robin:",
-            "of the session",
-        ] {
-            assert!(shown.iter().any(|title| title.contains(part)), "{shown:?}");
-        }
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown.iter().any(|title| title.contains("event first:")));
+        assert!(shown.iter().any(|title| title.contains("focus robin:")));
+        let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let all = kept["waiting"].as_array().unwrap();
+        let of_the_session = all.iter().find(|one| one["count"] != 1).unwrap();
+        // The first one, two that waited in a file, and one in a damaged list.
+        assert_eq!(of_the_session["count"], 4, "{kept}");
         assert!(!own.exists());
         world.service.stop();
     }
