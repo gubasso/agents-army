@@ -384,7 +384,8 @@ fn create(
     // Nothing waits from here to the record of the message, so it gets this number.
     first.number = service.messages.next_number();
     let given = first.as_it_arrives(&first.from, false, 0);
-    command.extend(arguments_of(new, &session, &rules, &given)?);
+    let args = agents::arguments_of(service, &new.agent, &session, NOT_OPENED)?;
+    command.extend(arguments_of(new, &session, args, (&rules, &given))?);
     env.extend(agents::places_of(service, &session));
 
     let at = |path: &Path| {
@@ -454,12 +455,12 @@ fn message_of(
     first_message(&facts, draft.brief.as_ref())
 }
 
-/// The arguments of the profile, with the first message.
+/// The arguments of the profile, with those of the user and the first message.
 fn arguments_of(
     new: &New,
     session: &Session,
-    rules: &str,
-    message: &str,
+    args: Vec<String>,
+    (rules, message): (&str, &str),
 ) -> Result<Vec<String>, Failure> {
     let dir = session.dir.display().to_string();
     let words = [
@@ -469,20 +470,20 @@ fn arguments_of(
         ("dir", &dir),
     ];
     let template = &new.profile.start;
-    let of_the_rank = |key| ["ranks", session.rank.name(), key];
-    let mut more = if new.configuration.is_on(&of_the_rank("quiet")) {
+    let quiet = ["ranks", session.rank.name(), "quiet"];
+    let mut more = if new.configuration.is_on(&quiet) {
         new.profile.quiet.clone()
     } else {
         Vec::new()
     };
-    more.extend(new.configuration.texts(&of_the_rank("args")));
+    more.extend(args);
     let filled = with_options(template, &fill(template, &words), &more);
     let arguments = filled.ok_or_else(|| {
         let why = format!(
-            "`ranks.{}.args` has no safe place in `start` of the agent `{}`, because such an \
-             option can take the message as its value",
-            session.rank.name(),
-            new.agent.id
+            "the `args` of `{}` in `agents.list` have no safe place in `start` of the profile \
+             `{}`, because such an option can take the message as its value",
+            new.agent.id,
+            new.agent.profile()
         );
         Failure::new(Exit::Configuration, "agents/mistake", NOT_OPENED, why).next(
             "Put `--` or an option of the form `--option=value` before `{message}` in the \

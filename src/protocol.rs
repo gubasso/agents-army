@@ -453,6 +453,8 @@ pub struct ListedAgent {
     pub name: String,
     /// What starts the agent, or `None` for a profile alone.
     pub command: Option<Vec<String>>,
+    /// The arguments of the user for it.
+    pub args: Vec<String>,
     pub profile: String,
     /// The file of the user, or `None` for a profile of the program.
     pub file: Option<String>,

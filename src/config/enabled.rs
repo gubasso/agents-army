@@ -11,7 +11,7 @@ use super::profile::is_name;
 use crate::domain::enabled::{Enabled, is_id, is_program};
 
 /// The fields of an entry.
-const FIELDS: [&str; 3] = ["id", "command", "profile"];
+const FIELDS: [&str; 4] = ["id", "command", "profile", "args"];
 
 /// The entries of a list, with the line of each id.
 #[derive(Debug, Default)]
@@ -127,25 +127,37 @@ impl List {
                 "correct the `profile` of this entry",
             );
         }
+        let args = values
+            .get("args")
+            .map_or_else(|| Some(Vec::new()), words_of);
+        if args.is_none() {
+            let what = "takes a list of texts with no NUL character as `args`";
+            self.add(line_of("args"), what, "correct the `args` of this entry");
+        }
         if self.mistakes.len() == before
-            && let (Some(id), Some(command)) = (id, command)
+            && let (Some(id), Some(command), Some(args)) = (id, command, args)
         {
             self.entries.push(Enabled {
                 id: id.to_owned(),
                 command,
                 profile: profile.map(str::to_owned),
+                args,
             });
         }
     }
 }
 
 fn command_of(value: &toml::Value) -> Option<Vec<String>> {
-    let words = value.as_array()?.iter().map(toml::Value::as_str);
-    let words: Vec<&str> = words.collect::<Option<_>>()?;
-    // No program can get such a word.
-    if words.iter().any(|word| word.contains('\0')) {
-        return None;
-    }
+    let words = words_of(value)?;
     words.first().filter(|program| is_program(program))?;
-    Some(words.into_iter().map(str::to_owned).collect())
+    Some(words)
+}
+
+/// The words for a program. None can hold a NUL character.
+fn words_of(value: &toml::Value) -> Option<Vec<String>> {
+    let word = |word: &toml::Value| {
+        let word = word.as_str().filter(|word| !word.contains('\0'));
+        word.map(str::to_owned)
+    };
+    value.as_array()?.iter().map(word).collect()
 }

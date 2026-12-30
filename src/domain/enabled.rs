@@ -7,7 +7,7 @@ use super::template::fill;
 /// The longest id.
 const LONGEST: usize = 64;
 
-/// The words in braces of a command.
+/// The words in braces of a command and of the arguments.
 const WORDS: [&str; 4] = ["dir", "socket_dir", "scratch", "program"];
 
 /// One entry of `agents.list`.
@@ -23,9 +23,13 @@ pub struct Enabled {
     /// The name of the profile, where it is not the id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The arguments of the user for this agent. They stand behind those of the profile,
+    /// where none of them can take the message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
-/// What the words in braces of a command stand for.
+/// What the words in braces stand for.
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings<'a> {
     pub dir: &'a str,
@@ -33,6 +37,20 @@ pub struct Surroundings<'a> {
     pub scratch: &'a str,
     /// The path of this program.
     pub program: &'a str,
+}
+
+impl Surroundings<'_> {
+    /// Each word with the values in it. Each other brace stays as it is.
+    fn fill(&self, words: &[String]) -> Vec<String> {
+        let [dir, socket_dir, scratch, program] = WORDS;
+        let values = [
+            (dir, self.dir),
+            (socket_dir, self.socket_dir),
+            (scratch, self.scratch),
+            (program, self.program),
+        ];
+        fill(words, &values)
+    }
 }
 
 impl Enabled {
@@ -52,20 +70,18 @@ impl Enabled {
     /// The words of the command for one process. The program can start with `~/`,
     /// which stands for `home`.
     pub fn words(&self, around: &Surroundings<'_>, home: &str) -> Vec<String> {
-        let [dir, socket_dir, scratch, program] = WORDS;
-        let values = [
-            (dir, around.dir),
-            (socket_dir, around.socket_dir),
-            (scratch, around.scratch),
-            (program, around.program),
-        ];
-        let mut words = fill(&self.command, &values);
+        let mut words = around.fill(&self.command);
         if let Some(program) = words.first_mut()
             && let Some(rest) = program.strip_prefix("~/")
         {
             *program = format!("{}/{rest}", home.trim_end_matches('/'));
         }
         words
+    }
+
+    /// The arguments of the user for one process.
+    pub fn arguments(&self, around: &Surroundings<'_>) -> Vec<String> {
+        around.fill(&self.args)
     }
 }
 
@@ -102,6 +118,14 @@ mod tests {
             id: "codex-safe".to_owned(),
             command: words.map(str::to_owned).into(),
             profile: Some("codex".to_owned()),
+            args: [
+                "--open={dir}:{socket_dir}",
+                "{scratch}/{rules}",
+                "{program}{}",
+                "~/x",
+            ]
+            .map(str::to_owned)
+            .into(),
         };
         let around = Surroundings {
             dir: "/work/{scratch}",
@@ -117,6 +141,16 @@ mod tests {
                 "/state/one:/work/{scratch}",
                 "~/x",
                 "/bin/agents-army"
+            ]
+        );
+        // A brace that is no such word stays.
+        assert_eq!(
+            own.arguments(&around),
+            [
+                "--open=/work/{scratch}:/run/one",
+                "/state/one/{rules}",
+                "/bin/agents-army{}",
+                "~/x"
             ]
         );
         assert_eq!(own.profile(), "codex");

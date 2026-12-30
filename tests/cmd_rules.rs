@@ -156,12 +156,10 @@ fn the_rank_says_whether_an_agent_is_quiet() {
     assert!(!is_quiet("general", "general"));
     world.configure(
         "[ranks.worker]\nquiet = false\n\n\
-         [projects.\"~/Projects/shop\".ranks.lieutenant]\nquiet = false\nargs = [\"--model=big\"]\n",
+         [projects.\"~/Projects/shop\".ranks.lieutenant]\nquiet = false\n",
     );
     assert!(!is_quiet("worker-two", "worker"));
     assert!(!is_quiet("lieutenant-shop", "lieutenant"));
-    let lieutenant = world.agent("lieutenant-shop");
-    assert!(lieutenant.argv().iter().any(|word| word == "--model=big"));
 }
 
 // VERIFIES config:mistake-is-found-before-the-start

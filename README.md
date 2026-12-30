@@ -110,7 +110,10 @@ command = ["claude"]
 id = "codex-safe"
 command = ["cage", "--write={socket_dir}", "--write={scratch}", "--write={dir}", "codex"]
 profile = "codex"
+args = ["--model", "gpt-5"]
 ```
+
+The optional `args` are your arguments for the agent itself, also behind a tool that starts it. The words of `command` and `args` can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the session, the folder of its socket, its scratch folder, and the path of `agents-army`. Each other brace stays as it is.
 
 A session then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./docs/specs/SPEC-places/interface-contract.md) state the fields.
 

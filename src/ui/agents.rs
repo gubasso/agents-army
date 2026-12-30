@@ -17,6 +17,7 @@ struct List<'a> {
 struct Entry<'a> {
     name: &'a str,
     command: &'a [String],
+    args: &'a [String],
     profile: &'a str,
     file: Option<&'a str>,
     in_use: bool,
@@ -47,6 +48,7 @@ pub fn list(agents: &[ListedAgent], as_json: bool) -> Result<(), Failure> {
             Some(Entry {
                 name: &agent.name,
                 command: agent.command.as_deref()?,
+                args: &agent.args,
                 profile: &agent.profile,
                 file: agent.file.as_deref(),
                 in_use: agent.in_use,

@@ -334,7 +334,6 @@ mod tests {
 [agents]
 default = "codex"
 [ranks.captain]
-args = ["--model", "big"]
 quiet = false
 edits = true
 [general]
@@ -364,11 +363,11 @@ ranks.captain.edits = true
 "#;
         let checked = check("config.toml", text.as_bytes());
         assert_eq!(checked.problems, []);
-        assert_eq!(checked.entries.len(), 20);
+        assert_eq!(checked.entries.len(), 19);
         let path = ["ranks", "captain", "quiet"].map(str::to_owned);
         let expected = Entry {
             value: Some(Value::Bool(false)),
-            line: Some(6),
+            line: Some(5),
         };
         assert_eq!(checked.entries[&path[..]], expected);
     }
@@ -410,6 +409,9 @@ ranks.captain.edits = true
         for (rest, line, words) in [
             ("comand = 1", 4, "`comand`"),
             ("profile = \"../x\"", 4, "`profile`"),
+            ("args = \"--fast\"", 4, "`args`"),
+            ("args = [\"--fast\", 1]", 4, "`args`"),
+            ("args = [\"a\\u0000\"]", 4, "`args`"),
             (
                 "[[agents.list]]\nid = \"a\"\ncommand = [\"b\"]",
                 5,
@@ -458,14 +460,15 @@ ranks.captain.edits = true
     #[test]
     fn the_list_of_agents_is_one_value() {
         let text = "[agents]\ndefault = \"b\"\n\n[[agents.list]]\nid = \"a\"\ncommand = [\"a\"]\n\n\
-                    [[agents.list]]\ncommand = [\"cage\", \"\", \"b\"]\nid = \"b\"\nprofile = \"a\"\n";
+                    [[agents.list]]\ncommand = [\"cage\", \"\", \"b\"]\nid = \"b\"\nprofile = \"a\"\n\
+                    args = [\"--fast\", \"\"]\n";
         let checked = check("config.toml", text.as_bytes());
         assert_eq!(checked.problems, []);
         let own = &checked.entries[&LIST.map(str::to_owned)[..]];
         assert_eq!(own.line, Some(4));
         let expected = serde_json::json!([
             {"id": "a", "command": ["a"]},
-            {"id": "b", "command": ["cage", "", "b"], "profile": "a"},
+            {"id": "b", "command": ["cage", "", "b"], "profile": "a", "args": ["--fast", ""]},
         ]);
         assert_eq!(own.value, Some(expected));
         let lines: Vec<usize> = checked.agents.into_values().collect();
@@ -498,9 +501,10 @@ ranks.captain.edits = true
     fn a_secret_is_hidden_and_a_mistake() {
         let token = ["ghp", "_", "x7Kq2ZtV9mWc4RbN8sLd3HfJ6gPy1TaE5uQo"].concat();
         let pair = ["--api-key", "0123456789"];
+        let entry = "[[agents.list]]\nid = \"a\"\ncommand = [\"a\"]\n";
         for (text, line) in [
-            (format!("[ranks.worker]\nargs = [\"--model={token}\"]"), 2),
-            (format!("[ranks.worker]\nargs = {pair:?}"), 2),
+            (format!("{entry}args = [\"--model={token}\"]"), 1),
+            (format!("{entry}args = {pair:?}"), 1),
             (format!("agents.default = \"{token}\""), 1),
             (
                 format!("[[agents.list]]\nid = \"a\"\ncommand = [\"a\", \"{token}\"]"),

@@ -48,7 +48,7 @@ struct Agents {
     /// Each agent that a session can use, with the command that starts it.
     #[cfg_attr(test, schemars(extend(
         "x-type" = "list of tables",
-        "x-accepted" = "one or more tables with `id`, `command`, and an optional `profile`",
+        "x-accepted" = "one or more tables with `id`, `command`, and the optional `profile` and `args`",
     )))]
     list: Vec<Enabled>,
     /// The agent of each session that no other key gives one.
@@ -75,13 +75,6 @@ struct RankTable {
         "x-default" = "agents.default",
     )))]
     agent: Option<Id>,
-    /// More arguments for the agent of this rank.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, schemars(extend(
-        "x-accepted" = "arguments of the agent of that rank",
-        "x-default" = [],
-    )))]
-    args: Option<Vec<String>>,
     /// Whether the agent of this rank shows no notifications of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(extend(
@@ -330,6 +323,7 @@ impl Default for Agents {
                 id: "claude".to_owned(),
                 command: words(&["claude"]),
                 profile: None,
+                args: Vec::new(),
             }],
             default: None,
         }
@@ -339,7 +333,6 @@ impl Default for Agents {
 impl Default for Ranks {
     fn default() -> Self {
         let table = |rank: Rank| RankTable {
-            args: Some(Vec::new()),
             quiet: Some(rank.is_quiet()),
             edits: rank.is_coordinator().then_some(false),
             ..RankTable::default()

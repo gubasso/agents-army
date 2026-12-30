@@ -139,18 +139,18 @@ fn a_secret_stops_the_configuration_and_is_never_shown() {
     let world = World::new();
     let token = token();
     world.configure(&format!(
-        "[run]\njobs = 2\n\n[ranks.worker]\nargs = [\"--key={token}\"]\n"
+        "[run]\njobs = 2\n\n[[agents.list]]\nid = \"claude\"\ncommand = [\"claude\"]\nargs = [\"--key={token}\"]\n"
     ));
-    let place = format!("{}:5", world.path(CONFIG).display());
+    let place = format!("{}:4", world.path(CONFIG).display());
     for words in [
         &["config", "list"][..],
         &["config", "list", "--json"],
         &["config", "get", "run.jobs"],
-        &["config", "get", "ranks.worker.args", "--all-levels"],
-        &["config", "get", "ranks.worker.args", "--json"],
+        &["config", "get", "agents.list", "--all-levels"],
+        &["config", "get", "agents.list", "--json"],
     ] {
         let refused = world.user(words).ends_with(78).never_says(&token);
-        let _ = refused.error_says(&place).error_says("ranks.worker.args");
+        let _ = refused.error_says(&place).error_says("agents.list");
     }
     let state = world.snapshot("~/.local/state/agents-army");
     let log_holds_it =
@@ -163,7 +163,7 @@ fn a_secret_stops_the_configuration_and_is_never_shown() {
 fn a_secret_in_a_text_that_is_no_toml_is_never_shown() {
     let world = World::new();
     let token = token();
-    world.configure(&format!("[ranks.worker]\nargs = [\"{token}\"\n"));
+    world.configure(&format!("[[agents.list]]\nargs = [\"{token}\"\n"));
     for words in [&["config", "list"][..], &["doctor", "config"]] {
         for json in [None, Some("--json")] {
             let words: Vec<&str> = words.iter().copied().chain(json).collect();
@@ -659,11 +659,10 @@ fn no_git_folder_joins_another_repository() {
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     let login = shop.worktree("login");
     world.configure(
-        "[projects.\"~/Projects/shop\".ranks.worker]\nargs = [\"--model=blue\"]\nquiet = false\n\
+        "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"claude\"\nquiet = false\n\
          [projects.\"~/Projects/shop\".ranks.captain]\nedits = true\n",
     );
     let keys = [
-        ("ranks.worker.args", json!(["--model=blue"]), json!([])),
         ("ranks.worker.quiet", json!(false), json!(true)),
         ("ranks.captain.edits", json!(true), json!(false)),
     ];
@@ -725,16 +724,15 @@ fn one_section_wins_and_counts_alone() {
         // Two paths of one length.
         ("~/Projects/sho*", "~/Projects/*hop"),
     ] {
-        let lost = format!(
-            "[projects.\"{loser}\"]\nagent = \"codex\"\nranks.worker.args = [\"--lost\"]\n"
-        );
+        let lost =
+            format!("[projects.\"{loser}\"]\nagent = \"codex\"\nranks.worker.quiet = false\n");
         let won = format!("[projects.\"{winner}\"]\nagent = \"pi\"\n");
         for text in [[&*lost, &won].concat(), [&*won, &lost].concat()] {
             world.configure(&text);
             let found = value_in(&world, &shop.dir, "agents.default");
             assert_eq!(found, ("pi".into(), "project".into()), "{text}");
             // The section that lost gives no key that the other one lacks.
-            let level = value_in(&world, &shop.dir, "ranks.worker.args").1;
+            let level = value_in(&world, &shop.dir, "ranks.worker.quiet").1;
             assert_eq!(level, "default", "{text}");
         }
     }

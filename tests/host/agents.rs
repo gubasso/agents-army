@@ -372,8 +372,8 @@ pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened 
     fs::create_dir(&folder).unwrap();
     let text = format!(
         "[places]\nterminal = \"kitty\"\nfirst_tab = []\n\
-         [ranks.worker]\nargs = [\"--model=haiku\"]\n\
-         [[agents.list]]\nid = \"{agent}\"\ncommand = [\"{agent}\"]\n"
+         [[agents.list]]\nid = \"{agent}\"\ncommand = [\"{agent}\"]\n\
+         args = [\"--model=haiku\"]\n"
     );
     fs::write(folder.join("config.toml"), text).unwrap();
     let brief = stage.path("brief.md");

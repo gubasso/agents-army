@@ -17,6 +17,9 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use support::{AgentProfile, WIDE, World};
 
+/// An entry of an agent, which a field can follow.
+const ENTRY: &str = "[[agents.list]]\nid = \"claude\"\ncommand = [\"claude\"]\n";
+
 const CONFIG: &str = "~/.config/agents-army/config.toml";
 /// A key names the agent, so its problems are failures.
 const CLAUDE: &str = "[agents]\ndefault = \"claude\"\n";
@@ -72,12 +75,12 @@ fn a_secret_shows_as_set_and_its_mistake_names_the_line() {
     // The check does the same with and without the service.
     for world in [World::new(), World::without_service()] {
         let token = token();
-        world.configure(&format!("[ranks.worker]\nargs = [\"--key={token}\"]\n"));
-        let place = format!("{}:2", world.path(CONFIG).display());
+        world.configure(&format!("{ENTRY}args = [\"--key={token}\"]\n"));
+        let place = format!("{}:1", world.path(CONFIG).display());
 
         let shown = world.user(&["doctor", "config"]);
         let shown = shown.ends_with(78).never_says(&token);
-        let value = format!("user\t{place}\tranks.worker.args=<set>");
+        let value = format!("user\t{place}\tagents.list=<set>");
         assert!(shown.stdout.lines().any(|line| line == value), "{shown}");
         assert!(shown.stdout.lines().any(|line| line == NOTHING_NEW));
         let mistake = format!("config\tfailed\t{place}: ");
@@ -88,11 +91,11 @@ fn a_secret_shows_as_set_and_its_mistake_names_the_line() {
         let settings = json["settings"].as_array().unwrap();
         let hidden = settings
             .iter()
-            .find(|setting| setting["key"] == "ranks.worker.args")
+            .find(|setting| setting["key"] == "agents.list")
             .unwrap();
         assert_eq!(hidden["secret"], true);
         assert!(hidden["value"].is_null());
-        assert_eq!(json["problems"][0]["line"], 2);
+        assert_eq!(json["problems"][0]["line"], 1);
         assert_eq!(json["problems"][0]["stops"], "everything");
     }
 }
@@ -159,9 +162,9 @@ fn the_value_of_a_secret_option_never_shows() {
             "[places]\nfirst_tab = [\"deploy --token abcdef0123456789\"]",
             "abcdef0123456789",
         ),
-        ("[ranks.worker]\nargs = [\"--password=abc12\"]", "abc12"),
+        (&format!("{ENTRY}args = [\"--password=abc12\"]"), "abc12"),
         (
-            "[ranks.worker]\nargs = [\"--password\", \"abc12\"]",
+            &format!("{ENTRY}args = [\"--password\", \"abc12\"]"),
             "abc12",
         ),
     ] {
@@ -180,7 +183,7 @@ fn an_option_without_a_value_stops_nothing() {
         r#"["psql --no-password mydb"]"#,
         r#"["--show-token", "x"]"#,
     ] {
-        world.configure(&format!("[ranks.worker]\nargs = {args}\n"));
+        world.configure(&format!("{ENTRY}args = {args}\n"));
         let _ = world.user(&["doctor", "config"]).ok().says(args);
     }
 }

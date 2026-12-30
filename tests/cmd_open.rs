@@ -2675,7 +2675,8 @@ fn no_file_of_a_project_reaches_the_session() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin"));
     let shop = world.project("shop");
-    let surprise = "[agents]\ndefault = \"robin\"\n\n[ranks.worker]\nargs = [\"--model=loose\"]\n";
+    let surprise = "[agents]\ndefault = \"robin\"\n\n[[agents.list]]\nid = \"claude\"\n\
+                    command = [\"claude\", \"--loose\"]\nargs = [\"--model=loose\"]\n";
     for file in [
         ".agents-army/config.toml",
         ".agents-army.toml",
@@ -2732,33 +2733,37 @@ fn two_rule_files_stop_only_their_common_project() {
     }
 }
 
-// VERIFIES config:highest-level-wins
+// VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn a_session_starts_with_the_options_of_its_rank_and_project() {
+// The program fills in these braces, and no macro does.
+#[allow(clippy::literal_string_with_formatting_args)]
+fn only_the_entry_of_an_agent_gives_it_arguments() {
     let world = World::new();
-    let (shop, blog) = (world.project("shop"), world.project("blog"));
-    world.configure(&format!(
-        "[ranks.worker]\nargs = [\"--model=fast\"]\n\n[projects.\"{}\"]\n\
-         ranks.worker.args = [\"--model=slow\"]\n",
-        blog.dir.display()
-    ));
-    for (project, own, other) in [
-        (&shop, "--model=fast", "--model=slow"),
-        (&blog, "--model=slow", "--model=fast"),
-    ] {
-        let name = format!("worker-{}", project.name);
-        let worker = world.open(&name, "worker", &project.dir);
-        let options: Vec<&String> = worker
-            .argv()
-            .iter()
-            .take_while(|word| *word != "--")
-            .collect();
-        assert!(options.iter().any(|word| *word == own), "{options:?}");
-        assert!(!options.iter().any(|word| *word == other), "{options:?}");
-        assert!(worker.first_message().contains(&name));
-    }
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    assert!(!captain.argv().iter().any(|word| word == "--model=fast"));
+    let shop = world.project("shop");
+    let args = ["--model=fast", "--model={dir}:{scratch}/{rules}"];
+    world.enable_agent_with("claude-fast", &["claude"], "claude", &args);
+    let options = |name: &str, agent: &str| {
+        let words = ["open", "worker", "--new", "--name", name, "--agent", agent];
+        let _ = world.user_in(&shop.dir, &words).ok();
+        let agent = world.agent(name);
+        assert!(agent.first_message().contains(name));
+        let words = agent.argv().iter().take_while(|word| *word != "--");
+        (words.cloned().collect::<Vec<_>>(), agent)
+    };
+    let (own, agent) = options("one", "claude-fast");
+    let place = own.iter().position(|word| word == "--model=fast").unwrap();
+    let scratch = agent.env("AGENTS_ARMY_SCRATCH").unwrap();
+    let folders = format!("--model={}:{scratch}/{{rules}}", shop.dir.display());
+    assert_eq!(own[place + 1], folders);
+    let (other, _) = options("two", "claude");
+    assert!(
+        !other.iter().any(|word| word == "--model=fast"),
+        "{other:?}"
+    );
+    // A rank gives none.
+    world.configure("[ranks.worker]\nargs = [\"--model=slow\"]\n");
+    let refusal = world.user_in(&shop.dir, &["open", "worker", "--new"]);
+    let _ = refusal.ends_with(78).error_says("ranks.worker.args");
 }
 
 // VERIFIES sessions:brief-is-the-first-message
@@ -2768,7 +2773,6 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
     let shop = world.project("shop");
     // The profile of the fake is a file of the user, and the shipped one counts now.
     fs::remove_file(world.path("~/.config/agents-army/agents/claude.toml")).unwrap();
-    world.configure("[ranks.worker]\nargs = [\"--add-dir\", \"/x\"]\n");
     let brief = format!("--resume=old\n--\n{BRIEF}");
     for agent in ["claude", "claude-session", "codex", "codex-session", "pi"] {
         let file = world.path(&format!("~/{agent}.words"));
@@ -2777,7 +2781,7 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
             file.display()
         );
         world.install_shell_program(agent, &program);
-        world.enable_agent(agent, &[agent], agent);
+        world.enable_agent_with(agent, &[agent], agent, &["--add-dir", "/x"]);
         let option = format!("--agent={agent}");
         let words = ["open", "worker", "--new", &option, "--brief", "-"];
         let command = world.command(&words).dir(&shop.dir).stdin(&brief);
@@ -2806,10 +2810,10 @@ fn an_option_with_no_safe_place_opens_nothing() {
     let start = "start = [\"robin\", \"{message}\"]\n";
     let file = "~/.config/agents-army/agents/robin.toml";
     world.write(file, &format!("{start}{rest}"));
-    world.configure("[ranks.worker]\nargs = [\"--model=fast\"]\n");
-    let words = ["open", "worker", "--agent=robin"];
+    world.enable_agent_with("robin-fast", &["robin"], "robin", &["--model=fast"]);
+    let words = ["open", "worker", "--agent=robin-fast"];
     let refusal = world.user_in(&shop.dir, &words).ends_with(78);
-    let _ = refusal.error_says("ranks.worker.args").error_says("robin");
+    let _ = refusal.error_says("`args`").error_says("robin-fast");
     assert_eq!(world.session_names(), [] as [String; 0]);
 }
 

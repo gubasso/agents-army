@@ -70,6 +70,19 @@ fn a_broken_profile_shows_its_mistake_and_the_others_stay() {
     let _ = list.error_says("start");
     let doctor = world.user(&["doctor", "config"]).failed();
     assert!(doctor.text().contains("robin.toml:1"), "{doctor}");
+    // A value that a field does not take shows with the ones that it takes.
+    let mut lines: Vec<&str> = right.lines().collect();
+    let way = lines.iter().position(|line| line.starts_with("way = "));
+    let way = way.unwrap();
+    lines[way] = "way = \"never\"";
+    world.write(file, &lines.join("\n"));
+    let text = world.user(&["agent", "list"]).ok().stderr;
+    let place = format!("robin.toml:{}: ", way + 1);
+    let line = text.lines().find(|line| line.contains(&place));
+    let line = line.unwrap_or_else(|| panic!("no `{place}` in {text}"));
+    for part in ["message.way", "event", "command", "terminal"] {
+        assert!(line.contains(part), "no `{part}` in {line}");
+    }
     let shop = world.project("shop");
     let _ = world.open("worker-shop", "worker", &shop.dir);
 
@@ -173,16 +186,23 @@ fn the_settings_come_from_the_profile() {
 #[test]
 fn the_list_shows_the_command_and_the_profile_of_each_entry() {
     let world = World::new();
-    world.enable_agent("safe", &["env", "SAFE=a b", "codex"], "codex");
+    let args = ["--model=blue", "{dir}"];
+    world.enable_agent_with("safe", &["env", "SAFE=a b", "codex"], "codex", &args);
     let all = all_of(&world, "agents");
-    let of = |one: &Value| ["name", "command", "profile"].map(|field| one[field].clone());
-    let shown: Vec<[Value; 3]> = all.iter().map(of).collect();
+    let of = |one: &Value| ["name", "command", "profile", "args"].map(|field| one[field].clone());
+    let shown: Vec<[Value; 4]> = all.iter().map(of).collect();
     let expected = [
-        ["claude".into(), json!(["claude"]), "claude".into()],
+        [
+            "claude".into(),
+            json!(["claude"]),
+            "claude".into(),
+            json!([]),
+        ],
         [
             "safe".into(),
             json!(["env", "SAFE=a b", "codex"]),
             "codex".into(),
+            json!(args),
         ],
     ];
     assert_eq!(shown, expected);

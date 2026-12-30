@@ -30,6 +30,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "args": {
+                "description": "The arguments of the user for this agent. They stand behind those of the profile,\nwhere none of them can take the message.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "additionalProperties": false,
@@ -47,7 +54,7 @@
             }
           ],
           "x-type": "list of tables",
-          "x-accepted": "one or more tables with `id`, `command`, and an optional `profile`"
+          "x-accepted": "one or more tables with `id`, `command`, and the optional `profile` and `args`"
         },
         "default": {
           "description": "The agent of each session that no other key gives one.",
@@ -85,18 +92,6 @@
             "x-accepted": "the id of an agent in `agents.list`",
             "x-default": "agents.default"
           },
-          "args": {
-            "description": "More arguments for the agent of this rank.",
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "x-accepted": "arguments of the agent of that rank",
-            "x-default": []
-          },
           "quiet": {
             "description": "Whether the agent of this rank shows no notifications of its own.",
             "type": [
@@ -122,29 +117,23 @@
       },
       "default": {
         "general": {
-          "args": [],
           "quiet": false
         },
         "colonel": {
-          "args": [],
           "quiet": false
         },
         "captain": {
-          "args": [],
           "quiet": true,
           "edits": false
         },
         "lieutenant": {
-          "args": [],
           "quiet": true,
           "edits": false
         },
         "aide": {
-          "args": [],
           "quiet": false
         },
         "worker": {
-          "args": [],
           "quiet": true
         }
       },
@@ -475,18 +464,6 @@
                   ],
                   "x-accepted": "the id of an agent in `agents.list`",
                   "x-default": "agents.default"
-                },
-                "args": {
-                  "description": "More arguments for the agent of this rank.",
-                  "type": [
-                    "array",
-                    "null"
-                  ],
-                  "items": {
-                    "type": "string"
-                  },
-                  "x-accepted": "arguments of the agent of that rank",
-                  "x-default": []
                 },
                 "quiet": {
                   "description": "Whether the agent of this rank shows no notifications of its own.",

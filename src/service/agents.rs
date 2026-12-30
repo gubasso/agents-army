@@ -165,7 +165,7 @@ pub fn list(service: &Service) -> Answer {
     let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
     let configuration = general(folders, NOT_SHOWN)?;
     let enabled = configuration.agents().unwrap_or_default();
-    let entry = |name: &str, command: Option<Vec<String>>, profile: &str| {
+    let entry = |name: &str, own: Option<&Enabled>, profile: &str| {
         let mut live = sessions.iter().filter(|session| session.is_live());
         let loaded = profile::load::<Agent>(folders, profile);
         let file = loaded.as_ref().and_then(|loaded| loaded.file.clone());
@@ -175,13 +175,14 @@ pub fn list(service: &Service) -> Answer {
             None => (Vec::new(), Vec::new()),
         };
         ListedAgent {
-            in_use: live.any(|session| match &command {
+            in_use: live.any(|session| match own {
                 Some(_) => session.agent == name,
                 // No entry has it any more, and a session can still run with it.
                 None => session.profile == profile,
             }),
             name: name.to_owned(),
-            command,
+            command: own.map(|own| own.command.clone()),
+            args: own.map_or_default(|own| own.args.clone()),
             profile: profile.to_owned(),
             file,
             cannot,
@@ -189,7 +190,7 @@ pub fn list(service: &Service) -> Answer {
         }
     };
     let of_the_list = enabled.iter().map(|one| {
-        let mut entry = entry(&one.id, Some(one.command.clone()), one.profile());
+        let mut entry = entry(&one.id, Some(one), one.profile());
         let missing = missing_profile(folders, &configuration, one);
         entry.problems.extend(missing);
         entry
@@ -264,6 +265,31 @@ pub fn command_of(
         let why = format!("the command of the agent `{id}` names a folder of a session");
         return Err(Failure::new(Exit::Failed, "agents/no-session", what, why));
     }
+    let home = service.folders.home.display().to_string();
+    around(service, session, what, |around| {
+        enabled.words(around, &home)
+    })
+}
+
+/// The arguments of the user for one process of a session.
+pub fn arguments_of(
+    service: &Service,
+    enabled: &Enabled,
+    session: &Session,
+    what: &str,
+) -> Result<Vec<String>, Failure> {
+    around(service, Some(session), what, |around| {
+        enabled.arguments(around)
+    })
+}
+
+/// Fill words with the folders of a session.
+fn around(
+    service: &Service,
+    session: Option<&Session>,
+    what: &str,
+    fill: impl FnOnce(&Surroundings<'_>) -> Vec<String>,
+) -> Result<Vec<String>, Failure> {
     let own = own_file().map_err(|error| {
         let why = format!("the file of this program is not known: {error}");
         Failure::new(Exit::Failed, "sessions/program", what, why).next("Start the service again.")
@@ -271,15 +297,14 @@ pub fn command_of(
     let text = |path: &Path| path.display().to_string();
     let socket = session.map(|session| service.sessions.socket_of(session));
     let scratch = session.map(|session| service.folders.scratch(session.name.as_str()));
-    let around = Surroundings {
+    Ok(fill(&Surroundings {
         dir: &session.map_or_else(String::new, |session| text(&session.dir)),
         socket_dir: &socket
             .as_deref()
             .map_or_else(String::new, |own| text(folder_of(own))),
         scratch: &scratch.as_deref().map_or_else(String::new, text),
         program: &text(&own),
-    };
-    Ok(enabled.words(&around, &text(&service.folders.home)))
+    }))
 }
 
 fn folder_of(socket: &Path) -> &Path {
