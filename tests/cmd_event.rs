@@ -240,7 +240,9 @@ fn a_new_conversation_takes_the_place_of_the_old_one() {
         .ok();
     let _ = world.user(&["message", "one", "Go on."]).ok();
     let queued = wait_for("message for the agent", || {
-        std::fs::read_to_string(world.path("~/queued")).ok()
+        // The shell makes the file before it writes the line.
+        let text = fs::read_to_string(world.path("~/queued")).ok();
+        text.filter(|text| text.ends_with('\n'))
     });
     assert_eq!(queued.lines().next(), Some("new-1"), "{queued}");
 }
