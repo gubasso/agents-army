@@ -931,7 +931,7 @@ fn a_slow_terminal() {
     // This profile stands before the one that answers.
     world.install_shell_program("finch", &slow("finch-list"));
     world.write("~/on-finch-list", "");
-    let actions = ["list", "open", "focus", "close", "screen", "type"];
+    let actions = ["list", "open", "focus", "close", "screen"];
     let lines = actions.map(|action| format!("{action} = [\"finch\", \"{action}\"]\n"));
     let file = "~/.config/agents-army/terminals/finch.toml";
     world.write(file, &format!("[actions]\n{}", lines.concat()));

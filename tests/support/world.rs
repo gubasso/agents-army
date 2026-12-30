@@ -288,7 +288,7 @@ impl World {
             });
             terminal.act(action, &input, program.flatten())
         });
-        self.write_terminal_profile(&["list", "open", "focus", "close", "screen", "type"]);
+        self.write_terminal_profile(&["list", "open", "focus", "close", "screen"]);
 
         self.install("roost", Role::Desktop);
         let desktop = self.desktop.clone();
@@ -824,7 +824,7 @@ impl World {
     /// [`World::before_the_action`].
     #[track_caller]
     pub fn script_the_actions(&self) {
-        let of_lark = ["list", "open", "focus", "close", "screen", "type"];
+        let of_lark = ["list", "open", "focus", "close", "screen"];
         let of_roost = ["desktops", "place", "focus"];
         for (kind, name, names) in [
             ("terminals", "lark", &of_lark[..]),

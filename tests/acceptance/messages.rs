@@ -258,11 +258,8 @@ fn entry_with(reader: &Agent, line: &str) -> Value {
 #[test]
 fn message_never_answers_a_prompt() {
     let world = World::new();
-    world.install_agent(&AgentProfile::new("pi").way(Way::Terminal));
-    let robin = AgentProfile::new("robin").way(Way::Terminal);
-    world.install_agent(&robin.without("input_line"));
-    let wren = AgentProfile::new("wren").way(Way::Terminal);
-    world.install_agent(&wren.without_its_settings());
+    world.install_agent(&AgentProfile::new("pi").way(Way::EventOrCommand));
+    world.install_agent(&AgentProfile::new("robin").way(Way::OnlyShow));
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(&world, &captain, "worker-pi", "pi", &shop.dir);
@@ -273,79 +270,64 @@ fn message_never_answers_a_prompt() {
         (Wait::Dialog, "order: after the dialog"),
         (Wait::Menu, "order: after the menu"),
     ] {
+        let known = world.queued().len();
         worker.wait_for_the_user(wait);
+        world.wait_for_session("worker-pi", "state", "stuck");
         let _ = send(&captain, "worker-pi", text);
         never_within(A_MOMENT, "an answer of the program", || {
-            (worker.doing() != Doing::WaitingForTheUser || count(&worker, text) > 0).then_some(())
+            let came = world.queued().len() > known || count(&worker, text) > 0;
+            (worker.doing() != Doing::WaitingForTheUser || came).then_some(())
         });
         terminal.main().keys("y");
         let _ = worker.wait_for_message(text);
         worker.wait_until_idle();
         assert_eq!(count(&worker, text), 1);
+        world.wait_for_session("worker-pi", "state", "idle");
     }
 
+    // The message starts a turn, and nobody touches the input line.
     terminal.main().keys("please also");
     terminal.main().shows("> please also");
-    let _ = send(&captain, "worker-pi", "order: after the draft");
-    never_within(A_MOMENT, "a message in the input line", || {
-        let screen = terminal.main().screen();
-        (!screen.ends_with("> please also") || count(&worker, "after the draft") > 0)
-            .then_some(screen)
-    });
+    let _ = send(&captain, "worker-pi", "order: beside the draft");
+    let _ = worker.wait_for_message("order: beside the draft");
+    worker.wait_until_idle();
+    terminal.main().shows("> please also");
+    assert!(!texts(&worker).iter().any(|text| text == "please also"));
     terminal.main().keys("\r");
-    let _ = worker.wait_for_message("order: after the draft");
-    assert!(texts(&worker).iter().any(|text| text == "please also"));
+    let _ = worker.wait_for_message("please also");
 
-    // The profile does not show the unsent text.
+    // No way of this profile carries a message.
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    message_waits_for_an_event(&world, &captain, "worker-robin", &robin);
+    world.wait_for_session("worker-robin", "state", "idle");
+    let terminal = world.terminal.tab_of("worker-robin");
+    terminal.main().keys("the left door");
+    terminal.main().shows("> the left door");
+    let line = "order: read this";
+    let output = send(&captain, "worker-robin", line);
+    let id = entry_with(&captain, line)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let output = output.says("worker-robin");
+    let _ = output.says("agents-army message show");
+    let known = robin.context().len();
+    never_within(A_MOMENT, "a text", || {
+        (robin.context().len() > known).then_some(())
+    });
+    terminal.main().shows("> the left door");
+    robin.start_turn("Go on.");
+    robin.end_turn();
+    assert_eq!(count(&robin, line), 0);
+    let of_this = |notice: &String| notice.contains(&id);
+    assert!(!robin.notices().iter().any(of_this));
+    assert_eq!(entry_with(&robin, line)["id"], id.as_str());
+    let shown = robin.run(&["message", "show", &id]).ok();
+    holds_the_text(&shown.stdout, line);
+    assert_eq!(entry_with(&captain, line)["delivered"], true);
     let doctor = world.user(&["doctor", "agents"]);
-    let named = doctor
-        .stdout
-        .lines()
-        .any(|line| line.contains("robin") && line.contains("input_line"));
+    let mut lines = doctor.stdout.lines();
+    let named = lines.any(|line| line.contains("robin") && line.contains("message.way"));
     assert!(named, "{doctor}");
-
-    // No event of the session arrived, so none carries a message either.
-    let wren = open_with(&world, &captain, "worker-wren", "wren", &shop.dir);
-    let output = send(&captain, "worker-wren", "order: read this");
-    assert!(output.text().to_lowercase().contains("wait"), "{output}");
-    never_within(A_MOMENT, "a typed message", || {
-        (count(&wren, "order: read this") > 0).then_some(())
-    });
-    let _ = wren.run(&["message", "list"]).ok().says("order: read this");
-
-    // The terminal cannot type, or cannot read the screen.
-    for left in ["screen", "type"] {
-        world.write_terminal_profile(&["list", "open", "focus", "close", left]);
-        message_waits_for_an_event(&world, &captain, "worker-pi", &worker);
-        worker.wait_until_idle();
-        worker.compact();
-    }
-}
-
-/// The session cannot get a message through its terminal, so the sender learns
-/// that the message waits.
-#[track_caller]
-fn message_waits_for_an_event(world: &World, captain: &Agent, session: &str, receiver: &Agent) {
-    // No event of an earlier turn is on its way.
-    world.wait_for_session(session, "state", "idle");
-    let text = format!("order: read this, {session}");
-    let output = send(captain, session, &text);
-    assert!(output.text().to_lowercase().contains("wait"), "{output}");
-    never_within(A_MOMENT, "a typed message", || {
-        (count(receiver, &text) > 0).then_some(())
-    });
-    let _ = receiver.run(&["message", "list"]).ok().says(&text);
-
-    // The session read that one, so its next event carries only the later one.
-    let later = format!("order: and this, {session}");
-    let _ = send(captain, session, &later);
-    receiver.start_turn("Go on.");
-    let _ = receiver.wait_for_message(&later);
-    receiver.end_turn();
-    assert_eq!(count(receiver, &text), 0);
-    assert_eq!(count(receiver, &later), 1);
 }
 
 /// The messages that each agent got after `change`: one for each of `told`, with

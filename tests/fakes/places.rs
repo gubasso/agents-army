@@ -101,7 +101,7 @@ fn the_focus_moves_only_with_its_action() {
 }
 
 #[test]
-fn a_text_arrives_as_one_paste_and_the_screen_shows_it() {
+fn the_screen_is_the_one_of_a_process_in_the_tab() {
     let world = World::before_setup();
     let mut tab = open(&world, Value::Null, Value::Null, "worker", &["claude"]);
     let agent = wait_for("agent in the tab", || world.agents().pop());
@@ -110,21 +110,9 @@ fn a_text_arrives_as_one_paste_and_the_screen_shows_it() {
     let screen = act(&world, "lark", "screen", tab.clone()).unwrap();
     assert!(screen["text"].as_str().unwrap().contains("ready"));
 
-    tab["text"] = json!("order: one\ntwo");
-    act(&world, "lark", "type", tab.clone()).unwrap();
-    wait_for("typed text", || {
-        agent
-            .context()
-            .into_iter()
-            .find(|entry| entry.text == "order: one\ntwo")
-    });
-
-    tab["text"] = json!("a \u{1b} code");
-    assert!(
-        act(&world, "lark", "type", tab.clone())
-            .unwrap_err()
-            .contains("control")
-    );
+    // A profile has no action that types.
+    let types = act(&world, "lark", "type", tab.clone()).unwrap_err();
+    assert!(types.contains("no action type"), "{types}");
     tab["pid"] = json!(1);
     assert!(
         act(&world, "lark", "screen", tab)

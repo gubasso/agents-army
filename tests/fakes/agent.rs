@@ -56,7 +56,7 @@ fn queue(world: &World, agent: &Agent, text: &str) {
 #[test]
 fn the_profile_is_toml_with_each_field_of_the_contract() {
     let profile: toml::Table = AgentProfile::new("robin")
-        .way(Way::EventOrTerminal)
+        .way(Way::EventOrWait)
         .without("compacted")
         .toml()
         .parse()
@@ -66,7 +66,7 @@ fn the_profile_is_toml_with_each_field_of_the_contract() {
     assert_eq!(profile["start"][0].as_str(), Some("--name={name}"));
     assert_eq!(profile["process"][0].as_str(), Some("robin"));
     assert_eq!(profile["version"]["args"][0].as_str(), Some("--version"));
-    assert_eq!(profile["message"]["when_idle"].as_str(), Some("terminal"));
+    assert_eq!(profile["message"]["when_idle"].as_str(), Some("wait"));
     assert_eq!(profile["events"]["turn_ended"].as_str(), Some("on_stop"));
     assert!(profile["events"].get("compacted").is_none());
     assert_eq!(profile["fields"]["wait"].as_str(), Some("reason"));

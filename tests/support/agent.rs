@@ -27,8 +27,6 @@ pub enum Way {
     /// With the answer to an event. While no turn runs, `<agent> queue` gives the
     /// agent a notice of the message.
     EventOrCommand,
-    /// With the answer to an event, and typed into the terminal while no turn runs.
-    EventOrTerminal,
     /// With the answer to an event. While no turn runs, `agents-army message wait`
     /// waits in the background, and its end wakes the agent up.
     EventOrWait,
@@ -40,8 +38,6 @@ pub enum Way {
     /// Never by itself. The session reads each message with
     /// `agents-army message show`.
     OnlyShow,
-    /// Typed into the terminal.
-    Terminal,
 }
 
 /// The arguments that start a session, and the ones that continue it.
@@ -407,12 +403,10 @@ impl AgentProfile {
             Way::Command => "way = \"command\"\n",
             Way::Event => "way = \"event\"\n",
             Way::EventOrCommand => "way = \"event\"\nwhen_idle = \"command\"\n",
-            Way::EventOrTerminal => "way = \"event\"\nwhen_idle = \"terminal\"\n",
             Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
             Way::OnlyShow => "",
             Way::Plugin => "way = \"event\"\nown_words = \"plugin\"\n",
             Way::OnlyPlugin => "way = \"plugin\"\nown_words = \"plugin\"\n",
-            Way::Terminal => "way = \"terminal\"\n",
         };
         if matches!(self.way, Way::Command | Way::EventOrCommand) {
             text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";

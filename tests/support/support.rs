@@ -131,7 +131,7 @@
 //! entry starts only by hand:
 //!
 //! ```ignore
-//! world.install_agent(&AgentProfile::new("pi").way(Way::Terminal).without("resume"));
+//! world.install_agent(&AgentProfile::new("pi").way(Way::Event).without("resume"));
 //! world.enable_agent("pi-safe", &["cage", "--", "pi"], "pi");
 //! world.disable_agent("pi");
 //! world.install_disabled_agent(&AgentProfile::new("heron"));

@@ -431,15 +431,6 @@ impl Terminal {
             }
             "close" => self.close(input),
             "screen" => Ok(success(&json!({ "text": self.find_pane(input)?.screen() }))),
-            "type" => {
-                let text = input["text"].as_str().unwrap_or_default();
-                let control = |key: char| key.is_control() && key != '\n' && key != '\t';
-                if text.chars().any(control) {
-                    return Err(failure("lark: a control character in the text"));
-                }
-                self.find_pane(input)?.paste(text);
-                Ok(Answer::default())
-            }
             _ => Err(failure(&format!("lark: no action {action}"))),
         }
     }
