@@ -17,7 +17,7 @@ use crate::domain::wait::Draft;
 use crate::service::focus::{self, Target};
 use crate::service::people::{People, Receiver};
 use crate::service::places::{self, Named};
-use crate::service::{Service, stuck};
+use crate::service::{Service, waits};
 
 const NOT_TYPED: &str = "The message was not typed.";
 
@@ -164,7 +164,7 @@ fn change_draft(service: &Service, to: &PartyId, text: Option<&str>) {
     let new = |old: Option<&Draft>| {
         let text = text?.to_owned();
         let fresh = || Draft {
-            number: stuck::next_number(service),
+            number: None,
             since: clock::now(),
             text: String::new(),
         };
@@ -182,6 +182,7 @@ fn change_draft(service: &Service, to: &PartyId, text: Option<&str>) {
         PartyId::ByHand(process) => service.by_hand.change_draft(*process, new),
         PartyId::User | PartyId::Program => {}
     }
+    waits::number_each(service);
 }
 
 /// Forget each unsent text that stops no message now.

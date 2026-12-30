@@ -51,8 +51,9 @@ pub enum ItemBox {
 }
 
 impl Item {
-    /// The item of a session that waits.
-    pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Self {
+    /// The item of a session that waits, or `None` before it has a number.
+    pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Option<Self> {
+        let number = wait.number?;
         let text = match wait.kind {
             // The agent takes new settings only at a start.
             WaitKind::Events => format!(
@@ -60,8 +61,8 @@ impl Item {
             ),
             _ => session.to_owned(),
         };
-        Self {
-            id: format!("w{}", wait.number),
+        Some(Self {
+            id: format!("w{number}"),
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
             session: Some(session.to_owned()),
@@ -69,13 +70,15 @@ impl Item {
             mark: None,
             since: wait.since.clone(),
             last: None,
-        }
+        })
     }
 
-    /// The item of a session whose input line holds a text that stops a message.
-    pub fn draft(session: &str, draft: &Draft) -> Self {
-        Self {
-            id: format!("w{}", draft.number),
+    /// The item of a session whose input line holds a text that stops a message, or `None`
+    /// before it has a number.
+    pub fn draft(session: &str, draft: &Draft) -> Option<Self> {
+        let number = draft.number?;
+        Some(Self {
+            id: format!("w{number}"),
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
             session: Some(session.to_owned()),
@@ -83,19 +86,21 @@ impl Item {
             mark: None,
             since: draft.since.clone(),
             last: None,
-        }
+        })
     }
 
-    /// The item of one or more failures. `session` is the present name.
-    pub fn failure(session: Option<String>, failed: &Failed) -> Self {
+    /// The item of one or more failures, or `None` before it has a number. `session` is the
+    /// present name.
+    pub fn failure(session: Option<String>, failed: &Failed) -> Option<Self> {
+        let number = failed.number?;
         let OneFailure { command, error, .. } = &failed.first;
         let command = if command.is_empty() {
             String::new()
         } else {
             format!("{command}: ")
         };
-        Self {
-            id: format!("w{}", failed.number),
+        Some(Self {
+            id: format!("w{number}"),
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
             session,
@@ -103,7 +108,7 @@ impl Item {
             mark: None,
             since: failed.first.at.clone(),
             last: Some(failed.last.at.clone()),
-        }
+        })
     }
 
     /// The item of a question. `asker` is its present name.
@@ -148,7 +153,7 @@ mod tests {
 
     fn wait(number: u64, kind: WaitKind, since: &str) -> Wait {
         Wait {
-            number,
+            number: Some(number),
             kind,
             since: since.to_owned(),
             process: None,
@@ -158,7 +163,11 @@ mod tests {
     // VERIFIES inbox:one-place-for-everything
     #[test]
     fn a_wait_names_its_kind_and_its_text() {
-        let title = |kind| Item::stuck("one", "ro\nbin", &wait(3, kind, "")).title;
+        let title = |kind| {
+            Item::stuck("one", "ro\nbin", &wait(3, kind, ""))
+                .unwrap()
+                .title
+        };
         assert_eq!(title(WaitKind::Dialog), "dialog: one");
         let settings = "events: agents-army agent settings ro\\nbin, \
             and then agents-army restart one";
@@ -169,11 +178,11 @@ mod tests {
     #[test]
     fn a_draft_shows_its_text_in_one_line() {
         let draft = Draft {
-            number: 4,
+            number: Some(4),
             since: String::new(),
             text: "please\u{1b} also".to_owned(),
         };
-        let item = Item::draft("one", &draft);
+        let item = Item::draft("one", &draft).unwrap();
         assert_eq!(
             (&*item.id, &*item.title),
             ("w4", "draft: please\\u001b also")
@@ -184,8 +193,9 @@ mod tests {
     // VERIFIES inbox:one-place-for-everything
     #[test]
     fn the_oldest_item_comes_first() {
-        let item =
-            |number, since| Item::stuck("one", "robin", &wait(number, WaitKind::Menu, since));
+        let item = |number, since| {
+            Item::stuck("one", "robin", &wait(number, WaitKind::Menu, since)).unwrap()
+        };
         let (early, late) = ("2026-12-28T09:12:00Z", "2026-12-28T09:12:01Z");
         let items = in_order(vec![item(1, late), item(10, early), item(9, early)]);
         let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();

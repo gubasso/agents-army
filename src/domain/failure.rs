@@ -129,8 +129,9 @@ pub fn is_of_the_settings(command: &str) -> bool {
 /// An item of failures that waits for the user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failed {
-    /// No wait, no draft, and no other item of failures has it.
-    pub number: u64,
+    /// No wait, no draft, and no other item of failures has it. It is `None` until the item
+    /// gets one.
+    pub number: Option<u64>,
     pub group: Group,
     /// How many failures came.
     pub count: u64,
@@ -173,15 +174,13 @@ pub struct New {
     pub is_a_gap: bool,
 }
 
-/// Add failures to the items that wait. A new item gets the next number from `next` on.
-/// The result is the count of the new items.
-pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>, next: u64) -> u64 {
+/// Add failures to the items that wait. A new item has no number yet.
+pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>) {
     // A session can give thousands of lines at one time.
     let places = waiting.iter().enumerate();
     let mut places: BTreeMap<Group, usize> = places
         .map(|(place, one)| (one.group.clone(), place))
         .collect();
-    let mut number = next;
     for one in new {
         if let Some(place) = places.get(&one.group) {
             waiting[*place].join(one);
@@ -189,16 +188,14 @@ pub fn add(waiting: &mut Vec<Failed>, new: Vec<New>, next: u64) -> u64 {
         }
         places.insert(one.group.clone(), waiting.len());
         waiting.push(Failed {
-            number,
+            number: None,
             group: one.group,
             count: 1,
             first: one.failure.clone(),
             last: one.failure,
             misses_some: one.is_a_gap,
         });
-        number += 1;
     }
-    number - next
 }
 
 impl Failed {
@@ -354,7 +351,8 @@ mod tests {
             new(&same("x"), "5", "x"),
             new(&same("y"), "5", "y"),
         ];
-        assert_eq!(add(&mut all, first, 7), 5);
+        add(&mut all, first);
+        assert_eq!(all.len(), 5);
         let more = vec![
             new(&Group::OfNoSession, "6", "d"),
             new(&one, "6", "c"),
@@ -364,30 +362,27 @@ mod tests {
             new(&one, "1", "e"),
             new(&same("x"), "8", "x"),
         ];
-        assert_eq!(add(&mut all, more, 12), 0);
+        add(&mut all, more);
         let short = |one: &Failed| {
             let part = |own: &OneFailure| format!("{} {} {}", own.at, own.caller, own.error);
             let ends = [part(&one.first), part(&one.last)];
-            (one.number, one.count, ends.join(", "))
+            (one.count, ends.join(", "))
         };
         let shown: Vec<_> = all.iter().map(short).collect();
         let wanted = [
-            (7, 5, "2 caller-2 a, 6 caller-6 d"),
-            (8, 1, "3 caller-3 a, 3 caller-3 a"),
-            (9, 2, "5 caller-5 c, 6 caller-6 d"),
-            (10, 2, "5 caller-5 x, 8 caller-8 x"),
-            (11, 1, "5 caller-5 y, 5 caller-5 y"),
+            (5, "2 caller-2 a, 6 caller-6 d"),
+            (1, "3 caller-3 a, 3 caller-3 a"),
+            (2, "5 caller-5 c, 6 caller-6 d"),
+            (2, "5 caller-5 x, 8 caller-8 x"),
+            (1, "5 caller-5 y, 5 caller-5 y"),
         ];
-        let wanted = wanted.map(|(number, count, ends)| (number, count, ends.to_owned()));
+        let wanted = wanted.map(|(count, ends)| (count, ends.to_owned()));
         assert_eq!(shown, wanted);
         assert!(all.iter().all(|one| !one.misses_some));
         // The user ended the item of the first session.
         all.remove(0);
-        assert_eq!(add(&mut all, vec![new(&one, "9", "a")], 12), 1);
-        assert_eq!(
-            short(&all[4]),
-            (12, 1, "9 caller-9 a, 9 caller-9 a".to_owned())
-        );
+        add(&mut all, vec![new(&one, "9", "a")]);
+        assert_eq!(short(&all[4]), (1, "9 caller-9 a, 9 caller-9 a".to_owned()));
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen
@@ -399,7 +394,7 @@ mod tests {
             ..new(group, "9", "too large")
         };
         let mut all = Vec::new();
-        add(&mut all, vec![new(&one, "2", "a"), gap(&one), gap(&two)], 1);
+        add(&mut all, vec![new(&one, "2", "a"), gap(&one), gap(&two)]);
         let short = |one: &Failed| (one.count, one.last.error.clone(), one.misses_some);
         let shown: Vec<_> = all.iter().map(short).collect();
         let (known, alone) = ("a".to_owned(), "too large".to_owned());

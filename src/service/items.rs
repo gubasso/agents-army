@@ -29,7 +29,8 @@ const AFTER_A_FAILURE: Duration = Duration::from_secs(30);
 pub struct NewVersion {
     /// The id of the item.
     pub id: String,
-    pub content: String,
+    /// The text of the file, or `None` where the file goes away.
+    pub content: Option<String>,
     /// The name of who changed it.
     pub by: String,
     pub at: String,
@@ -56,11 +57,14 @@ impl Items {
         })
     }
 
-    /// The change that writes the file of an item.
+    /// The change that writes the file of an item, or removes it.
     pub fn draw_up(&self, version: NewVersion) -> Result<Drawn, StateError> {
         let number = self.versions.new_number();
         let file = Path::new(FOLDER).join(format!("{}.md", version.id));
-        let mut changes = vec![Change::Write(file, version.content.clone().into())];
+        let mut changes = vec![match version.content.clone() {
+            Some(content) => Change::Write(file, content.into()),
+            None => Change::Remove(file),
+        }];
         changes.extend(self.versions.change(number, &version)?);
         Ok(Drawn {
             number,
@@ -101,7 +105,7 @@ pub async fn keep_the_history(service: Rc<Service>) {
         let file = format!("{}.md", version.id);
         let new = Version {
             file: &file,
-            content: &version.content,
+            content: version.content.as_deref(),
             by: &version.by,
             at: &version.at,
             what: &version.what,

@@ -40,6 +40,8 @@ pub enum StateError {
     File(PathBuf, #[source] io::Error),
     #[error("`{}` is damaged: {}", .0.display(), .1)]
     Damaged(PathBuf, #[source] serde_json::Error),
+    #[error("`{}` is damaged: it holds no whole number in one line", .0.display())]
+    NoNumber(PathBuf),
     #[error("one change uses `{}` as a file and as a folder", .0.display())]
     Overlap(PathBuf),
     #[error("another service uses the state in `{}`", .0.display())]

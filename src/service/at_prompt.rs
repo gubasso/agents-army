@@ -42,8 +42,8 @@ const NOT_ASKED: &str = "The agent was not asked for its state.";
 /// One wait, as the agent told it last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Told {
-    /// The number of the wait.
-    number: u64,
+    /// The number of the wait, or `None` before its item has one.
+    number: Option<u64>,
     /// How many events the agent sent. Another prompt can open in the same wait.
     events: u64,
 }
@@ -83,7 +83,7 @@ pub async fn watch(service: Rc<Service>) {
         let (service, login) = (service.clone(), login.clone());
         async move { ask(&service, &login, &id, told, start).await }
     };
-    let end_one = |id: &PartyId, number: u64| end(&service, id, number);
+    let end_one = |id: &PartyId, number: Option<u64>| end(&service, id, number);
     follow(|| waits(&service), ask_one, end_one).await;
 }
 
@@ -91,7 +91,7 @@ pub async fn watch(service: Rc<Service>) {
 async fn follow<A: Future<Output = Option<bool>> + 'static>(
     waits: impl Fn() -> BTreeMap<PartyId, Told>,
     ask: impl Fn(PartyId, Told, Instant) -> A,
-    end: impl Fn(&PartyId, u64),
+    end: impl Fn(&PartyId, Option<u64>),
 ) {
     let mut followed: BTreeMap<PartyId, Told> = BTreeMap::new();
     let mut questions: JoinSet<(PartyId, Told, Option<bool>)> = JoinSet::new();
@@ -215,7 +215,7 @@ fn question(service: &Service, id: &PartyId, variables: Variables) -> Option<Que
 }
 
 /// End a wait. The turn of the agent runs on, because only an event ends it.
-fn end(service: &Service, id: &PartyId, number: u64) {
+fn end(service: &Service, id: &PartyId, number: Option<u64>) {
     let Ok(people) = People::look(service) else {
         return;
     };
@@ -257,7 +257,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_agent_that_nobody_can_ask_keeps_the_pause() {
         let told = Told {
-            number: 1,
+            number: Some(1),
             events: 1,
         };
         let passes = Rc::new(Cell::new(0));
@@ -274,7 +274,7 @@ mod tests {
             }
         };
         let waits = || BTreeMap::from([(PartyId::User, told)]);
-        let end = |_: &PartyId, _: u64| unreachable!("nobody said that the wait is over");
+        let end = |_: &PartyId, _: Option<u64>| unreachable!("nobody said that the wait is over");
         let minute = timeout(Duration::from_secs(60), follow(waits, ask, end));
         assert!(LocalSet::new().run_until(minute).await.is_err());
         // One pass each five seconds. Each of them looks at the profile, and calls no agent.

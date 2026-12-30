@@ -290,7 +290,7 @@ fn keep_with(
 ) -> Result<(), StateError> {
     let drawn = service.items.draw_up(NewVersion {
         id: question.id(),
-        content: question.file(),
+        content: Some(question.file()),
         by,
         at,
         what: format!("{}: {what}", question.id()),

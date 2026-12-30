@@ -31,6 +31,7 @@ mod seen;
 mod sessions;
 mod stuck;
 mod tasks;
+mod waits;
 
 pub use host::LIMIT_OF_A_LOOK;
 
@@ -71,6 +72,7 @@ use owners_by_hand::OwnersByHand;
 use records::Records;
 use seen::SeenAgents;
 use sessions::Sessions;
+use waits::Waits;
 
 /// How long an answer can take to reach its caller after a stop.
 const LAST_ANSWERS: Duration = Duration::from_secs(1);
@@ -117,6 +119,7 @@ struct Service {
     messages: Messages,
     questions: Records<Question>,
     items: Items,
+    waits: Waits,
     failures: Failures,
     openings: Openings,
     general: OpeningOfTheGeneral,
@@ -133,6 +136,7 @@ pub fn run(folders: &Folders, runtime: &Path) -> Result<(), Failure> {
             StateError::File(..)
             | StateError::Overlap(..)
             | StateError::Damaged(..)
+            | StateError::NoNumber(..)
             | StateError::Changed(..) => failure.next(
                 "Make sure that this user can read and write there, and start the service again.",
             ),
@@ -242,6 +246,7 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
         messages: Messages::load(&sessions).map_err(not_read)?,
         questions: Records::of_a_letter(&sessions, "questions", 'd').map_err(not_read)?,
         items: Items::load(&sessions).map_err(not_read)?,
+        waits: Waits::load(&sessions).map_err(not_read)?,
         failures: Failures::load(&sessions),
         seen: SeenAgents::load(&sessions),
         owners_by_hand: OwnersByHand::load(&sessions),
@@ -268,6 +273,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     spawn_local(open::watch_the_failed(service.clone()));
     spawn_local(messages::watch(service.clone()));
     spawn_local(messages::find_the_numbers(service.clone()));
+    spawn_local(waits::find_the_number(service.clone()));
+    spawn_local(waits::watch_the_ends(service.clone()));
     spawn_local(find_the_last_question(service.clone()));
     spawn_local(items::keep_the_history(service.clone()));
     tracing::info!("the service listens on {}", socket.display());

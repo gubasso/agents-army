@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 use serde_json::Value;
-use support::{Agent, AgentProfile, Wait, World, never_within, wait_for, wait_up_to};
+use support::{Agent, AgentProfile, Project, Wait, World, never_within, wait_for, wait_up_to};
 
 /// The user opens a session with this agent, and it is idle.
 fn open(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
@@ -326,18 +326,123 @@ fn the_end_of_another_program_ends_no_item() {
     wait_for_no_item(&world);
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+/// What the history of the items tells about each version, from the first one on.
+fn subjects(world: &World, project: &Project) -> Vec<String> {
+    let items = world.state_dir().join("items");
+    if !items.join(".git/refs/heads/items").exists() {
+        return Vec::new();
+    }
+    let log = project.git_in(&items, &["log", "--reverse", "--format=%s"]);
+    log.lines().map(str::to_owned).collect()
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
 #[test]
-fn a_damaged_number_stops_no_item() {
+fn a_number_of_an_ended_item_never_comes_back() {
     let world = World::new();
     let shop = world.project("shop");
     let agent = world.open("one", "worker", &shop.dir);
-    let file = world.state_dir().join("waits.json");
-    std::fs::write(&file, "no number").unwrap();
+    let state = world.state_dir();
+    let (folder, file) = (state.join("waits"), state.join("items/w1.md"));
     agent.start_turn("Go on.");
     agent.wait_for_the_user(Wait::Menu);
-    let _ = world.wait_for_item("stuck", Some("one"));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "no number");
+    assert_eq!(world.wait_for_item("stuck", Some("one"))["id"], "w1");
+    assert!(fs::read_to_string(&file).unwrap().starts_with("# w1: "));
+    agent.kill();
+    wait_for("the end of the file", || (!file.exists()).then_some(()));
+    // Only the history tells the number now.
+    wait_for("the versions in the history", || {
+        let ends = |line: &String| line == "w1: the end of the item";
+        subjects(&world, &shop)
+            .last()
+            .is_some_and(ends)
+            .then_some(())
+    });
+    assert_eq!(
+        fs::read_to_string(folder.join("last-number")).unwrap(),
+        "1\n"
+    );
+    world.service.stop();
+    fs::remove_file(folder.join("last-number")).unwrap();
+    world.start_service();
+    let agent = world.open("two", "worker", &shop.dir);
+    let _ = agent.run(&["event", "a failure"]).ok();
+    assert_eq!(world.wait_for_item("stuck", Some("two"))["id"], "w2");
+
+    // An item that waits keeps its number, and a damaged record keeps its text.
+    world.service.stop();
+    fs::write(folder.join("last-number"), "no number").unwrap();
+    world.start_service();
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Menu);
+    let ids = wait_for("both items", || {
+        let ids: Vec<Value> = world
+            .pending()
+            .iter()
+            .map(|one| one["id"].clone())
+            .collect();
+        (ids.len() == 2).then_some(ids)
+    });
+    assert_eq!(ids, ["w2", "w3"]);
+    let aside = fs::read_to_string(folder.join("last-number.damaged-1"));
+    assert_eq!(aside.unwrap(), "no number");
+    assert_eq!(
+        fs::read_to_string(folder.join("last-number")).unwrap(),
+        "3\n"
+    );
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn an_item_waits_for_a_lost_number() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let state = world.state_dir();
+    let record = state.join("waits/last-number");
+    let _ = fs::remove_file(&record);
+    fs::create_dir_all(state.join("questions/7.json")).unwrap();
+    world.start_service();
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Menu);
+    wait_for("the prompt", || {
+        (world.session("one")["state"] == "stuck").then_some(())
+    });
+    let of_the_letter = || {
+        let shown = world.user(&["doctor", "service", "--json"]).json();
+        let checks = shown["checks"].as_array().unwrap().clone();
+        let own = |one: &Value| one["text"].as_str().unwrap().contains("the letter `w`");
+        checks.into_iter().find(own)
+    };
+    assert_eq!(of_the_letter().unwrap()["result"], "failed");
+    // Nobody can use an item with no id, and it stays over a restart.
+    assert_eq!(world.pending(), Vec::<Value>::new());
+    world.service.stop();
+    world.start_service();
+    assert_eq!(world.pending(), Vec::<Value>::new());
+    // The user writes the number.
+    fs::create_dir_all(state.join("waits")).unwrap();
+    fs::write(&record, "8\n").unwrap();
+    assert_eq!(of_the_letter(), None);
+    assert_eq!(world.wait_for_item("stuck", Some("one"))["id"], "w9");
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn an_agent_by_hand_leaves_no_file_of_an_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    agent.wait_until_idle();
+    agent.start_turn("Go on.");
+    agent.wait_for_the_user(Wait::Menu);
+    assert_eq!(world.wait_for_item("stuck", None)["id"], "w1");
+    let file = world.state_dir().join("items/w1.md");
+    assert!(file.is_file());
+    agent.kill();
+    wait_for("the end of the file", || (!file.exists()).then_some(()));
 }
 
 // VERIFIES agents:missing-events-are-found

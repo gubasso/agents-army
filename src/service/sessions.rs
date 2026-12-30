@@ -11,13 +11,16 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::sleep;
 
-use super::records::write;
+use super::records::{counter, write};
+use super::waits::{Holder, Numbered};
 use super::{Caller, Connection};
 use crate::adapters::folders::session_socket;
 use crate::adapters::patience::Patience;
 use crate::adapters::state::{Change, State, StateError};
 use crate::adapters::{files, socket};
 use crate::config::nearest;
+use crate::domain::id::number_in_the_record;
+use crate::domain::item::Item;
 use crate::domain::name::{NoName, SessionName};
 use crate::domain::session::{Session, SessionId};
 use crate::domain::text::visible;
@@ -78,6 +81,41 @@ impl Sessions {
         let text = self.state.borrow_mut().read(file)?;
         let value = text.map(|text| serde_json::from_slice(&text)).transpose();
         value.map_err(|error| StateError::Damaged(file.to_owned(), error))
+    }
+
+    /// The last number of a folder of the state, or `None` where no record is.
+    pub fn last_number(&self, folder: &str) -> Result<Option<u64>, StateError> {
+        let file = PathBuf::from(counter(folder));
+        let text = self.state.borrow_mut().read(&file)?;
+        let number = text.map(|text| number_in_the_record(&text).ok_or(file));
+        number.transpose().map_err(StateError::NoNumber)
+    }
+
+    /// Give a number to the first wait or unsent text of a session that has none.
+    pub fn number_one(&self, number: u64) -> Result<Option<Numbered>, StateError> {
+        for mut session in self.all()? {
+            let (name, agent) = (session.name.to_string(), session.agent.clone());
+            let item = if let Some(wait) = session.wait.as_mut().filter(|one| one.number.is_none())
+            {
+                wait.number = Some(number);
+                Item::stuck(&name, &agent, wait)
+            } else {
+                let draft = session.draft.as_mut();
+                draft.filter(|one| one.number.is_none()).and_then(|draft| {
+                    draft.number = Some(number);
+                    Item::draft(&name, draft)
+                })
+            };
+            if let Some(item) = item {
+                let changes = vec![Self::change_of(&session)?];
+                return Ok(Some(Numbered {
+                    item,
+                    holder: Holder::Session,
+                    changes,
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// The text of a file of the state, with the time of its last change.

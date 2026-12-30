@@ -87,8 +87,9 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
         let stuck = one
             .wait
             .as_ref()
-            .map(|wait| Item::stuck(name, &one.agent, wait));
-        let draft = one.draft.as_ref().map(|draft| Item::draft(name, draft));
+            .and_then(|wait| Item::stuck(name, &one.agent, wait));
+        let draft = one.draft.as_ref();
+        let draft = draft.and_then(|draft| Item::draft(name, draft));
         for item in stuck.into_iter().chain(draft) {
             add(item, PartyId::Session(one.id.clone()), Vec::new());
         }
@@ -98,8 +99,9 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
         let stuck = one
             .wait
             .as_ref()
-            .map(|wait| Item::stuck(name, &one.agent, wait));
-        let draft = one.draft.as_ref().map(|draft| Item::draft(name, draft));
+            .and_then(|wait| Item::stuck(name, &one.agent, wait));
+        let draft = one.draft.as_ref();
+        let draft = draft.and_then(|draft| Item::draft(name, draft));
         for item in stuck.into_iter().chain(draft) {
             add(item, PartyId::ByHand(one.id), Vec::new());
         }
@@ -120,11 +122,11 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
             let session = people.session(of);
             session.map_or_else(|| one.last.caller.clone(), |one| one.name.to_string())
         });
-        all.push(Waiting {
-            item: Item::failure(now, &one),
+        all.extend(Item::failure(now, &one).map(|item| Waiting {
+            item,
             of,
             helpers: Vec::new(),
-        });
+        }));
     }
     all
 }

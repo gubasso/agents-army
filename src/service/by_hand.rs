@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::Service;
 use super::event::{SOCKET, conversation};
 use super::owners_by_hand::OwnersByHand;
 use super::seen::Seen;
-use super::{Service, stuck};
+use super::waits::{Holder as Place, Numbered};
 use crate::adapters::folders::Folders;
 use crate::adapters::processes::{self, Process, Processes, folder, variable};
 use crate::adapters::project::checkout_of;
@@ -18,6 +19,7 @@ use crate::adapters::{clock, files};
 use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
 use crate::domain::enabled::Enabled;
+use crate::domain::item::Item;
 use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
 use crate::domain::own_conversation::Holder;
 use crate::domain::owner_by_hand::Owner;
@@ -367,6 +369,59 @@ impl AllByHand {
         running.into_iter().chain(ended).collect()
     }
 
+    /// The first item with no number as it is with this one. It counts after
+    /// [`Self::take_the_number`].
+    pub fn numbered(&self, number: u64) -> Option<Numbered> {
+        let all = self.0.borrow();
+        let item = all.values().find_map(|kept| {
+            let name = kept.name.as_str();
+            let wait = kept.wait.clone().filter(|one| one.number.is_none());
+            let wait = wait.and_then(|wait| {
+                let number = Some(number);
+                // Only a wait for a missing event names the agent, and this one sent an event.
+                Item::stuck(name, UNKNOWN, &Wait { number, ..wait })
+            });
+            wait.or_else(|| {
+                let draft = kept.draft.clone().filter(|one| one.number.is_none())?;
+                let number = Some(number);
+                Item::draft(name, &Draft { number, ..draft })
+            })
+        });
+        item.map(|item| Numbered {
+            item,
+            holder: Place::ByHand,
+            changes: Vec::new(),
+        })
+    }
+
+    /// Give this number to an item where the state has it.
+    pub fn take_the_number(&self, number: u64) {
+        let mut all = self.0.borrow_mut();
+        let free = all.values_mut().find_map(|kept| {
+            let wait = kept.wait.as_mut().map(|wait| &mut wait.number);
+            let draft = kept.draft.as_mut().map(|draft| &mut draft.number);
+            wait.into_iter().chain(draft).find(|one| one.is_none())
+        });
+        if let Some(free) = free {
+            *free = Some(number);
+        }
+    }
+
+    /// Forget each agent whose process is gone, with its items.
+    pub fn forget_the_ended(&self) {
+        self.0.borrow_mut().retain(|id, _| processes::runs(*id));
+    }
+
+    /// The number of each item.
+    pub fn numbers(&self) -> Vec<u64> {
+        let all = self.0.borrow();
+        let own = all.values().flat_map(|kept| {
+            let wait = kept.wait.as_ref().and_then(|wait| wait.number);
+            [wait, kept.draft.as_ref().and_then(|draft| draft.number)]
+        });
+        own.flatten().collect()
+    }
+
     /// Change the unsent text of an agent that still runs.
     pub fn change_draft(&self, id: ProcessId, new: impl FnOnce(Option<&Draft>) -> Option<Draft>) {
         if let Some(kept) = self.0.borrow_mut().get_mut(&id) {
@@ -391,7 +446,7 @@ impl AllByHand {
     }
 
     /// End the wait with this number. `state` follows it.
-    pub fn end_the_wait(&self, id: ProcessId, number: u64, state: State) {
+    pub fn end_the_wait(&self, id: ProcessId, number: Option<u64>, state: State) {
         if let Some(kept) = self.0.borrow_mut().get_mut(&id)
             && kept.wait.as_ref().is_some_and(|wait| wait.number == number)
         {
@@ -440,7 +495,7 @@ impl AllByHand {
         let now = now.and_then(|agent| profiles.all.get(agent));
         let told = now.and_then(|agent| agent.wait_in(event, report));
         own.wait = Wait::after(own.wait.as_ref(), event, told, |kind| Wait {
-            number: stuck::next_number(service),
+            number: None,
             kind,
             since: clock::now(),
             // An agent that ended is in no list.

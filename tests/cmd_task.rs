@@ -1891,7 +1891,11 @@ fn a_message_of_the_program_waits_for_its_number() {
     fs::write(&file, right).unwrap();
     let state = world.state_dir();
     let counter = state.join("messages/last-number");
-    let count: u64 = fs::read_to_string(&counter).unwrap().parse().unwrap();
+    let count: u64 = fs::read_to_string(&counter)
+        .unwrap()
+        .trim_end()
+        .parse()
+        .unwrap();
     fs::write(&counter, "x").unwrap();
     fs::create_dir(state.join("messages/closed.json")).unwrap();
     world.start_service();
@@ -1926,7 +1930,11 @@ fn a_message_of_the_program_waits_for_its_number() {
     let _ = world.user(&["message", "captain-shop", "a last word"]).ok();
     let _ = captain.wait_for_message("a last word");
     assert_eq!(news_of(&captain, "north").len(), 1);
-    let last: u64 = fs::read_to_string(&counter).unwrap().parse().unwrap();
+    let last: u64 = fs::read_to_string(&counter)
+        .unwrap()
+        .trim_end()
+        .parse()
+        .unwrap();
     assert_eq!(last, count + 3);
 }
 

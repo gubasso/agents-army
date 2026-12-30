@@ -32,8 +32,8 @@ impl WaitKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wait {
-    /// No other wait has it.
-    pub number: u64,
+    /// No other wait has it. It is `None` until the item of the wait gets one.
+    pub number: Option<u64>,
     pub kind: WaitKind,
     /// When it began, in UTC and in whole seconds.
     pub since: String,
@@ -44,8 +44,8 @@ pub struct Wait {
 /// A text in the input line of a session that stops a message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
-    /// No wait and no other draft has it.
-    pub number: u64,
+    /// No wait and no other draft has it. It is `None` until the item gets one.
+    pub number: Option<u64>,
     /// When the program found it, in UTC and in whole seconds.
     pub since: String,
     pub text: String,
@@ -94,7 +94,7 @@ mod tests {
     ) -> Option<(WaitKind, u64)> {
         let wait = |number| {
             move |kind| Wait {
-                number,
+                number: Some(number),
                 kind,
                 since: String::new(),
                 process: None,
@@ -102,7 +102,7 @@ mod tests {
         };
         let before = before.map(wait(1));
         let after = Wait::after(before.as_ref(), event, told, wait(2));
-        after.map(|wait| (wait.kind, wait.number))
+        after.map(|wait| (wait.kind, wait.number.unwrap()))
     }
 
     // VERIFIES agents:stuck-session-is-noticed

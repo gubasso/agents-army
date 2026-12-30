@@ -19,13 +19,15 @@ use tokio::time::sleep;
 use super::people::People;
 use super::records::write;
 use super::sessions::{Sessions, failed};
-use super::{Caller, Service, stuck};
+use super::waits::{self, Holder, Numbered};
+use super::{Caller, Service};
 use crate::adapters::state::{Change, StateError};
 use crate::adapters::{clock, failure_files, files};
 use crate::domain::failure::{
     self, Failed, Group, Line, New, OneFailure, Taken, in_one_line, is_of_the_settings,
     needs_an_item,
 };
+use crate::domain::item::Item;
 use crate::domain::party::PartyId;
 use crate::domain::session::{Session, SessionId};
 use crate::protocol::{Answer, Reply};
@@ -93,11 +95,7 @@ impl Failures {
         mut changes: Vec<Change>,
     ) -> Result<(), StateError> {
         let mut waiting = self.all();
-        let (first, numbered) = stuck::new_numbers(service);
-        let count = failure::add(&mut waiting, new, first);
-        if count > 0 {
-            changes.extend(numbered(first + count - 1)?);
-        }
+        failure::add(&mut waiting, new);
         let kept = Kept { waiting, log };
         if self.is_kept {
             changes.push(write(FILE.into(), &kept)?);
@@ -105,7 +103,43 @@ impl Failures {
         service.sessions.commit(&changes)?;
         self.waiting.replace(kept.waiting);
         self.log.set(log);
+        waits::number_each(service);
         Ok(())
+    }
+
+    /// The first item with no number as it is with this one. It counts after
+    /// [`Self::take_the_number`].
+    pub fn numbered(&self, number: u64) -> Result<Option<Numbered>, StateError> {
+        let mut waiting = self.all();
+        let Some(one) = waiting.iter_mut().find(|one| one.number.is_none()) else {
+            return Ok(None);
+        };
+        one.number = Some(number);
+        let item = Item::failure(None, one);
+        let log = self.log.get();
+        let mut changes = Vec::new();
+        if self.is_kept {
+            changes.push(write(FILE.into(), &Kept { waiting, log })?);
+        }
+        Ok(item.map(|item| Numbered {
+            item,
+            holder: Holder::Failures,
+            changes,
+        }))
+    }
+
+    /// Give this number to an item where the state has it.
+    pub fn take_the_number(&self, number: u64) {
+        let mut waiting = self.waiting.borrow_mut();
+        if let Some(one) = waiting.iter_mut().find(|one| one.number.is_none()) {
+            one.number = Some(number);
+        }
+    }
+
+    /// The number of each item.
+    pub fn numbers(&self) -> Vec<u64> {
+        let waiting = self.waiting.borrow();
+        waiting.iter().filter_map(|one| one.number).collect()
     }
 }
 

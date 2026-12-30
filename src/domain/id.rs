@@ -11,6 +11,19 @@ pub fn number_of(letter: char, id: &str) -> Option<u64> {
     (format!("{letter}{number}") == id).then_some(number)
 }
 
+/// The number in the record of a last number. The record ends with its line, so one that is
+/// cut at any place tells no number.
+pub fn number_in_the_record(text: &[u8]) -> Option<u64> {
+    let digits = text.strip_suffix(b"\n")?;
+    let are_digits = !digits.is_empty() && digits.iter().all(u8::is_ascii_digit);
+    let digits = std::str::from_utf8(digits).ok().filter(|_| are_digits)?;
+    digits.parse().ok()
+}
+
+pub fn record_with(number: u64) -> String {
+    format!("{number}\n")
+}
+
 /// The highest number that stands behind a letter in a text, such as 12 for `d12`. A part
 /// of another word, such as of a hash, does not count.
 pub fn highest_number(letter: char, text: &str) -> Option<u64> {
@@ -65,6 +78,31 @@ mod tests {
         ] {
             assert_eq!(number_of('d', other), None, "{other}");
         }
+    }
+
+    // VERIFIES service:damaged-file-stops-only-itself
+    #[test]
+    fn a_cut_record_tells_no_number() {
+        for number in [0, 7, 42, 120_045, u64::MAX] {
+            let record = record_with(number);
+            assert_eq!(number_in_the_record(record.as_bytes()), Some(number));
+            for length in 0..record.len() {
+                let cut = &record.as_bytes()[..length];
+                assert_eq!(number_in_the_record(cut), None, "{cut:?}");
+            }
+        }
+        for other in [
+            "\n",
+            "-1\n",
+            "+1\n",
+            " 1\n",
+            "1 \n",
+            "4\n2\n",
+            "18446744073709551616\n",
+        ] {
+            assert_eq!(number_in_the_record(other.as_bytes()), None, "{other:?}");
+        }
+        assert_eq!(number_in_the_record(b"4\0\n"), None);
     }
 
     // VERIFIES service:damaged-file-stops-only-itself

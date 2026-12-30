@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::by_hand::{Profiles, leads_to};
 use super::people::People;
 use super::sessions::failed;
-use super::{Caller, Given, Service, messages, pending, stuck};
+use super::{Caller, Given, Service, messages, pending, waits};
 use crate::adapters::clock;
 use crate::adapters::files::{self, Birth};
 use crate::adapters::json;
@@ -84,6 +84,7 @@ pub fn take(
     let Some(taken) = taken else {
         return Ok(Reply::Nothing.into());
     };
+    waits::number_each(service);
     service.messages.count_the_event(&taken.from);
     if matches!(event, Event::Prompt | Event::Tool) {
         service
@@ -265,7 +266,7 @@ fn take_of_a_session(
         session.has_events = true;
         session.process = sender.or(session.process);
         session.wait = Wait::after(session.wait.as_ref(), event, told, |kind| Wait {
-            number: stuck::next_number(service),
+            number: None,
             kind,
             since: clock::now(),
             process: session

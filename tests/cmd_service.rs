@@ -427,7 +427,9 @@ fn no_damaged_file_stops_the_service() {
         state.join("questions/1.json"),
         state.join("item-versions/last-number"),
     ];
-    let of_an_id = ["questions/last-number", "messages/last-number"].map(|one| state.join(one));
+    let of_an_id =
+        ["questions", "messages", "waits"].map(|one| state.join(one).join("last-number"));
+    let _ = fs::create_dir(state.join("waits"));
     for file in &of_an_id {
         fs::write(file, "[{").unwrap();
     }
@@ -438,7 +440,6 @@ fn no_damaged_file_stops_the_service() {
     let folders = [
         of_wren,
         state.join("log/service.log"),
-        state.join("waits.json"),
         state.join("agents.json"),
         state.join("conversations.json"),
     ];

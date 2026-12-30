@@ -8,16 +8,22 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio::sync::{Mutex, Notify};
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 
+use super::records::write_number;
 use super::sessions::Sessions;
 use super::{Service, items};
 use crate::adapters::files;
 use crate::adapters::history::History;
 use crate::domain::id::{highest_number, without_escapes};
 use crate::protocol::{Exit, Failure, LostNumber};
+
+/// The pause between two looks for a lost number, while an item of the program waits.
+const BEFORE_A_LOOK: Duration = Duration::from_secs(60);
 
 /// The folders of the state with the records of the items and of the messages. A version
 /// that waits for its place in the history belongs to it.
@@ -81,7 +87,7 @@ impl Numbers {
 
     /// Whether the record tells the last number now. The user can write it too.
     pub fn is_known(&self, sessions: &Sessions) -> bool {
-        let Ok(Some(number)) = sessions.read(&self.record()) else {
+        let Ok(Some(number)) = sessions.last_number(self.folder) else {
             return false;
         };
         self.raise(number);
@@ -185,7 +191,7 @@ impl Numbers {
                 place.display(),
             );
         }
-        let written = sessions.write(&record, &last);
+        let written = sessions.commit(&[write_number(self.folder, last)]);
         written.map_err(|error| closed(error.to_string()))
     }
 
@@ -207,6 +213,23 @@ impl Numbers {
         }
         let lost = self.lost.borrow().clone()?;
         (!self.is_known(&service.sessions)).then(|| tell(Some(lost)))
+    }
+}
+
+/// Look for a lost number at the start, for each item of the program that needs one, and
+/// again and again while one waits. `look` tells whether an item still waits after it.
+/// `need` tells a new item, and `is_back` that a number is known again.
+pub async fn look_again(look: impl AsyncFn() -> bool, need: &Notify, is_back: &Notify) {
+    loop {
+        if !look().await {
+            need.notified().await;
+            continue;
+        }
+        tokio::select! {
+            () = need.notified() => {}
+            () = is_back.notified() => {}
+            () = sleep(BEFORE_A_LOOK) => {}
+        }
     }
 }
 
@@ -279,4 +302,42 @@ fn files_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
         entries => entries?,
     };
     entries.map(|entry| Ok(entry?.path())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    // VERIFIES service:damaged-file-stops-only-itself
+    #[tokio::test(start_paused = true)]
+    async fn a_look_comes_once_a_minute_while_an_item_waits() {
+        let (need, is_back) = (Notify::new(), Notify::new());
+        let (looks, waits) = (Cell::new(0), Cell::new(false));
+        let look = async || {
+            looks.set(looks.get() + 1);
+            waits.get()
+        };
+        let work = look_again(look, &need, &is_back);
+        tokio::pin!(work);
+        let mut after = async |seconds: u64| {
+            let time = Duration::from_secs(seconds);
+            assert!(timeout(time, &mut work).await.is_err());
+            looks.replace(0)
+        };
+        // One look at the start, and no other one while nothing waits.
+        assert_eq!(after(600).await, 1);
+        waits.set(true);
+        need.notify_one();
+        assert_eq!(after(599).await, 10);
+        // A new need and a known number do not wait for the minute.
+        need.notify_one();
+        assert_eq!(after(1).await, 1);
+        waits.set(false);
+        is_back.notify_one();
+        assert_eq!(after(600).await, 1);
+    }
 }

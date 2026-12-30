@@ -23,4 +23,4 @@ Enforced by `agents:stuck-session-is-noticed`.
 
 ## Status
 
-Accepted
+Superseded by [An item of the program leaves its number in the history](ADR-item-of-the-program-leaves-its-number-in-the-history.md).

@@ -53,7 +53,8 @@ const LOCKS: [&str; 4] = [
 pub struct Version<'a> {
     /// The name of the file, which stands in no folder.
     pub file: &'a str,
-    pub content: &'a str,
+    /// The text of the file, or `None` where the file goes away.
+    pub content: Option<&'a str>,
     /// The name of who changed it.
     pub by: &'a str,
     pub at: &'a str,
@@ -267,11 +268,16 @@ impl History {
 
     async fn commit(&self, version: &Version<'_>) -> io::Result<()> {
         // The content comes from the caller, because the file can have a later one.
-        let words = ["hash-object", "-w", "--no-filters", "--stdin"];
-        let blob = self.git(&words, version.content, None).await?;
-        let entry = format!("100644,{},{}", blob.trim(), version.file);
-        let words = ["update-index", "--add", "--cacheinfo", &entry];
-        self.git(&words, "", None).await?;
+        if let Some(content) = version.content {
+            let words = ["hash-object", "-w", "--no-filters", "--stdin"];
+            let blob = self.git(&words, content, None).await?;
+            let entry = format!("100644,{},{}", blob.trim(), version.file);
+            let words = ["update-index", "--add", "--cacheinfo", &entry];
+            self.git(&words, "", None).await?;
+        } else {
+            let words = ["update-index", "--force-remove", "--", version.file];
+            self.git(&words, "", None).await?;
+        }
         let tree = self.git(&["write-tree"], "", None).await?;
         // The first version has no last one.
         let last = self.git(&["rev-parse", "--quiet", "--verify", "HEAD:"], "", None);
@@ -374,7 +380,7 @@ mod tests {
     async fn keep(history: &History, content: &str, by: &str) {
         let version = Version {
             file: "d1.md",
-            content,
+            content: Some(content),
             by,
             at: AT,
             what: "d1: a change",
@@ -506,7 +512,7 @@ mod tests {
         fs::remove_dir_all(folder.join(".git")).unwrap();
         let version = Version {
             file: "d1.md",
-            content: "three\n",
+            content: Some("three\n"),
             by: "user",
             at: AT,
             what: "d1: a change",

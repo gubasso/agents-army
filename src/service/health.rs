@@ -9,14 +9,16 @@ use serde::de::DeserializeOwned;
 
 use super::items::{self, NewVersion};
 use super::messages::WITHOUT_A_NUMBER;
+use super::numbers::Numbers;
 use super::open::{REMEMBERED, Remembered};
 use super::records::counter;
 use super::sessions::{FOLDER as SESSIONS, failed};
-use super::{Service, failures, owners_by_hand, seen, stuck, tasks};
+use super::{Service, failures, owners_by_hand, seen, tasks, waits};
 use crate::adapters::folders::{Folders, SCRATCH};
 use crate::adapters::history::History as Versions;
 use crate::adapters::{files, state};
 use crate::config::{Configuration, Context, place};
+use crate::domain::id::number_in_the_record;
 use crate::domain::message::Message;
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::question::Question;
@@ -35,11 +37,20 @@ pub fn tell(service: &Service) -> Answer {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         closed: closed.map(|one| one.name.to_string()).collect(),
         notifies: notifies(&service.folders),
-        lost: [&service.questions.numbers, service.messages.numbers()]
+        lost: numbers_of(service)
             .into_iter()
             .filter_map(|numbers| numbers.lost(service))
             .collect(),
     }))
+}
+
+/// The numbers of each letter of an id.
+pub const fn numbers_of(service: &Service) -> [&Numbers; 3] {
+    [
+        &service.questions.numbers,
+        service.messages.numbers(),
+        &service.waits.numbers,
+    ]
 }
 
 /// Whether the user wants notifications, or the mistake that hides it.
@@ -60,7 +71,6 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
         look.report(&journal, None);
     }
     look.log(&folders.log_file());
-    look.value::<u64>(Path::new(stuck::NUMBERS));
     look.value::<seen::Kept>(Path::new(seen::FILE));
     look.value::<Vec<Owner>>(Path::new(owners_by_hand::FILE));
     look.value::<failures::Kept>(Path::new(failures::FILE));
@@ -70,9 +80,9 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     look.records::<NewVersion>("item-versions");
     look.records::<Message>(WITHOUT_A_NUMBER);
     for folder in ["item-versions", WITHOUT_A_NUMBER] {
-        let _ = look.value::<u64>(Path::new(&counter(folder)));
+        look.counter(&counter(folder));
     }
-    for folder in ["messages", "questions"] {
+    for folder in ["messages", "questions", waits::FOLDER] {
         look.last_number(&counter(folder));
     }
     look.sessions();
@@ -138,13 +148,24 @@ impl Look<'_> {
         }
     }
 
+    /// The last number of records that no id names. A damaged one stays.
+    fn counter(&mut self, record: &str) {
+        let file = self.root.join(record);
+        match files::read(&file, u64::MAX) {
+            Ok(None) => {}
+            Ok(Some(text)) if number_in_the_record(&text).is_some() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {}
+            _ => self.report(&file, None),
+        }
+    }
+
     /// The record of a letter. The program writes a new one where this one is damaged.
     fn last_number(&mut self, record: &str) {
         let place = self.root.join(record);
         // The place of its folder has its own report.
         let is_lost = |error: &io::Error| error.kind() != io::ErrorKind::NotADirectory;
         let is_damaged = match files::read(&place, u64::MAX) {
-            Ok(text) => text.is_some_and(|text| serde_json::from_slice::<u64>(&text).is_err()),
+            Ok(text) => text.is_some_and(|text| number_in_the_record(&text).is_none()),
             Err(error) => is_lost(&error),
         };
         if is_damaged {

@@ -233,11 +233,35 @@ fn a_damaged_question_stops_only_itself() {
     // The damaged number keeps its text under another name, and the log names both.
     let aside = folder.join("last-number.damaged-1");
     assert_eq!(std::fs::read_to_string(&aside).unwrap(), "x");
-    assert_eq!(std::fs::read_to_string(&counter).unwrap(), &third[1..]);
+    assert_eq!(
+        std::fs::read_to_string(&counter).unwrap(),
+        format!("{}\n", &third[1..])
+    );
     let log = std::fs::read_to_string(world.state_dir().join("log/service.log")).unwrap();
     let names =
         |line: &&str| [&counter, &aside].map(|one| line.contains(&format!("`{}`", one.display())));
     assert!(log.lines().any(|line| names(&line) == [true; 2]), "{log}");
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_cut_number_file_is_a_damaged_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "captain", &shop.dir);
+    let folder = world.state_dir().join("questions");
+    let counter = folder.join("last-number");
+    std::fs::write(&counter, "119\n").unwrap();
+    assert_eq!(ask_openly(&one, "Which bird?"), "d120");
+    let whole = std::fs::read_to_string(&counter).unwrap();
+    assert_eq!(whole, "120\n");
+    for length in 0..whole.len() {
+        std::fs::write(&counter, &whole[..length]).unwrap();
+        let id = ask_openly(&one, "Which tree?");
+        assert_eq!(id, format!("d{}", 121 + length));
+        let aside = folder.join(format!("last-number.damaged-{}", length + 1));
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), whole[..length]);
+    }
 }
 
 /// Take the last numbers away while no service runs, and start it again after `change`.
@@ -337,7 +361,7 @@ fn with_a_closed_place_no_question_gets_an_id() {
     let _ = world.user(&["answer", &first, "a heron"]).ok();
     let _ = world.user(&["message", "one", "info: it works"]).ok();
     // The user can write the number.
-    std::fs::write(&counter, "9").unwrap();
+    std::fs::write(&counter, "9\n").unwrap();
     assert_eq!(failed(), None);
     assert_eq!(ask_openly(&one, "Which tree?"), "d10");
 }

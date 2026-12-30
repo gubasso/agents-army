@@ -8,17 +8,13 @@ use tokio::time::sleep;
 
 use super::Service;
 use super::by_hand::Profiles;
-use super::records::write;
-use crate::adapters::state::{Change, StateError};
+use super::waits;
 use crate::adapters::{clock, files, processes};
 use crate::config::profile::{self, agent::Agent};
 use crate::domain::conversation::{Form, Progress, progress};
 use crate::domain::path_pattern::Below;
 use crate::domain::session::{Session, SessionId, State};
 use crate::domain::wait::{Wait, WaitKind};
-
-/// The file of the state with the number of the last wait.
-pub const NUMBERS: &str = "waits.json";
 
 /// How often the service looks whether the agent of a waiting session ended.
 const LOOK_AT_THE_ENDS: Duration = Duration::from_millis(500);
@@ -35,36 +31,6 @@ const FIRST_MESSAGE: u64 = 1024 * 1024;
 
 /// The most bytes that the first turn of a conversation can have.
 const FIRST_TURN: u64 = 16 * 1024 * 1024;
-
-/// A number that no wait had before.
-pub fn next_number(service: &Service) -> u64 {
-    let (next, kept) = new_numbers(service);
-    let kept = kept(next).and_then(|changes| service.sessions.commit(&changes));
-    if let Err(error) = kept {
-        tracing::error!("the number of a wait was not kept: {error}");
-    }
-    next
-}
-
-/// The first number that no wait had before, and the changes that keep the last number
-/// that the caller takes.
-pub fn new_numbers(service: &Service) -> (u64, impl Fn(u64) -> Result<Vec<Change>, StateError>) {
-    let (first, is_kept) = match service.sessions.read::<u64>(NUMBERS) {
-        Ok(last) => (last.unwrap_or(0) + 1, true),
-        // The file stays as it is. The time gives a number that no other wait has.
-        Err(error) => {
-            tracing::error!("{error}");
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            let now = now.map_or(0, |time| u64::try_from(time.as_micros()).unwrap_or(0));
-            (now, false)
-        }
-    };
-    let changes = move |last: u64| {
-        let change = is_kept.then(|| write(NUMBERS.into(), &last));
-        change.into_iter().collect()
-    };
-    (first, changes)
-}
 
 /// Mark each session whose agent is gone. Such an agent can end with no last event.
 pub async fn watch_the_ends(service: Rc<Service>) {
@@ -110,13 +76,14 @@ pub async fn watch_the_silent(service: Rc<Service>) {
                 if is_silent(session) {
                     session.state = State::Stuck;
                     session.wait = Some(Wait {
-                        number: next_number(&service),
+                        number: None,
                         kind: WaitKind::Events,
                         since: clock::now(),
                         process,
                     });
                 }
             });
+            waits::number_each(&service);
         }
     }
 }
@@ -256,7 +223,7 @@ mod tests {
         assert!(!is_silent(&session("ended", false)));
         let mut known = session("starting", false);
         known.wait = Some(Wait {
-            number: 1,
+            number: Some(1),
             kind: WaitKind::Events,
             since: "2026-12-28T09:12:00Z".to_owned(),
             process: None,

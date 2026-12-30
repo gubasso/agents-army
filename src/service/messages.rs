@@ -12,13 +12,11 @@ mod waiting;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::Notify;
-use tokio::time::sleep;
 
-use super::numbers::Numbers;
+use super::numbers::{Numbers, look_again};
 use super::people::People;
 use super::records::Records;
 use super::sessions::{Sessions, failed, unknown};
@@ -41,9 +39,6 @@ pub use waiting::{set_the_turn, wait};
 
 /// The folder of the state with the messages of the program that wait for a number.
 pub const WITHOUT_A_NUMBER: &str = "messages-without-a-number";
-
-/// The pause after a look that did not find the last number.
-const AFTER_A_LOOK: Duration = Duration::from_secs(30);
 
 const NOT_SENT: &str = "The message was not sent.";
 const NOT_SHOWN: &str = "The messages were not shown.";
@@ -379,21 +374,20 @@ fn inline_of(configuration: &Configuration) -> Option<usize> {
 /// Look for a lost number at the start, and again while a message waits for one.
 pub async fn find_the_numbers(service: Rc<Service>) {
     let messages = &service.messages;
-    loop {
+    let still_waits = async || {
         if messages.numbers().find(&service).await
             && let Err(error) = messages.number_each(&service.sessions)
         {
             tracing::error!("a message waits for its number: {error}");
         }
-        if messages.without_a_number.all().is_empty() {
-            messages.one_waits.notified().await;
-            continue;
-        }
-        tokio::select! {
-            () = messages.numbers().is_back.notified() => {}
-            () = sleep(AFTER_A_LOOK) => {}
-        }
-    }
+        !messages.without_a_number.all().is_empty()
+    };
+    look_again(
+        still_waits,
+        &messages.one_waits,
+        &messages.numbers().is_back,
+    )
+    .await;
 }
 
 /// `message <session> <text>`.

@@ -899,7 +899,7 @@ fn a_crash_between_two_steps_makes_no_second_item() {
     // It ended in the middle of the change that has the items and the removal. The old
     // state is back, and the file with it.
     let state = |name: &str| world.state_dir().join(name);
-    let (list, numbers) = (state("failures.json"), state("waits.json"));
+    let (list, numbers) = (state("failures.json"), state("waits/last-number"));
     let before = (fs::read(&list).unwrap(), fs::read(&numbers).unwrap());
     fs::write(&moved, line("third")).unwrap();
     start(3, "third");

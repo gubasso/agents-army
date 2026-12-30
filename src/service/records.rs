@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use super::numbers::Numbers;
 use super::sessions::Sessions;
 use crate::adapters::state::{Change, StateError};
+use crate::domain::id::record_with;
 
 /// Every record of a kind. The service alone writes them, so the memory and the
 /// disk hold the same ones.
@@ -30,7 +31,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     /// Read each record. A damaged one stays as it is and stops only itself.
     pub fn load(sessions: &Sessions, folder: &'static str) -> Result<Self, StateError> {
         let mut own = Self::of_a_letter(sessions, folder, ' ')?;
-        match sessions.read::<u64>(&counter(folder)) {
+        match sessions.last_number(folder) {
             Ok(kept) => own.numbers.raise(kept.unwrap_or(0)),
             Err(error) => {
                 tracing::error!("{error}");
@@ -88,7 +89,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     pub fn change(&self, number: u64, record: &T) -> Result<Vec<Change>, StateError> {
         let mut changes = vec![write(self.file(number), record)?];
         if self.counts && number > self.numbers.last() {
-            changes.push(write(counter(self.folder).into(), &number)?);
+            changes.push(write_number(self.folder, number));
         }
         Ok(changes)
     }
@@ -139,6 +140,11 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
 
 pub fn counter(folder: &str) -> String {
     format!("{folder}/last-number")
+}
+
+/// The change that writes the last number of a folder.
+pub fn write_number(folder: &str, number: u64) -> Change {
+    Change::Write(counter(folder).into(), record_with(number).into())
 }
 
 pub fn write(file: PathBuf, value: &impl Serialize) -> Result<Change, StateError> {
