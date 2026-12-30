@@ -81,4 +81,4 @@ tracing-subscriber = { version = "0.3.24", default-features = false, features = 
 x11rb = "0.14.0"
 # This library is young, and one person carries it. So its version is exact.
 yaml-edit = { version = "=0.3.6", default-features = false }
-zbus = "6.9.0"
+zbus = "6.10.0"
