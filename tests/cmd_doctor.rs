@@ -75,15 +75,18 @@ fn a_secret_shows_as_set_and_its_mistake_names_the_line() {
     // The check does the same with and without the service.
     for world in [World::new(), World::without_service()] {
         let token = token();
-        world.configure(&format!("{ENTRY}args = [\"--key={token}\"]\n"));
-        let place = format!("{}:1", world.path(CONFIG).display());
+        let second = "\n[[agents.list]]\nid = \"two\"\ncommand = [\"claude\"]\n";
+        world.configure(&format!("{ENTRY}{second}args = [\"--key={token}\"]\n"));
+        let file = world.path(CONFIG).display().to_string();
+        // The setting has the line of its first entry, and the mistake the one of the field.
+        let place = format!("{file}:1");
 
         let shown = world.user(&["doctor", "config"]);
         let shown = shown.ends_with(78).never_says(&token);
         let value = format!("user\t{place}\tagents.list=<set>");
         assert!(shown.stdout.lines().any(|line| line == value), "{shown}");
         assert!(shown.stdout.lines().any(|line| line == NOTHING_NEW));
-        let mistake = format!("config\tfailed\t{place}: ");
+        let mistake = format!("config\tfailed\t{file}:8: ");
         let _ = shown.says(&mistake);
 
         let json = world.user(&["doctor", "config", "--json"]);
@@ -95,7 +98,8 @@ fn a_secret_shows_as_set_and_its_mistake_names_the_line() {
             .unwrap();
         assert_eq!(hidden["secret"], true);
         assert!(hidden["value"].is_null());
-        assert_eq!(json["problems"][0]["line"], 1);
+        assert_eq!(hidden["line"], 1);
+        assert_eq!(json["problems"][0]["line"], 8);
         assert_eq!(json["problems"][0]["stops"], "everything");
     }
 }
@@ -246,7 +250,7 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
     let _ = one(&world, "robin", "program", "ok");
     let all = about(&world, "robin");
     let gaps: Vec<_> = all.iter().filter(|(name, _, _)| name == "gap").collect();
-    let words = ["`quiet`", "`status`"];
+    let words = ["`quiet`", "`interrupted`", "`status`"];
     assert_eq!(gaps.len(), words.len(), "{gaps:?}");
     for ((_, result, gap), word) in gaps.into_iter().zip(words) {
         assert_eq!(result, "note");

@@ -16,6 +16,7 @@ cannot = [
   "waits.menu",
   "message.answers.compacted",
   "status",
+  "interrupted",
 ]
 
 [version]

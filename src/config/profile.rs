@@ -185,8 +185,6 @@ mod tests {
         no_ability.contains(&path)
             || (has_status && ["status.list", "status.live"].contains(&path))
             || whole.is_some_and(|(_, whole)| is_gap(whole))
-            // The settings can report a turn that the user stopped as `turn_ended`.
-            || path == "events.interrupted"
             // Only the way `event` does not reach an idle session.
             || (path == "message.when_idle" && way != "event")
             // With the way `wait`, the agent starts the command itself, and the command
@@ -208,7 +206,8 @@ mod tests {
                 let mut parts = path.split('.');
                 let first = profile.get(parts.next().unwrap());
                 let has = parts.fold(first, |value, part| value?.get(part)).is_some();
-                let is_stated = cannot.iter().any(|gap| gap == path);
+                let ability = path.strip_prefix("events.").unwrap_or(path);
+                let is_stated = cannot.iter().any(|gap| gap == ability);
                 assert!(!(has && is_stated), "{name}: `{path}` stands twice");
                 assert!(
                     has || is_stated || needs_no_word(&profile, path),

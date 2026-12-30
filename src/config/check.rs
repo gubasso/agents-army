@@ -221,7 +221,9 @@ impl Walk<'_> {
         place: &Spanned<DeValue<'_>>,
         value: &toml::Value,
     ) {
-        if self.hides_a_secret(key, line, value) {
+        if holds_a_secret(value) {
+            let wrong = List::line_of_a_secret(line, place.get_ref(), value, self.bytes);
+            self.hide(key, line, wrong);
             self.checked.hides_the_agents = true;
             return;
         }
@@ -238,19 +240,17 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether a value holds a secret, which is a mistake.
-    fn hides_a_secret(&mut self, key: &Key, line: usize, value: &toml::Value) -> bool {
-        let is_secret = holds_a_secret(value);
-        if is_secret {
-            let message = format!("`{key}` holds a secret, and the configuration takes none");
-            self.add(line, message, &format!("remove the secret from `{key}`"));
-            self.keep(key, line, None);
-        }
-        is_secret
+    /// Keep no value of a key with a secret, which is a mistake. `wrong` is the line of the
+    /// secret.
+    fn hide(&mut self, key: &Key, line: usize, wrong: usize) {
+        let message = format!("`{key}` holds a secret, and the configuration takes none");
+        self.add(wrong, message, &format!("remove the secret from `{key}`"));
+        self.keep(key, line, None);
     }
 
     fn value(&mut self, key: &Key, line: usize, setting: &Setting, value: &toml::Value) {
-        if self.hides_a_secret(key, line, value) {
+        if holds_a_secret(value) {
+            self.hide(key, line, line);
             return;
         }
         // The types say what a value is, so each value is read alone with them.
@@ -503,12 +503,12 @@ ranks.captain.edits = true
         let pair = ["--api-key", "0123456789"];
         let entry = "[[agents.list]]\nid = \"a\"\ncommand = [\"a\"]\n";
         for (text, line) in [
-            (format!("{entry}args = [\"--model={token}\"]"), 1),
-            (format!("{entry}args = {pair:?}"), 1),
+            (format!("{entry}args = [\"--model={token}\"]"), 4),
+            (format!("{entry}args = {pair:?}"), 4),
             (format!("agents.default = \"{token}\""), 1),
             (
                 format!("[[agents.list]]\nid = \"a\"\ncommand = [\"a\", \"{token}\"]"),
-                1,
+                3,
             ),
             (format!("run.jobs = \"{token}\""), 1),
         ] {

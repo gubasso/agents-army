@@ -11,6 +11,7 @@ cannot = [
   "tools.menu",
   "waits.permission",
   "status",
+  "interrupted",
 ]
 
 [message]

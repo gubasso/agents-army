@@ -55,6 +55,12 @@ const GAPS: &[Gap] = &[
         "a session that waits at a permission prompt or a dialog does not show as `stuck`",
     ),
     gap("turn_ended", "the state of its sessions shows as `unknown`"),
+    part(
+        "interrupted",
+        "turn_ended",
+        "where it reports no `turn_ended` after Esc either, its session shows as `working` until \
+         its next event",
+    ),
     gap(
         "ended",
         "a session whose agent ended can keep its last state",

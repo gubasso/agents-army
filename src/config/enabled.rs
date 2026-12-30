@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use toml::Spanned;
 use toml::de::DeValue;
 
-use super::check::line_at;
+use super::check::{holds_a_secret, line_at};
 use super::key::nearest;
 use super::profile::is_name;
 use crate::domain::enabled::{Enabled, is_id, is_program};
@@ -49,6 +49,30 @@ impl List {
             list.entry(line, place, value, bytes);
         }
         list
+    }
+
+    /// The line of the first field that holds a secret. `line` is the one of the key.
+    pub fn line_of_a_secret(
+        line: usize,
+        place: &DeValue<'_>,
+        value: &toml::Value,
+        bytes: &[u8],
+    ) -> usize {
+        let entries = place.as_array().into_iter().flatten();
+        let mut entries = entries.zip(value.as_array().into_iter().flatten());
+        let Some((place, value)) = entries.find(|(_, value)| holds_a_secret(value)) else {
+            return line;
+        };
+        let fields = place.get_ref().as_table().into_iter().flatten();
+        let mut fields = fields.map(|(name, _)| name);
+        let field = fields.find(|name| {
+            let value = value.get(name.get_ref().as_ref());
+            value.is_some_and(holds_a_secret)
+        });
+        line_at(
+            bytes,
+            field.map_or_else(|| place.span(), Spanned::span).start,
+        )
     }
 
     fn add(&mut self, line: usize, what: &str, fix: &str) {

@@ -141,7 +141,7 @@ fn a_secret_stops_the_configuration_and_is_never_shown() {
     world.configure(&format!(
         "[run]\njobs = 2\n\n[[agents.list]]\nid = \"claude\"\ncommand = [\"claude\"]\nargs = [\"--key={token}\"]\n"
     ));
-    let place = format!("{}:4", world.path(CONFIG).display());
+    let place = format!("{}:7", world.path(CONFIG).display());
     for words in [
         &["config", "list"][..],
         &["config", "list", "--json"],
