@@ -241,7 +241,7 @@ An event of an earlier process of the session does not count.
 
 #### Scenario: The settings are not installed
 
-- GIVEN an agent whose settings do not call the program
+- GIVEN an agent that takes its rules from a file and its first message from its start command, and whose settings do not call the program
 - WHEN a worker in that agent ends its first turn
 - THEN the stuck item names the agent and the command that prints the settings
 

@@ -43,7 +43,7 @@ When a session writes the story or reads a file of a handoff, the program MUST s
 
 Only a session with a rank starts a handoff. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`.
 
-A session reads and writes only its own handoffs, those of its earlier generations included. For a fresh session of `--new`, `sessions:old-name-starts-empty` says what it reads of the ended one. The user reads each one. Each superior above a session and the general also read the story and the log of its handoff for a restart of the host, because they can close it by `handoff:handoff-closes-with-a-result`. The program refuses each other id, and says whose handoff it is. `agents-army handoff list` names only the handoffs that the caller can read.
+A session reads and writes only its own handoffs, those of its earlier generations included. For a fresh session of `--new`, `sessions:old-name-starts-empty` says what it reads of the ended one. The user reads each one. Each superior above a session and the general also read the story and the log of its handoff for a restart of the host, because they can close it by `handoff:handoff-closes-with-a-result`. They add no line and no file to it. A superior sends its finding as a message, or gives it in the result when it closes the handoff. The program refuses each other id, and says whose handoff it is. `agents-army handoff list` names only the handoffs that the caller can read.
 
 #### Scenario: A session in a sandbox
 
@@ -215,9 +215,9 @@ When a session adds a line to the log of a handoff, the program MUST keep every 
 
 #### Scenario: Three days of work on one problem
 
-- GIVEN a handoff with entries of two sessions
-- WHEN a third session adds its finding
-- THEN the log shows three entries with their sessions and times
+- GIVEN an open handoff of a worker for a restart of the host, with one entry of each of its first two generations
+- WHEN its third generation adds its finding
+- THEN the log shows three entries, each with the name of the session and its time
 
 Verify: `cargo nextest run --test acceptance -E 'test(=handoff::log_only_grows)'`
 
