@@ -308,19 +308,33 @@ pub fn for_an_event(
     if numbers.is_empty() {
         return Default::default();
     }
-    let mut texts = texts(service, people, to, &numbers);
-    if let Some(longest) = profile.longest_answer() {
-        let lengths: Vec<usize> = texts.iter().map(|text| text.chars().count()).collect();
-        let whole = that_fit(&lengths, more, longest);
-        texts.truncate(whole);
-        // The rest waits for the next event.
-        numbers.truncate(whole.max(1));
-        if whole == 0 {
-            texts.extend(start_of(service, people, to, numbers[0], (more, longest)));
-        }
-    }
+    let longest = profile.longest_answer();
+    let texts = texts_up_to(service, people, to, &mut numbers, (more, longest));
     let handed = messages.start(&service.sessions, &numbers);
     handed.map_or_else(Default::default, |handed| (texts, handed))
+}
+
+/// The texts that have a place in one answer of `longest` bytes. The other numbers go,
+/// and their messages wait. A single text that is too long comes as its start.
+fn texts_up_to(
+    service: &Service,
+    people: &People,
+    to: &PartyId,
+    numbers: &mut Vec<u64>,
+    (more, longest): (usize, Option<usize>),
+) -> Vec<String> {
+    let mut texts = texts(service, people, to, numbers);
+    let (Some(longest), Some(first)) = (longest, numbers.first().copied()) else {
+        return texts;
+    };
+    let lengths: Vec<usize> = texts.iter().map(String::len).collect();
+    let whole = that_fit(&lengths, more, longest);
+    texts.truncate(whole);
+    numbers.truncate(whole.max(1));
+    if whole == 0 {
+        texts.extend(start_of(service, people, to, first, (more, longest)));
+    }
+    texts
 }
 
 /// What a receiver gets of each message.

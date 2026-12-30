@@ -50,7 +50,7 @@ impl Status {
 pub const BETWEEN: &str = "\n\n";
 
 /// How many of the first texts one answer holds whole, by the number of their
-/// characters. `more` is the length of a text that follows them. It gives way only
+/// bytes. `more` is the length of a text that follows them. It gives way only
 /// to the first one. The result is 0 where the first text alone is too long.
 pub fn that_fit(texts: &[usize], more: usize, longest: usize) -> usize {
     let mut length = 0;
@@ -245,33 +245,39 @@ impl Message {
     }
 
     /// The start of a text that is too long for one answer. The first line says how
-    /// much is missing, and it stays whole also above `longest` characters.
+    /// much is missing of the text as it is shown, and it stays whole also above
+    /// `longest` bytes.
     pub fn start_of_it(&self, from: &Party, is_the_superior: bool, longest: usize) -> String {
         let (heading, text) = match self.form {
             Form::Bare => (self.first_line().to_owned(), self.body()),
             Form::Message | Form::Whole => (self.heading(from, is_the_superior), self.text.clone()),
         };
-        let all = text.chars().count();
-        let with = |count: usize| {
-            let start: String = text.chars().take(count).collect();
-            let start = if self.form == Form::Bare {
-                start
+        let shown = |text: &str| {
+            if self.form == Form::Bare {
+                text.to_owned()
             } else {
-                self.shown(&start)
-            };
+                self.shown(text)
+            }
+        };
+        let whole = shown(&text).len();
+        // A cut stands only between two characters.
+        let cuts: Vec<usize> = text.char_indices().map(|(place, _)| place).collect();
+        let with = |count: usize| {
+            let end = cuts.get(count).copied().unwrap_or(text.len());
+            let start = shown(&text[..end]);
             format!(
-                "{heading} {} characters are missing at the end. `agents-army message show {}` \
+                "{heading} {} bytes are missing at the end. `agents-army message show {}` \
                  prints the whole text.\n{start}",
-                all - count,
+                whole.saturating_sub(start.len()),
                 self.id(),
             )
         };
         // A mark and a visible form make a text longer, so the program looks for the
         // longest start that has a place.
-        let (mut fits, mut above) = (0, all.min(longest) + 1);
+        let (mut fits, mut above) = (0, cuts.len().min(longest) + 1);
         while above - fits > 1 {
             let middle = usize::midpoint(fits, above);
-            if with(middle).chars().count() <= longest {
+            if with(middle).len() <= longest {
                 fits = middle;
             } else {
                 above = middle;
@@ -435,9 +441,9 @@ mod tests {
                 "[message m42 from captain-shop, captain] ",
             ),
         ] {
-            for longest in [300, 700] {
+            for longest in [300, 1100] {
                 let start = message(form, own).start_of_it(&captain(), false, longest);
-                let length = start.chars().count();
+                let length = start.len();
                 assert!((longest - 9..=longest).contains(&length), "{length}");
                 let (first, rest) = start.split_once('\n').unwrap();
                 assert!(first.contains("`agents-army message show m42`"), "{first}");
@@ -445,14 +451,8 @@ mod tests {
                 let missing: usize = missing.split(' ').next().unwrap().parse().unwrap();
                 let whole = message(form, own).body();
                 assert!(whole.starts_with(rest), "{rest}");
-                let shown = if form == Form::Bare {
-                    rest.to_owned()
-                } else {
-                    rest.replace("> ", "")
-                };
-                let all = if form == Form::Bare { &whole } else { &text };
-                assert_eq!(shown.chars().count() + missing, all.chars().count());
-                assert_eq!(rest.contains("\n> [message m7"), longest == 700);
+                assert_eq!(rest.len() + missing, whole.len());
+                assert_eq!(rest.contains("\n> [message m7"), longest == 1100);
             }
             // The first line stays whole.
             let start = message(form, own).start_of_it(&captain(), false, 1);
@@ -464,7 +464,7 @@ mod tests {
         // A visible form is longer than its character.
         let bells = "\u{7}".repeat(1000);
         let start = message(Form::Whole, &bells).start_of_it(&captain(), false, 1000);
-        assert!((990..=1000).contains(&start.chars().count()), "{start}");
+        assert!((990..=1000).contains(&start.len()), "{start}");
     }
 
     // VERIFIES messages:sender-is-shown

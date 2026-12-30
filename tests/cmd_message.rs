@@ -80,7 +80,7 @@ fn is_delivered(world: &World, line: &str) -> bool {
     one["delivered"].as_bool().unwrap()
 }
 
-/// Install the agent `robin`, which takes `longest` characters of an event.
+/// Install the agent `robin`, which takes `longest` bytes of an event.
 fn install_robin_with_a_limit(world: &World, longest: usize) {
     let robin = AgentProfile::new("robin").way(Way::Event);
     world.install_agent(&robin);
@@ -1139,26 +1139,57 @@ fn a_text_above_the_limit_arrives_as_its_start() {
     world.wait_for_session("aide-robin-a", "state", "idle");
     let aide = world.agent("aide-robin-a");
     robin.wait_until_idle();
-    let context = format!("{} the end of the context", "y".repeat(500));
+    let context = format!("{} the end of the context", "é".repeat(500));
     let ask = ["ask", "Which way?", "--context", &context, "--open"];
     let id = robin.run(&ask).ok().stdout.trim().replace("id=", "");
     let _ = world.user(&["assign", &id, "aide-robin-a"]).ok();
-    let long = format!("{} the end of the answer", "z".repeat(500));
+    let long = format!("{} the end of the answer", "ł".repeat(500));
     let _ = world.user(&["answer", &id, &long]).ok();
     for (agent, start, end) in [
         (&aide, "[message m", "the end of the context"),
         (&robin, "[answer to d", "the end of the answer"),
     ] {
         agent.start_turn("Go on.");
-        let text = agent.wait_for_message("characters are missing");
+        let text = agent.wait_for_message("bytes are missing");
         assert!(text.starts_with(start) && !text.contains(end), "{text}");
-        assert!(text.chars().count() <= 400, "{text}");
+        // The limit counts bytes, and the cut stands between two characters.
+        assert!((390..=400).contains(&text.len()), "{text}");
         let (first, _) = text.split_once('\n').unwrap();
         let command = first.split("agents-army message show ").nth(1).unwrap();
         let number = command.split('`').next().unwrap();
         // The command that the first line names prints the rest.
         let _ = agent.run(&["message", "show", number]).ok().says(end);
     }
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn a_cut_text_tells_how_many_bytes_are_missing() {
+    let world = World::new();
+    install_robin_with_a_limit(&world, 400);
+    let shop = world.project("shop");
+    let words = ["open", "worker", "--name", "robin", "--agent", "robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_session("robin", "state", "idle");
+    let robin = world.agent("robin");
+    // Only one of these two has the end of a character at the limit.
+    let mut sizes = Vec::new();
+    for start in ["é", "aé"] {
+        let long = format!("{start}{}", "é".repeat(500));
+        send(&world, "robin", &long);
+        robin.start_turn("Go on.");
+        let text = robin.wait_for_message(&format!("\n> {start}"));
+        robin.end_turn();
+        let (first, shown) = text.split_once('\n').unwrap();
+        let mut missing = first.split(' ').rev().skip_while(|word| *word != "bytes");
+        let missing: usize = missing.nth(1).unwrap().parse().unwrap();
+        let whole = format!("> {long}");
+        assert!(whole.starts_with(shown), "{text}");
+        assert_eq!(shown.len() + missing, whole.len(), "{text}");
+        sizes.push(text.len());
+    }
+    sizes.sort_unstable();
+    assert_eq!(sizes, [399, 400]);
 }
 
 // VERIFIES questions:reminder-is-short
@@ -1174,7 +1205,7 @@ fn the_start_of_a_text_leaves_a_place_for_the_reminder() {
     let _ = robin.ask("Which way?");
     send(&world, "robin", &"z".repeat(1000));
     robin.start_turn("Go on.");
-    let text = robin.wait_for_message("characters are missing");
+    let text = robin.wait_for_message("bytes are missing");
     assert!(text.contains("1 item waits"), "{text}");
-    assert!(text.chars().count() <= 400, "{text}");
+    assert!(text.len() <= 400, "{text}");
 }

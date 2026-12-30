@@ -100,10 +100,9 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
         && !service.messages.is_a_text_of_the_program(to, report);
     let reminder = shows_the_reminder.then(|| reminder(pending::count(service, people, to)));
     let reminder = reminder.flatten();
-    let length = |text: &String| text.chars().count();
-    let more = reminder.as_ref().map_or(0, length);
+    let more = reminder.as_ref().map_or(0, String::len);
     let (mut texts, handed) = messages::for_an_event(service, people, to, &profile, event, more);
-    let whole: usize = texts.iter().map(|text| length(text) + BETWEEN.len()).sum();
+    let whole: usize = texts.iter().map(|text| text.len() + BETWEEN.len()).sum();
     // The next input of the user shows it again.
     let has_place = |_: &String| {
         let longest = profile.longest_answer();

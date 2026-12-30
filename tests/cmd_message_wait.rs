@@ -439,6 +439,28 @@ fn a_text_in_a_turn_waits_where_the_end_of_the_turn_carries_none() {
     assert!(woken.stdout.contains("The part is there."), "{woken}");
 }
 
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+fn the_command_prints_no_more_than_the_agent_takes() {
+    let (world, agent) = world_with(|profile| {
+        let own = "when_idle = \"wait\"\n";
+        assert!(profile.contains(own), "{profile}");
+        profile.replace(own, &format!("{own}longest = 400\n"))
+    });
+    let long = format!("{} the end", "é".repeat(500));
+    let _ = world.user(&["message", "one", &long]).ok();
+    let _ = world.user(&["message", "one", "The next part."]).ok();
+    let words = ["message", "wait", "--exit-code", "2"];
+    let text = agent.run(&words).ends_with(2).stdout;
+    assert!((390..=400).contains(&text.len()), "{text}");
+    assert!(text.contains("bytes are missing"), "{text}");
+    assert!(
+        !text.contains("the end\n") && !text.contains("The next part."),
+        "{text}"
+    );
+    assert_eq!(delivered(&world), [true, false]);
+}
+
 // VERIFIES messages:message-arrives-once
 #[test]
 fn a_command_that_prints_nothing_in_time_loses_no_text() {

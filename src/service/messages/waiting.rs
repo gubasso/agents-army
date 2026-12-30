@@ -7,7 +7,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::{Instant, timeout_at};
 
-use super::{End, Handed, Messages, texts};
+use super::{End, Handed, Messages, texts_up_to};
+use crate::config::profile::{self, agent::Agent};
+use crate::domain::message::BETWEEN;
 use crate::domain::party::PartyId;
 use crate::domain::process::ProcessId;
 use crate::domain::session::{Session, SessionId, State};
@@ -158,17 +160,25 @@ impl<'a> Waiting<'a> {
         {
             return None;
         }
-        let numbers = messages.waiting(&self.party);
+        let mut numbers = messages.waiting(&self.party);
         if numbers.is_empty() {
             return None;
         }
         let people = People::look(self.service)
             .map_err(|error| tracing::error!("a message waits: {error}"))
             .ok()?;
-        let texts = texts(self.service, &people, &self.party, &numbers);
+        // The agent takes no more from this output than from the answer to an event. The
+        // rest waits for the next one.
+        let profile = profile::load::<Agent>(&self.service.folders, &session.profile);
+        let longest = profile
+            .and_then(|loaded| loaded.content.ok())
+            .and_then(|profile| profile.longest_answer())
+            .map(|longest| longest.saturating_sub(1));
+        let size = (0, longest);
+        let texts = texts_up_to(self.service, &people, &self.party, &mut numbers, size);
         let handed = messages.start(&self.service.sessions, &numbers)?;
         set_the_turn(self.service, self.id, true);
-        Some(Look::Text(texts.join("\n\n") + "\n", handed))
+        Some(Look::Text(texts.join(BETWEEN) + "\n", handed))
     }
 
     async fn give(&self, stream: &mut BufReader<UnixStream>, text: String, handed: &Handed) {

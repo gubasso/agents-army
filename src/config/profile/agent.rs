@@ -212,7 +212,7 @@ impl Agent {
         Some(fill_json(answer, ("message", text)))
     }
 
-    /// How many characters the agent takes whole from the answer to an event, or
+    /// How many bytes the agent takes whole from the answer to an event, or
     /// `None` where the profile knows no limit.
     pub const fn longest_answer(&self) -> Option<usize> {
         self.message.longest
