@@ -451,9 +451,10 @@ fn a_session_with_no_way_reads_each_message_itself() {
         .ok()
         .says(says);
     // No event carries it, and also no command that waits.
-    let wait = robin.start(&["message", "wait"], "");
     robin.start_turn("Go on.");
     robin.end_turn();
+    // The start of a turn ends each command that waits.
+    let wait = robin.start(&["message", "wait"], "");
     never_within(A_MOMENT, "the message", || {
         (count(&robin, "The heron.") > 0 || wait.ended()).then_some(())
     });
