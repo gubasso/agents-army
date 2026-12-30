@@ -16,7 +16,7 @@ use std::thread;
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, Timespec, Timestamps, mknodat, utimensat};
 use serde_json::{Value, json};
-use support::{Agent, Output, UserCommand, World, wait_for};
+use support::{Agent, AgentProfile, Output, UserCommand, World, wait_for};
 
 /// The remote control of one kitty, which the test answers.
 struct Remote {
@@ -629,13 +629,15 @@ fn an_agent_that_the_service_saw_stays_an_agent() {
     let shop = world.project("shop");
     let input = world.path("~/input");
     mknodat(CWD, &input, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
-    let session = world.open("one", "worker", &shop.dir);
-    let file = "~/.config/agents-army/agents/claude.toml";
-    let right = world.read(file);
-    let other = right.replace("process = [\"claude\"]", "process = [\"no-such-agent\"]");
-    assert_ne!(other, right);
-    world.write(file, &other);
-    is_refused(&session, &["env", "-u", "AGENTS_ARMY_SOCKET"]);
+    // No shipped profile names this program.
+    let file = "~/.config/agents-army/agents/robin.toml";
+    let of = |program: &str| AgentProfile::new("robin").process(&[program]).toml();
+    world.install_agent_program("heron");
+    world.write(file, &of("heron"));
+    let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
+    let _ = world.unknown_session(&shop.dir);
+    world.write(file, &of("no-such-agent"));
+    is_refused(&agent, &["env", "-u", "AGENTS_ARMY_SOCKET"]);
     is_accepted(&world);
 }
 
