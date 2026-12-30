@@ -1247,16 +1247,18 @@ fn a_failure_from_the_menu_is_seen() {
         "{first}"
     );
     assert_eq!(first["session"], Value::Null);
+    assert_eq!(first["last"], first["since"]);
     let shown = one_notification(&desktop, &["agents-army", "run.jobs"]);
     let last = error.stderr.trim_end().lines().last().unwrap();
     assert_eq!(log_lines(&world, last).len(), 1, "{error}");
 
-    // The same failure again shows the notification again, and no second item.
+    // The same failure again shows the notification again, and no second item. The
+    // times have seconds, so one passes before it.
     desktop.close(shown.id);
-    never_within(A_MOMENT, "notification", || desktop.shown().pop());
+    never_within(ONE_SECOND * 2, "notification", || desktop.shown().pop());
     let _ = fails();
     let _ = one_notification(&desktop, &["run.jobs"]);
-    assert_eq!(one_failure(&world), first);
+    came_again(&world, &first);
     assert_eq!(log_lines(&world, last).len(), 2);
 
     // Another failure is another item, and both names are in one notification.
@@ -1269,10 +1271,11 @@ fn a_failure_from_the_menu_is_seen() {
     assert_eq!(world.pending().len(), 2);
     let _ = one_notification(&desktop, &["run.jobs", "focus", "worker-nobody"]);
     end_the_item(&world, &second, &["focus", "worker-nobody"]);
-    assert_eq!(one_failure(&world), first);
+    came_again(&world, &first);
 
     // After its end, the same failure is a new item.
-    end_the_item(&world, &first, &["run.jobs"]);
+    let texts = ["run.jobs", "First time: ", "Last time: "];
+    end_the_item(&world, &first, &texts);
     wait_for("desktop with no notification", || {
         desktop.shown().is_empty().then_some(())
     });
@@ -1280,6 +1283,60 @@ fn a_failure_from_the_menu_is_seen() {
     let third = one_failure(&world);
     assert!(third["id"] != first["id"] && third["id"] != second["id"]);
     let _ = one_notification(&desktop, &["run.jobs"]);
+}
+
+/// The item of an earlier failure is still the only one, and shows a later time.
+#[track_caller]
+fn came_again(world: &World, first: &Value) {
+    let again = wait_for("later time", || {
+        let item = one_failure(world);
+        (item["last"] != first["last"]).then_some(item)
+    });
+    for field in ["id", "title", "session", "since"] {
+        assert_eq!(again[field], first[field], "{again}");
+    }
+    times::is_utc(&again["last"]);
+    assert!(again["last"].as_str() > again["since"].as_str(), "{again}");
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_hook_that_fails_again_is_one_item() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let fails = || {
+        let event = worker.run_with_stdin(&["event", "turn_ended"], "{ no JSON");
+        let event = event.ok();
+        assert!(!event.stderr.is_empty(), "{event}");
+        assert!(event.stdout.is_empty(), "{event}");
+    };
+    fails();
+    let first = one_failure(&world);
+    assert_eq!(first["session"], "worker-login");
+    let shown = one_notification(&desktop, &["worker-login"]);
+    desktop.close(shown.id);
+    never_within(ONE_SECOND * 2, "notification", || desktop.shown().pop());
+
+    // Nobody chose this command, so its notification stays away.
+    fails();
+    came_again(&world, &first);
+    never_within(ONE_SECOND, "notification", || desktop.shown().pop());
+    let texts = ["worker-login", "First time: ", "Last time: "];
+    end_the_item(&world, &first, &texts);
+
+    let _ = worker.run_with_stdin(&["event", "swim"], "{}").ok();
+    let second = one_failure(&world);
+    assert_eq!(second["session"], "worker-login");
+    assert_ne!(second["id"], first["id"]);
+    end_the_item(&world, &second, &["worker-login"]);
+
+    // The id of another conversation is no failure.
+    let other = "{ \"hook\": \"on_stop\", \"session_id\": \"another\" }";
+    let _ = worker.run_with_stdin(&["event", "turn_ended"], other).ok();
+    never_within(ONE_SECOND, "item", || world.pending().pop());
 }
 
 // VERIFIES program:failure-without-a-screen-is-seen

@@ -15,6 +15,7 @@ use crate::handoff::ready;
 use crate::support::{
     Agent, AgentProfile, BROWSER, Pty, WIDE, Wait, Way, World, never_within, wait_for, wait_up_to,
 };
+use crate::times;
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -170,6 +171,8 @@ fn one_place_for_everything() {
         assert_eq!(item["session"], session);
         assert_eq!(item.get("mark"), Some(&Value::Null), "{item:#}");
         assert!(is_a_time(&item["since"]), "{item:#}");
+        // Only a failure can come again.
+        assert_eq!(item.get("last"), Some(&Value::Null), "{item:#}");
         let number = id_of(item).strip_prefix(letter).unwrap_or_default();
         assert!(number.parse::<u32>().is_ok(), "{item:#}");
     }
@@ -226,7 +229,9 @@ fn a_number_is_used_once() {
         world.terminal.tab_of("captain-shop").main().keys("y");
         gone(&w);
         let d = captain.ask("Which door?");
-        let _ = captain.run(&["close", &d]).ok();
+        let _ = captain
+            .run(&["close", &d, "--result", "The left one."])
+            .ok();
         gone(&d);
         let s = captain.send_script("push-it", &["true"]);
         for verb in ["withdraw", "done"] {
@@ -770,10 +775,11 @@ fn edit_can_be_the_answer() {
         (box_of(&world, &id) != "drafts").then_some(())
     });
     confirm(&inbox);
-    let news = captain.wait_for_message("Take the big hammer.");
+    let news = times::without_the_time(&captain.wait_for_message("Take the big hammer."));
     assert!(news.contains("a boat to the lake"), "{news}");
     assert!(news.contains(&id), "{news}");
-    let first = format!("[answer to {id} from the user]\nquestion: Which roof?\nanswer: edited\n");
+    let first =
+        format!("[answer to {id} from the user]\nquestion:\n> Which roof?\nanswer: edited\n> ");
     assert!(news.contains(&first), "{news}");
     // Nothing else of the item is in the difference.
     assert!(!news.contains("The house has a flat top."), "{news}");
@@ -802,7 +808,7 @@ fn edit_can_be_the_answer() {
     let id = output.stdout.trim().trim_start_matches("id=").to_owned();
     let inbox = open_item(&world, &id, "Which name?");
     answer(&inbox, "The heron");
-    let _ = captain.wait_for_message("answer: The heron");
+    let _ = captain.wait_for_message("answer:\n> The heron");
     wait_for_the_box(&world, &id, "sent");
 }
 
@@ -962,7 +968,7 @@ fn history_is_kept() {
 #[test]
 fn go_to_a_stuck_session() {
     let world = World::new();
-    world.install_agent(&AgentProfile::new("claude").way(Way::EventOrTerminal));
+    world.install_agent(&AgentProfile::new("claude").way(Way::EventOrCommand));
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);

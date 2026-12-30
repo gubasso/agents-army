@@ -1136,7 +1136,6 @@ fn options_show_what_exists() {
         "places.ranks.<rank>",
         "places.sessions.<session>",
         "ranks.<rank>.agent",
-        "ranks.<rank>.args",
         "ranks.<rank>.quiet",
         "scripts.checks.\"<id>\"",
     ] {
@@ -1235,7 +1234,8 @@ fn secret_is_no_value() {
     let token = ["ghp", "_", "x7Kq2ZtV9mWc4RbN8sLd3HfJ6gPy1TaE5uQo"].concat();
     let above = "\n".repeat(36);
     world.configure(&format!(
-        "{above}[ranks.worker]\nargs = [\"--model={token}\"]\n"
+        "{above}[agents]\nlist = [{{ id = \"claude\", command = [\"claude\"], \
+         args = [\"--model={token}\"] }}]\n"
     ));
     let file = world.path(CONFIG);
 
@@ -1244,9 +1244,9 @@ fn secret_is_no_value() {
         .ends_with(78)
         .never_says(&token);
     names_the_line(&doctor, &file, 38);
-    let shown = lines_of(&doctor, "ranks.worker.args");
+    let shown = lines_of(&doctor, "agents.list");
     assert_eq!(shown.len(), 1, "{doctor}");
-    assert!(shown[0].ends_with("ranks.worker.args=<set>"), "{doctor}");
+    assert!(shown[0].ends_with("agents.list=<set>"), "{doctor}");
 
     let json = world
         .user(&["doctor", "config", "--json"])
@@ -1254,7 +1254,7 @@ fn secret_is_no_value() {
         .never_says(&token);
     let hidden = settings(&json)
         .into_iter()
-        .find(|setting| setting["key"] == "ranks.worker.args")
+        .find(|setting| setting["key"] == "agents.list")
         .unwrap();
     assert_eq!(hidden["secret"], true);
     assert_eq!(hidden["value"], Value::Null);
@@ -1264,7 +1264,7 @@ fn secret_is_no_value() {
     for words in [
         &["config", "list"][..],
         &["config", "list", "--json"],
-        &["config", "get", "ranks.worker.args", "--all-levels"],
+        &["config", "get", "agents.list", "--all-levels"],
         &["open", "worker", "--new", "--name", "late"],
     ] {
         let _ = world

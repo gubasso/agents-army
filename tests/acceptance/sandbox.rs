@@ -1,12 +1,12 @@
 //! The rules of `docs/specs/SPEC-sandbox.md`.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::support::{Agent, Output, Service, World, wait_for};
+use crate::support::{Agent, AgentProfile, BRIEF, Output, Service, World, wait_for};
 
 const PYTHON_FOLDER: &str = "~/.local/share/agents-army/python";
 
@@ -153,8 +153,8 @@ fn needs_are_few_and_printed() {
     for need in needs {
         assert!(!need["why"].as_str().unwrap().is_empty(), "{need}");
         assert!(need["write"].is_boolean(), "{need}");
-        if need["only_for"] == "agent-plugin" {
-            is_a_plugin_to_read(&world, need);
+        if need["only_for"] == "agent-plugin" || need["only_for"] == "agent-rules" {
+            is_a_folder_to_read(&world, need);
             continue;
         }
         let for_python = need["only_for"] == "python-scripts";
@@ -220,17 +220,69 @@ fn needs_are_few_and_printed() {
     plugins.retain(|need| need["only_for"] == "agent-plugin");
     assert!(!plugins.is_empty(), "{needs}");
     for need in &plugins {
-        is_a_plugin_to_read(&world, need);
+        is_a_folder_to_read(&world, need);
     }
 }
 
 /// A session reads its plugin in the state of the program, and changes nothing.
 #[track_caller]
-fn is_a_plugin_to_read(world: &World, need: &Value) {
+fn is_a_folder_to_read(world: &World, need: &Value) {
     let path = Path::new(need["value"].as_str().unwrap());
     assert_eq!(need["kind"], "folder", "{need}");
     assert_eq!(need["write"], false, "{need}");
     assert!(path.starts_with(world.state_dir()), "{need}");
+}
+
+// VERIFIES sandbox:needs-are-few-and-printed
+#[test]
+fn rules_in_a_file_are_a_need() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = [
+        "open",
+        "worker",
+        &dir,
+        "--new",
+        "--name",
+        "worker-hook",
+        "--agent",
+        "robin",
+        "--brief",
+        "-",
+    ];
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let worker = world.agent("worker-hook");
+    let of_the_rules = |agent: &Agent| {
+        let needs = agent.run(&["sandbox", "needs", "--json"]).ok().json();
+        let mut needs = needs["needs"].as_array().unwrap().clone();
+        needs.retain(|need| need["only_for"] == "agent-rules");
+        needs
+    };
+    // The hook of the agent brings the rules, so it needs no file.
+    assert!(of_the_rules(&worker).is_empty());
+
+    let needs = of_the_rules(&captain);
+    let [need] = needs.as_slice() else {
+        panic!("not one need: {needs:?}");
+    };
+    is_a_folder_to_read(&world, need);
+    let words = captain.argv().iter();
+    let mut files = words.filter_map(|word| word.strip_prefix("--rules="));
+    let file = Path::new(files.next().unwrap());
+    let folder = Path::new(need["value"].as_str().unwrap());
+    assert_eq!(file.parent(), Some(folder));
+    assert!(!captain.rules().is_empty());
+    let mode = fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "others can use {}", file.display());
+
+    // Nothing of the rules stays after the retirement.
+    let _ = world.user(&["retire", "worker-hook", "--now"]).ok();
+    let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
+    assert!(!file.exists(), "{}", file.display());
 }
 
 // VERIFIES sandbox:folders-exist-before-the-start
@@ -325,8 +377,17 @@ fn sandbox_is_checked_from_inside() {
     let socket = format!("--write={socket_dir}");
     let own = format!("--write={scratch}");
     let environment = format!("--open={python}");
+    let rules = format!("--open={}", folder_of_the_rules(&worker).display());
     // A sandbox that opens each need, and nothing else.
-    let right = [&runtime, &data, &whole_state, &socket, &own, &environment];
+    let right = [
+        &runtime,
+        &data,
+        &whole_state,
+        &socket,
+        &own,
+        &environment,
+        &rules,
+    ];
     let without = |closed: &[&String]| -> Vec<&String> {
         let options = right.iter().copied();
         options.filter(|option| !closed.contains(option)).collect()
@@ -388,4 +449,44 @@ fn sandbox_is_checked_from_inside() {
     let checks = outside["checks"].as_array().unwrap();
     let skipped = checks.iter().any(|check| check["result"] == "skipped");
     assert!(skipped, "{outside}");
+}
+
+/// The folder of the file from which an agent takes its rules.
+#[track_caller]
+fn folder_of_the_rules(agent: &Agent) -> PathBuf {
+    let mut words = agent.argv().iter();
+    let file = words
+        .find_map(|word| word.strip_prefix("--rules="))
+        .unwrap();
+    Path::new(file).parent().unwrap().to_owned()
+}
+
+// VERIFIES sandbox:sandbox-is-checked-from-inside
+#[test]
+fn closed_rules_fail_only_for_an_agent_that_reads_them() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin);
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = ["open", "worker", &dir, "--new", "--name", "worker-hook"];
+    let words = [&words[..], &["--agent", "robin", "--brief", "-"]].concat();
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let worker = world.agent("worker-hook");
+
+    let folder = folder_of_the_rules(&captain).display().to_string();
+    let close = format!("--close={folder}");
+    let words = ["cage", &close, "--", "agents-army", "doctor", "sandbox"];
+    let words = [&words[..], &["--json"]].concat();
+    for (agent, code, result) in [(&captain, 1, "failed"), (&worker, 0, "note")] {
+        let output = agent.run_program(&words).ends_with(code);
+        let checks = output.json();
+        let checks = checks["checks"].as_array().unwrap();
+        let named = checks.iter().any(|check| {
+            check["result"] == result && check["text"].as_str().unwrap().contains(&folder)
+        });
+        assert!(named, "no `{result}` with {folder} in {output}");
+    }
 }

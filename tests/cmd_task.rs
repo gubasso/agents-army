@@ -130,7 +130,7 @@ fn the_list_has_the_domains_first_and_then_the_tasks_by_status() {
     let text = captain.run(&["task", "list"]).ok();
     let lines: Vec<&str> = text.stdout.lines().collect();
     assert_eq!(lines[0], "search\tThe index and the words.\t1");
-    assert_eq!(lines[1], "checkout\tThe cart. The order mail.\t2");
+    assert_eq!(lines[1], "checkout\tThe cart.\\nThe order mail.\\n\t2");
     assert_eq!(lines.len(), 9, "{text}");
     let blocked = "todo\tsend-it\t-\t-\tcut-it (cut), draw-it\tThe part send-it.";
     assert_eq!(lines[4], blocked);
@@ -1928,4 +1928,132 @@ fn a_message_of_the_program_waits_for_its_number() {
     assert_eq!(news_of(&captain, "north").len(), 1);
     let last: u64 = fs::read_to_string(&counter).unwrap().parse().unwrap();
     assert_eq!(last, count + 3);
+}
+
+// VERIFIES messages:sender-is-shown
+#[test]
+fn a_text_inside_a_line_of_a_list_has_no_mark() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = write(
+        &world,
+        "captain-shop",
+        "version: 1\ndomains:\n  - id: cart\n    summary: \"One\\nTwo\\r\\u2028\\U000E0001\"\n\
+         tracks: []\ntasks:\n  - id: draw-it\n    summary: \"> A\\u202Eb\\u200Dc\"\n    \
+         order: \"x\"\n    done_when: \"x\"\n    domain: cart\n    status: todo\n    depends_on: []\n    \
+         touches: []\n",
+    );
+    let list = captain.run(&["task", "list"]).ok().stdout;
+    let lines: Vec<&str> = list.lines().collect();
+    let summary = "cart\tOne\\nTwo\\r\\u2028\\U000e0001\t1";
+    assert_eq!(lines[0], summary);
+    let own = "> A\\u202eb\u{200d}c";
+    assert!(lines[1].ends_with(&format!("\t{own}")), "{list}");
+    assert_eq!(lines.len(), 2, "{list}");
+    let ready = captain.run(&["task", "ready"]).ok().stdout;
+    assert!(ready.lines().any(|line| line.contains(own)), "{ready}");
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+fn a_long_text_of_a_task_comes_from_stdin() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let text = "First.\nThen \"this\".\n";
+    let fields = [
+        ("--order", "order"),
+        ("--done-when", "done_when"),
+        ("--note", "note"),
+    ];
+    for (place, (option, field)) in fields.into_iter().enumerate() {
+        let id = format!("part-{}", ["a", "b", "c"][place]);
+        let mut add = vec!["task", "add", &id, "--summary", "x"];
+        let mut edit = vec!["task", "edit", &id];
+        for (other, _) in fields {
+            let value = if other == option { "-" } else { "x" };
+            add.extend([other, value]);
+            edit.extend([other, value]);
+        }
+        let _ = captain.run_with_stdin(&add, text).ok();
+        assert_eq!(listed(&captain, &id)[field], text);
+        let _ = captain.run_with_stdin(&edit, "Other.").ok();
+        assert_eq!(listed(&captain, &id)[field], "Other.");
+        // Stdin holds one text, and an empty one takes no field away.
+        let shown = captain.run_with_stdin(&edit, "").ends_with(2);
+        let _ = shown.error_says(option);
+        assert_eq!(listed(&captain, &id)[field], "Other.");
+    }
+    for (one, two) in [
+        ("--order", "--done-when"),
+        ("--order", "--note"),
+        ("--done-when", "--note"),
+    ] {
+        let edit = ["task", "edit", "part-a", one, "-", two, "-"];
+        let shown = captain.run_with_stdin(&edit, "Both.").ends_with(2);
+        let _ = shown.error_says(one).error_says(two);
+        let mut add = vec![
+            "task",
+            "add",
+            "part-d",
+            "--summary",
+            "x",
+            one,
+            "-",
+            two,
+            "-",
+        ];
+        for (other, _) in fields {
+            if other != one && other != two {
+                add.extend([other, "x"]);
+            }
+        }
+        let _ = captain.run_with_stdin(&add, "Both.").ends_with(2);
+    }
+    assert_eq!(listed(&captain, "part-a")["note"], "x");
+    let all = captain.run(&["task", "list", "--json"]).ok().json();
+    assert_eq!(ids(&all), ["part-a", "part-b", "part-c"]);
+}
+
+// VERIFIES program:help-is-at-every-level
+#[test]
+fn the_help_names_each_text_that_other_sessions_can_see() {
+    let world = World::new();
+    let help = |words: &[&str]| {
+        let words = [words, &["--help"]].concat();
+        let help = world.user(&words).ok().stdout;
+        help.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    for (words, count) in [
+        (&["message"][..], 1),
+        (&["ask"], 4),
+        (&["answer"], 1),
+        (&["open"], 1),
+        (&["task", "add"], 5),
+        (&["task", "edit"], 5),
+        (&["domain", "add"], 1),
+        (&["domain", "edit"], 1),
+        (&["track", "add"], 1),
+        (&["track", "edit"], 1),
+    ] {
+        let help = help(words);
+        assert_eq!(
+            help.to_lowercase()
+                .matches("other sessions can see")
+                .count(),
+            count,
+            "{help}"
+        );
+    }
+    let add = help(&["task", "add"]);
+    let (_, end) = add.split_once("Stdin holds one text").unwrap();
+    for part in ["`--order`", "`--done-when`", "`--note`", "the summary"] {
+        assert!(end.contains(part), "no {part} in {end}");
+    }
+    let ask = help(&["ask"]);
+    let (_, end) = ask
+        .split_once("Only the context can come from stdin")
+        .unwrap();
+    assert!(end.contains("the question and each option"), "{end}");
 }

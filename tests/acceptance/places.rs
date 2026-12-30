@@ -859,6 +859,30 @@ fn any_terminal_works() {
     assert!(world.terminal.windows().is_empty());
 }
 
+// VERIFIES places:any-terminal-works
+#[test]
+fn a_host_with_no_systemd_opens_only_here() {
+    let world = World::before_setup();
+    world.without_systemd();
+    let mut service = world.command(&["service", "run"]).start();
+    let shop = world.project("shop");
+
+    let output = world.user_in(&shop.dir, &["open", "captain"]).ends_with(1);
+    let output = output.error_says("systemd").error_says("--here");
+    let profile = output.stderr.contains("lark") || output.stderr.contains("places.terminal");
+    assert!(!profile, "{output}");
+    assert!(world.agents().is_empty());
+    assert!(world.terminal.windows().is_empty());
+    assert!(world.session_names().is_empty());
+
+    let terminal = type_in(&world, &shop.dir, &["open", "captain", "--here"]);
+    let captain = world.agent_on(&terminal);
+    assert_eq!(captain.session(), Some("captain-shop"));
+    world.wait_for_session("captain-shop", "state", "idle");
+    assert!(world.terminal.windows().is_empty());
+    assert!(service.runs());
+}
+
 // VERIFIES places:profile-adds-a-terminal
 #[test]
 fn profile_adds_a_terminal() {
@@ -872,7 +896,7 @@ fn profile_adds_a_terminal() {
                 "terminals",
                 terminal,
                 "lark",
-                &["list", "open", "focus", "close", "screen", "type"][..],
+                &["list", "open", "focus", "close", "screen"][..],
             ),
             (
                 "desktops",

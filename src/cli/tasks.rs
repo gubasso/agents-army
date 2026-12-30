@@ -83,7 +83,10 @@ pub struct ChangedOwnerArgs {
 Exit codes:
   0  the task is in the file
   1  the command was refused or failed, or the task file holds a problem
-  2  wrong use, or the caller owns no task file and named no owner")]
+  2  wrong use, or the caller owns no task file and named no owner
+
+Stdin holds one text, so one of `--order`, `--done-when`, and `--note` can be `-`. Other
+sessions can see the summary, and each of the other two, while the command runs.")]
 pub struct AddTaskArgs {
     /// The new id, in lowercase words with dashes.
     #[arg(value_parser = id)]
@@ -94,10 +97,11 @@ pub struct AddTaskArgs {
     /// The domain of the task. By default, it is the one of its track.
     #[arg(long, value_name = "ID", value_parser = id)]
     pub domain: Option<String>,
-    /// What the task is, in one line.
+    /// What the task is, in one line. Other sessions can see it while the command runs.
     #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
     pub summary: String,
-    /// What the worker does, or `-` for stdin.
+    /// What the worker does, or `-` for stdin. Other sessions can see an argument while
+    /// the command runs.
     #[arg(
         long,
         value_name = "TEXT",
@@ -105,7 +109,8 @@ pub struct AddTaskArgs {
         allow_hyphen_values = true
     )]
     pub order: String,
-    /// The condition that you check at the end.
+    /// The condition that you check at the end, or `-` for stdin. Other sessions can see
+    /// an argument while the command runs.
     #[arg(
         long,
         value_name = "TEXT",
@@ -130,7 +135,8 @@ pub struct AddTaskArgs {
     /// The branch of the task. By default, it is the one of its track.
     #[arg(long, value_name = "NAME", value_parser = NonEmptyStringValueParser::new())]
     pub branch: Option<String>,
-    /// How to handle the task.
+    /// How to handle the task, or `-` for stdin. Other sessions can see an argument
+    /// while the command runs.
     #[arg(
         long,
         value_name = "TEXT",
@@ -147,7 +153,10 @@ pub struct AddTaskArgs {
 Exit codes:
   0  the task has the new values
   1  the command was refused or failed, or the task file holds a problem
-  2  wrong use, or the caller owns no task file and named no owner")]
+  2  wrong use, or the caller owns no task file and named no owner
+
+Stdin holds one text, so one of `--order`, `--done-when`, and `--note` can be `-`. Other
+sessions can see each other text while the command runs.")]
 pub struct EditTaskArgs {
     /// The id of the task.
     #[arg(value_parser = id)]
@@ -159,10 +168,11 @@ pub struct EditTaskArgs {
     /// track counts.
     #[arg(long, value_name = "ID", value_parser = id_or_nothing)]
     pub domain: Option<String>,
-    /// What the task is, in one line.
+    /// What the task is, in one line. Other sessions can see it while the command runs.
     #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
     pub summary: Option<String>,
-    /// What the worker does, or `-` for stdin.
+    /// What the worker does, or `-` for stdin. Other sessions can see an argument while
+    /// the command runs.
     #[arg(
         long,
         value_name = "TEXT",
@@ -170,7 +180,8 @@ pub struct EditTaskArgs {
         allow_hyphen_values = true
     )]
     pub order: Option<String>,
-    /// The condition that you check at the end.
+    /// The condition that you check at the end, or `-` for stdin. Other sessions can see
+    /// an argument while the command runs.
     #[arg(
         long,
         value_name = "TEXT",
@@ -196,7 +207,8 @@ pub struct EditTaskArgs {
     /// The branch of the task. An empty value takes it away.
     #[arg(long, value_name = "NAME")]
     pub branch: Option<String>,
-    /// How to handle the task. An empty value takes it away.
+    /// How to handle the task, or `-` for stdin. An empty value takes it away. Other
+    /// sessions can see an argument while the command runs.
     #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     pub note: Option<String>,
     #[command(flatten)]

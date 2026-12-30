@@ -1,5 +1,8 @@
 //! The fake agent against the contract of an agent profile.
 
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+
 use serde_json::{Value, json};
 
 use crate::support::{Agent, AgentProfile, Doing, Pty, Wait, Way, World, wait_for};
@@ -120,6 +123,54 @@ fn a_queued_message_starts_a_turn_or_joins_the_one_that_runs() {
     assert_eq!((agent.doing(), agent.turns()), (Doing::Working, 2));
     agent.end_turn();
     assert_eq!((agent.doing(), agent.turns()), (Doing::Idle, 3));
+}
+
+#[test]
+fn an_agent_reads_the_message_of_a_notice() {
+    let world = World::new();
+    world.install_shell_program(
+        "agents-army",
+        "[ \"$1 $2\" = 'message show' ] || exit 0\n\
+         [ \"$3\" != m9 ] || exit 1\necho \"[message $3 from user]\"\necho '> It rains.'\n",
+    );
+    let notice = |id: &str| {
+        format!(
+            "[message {id} from user, not shown yet]\n\
+             Read it with `agents-army message show {id}`."
+        )
+    };
+    let (_terminal, agent) = start(&world, &notice("m1"));
+    assert_eq!(agent.first_message(), "[message m1 from user]\n> It rains.");
+    assert_eq!(agent.notices(), [notice("m1")]);
+    // Two notices can come as one text, and a message can be refused.
+    let two = [notice("m2"), notice("m9"), notice("m3")].join("\n");
+    queue(&world, &agent, &two);
+    let _ = agent.wait_for_message("[message m3 from user]");
+    assert_eq!(agent.messages().len(), 3);
+    assert_eq!(agent.notices().len(), 2);
+
+    // A text that only looks like one is a text, and so is one of the user.
+    queue(
+        &world,
+        &agent,
+        "[message m4 from user, not shown yet]\n> Read it.",
+    );
+    let _ = agent.wait_for_message("> Read it.");
+    agent.start_turn(&notice("m5"));
+    agent.end_turn();
+    agent.leaves_notices(true);
+    queue(&world, &agent, &notice("m6"));
+    wait_for("third notice", || {
+        (agent.notices().len() == 3).then_some(())
+    });
+    agent.wait_until_idle();
+    assert_eq!(agent.messages().len(), 4);
+
+    world.leaves_notices_from_the_start("claude");
+    let (_terminal, agent) = start(&world, &notice("m7"));
+    agent.wait_until_idle();
+    assert_eq!(agent.notices(), [notice("m7")]);
+    assert!(agent.messages().is_empty());
 }
 
 #[test]
@@ -521,4 +572,78 @@ fn a_command_in_the_background_wakes_the_agent_up() {
     crate::support::never_within(std::time::Duration::from_millis(500), "a turn", || {
         (agent.turns() != turns + 1).then_some(())
     });
+}
+
+#[test]
+fn a_plugin_gives_each_text_and_can_end_a_turn() {
+    let world = World::before_setup();
+    // The command prints each line of the pipe, and records the ids.
+    world.install_shell_program(
+        "agents-army",
+        "case \"$1 $2\" in\n'message wait') exec cat \"$HOME/lines\" ;;\n\
+         'message taken') echo \"$3\" >> \"$HOME/taken\" ;;\n\
+         'event interrupted') echo stop >> \"$HOME/taken\" ;;\nesac\n",
+    );
+    let lines = world.path("~/lines");
+    let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+    let kind = rustix::fs::FileType::Fifo;
+    rustix::fs::mknodat(rustix::fs::CWD, &lines, kind, mode, 0).unwrap();
+    // A pipe that is open for both directions never ends for its reader.
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lines)
+        .unwrap();
+    let mut give = |id: &str, as_user: bool, cut: bool, text: &str| {
+        let line = json!({
+            "id": id, "as_user": as_user, "cut": cut, "text": text,
+            "first_line": format!("[message {id} from user]"),
+        });
+        writeln!(pipe, "{line}").unwrap();
+    };
+    world.install_agent(
+        &AgentProfile::new("claude")
+            .way(Way::Plugin)
+            .with_stops(false),
+    );
+    let (_terminal, agent) = start(&world, "one");
+    agent.wait_until_idle();
+    give("m1", true, false, "yes");
+    wait_for("words of the user", || {
+        (agent.words_of_the_user() == ["yes"]).then_some(())
+    });
+    wait_for("second turn", || (agent.turns() == 2).then_some(()));
+
+    agent.long_turns(true);
+    agent.start_turn("a hard problem");
+    give("m2", false, false, "[message m2 from general]\n> two");
+    let _ = agent.wait_for_message("> two");
+    assert_eq!((agent.doing(), agent.turns()), (Doing::Working, 2));
+
+    // The order that cuts comes first, and then what the agent did not get.
+    agent.holds_texts(true);
+    give("m3", true, false, "blue");
+    wait_for("third line", || {
+        (agent.plugin_lines().len() == 3).then_some(())
+    });
+    give("m4", true, true, "[message m4 from user]\n> green");
+    wait_for("both texts", || {
+        let words = agent.words_of_the_user();
+        words[2..]
+            .iter()
+            .eq([
+                "[message m4 from user]\n> green",
+                "[message m3 from user]\n> blue",
+            ])
+            .then_some(())
+    });
+    assert_eq!((agent.doing(), agent.turns()), (Doing::Working, 3));
+    let taken = || fs::read_to_string(world.path("~/taken")).unwrap();
+    wait_for("each id", || {
+        (taken() == "m1\nm2\nstop\nm4\nm3\n").then_some(())
+    });
+    agent.stop_plugin();
+    give("m5", true, false, "late");
+    agent.end_turn();
+    assert_eq!(agent.plugin_lines().len(), 4);
 }

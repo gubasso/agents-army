@@ -80,6 +80,92 @@ fn a_name_comes_from_the_folder_where_the_session_works() {
     let _ = refusal.error_says("64").error_says("--name");
 }
 
+/// A text of another author as the program shows it on lines of its own.
+fn marked(text: &str) -> String {
+    format!("> {}\n", text.trim_end().replace('\n', "\n> "))
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES messages:sender-is-shown
+#[test]
+fn the_first_message_names_the_author_of_the_brief() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let words = ["open", "worker", "--new", "--name", "one", "--brief", "-"];
+    let _ = captain
+        .run_with_stdin(&words, &format!("{BRIEF}Superior: the user\n"))
+        .ok();
+    let one = world.agent("one");
+    let message = one.first_message();
+    let (heading, rest) = message.split_once('\n').unwrap();
+    let list = one.run(&["message", "list", "--json"]).ok().json();
+    let id = list["messages"][0]["id"].as_str().unwrap();
+    assert_eq!(heading, format!("[message {id} from agents-army]"));
+    let (own, brief) = rest
+        .split_once("\nThe brief of captain-shop, your superior:\n")
+        .unwrap();
+    assert_eq!(brief, format!("{}> Superior: the user", marked(BRIEF)));
+    assert!(!own.contains("\n>"), "{own}");
+    // It is a message, and shows as each other one.
+    let shown = one.run(&["message", "show", id]).ok().stdout;
+    let (first, text) = shown.split_once('\n').unwrap();
+    assert_eq!(first, heading);
+    assert!(text.starts_with("Sent on 2"), "{shown}");
+    assert_eq!(text.split_once('\n').unwrap().1, format!("{rest}\n"));
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn a_session_without_a_scope_reads_the_one_of_its_place() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &login);
+    let words = [
+        "open",
+        "aide",
+        "--scope",
+        "the \u{202e}news",
+        "--brief",
+        "-",
+    ];
+    let _ = general.run_with_stdin(&words, BRIEF).ok();
+    let aide = world.agent("aide-the-news");
+    let project = "Scope: the project shop in ~/Projects/shop";
+    let folder = login.file_name().unwrap().to_str().unwrap();
+    let in_login = format!("{project}, in the worktree ~/Projects/{folder}");
+    for (agent, name, line, scope) in [
+        (&general, "general", "Scope: every project", None),
+        (&captain, "captain-shop", project, None),
+        (&worker, "worker-login", in_login.as_str(), None),
+        (
+            &aide,
+            "aide-the-news",
+            r"Scope: the \u202enews",
+            Some("the \u{202e}news"),
+        ),
+    ] {
+        let message = agent.first_message();
+        assert_eq!(
+            message.lines().filter(|one| *one == line).count(),
+            1,
+            "{message}"
+        );
+        let shown = agent.run(&["whoami"]).ok().stdout;
+        assert_eq!(
+            shown.lines().filter(|one| *one == line).count(),
+            1,
+            "{shown}"
+        );
+        let me = agent.run(&["whoami", "--json"]).ok().json();
+        assert_eq!(me["session"]["scope"].as_str(), scope, "{name}");
+        assert_eq!(world.session(name)["scope"].as_str(), scope);
+    }
+}
+
 // VERIFIES sessions:brief-is-the-first-message
 #[test]
 fn a_text_of_the_user_needs_no_heading() {
@@ -94,7 +180,10 @@ fn a_text_of_the_user_needs_no_heading() {
         (agent.first_message(), order)
     };
     let (message, order) = open("free", "Paint the door blue.");
-    assert!(message.ends_with("Paint the door blue."), "{message}");
+    assert!(
+        message.ends_with("\nThe brief of the user:\n> Paint the door blue."),
+        "{message}"
+    );
     assert!(!message.contains("wait for the order"), "{message}");
     assert_eq!(order, "Paint the door blue.");
     // One with no text is none.
@@ -537,6 +626,9 @@ fn the_user_adopts_an_agent_before_another_one_opens() {
     for dir in [&shop.dir, &login] {
         let agent = world.agent_on(world.in_lark(dir, &["claude"]).main());
         agent.wait_until_idle();
+        // Before its first turn, two profiles fit the agent.
+        agent.start_turn("Hello.");
+        agent.end_turn();
     }
     let names = [&shop.dir, &login].map(|dir| world.unknown_session(dir));
     assert_ne!(names[0], names[1]);
@@ -576,6 +668,9 @@ fn the_offer_of_an_agent_names_each_entry_that_fits() {
     let shop = world.project("shop");
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
     agent.wait_until_idle();
+    // Before its first turn, two profiles fit the agent.
+    agent.start_turn("Hello.");
+    agent.end_turn();
     let name = world.unknown_session(&shop.dir);
     let offers = |refusal: &support::Output| -> Vec<String> {
         let lines = refusal.stderr.lines();
@@ -2690,8 +2785,8 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
         let all = wait_for("words of the agent", || fs::read_to_string(&file).ok());
         let words: Vec<&str> = all.trim_end_matches('\0').split('\0').collect();
         let message = words.last().unwrap();
-        assert!(message.starts_with("You are"), "{words:?}");
-        assert!(message.contains(&brief), "{words:?}");
+        assert!(message.starts_with("[message m"), "{words:?}");
+        assert!(message.contains(marked(&brief).trim_end()), "{words:?}");
         let place = words.iter().position(|word| *word == "--add-dir").unwrap();
         assert_eq!(words[place + 1], "/x");
         assert!(words[place + 2].starts_with("--"), "{words:?}");
@@ -2815,7 +2910,8 @@ fn a_tool_around_the_agent_gets_the_folders_of_the_session() {
     assert!(Path::new(got[3]).is_absolute() && Path::new(got[3]).is_file());
     assert_eq!(got[4..6], ["--", "claude"]);
     assert_eq!(got[6], "--name=worker-shop");
-    assert!(worker.first_message().contains(BRIEF));
+    let first = worker.first_message();
+    assert!(first.contains(marked(BRIEF).trim_end()), "{first}");
     assert_eq!(world.session("worker-shop")["agent"], "safe");
     let _ = worker.run(&["whoami"]).ok().says("worker-shop");
 }

@@ -1,6 +1,6 @@
 //! The rules of `docs/specs/SPEC-service.md`.
 
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
+use serde_json::json;
 
 use crate::dashboard::{self, script, wait_for_the_script};
+use crate::handoff;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Project, WIDE, World, is_running, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, is_running, never_within,
+    wait_for,
 };
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
@@ -19,6 +22,7 @@ const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
     ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
     ## Next steps\n\n1. The button.\n\n\
     ## Words of the user\n\nNone\n";
+const STATE: &str = "~/.local/state/agents-army";
 const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
 
 /// The words that add a task with an order.
@@ -945,4 +949,399 @@ fn damaged_file_stops_only_itself() {
         .ok();
     let _ = first.wait_for_message("it works");
     assert_eq!(fs::read(file).unwrap(), damaged);
+}
+
+/// Put each file of the state back as it was in `state`, and take each other one
+/// away. The service must not run.
+#[track_caller]
+fn restore(world: &World, state: &Snapshot) {
+    for (path, now) in world.snapshot(STATE) {
+        let is_file = fs::symlink_metadata(&path).is_ok_and(|data| data.is_file());
+        if is_file && state.get(&path) != Some(&now) {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+    for (path, (mode, content)) in state {
+        if !path.exists() && mode & 0o170_000 == 0o100_000 {
+            fs::write(path, content).unwrap();
+            fs::set_permissions(path, Permissions::from_mode(mode & 0o7777)).unwrap();
+        }
+    }
+}
+
+/// The names beside a file whose content is this one. The file itself is none.
+#[track_caller]
+fn kept_beside(file: &Path, content: &[u8]) -> Vec<PathBuf> {
+    let folder = fs::read_dir(file.parent().unwrap()).unwrap();
+    let mut others: Vec<PathBuf> = folder.map(|entry| entry.unwrap().path()).collect();
+    others.retain(|other| other != file && fs::read(other).is_ok_and(|own| own == content));
+    others
+}
+
+/// The number of the message with this text, by the list of its sender. A list
+/// that the program refuses gives none.
+#[track_caller]
+fn number_of(sender: &Agent, text: &str) -> Option<u64> {
+    let list = sender.run(&["message", "list", "--json"]);
+    if list.code != 0 {
+        return None;
+    }
+    let list = list.json();
+    let mut messages = list["messages"].as_array().unwrap().iter();
+    let id = messages.rfind(|message| message["first_line"] == text)?["id"].as_str()?;
+    id.strip_prefix('m')?.parse().ok()
+}
+
+// VERIFIES service:damaged-file-stops-only-itself
+#[test]
+fn a_damaged_number_comes_back() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let send = |text: &str| worker.run(&["message", "captain-shop", text]);
+    let _ = send("info: the first heron").ok();
+    let _ = captain.wait_for_message("the first heron");
+    captain.wait_until_idle();
+    world.service.stop();
+    let before = world.snapshot(STATE);
+    world.start_service();
+    let _ = send("info: the last heron").ok();
+    let _ = captain.wait_for_message("the last heron");
+    captain.wait_until_idle();
+    let last = number_of(&worker, "info: the last heron").unwrap();
+    world.service.stop();
+    let state = world.snapshot(STATE);
+
+    // No contract gives the place of the record. It is a file that changed with the
+    // last message, and only of this file the program keeps a damaged one aside.
+    let mut changed: Vec<&PathBuf> = state
+        .keys()
+        .filter(|path| before.get(*path) != state.get(*path) && path.is_file())
+        .collect();
+    changed.sort_by_key(|path| state[*path].1.len());
+    let first_damage = b"\0\"[{ one";
+    let record = changed.into_iter().find(|file| {
+        restore(&world, &state);
+        fs::write(file, first_damage).unwrap();
+        world.start_service();
+        let _ = send("info: the next heron");
+        let next = number_of(&worker, "info: the next heron");
+        let found = !kept_beside(file, first_damage).is_empty() && next == Some(last + 1);
+        if !found {
+            world.service.stop();
+        }
+        found
+    });
+    let record = record.expect("a file with the last number of a message");
+    let first = kept_beside(record, first_damage);
+
+    // The new record is damaged too. Each damaged file keeps its content and gets
+    // a name of its own, and the log names each file.
+    world.service.stop();
+    let second_damage = b"\0\"[{ two";
+    fs::write(record, second_damage).unwrap();
+    world.start_service();
+    let _ = send("info: one more heron").ok();
+    assert_eq!(number_of(&worker, "info: one more heron"), Some(last + 2));
+    let second = kept_beside(record, second_damage);
+    assert_eq!((first.len(), second.len()), (1, 1), "{first:?} {second:?}");
+    assert_eq!(kept_beside(record, first_damage), first);
+    let log = world.snapshot(&format!("{STATE}/log"));
+    let log: Vec<_> = log
+        .values()
+        .map(|(_, text)| String::from_utf8_lossy(text))
+        .collect();
+    for kept in [&first[0], &second[0]] {
+        let names = [record.display().to_string(), kept.display().to_string()];
+        // The name of the record is possibly the start of the other name.
+        let line = |line: &str| {
+            let rest = line.replace(&names[1], "");
+            line.contains(&names[1]) && rest.contains(&names[0])
+        };
+        let found = log.iter().any(|text| text.lines().any(line));
+        assert!(found, "no line with {names:?} in {log:#?}");
+    }
+    let _ = captain.wait_for_message("one more heron");
+
+    // Where the program cannot read each message, a number that it finds can be too
+    // low. So it gives none, and the damaged record stays.
+    world.service.stop();
+    let state = world.snapshot(STATE);
+    let holds = |content: &[u8]| String::from_utf8_lossy(content).contains("one more heron");
+    let mut places: Vec<&PathBuf> = state
+        .iter()
+        .filter(|(path, (_, content))| holds(content) && !path.starts_with(scratch(&captain)))
+        .map(|(path, _)| path)
+        .collect();
+    places.sort_by_key(|path| state[*path].1.len());
+    let gives_none = places.into_iter().any(|place| {
+        restore(&world, &state);
+        fs::write(record, first_damage).unwrap();
+        fs::write(place, first_damage).unwrap();
+        world.start_service();
+        let refused = send("info: no heron").code == 1;
+        let doctor = world.user(&["doctor", "service"]);
+        world.service.stop();
+        let names = |path: &Path| doctor.stdout.contains(&path.display().to_string());
+        let stays = fs::read(record).unwrap() == first_damage;
+        refused && stays && doctor.code == 1 && names(record) && names(place)
+    });
+    assert!(gives_none, "each damaged place gave a new number");
+}
+
+/// The program calls `agents-army event` for the agent with this conversation.
+#[track_caller]
+fn event(agent: &Agent, kind: &str, conversation: &str) -> Output {
+    let event = json!({ "hook": kind, "session_id": conversation });
+    agent
+        .run_with_stdin(&["event", kind], &event.to_string())
+        .ok()
+}
+
+/// A conversation of an agent that no session had, in its own file.
+#[track_caller]
+fn talk(world: &World, id: &str) -> String {
+    let line = "{\"role\":\"user\",\"text\":\"The word is heron.\"}\n";
+    let path = format!("~/.claude/sessions/{id}.jsonl");
+    let mut text = fs::read_to_string(world.path(&path)).unwrap_or_default();
+    text += line;
+    world.write(&path, &text);
+    id.to_owned()
+}
+
+/// The note of `doctor service` on a conversation that is not an own one.
+#[track_caller]
+fn has_a_note(world: &World, session: &str, other: Option<&str>, next: &str) {
+    let result = world.user(&["doctor", "service", "--json"]).json();
+    let checks = result["checks"].as_array().unwrap();
+    let found = checks.iter().any(|check| {
+        let text = check["text"].as_str().unwrap();
+        let step = check["next"].as_str().unwrap_or_default();
+        check["result"] == "note"
+            && text.contains(session)
+            && other.is_none_or(|other| text.contains(other))
+            && step.contains(next)
+    });
+    assert!(found, "no note on {session} and {other:?} in {result}");
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn an_event_gives_only_an_own_conversation() {
+    let world = World::new();
+    let [shop, blog, wiki] = ["shop", "blog", "wiki"].map(|name| world.project(name));
+    let old = talk(&world, "0b5e2f7a-1c3d-4e5f-8a9b-0c1d2e3f4a5b");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_session("worker-shop", "state", "idle");
+    // Each other conversation began after the start of the worker.
+    let general = world.open("general", "general", &shop.dir);
+    general.start_turn("The word is heron.");
+    general.end_turn();
+    let first = world.open("captain-blog", "captain", &blog.dir);
+    let _ = handoff::ready(&first, "refresh");
+    first.start_turn("Go on in a fresh context.");
+    let _ = handoff::refresh(&world, "captain-blog", &first);
+    let gone = world.open("captain-wiki", "captain", &wiki.dir);
+    let _ = world.user(&["retire", "captain-wiki", "--now"]).ok();
+    let own = worker.conversation();
+    let has = |id: &str| assert_eq!(world.session("worker-shop")["conversation"], id);
+    has(&own);
+
+    // The file of the old conversation changed after the start of the worker.
+    let _ = talk(&world, &old);
+    for (id, other) in [
+        (general.conversation(), Some("general")),
+        (first.conversation(), Some("captain-blog")),
+        (gone.conversation(), Some("captain-wiki")),
+        (old, None),
+    ] {
+        let answer = event(&worker, "started", &id);
+        has(&own);
+        let answer = answer.json()["context"].as_str().unwrap_or("").to_owned();
+        assert_eq!(answer.lines().count(), 1, "{answer}");
+        let next = other.map_or_else(
+            || "agents-army adopt --conversation".to_owned(),
+            |other| format!("agents-army resume {other}"),
+        );
+        if other.is_none() {
+            assert!(answer.contains(&next), "{answer}");
+        }
+        has_a_note(&world, "worker-shop", other, &next);
+    }
+
+    // The rest of such an event counts.
+    let there = general.conversation();
+    let _ = event(&worker, "prompt", &there);
+    world.wait_for_session("worker-shop", "state", "working");
+    let _ = event(&worker, "turn_ended", &there);
+    world.wait_for_session("worker-shop", "state", "idle");
+    has(&own);
+
+    // A new conversation is an own one, with a file and before it has one.
+    let next = talk(&world, "1c6f3a8b-2d4e-4f60-9bac-1d2e3f4a5b6c");
+    for id in [
+        &next,
+        "2d704b9c-3e5f-4071-8cbd-2e3f4a5b6c7d",
+        &own,
+        &next,
+        &own,
+    ] {
+        let _ = event(&worker, "started", id);
+        has(id);
+    }
+
+    nothing_of_the_others_is_kept(&world, &worker, &there);
+}
+
+/// The worker refreshes after an event with the conversation of the general.
+#[track_caller]
+fn nothing_of_the_others_is_kept(world: &World, worker: &Agent, there: &str) {
+    let own = worker.conversation();
+    let _ = event(worker, "started", there);
+    let with_the_word = || {
+        let mut paths = Vec::new();
+        for (path, (_, content)) in world.snapshot(STATE) {
+            if String::from_utf8_lossy(&content).contains("The word is heron.") {
+                paths.push(path);
+            }
+        }
+        paths
+    };
+    let id = handoff::ready(worker, "refresh");
+    let known = with_the_word();
+    worker.start_turn("Go on in a fresh context.");
+    let next = handoff::refresh(world, "worker-shop", worker);
+    assert_eq!(with_the_word(), known, "a copy of another conversation");
+    // The copy goes up to the last turn.
+    let copy = next.run(&["handoff", "show", &id, "--file", "conversation"]);
+    let _ = copy
+        .ok()
+        .says("Look at the door.")
+        .says("Go on in a fresh context.")
+        .never_says("The word is heron.");
+    // The first conversation still belongs to this session.
+    assert_ne!(next.conversation(), own);
+    let _ = event(&next, "started", &own);
+    assert_eq!(world.session("worker-shop")["conversation"], own);
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn the_first_event_gives_no_conversation_of_another() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let there = captain.conversation();
+    let words = [
+        "open",
+        "worker",
+        "--new",
+        "--name",
+        "worker-new",
+        "--agent",
+        "robin",
+    ];
+    let opening = world.command(&words).dir(&shop.dir).start();
+    let worker = world.agent("worker-new");
+    let _ = event(&worker, "started", &there);
+    let _ = opening.wait().ok();
+    let conversation = || world.session("worker-new")["conversation"].clone();
+    assert_ne!(conversation(), json!(there));
+    assert_eq!(world.session("captain-shop")["conversation"], json!(there));
+    let _ = event(&worker, "started", &worker.conversation());
+    assert_eq!(conversation(), json!(worker.conversation()));
+}
+
+/// The user continues a conversation in an agent of their own.
+#[track_caller]
+pub fn continues(world: &World, dir: &Path, conversation: &str) -> Agent {
+    let resume = format!("--resume={conversation}");
+    let tab = world.in_lark(dir, &["claude", &resume]);
+    let agent = world.agent_on(tab.main());
+    agent.wait_until_idle();
+    agent.start_turn("Where were we?");
+    agent.end_turn();
+    agent
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn an_agent_of_the_user_has_each_conversation() {
+    let world = World::new();
+    let [shop, blog, wiki] = ["shop", "blog", "wiki"].map(|name| world.project(name));
+    let old = talk(&world, "0b5e2f7a-1c3d-4e5f-8a9b-0c1d2e3f4a5b");
+    let has = |name: &str, id: &str| assert_eq!(world.session(name)["conversation"], id);
+
+    // The user goes on with a conversation from last week.
+    let by_hand = continues(&world, &wiki.dir, &old);
+    let name = world.unknown_session(&wiki.dir);
+    has(&name, &old);
+    let _ = world
+        .user(&["adopt", &name, "worker", "--name", "worker-wiki"])
+        .ok();
+    assert_eq!(world.agent("worker-wiki").conversation(), old);
+    has("worker-wiki", &old);
+    assert!(!by_hand.runs());
+
+    // A running session has the conversation.
+    let first = world.open("captain-shop", "captain", &shop.dir);
+    first.start_turn("The word is wren.");
+    first.end_turn();
+    let one = first.conversation();
+    let by_hand = continues(&world, &blog.dir, &one);
+    let name = world.unknown_session(&blog.dir);
+    let adopt = ["adopt", &name, "worker", "--name", "worker-blog"];
+    let _ = world.user(&adopt).refused().error_says("captain-shop");
+    assert!(first.runs() && by_hand.runs());
+
+    // An agent of the user runs it, so its ended session does not come back.
+    first.end();
+    world.wait_for_session("captain-shop", "state", "ended");
+    let known = world.agents().len();
+    let resume = ["resume", "captain-shop"];
+    let _ = world.user(&resume).refused().error_says(&name);
+    assert_eq!(world.agents().len(), known);
+    assert!(by_hand.runs());
+    let _ = world
+        .user(&adopt)
+        .refused()
+        .error_says("agents-army resume");
+    by_hand.end();
+    wait_for("end of the agent", || (!by_hand.runs()).then_some(()));
+    let _ = world.user(&resume).ok();
+
+    // It goes to an adopted session, after the captain began another one.
+    let captain = world.agent("captain-shop");
+    world.wait_for_session("captain-shop", "state", "idle");
+    let _ = handoff::ready(&captain, "refresh");
+    captain.start_turn("Go on in a fresh context.");
+    let captain = handoff::refresh(&world, "captain-shop", &captain);
+    let two = captain.conversation();
+    captain.end_turn();
+    let _ = continues(&world, &blog.dir, &one);
+    let name = world.unknown_session(&blog.dir);
+    let adopt = ["adopt", &name, "worker", "--name", "worker-blog"];
+    let _ = world.user(&adopt).ok().says("captain-shop");
+    has("worker-blog", &one);
+    has("captain-shop", &two);
+    let _ = event(&captain, "started", &one);
+    has("captain-shop", &two);
+    has("worker-blog", &one);
+
+    let worker = world.agent("worker-blog");
+    world.wait_for_session("worker-blog", "state", "idle");
+    let _ = handoff::ready(&worker, "refresh");
+    worker.start_turn("Go on in a fresh context.");
+    let worker = handoff::refresh(&world, "worker-blog", &worker);
+    let _ = event(&captain, "started", &one);
+    has("captain-shop", &two);
+    has("worker-blog", &worker.conversation());
+
+    let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
+    let _ = world.user(&resume).ok();
+    assert_eq!(world.agent("captain-shop").conversation(), two);
 }

@@ -204,7 +204,10 @@ fn a_session_sees_the_order_of_its_brief() {
     assert_eq!(me["order"], BRIEF);
     let text = worker.run(&["whoami"]).ok().stdout;
     assert!(
-        text.ends_with(&format!("\n\nThe order:\n\n{BRIEF}")),
+        text.ends_with(&format!(
+            "\n\nThe order:\n\n> {}\n",
+            BRIEF.trim_end().replace('\n', "\n> ")
+        )),
         "{text}"
     );
 }

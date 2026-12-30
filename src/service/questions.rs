@@ -9,6 +9,7 @@ use super::tasks::{self, Drawn, NotDrawn};
 use super::{Caller, Service};
 use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
+use crate::domain::id::number_of;
 use crate::domain::message::{Form, Message};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::question::{
@@ -256,7 +257,7 @@ fn keep_with(
 
 /// The question with an id.
 fn find(service: &Service, id: &str, what: &str) -> Result<Question, Failure> {
-    let number = id.strip_prefix('d').and_then(|id| id.parse::<u64>().ok());
+    let number = number_of('d', id);
     let found = number.and_then(|number| service.questions.all().get(&number).cloned());
     found.ok_or_else(|| {
         let why = format!("no question has the id `{}`", visible(id));
@@ -308,12 +309,13 @@ pub async fn answer(
     let decision = decide(&question)?;
     let at = decision.at.clone();
     let asker = people.now(&question.asker);
-    let message = Messages::draw_up(
+    let mut message = Messages::draw_up(
         user.clone(),
         asker.clone(),
         Form::Bare,
         question.answer(&decision),
     );
+    message.at.clone_from(&at);
     question.notes.push(Note {
         by: user.name.clone(),
         at: at.clone(),

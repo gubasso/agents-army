@@ -9,6 +9,7 @@ use super::sessions::failed;
 use super::{Caller, Service};
 use crate::adapters::processes;
 use crate::adapters::project::checkout_of;
+use crate::domain::brief::{self, Place};
 use crate::domain::name::USER;
 use crate::domain::party::PartyId;
 use crate::domain::session::{Session, State, Superior, top_of_the_chain};
@@ -91,6 +92,7 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
     if let Some(session) = people.session(&caller.id) {
         return Ok(Reply::Me(Me {
             session: listed(&people.sessions, session),
+            scope_line: Some(scope_line(service, session)),
             instructions: session.instructions.clone(),
         }));
     }
@@ -103,8 +105,19 @@ pub fn me(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
     })?;
     Ok(Reply::Me(Me {
         session: by_the_user(agent),
+        scope_line: None,
         instructions: None,
     }))
+}
+
+/// The line with the scope of a session, as its first message holds it.
+pub fn scope_line(service: &Service, session: &Session) -> String {
+    let place = Place {
+        project: session.project.as_deref(),
+        dir: &session.dir,
+        home: &service.folders.home,
+    };
+    brief::scope_line(session.rank, session.scope.as_deref(), &place)
 }
 
 fn listed(all: &[Session], session: &Session) -> Listed {

@@ -97,6 +97,10 @@ pub struct Plan {
     pub end_at_once: Option<Answer>,
     /// A turn of the agent goes on until the test ends it.
     pub long_turns: bool,
+    /// The agent does not read the message of a notice.
+    pub leaves_notices: bool,
+    /// The plugin of the agent holds each text back, and the agent gets none.
+    pub holds_texts: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -194,11 +198,24 @@ pub enum Order {
         content: String,
     },
     OpenMenu,
+    /// The running tool calls ended, and the turn goes on.
+    Step,
+    HoldTexts {
+        on: bool,
+    },
+    StopPlugin,
+    /// Open this conversation, or a new one. No event tells it, but the title does.
+    OpenConversation {
+        id: Option<String>,
+    },
     Compact,
     SetContextTokens {
         tokens: u64,
     },
     LongTurns {
+        on: bool,
+    },
+    LeaveNotices {
         on: bool,
     },
     /// At the next message, run this command before the turn ends.

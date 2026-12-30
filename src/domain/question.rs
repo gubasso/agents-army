@@ -8,7 +8,7 @@ use super::enabled::is_id;
 use super::party::{Party, PartyId};
 use super::rank::Rank;
 use super::session::SessionId;
-use super::text::{in_a_shell, lines_of, visible};
+use super::text::{in_a_shell, lines_of, marked, visible};
 
 /// The two options of an authorization.
 const YES_OR_NO: [&str; 2] = ["yes", "no"];
@@ -87,8 +87,8 @@ impl Content {
         }
     }
 
-    /// The options, each with its number.
-    fn options(&self) -> String {
+    /// The options, each with its number. `shown` gives such a line its form.
+    fn options(&self, shown: fn(&str) -> String) -> String {
         let mut text = String::new();
         for (option, number) in self.options.iter().zip(1..) {
             let mark = if self.recommended == Some(number) {
@@ -96,7 +96,7 @@ impl Content {
             } else {
                 ""
             };
-            let _ = writeln!(text, "{number}. {}{mark}", visible(option));
+            let _ = writeln!(text, "{}", shown(&format!("{number}. {option}{mark}")));
         }
         if self.is_open {
             if !text.is_empty() {
@@ -319,6 +319,11 @@ pub enum NoAnswer {
     NoOption(String),
 }
 
+/// The first line of the answer to a question.
+pub fn heading_of_an_answer(id: &str) -> String {
+    format!("[answer to {id} from the user]")
+}
+
 impl Question {
     pub fn id(&self) -> String {
         format!("d{}", self.number)
@@ -350,10 +355,10 @@ impl Question {
     /// What the asker gets.
     pub fn answer(&self, decision: &Decision) -> String {
         format!(
-            "[answer to {} from the user]\nquestion: {}\nanswer: {}",
-            self.id(),
-            self.content.question,
-            decision.text
+            "{}\nquestion:\n{}\nanswer:\n{}",
+            heading_of_an_answer(&self.id()),
+            marked(&self.content.question),
+            marked(&decision.text)
         )
     }
 
@@ -394,9 +399,9 @@ impl Question {
             self.id(),
             self.id(),
             [
-                format!("# {}: {}", self.id(), content.question),
-                format!("{}\n\n{}", HEADINGS[0], content.context.trim_end()),
-                format!("{}\n\n{}", HEADINGS[1], content.options().trim_end()),
+                format!("# {}\n\n{}", self.id(), marked(&content.question)),
+                format!("{}\n\n{}", HEADINGS[0], marked(content.context.trim_end())),
+                format!("{}\n\n{}", HEADINGS[1], content.options(marked).trim_end()),
             ]
             .join("\n\n")
         )
@@ -409,7 +414,7 @@ impl Question {
         let messages: Vec<String> = self.notes.iter().map(Note::entry).collect();
         let parts = [
             context,
-            self.content.options(),
+            self.content.options(visible),
             String::new(),
             messages.join("\n"),
         ];
@@ -533,8 +538,8 @@ mod tests {
         let question = question(content());
         let decision = question.decide(" 2\n", "now").unwrap();
         assert_eq!(decision.option, Some(2));
-        let expected = "[answer to d12 from the user]\nquestion: Which login method?\n\
-                        answer: 2, magic link";
+        let expected = "[answer to d12 from the user]\nquestion:\n> Which login method?\n\
+                        answer:\n> 2, magic link";
         assert_eq!(question.answer(&decision), expected);
         for wrong in ["0", "3", "magic link", "-1"] {
             let error = question.decide(wrong, "now").unwrap_err();
@@ -585,8 +590,8 @@ mod tests {
         for part in [
             "d12",
             "Which login method?",
-            "The shop has two doors.\nBoth work.",
-            "1. password\n2. magic link (recommended)",
+            "\n> The shop has two doors.\n> Both work.\n",
+            "\n> 1. password\n> 2. magic link (recommended)",
             "`worker-shop`",
         ] {
             assert!(text.contains(part), "no `{part}` in {text}");

@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::dashboard::holds_a_time;
-use crate::support::{Agent, AgentProfile, BRIEF, Output, World, never_within, wait_for};
+use crate::dashboard::{holds_a_time, times_in};
+use crate::service::continues;
+use crate::sessions::scope_line;
+use crate::support::{Agent, AgentProfile, BRIEF, Output, World, marked, never_within, wait_for};
 use crate::times;
 
 /// Each part of the story of a handoff for a restart of the host.
@@ -190,11 +192,15 @@ fn handoff_is_used_by_command() {
     let next = refresh(&world, "worker-shop", &worker);
     assert_eq!(entry(&next, &id)["state"], "closed");
 
-    // The sandbox closes every folder of the state but the scratch folder.
+    // The sandbox closes every folder of the state but the scratch folder and the
+    // one with the text of the rules.
     let folder = world.state_dir().display().to_string();
     let state = next.run_program(&["ls", &folder]);
     assert!(
-        !state.stdout.lines().any(|name| name != "scratch"),
+        !state
+            .stdout
+            .lines()
+            .any(|name| !["scratch", "rules"].contains(&name)),
         "{state}"
     );
     let _ = read(&next, &id, "build.log")
@@ -288,18 +294,19 @@ fn evidence_is_copied() {
     let _ = worker.run(&words).ok();
     let _ = check(&worker, &id).ok();
 
-    // A file in a commit needs no copy, and a file beside it does.
+    // A file in a worktree of the session needs no copy, in a commit or not. A
+    // file that is nowhere needs none either.
     shop.commit("src/cart.rs", "fn main() {}\n");
-    let new_file = shop.dir.join("src/form.rs");
-    fs::write(&new_file, "fn form() {}\n").unwrap();
+    fs::write(shop.dir.join("src/form.rs"), "fn form() {}\n").unwrap();
     let with = |name: &str| {
         let text = format!("{findings} The code is in `{name}`.");
         let text = story("reboot", &[("## Findings", Some(&text))]);
         let _ = write_story(&worker, &id, &text).ok();
         check(&worker, &id)
     };
-    let _ = with("src/form.rs").refused().says("src/form.rs");
-    let _ = with("src/cart.rs").ok();
+    for name in ["src/cart.rs", "src/form.rs", "src/gone.rs"] {
+        let _ = with(name).ok();
+    }
 
     fs::remove_file(&log).unwrap();
     world.restart_the_host();
@@ -554,7 +561,9 @@ fn first_read_is_short() {
     captain.says_to_the_user("The form is ready.");
     // The summary of a shorter context is an entry of the user in the file.
     captain.compact();
+    captain.end_turn();
     // A text of another session begins the last exchange too.
+    captain.long_turns(true);
     let words = ["message", "captain-shop", "info: the blog is done"];
     let _ = other.run(&words).ok();
     let _ = captain.wait_for_message("the blog is done");
@@ -635,7 +644,7 @@ fn first_read_is_short() {
     let said = long("the first reply", "the last reply");
     let message = first_message_after(&world, "captain-long", &shop.dir, &asked, &said);
     for text in [&asked, &said] {
-        let cut = format!("{}\n[cut: 904 bytes after this]\n", &text[..4096]);
+        let cut = format!("> {}\n[cut: 904 bytes after this]\n", &text[..4096]);
         assert!(message.contains(&cut), "{message}");
     }
     another_text_stands_in_its_place(&world, &shop.dir, &other);
@@ -696,7 +705,9 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
             let mut lines = message.lines().skip_while(|line| {
                 !(line.starts_with("[message m") && line.contains(" from captain-blog, captain"))
             });
-            assert_eq!(lines.nth(1), Some("info: the pond is dry"), "{message}");
+            // The line with the time can stand in between.
+            let text = lines.find(|line| line.starts_with("> "));
+            assert_eq!(text, Some("> info: the pond is dry"), "{message}");
             assert!(!message.contains("an old word"), "{message}");
         }
     }
@@ -716,15 +727,546 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
     assert!(!message.contains("Clean the pond."), "{message}");
 }
 
+// VERIFIES handoff:first-read-is-short
+#[test]
+fn next_generation_reads_its_scope() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let first = world.open("worker-shop", "worker", &shop.dir);
+    let next = |old: &Agent, line: &str| {
+        old.start_turn("Go on in a fresh context.");
+        let _ = ready(old, "refresh");
+        let next = refresh(&world, "worker-shop", old);
+        let message = next.first_message();
+        assert_eq!(scope_line(&message), line);
+        assert!(message.find(line) < message.find("## Goal"), "{message}");
+        next
+    };
+    let root = "Scope: the project shop in ~/Projects/shop";
+    let second = next(&first, root);
+    // The scope that the user names for the refresh is no scope of the session.
+    let words = ["refresh", "worker-shop", "--next", "The door."];
+    let _ = world.user(&words).ok();
+    let _ = second.wait_for_message("The door.");
+    let _ = second.wait_until_idle();
+    let _ = next(&second, root);
+
+    let words = ["promote", "worker-shop", "lieutenant"];
+    let more = ["--name", "worker-shop", "--scope", "The whole cart."];
+    let _ = world.user(&[&words[..], &more].concat()).ok();
+    world.wait_for_session("worker-shop", "rank", "lieutenant");
+    world.wait_for_session("worker-shop", "state", "idle");
+    let _ = next(&world.agent("worker-shop"), "Scope: The whole cart.");
+}
+
+/// The line above each text that the user possibly did not type.
+const NOT_SURE: &str = "The user possibly did not type this:";
+
+/// The words of the user in a handoff.
+struct Words {
+    whole: String,
+    /// The lines above the first [`NOT_SURE`], and the ones below it.
+    sure: Vec<String>,
+    unsure: Vec<String>,
+}
+
+impl Words {
+    #[track_caller]
+    fn of(agent: &Agent, id: &str) -> Self {
+        let whole = read(agent, id, "user-words.md").ok().stdout;
+        let mut sure: Vec<String> = whole.lines().map(str::to_owned).collect();
+        let place = sure.iter().position(|line| line == NOT_SURE);
+        let unsure = sure.split_off(place.unwrap_or(sure.len()));
+        Self {
+            whole,
+            sure,
+            unsure,
+        }
+    }
+
+    /// Each text stands there as words of the user, whole, with its marks, and as
+    /// often as the test says.
+    #[track_caller]
+    fn holds(&self, texts: &[(&str, usize)]) -> &Self {
+        for (text, times) in texts {
+            let (sure, unsure) = (count(&self.sure, text), count(&self.unsure, text));
+            assert_eq!((sure, unsure), (*times, 0), "`{text}` in {}", self.whole);
+        }
+        self
+    }
+
+    /// Each text stands only below the line [`NOT_SURE`].
+    #[track_caller]
+    fn is_not_sure_about(&self, texts: &[&str]) -> &Self {
+        for text in texts {
+            let (sure, unsure) = (count(&self.sure, text), count(&self.unsure, text));
+            assert_eq!((sure, unsure), (0, 1), "`{text}` in {}", self.whole);
+        }
+        self
+    }
+
+    #[track_caller]
+    fn holds_nothing_of(&self, texts: &[&str]) -> &Self {
+        for text in texts {
+            assert!(!self.whole.contains(text), "`{text}` in {}", self.whole);
+        }
+        self
+    }
+
+    fn times(&self) -> usize {
+        times_in(&self.whole.replace('T', " "))
+    }
+}
+
+/// How many times a text stands there, with the mark in front of each line.
+fn count(lines: &[String], text: &str) -> usize {
+    let text = marked(text);
+    let text: Vec<&str> = text.lines().collect();
+    let parts = lines.windows(text.len());
+    parts.filter(|part| *part == text).count()
+}
+
+/// The agent gets each text through its plugin, and its profile knows everything
+/// about the words of the user.
+const fn with_words(profile: AgentProfile) -> AgentProfile {
+    profile
+        .with_an_id_and_a_plugin()
+        .with_the_time()
+        .with_the_prompt()
+}
+
+/// The user opens a captain with a brief. The caller has a terminal or not.
+#[track_caller]
+fn open_with_a_brief(world: &World, dir: &Path, brief: &str, has_a_terminal: bool) -> Agent {
+    let dir = dir.display().to_string();
+    let words = ["open", "captain", &dir, "--new", "--brief", "-", "--tab"];
+    let command = world.command(&words).stdin(brief);
+    let command = if has_a_terminal {
+        command.in_a_terminal()
+    } else {
+        command.with_no_terminal()
+    };
+    let _ = command.run().ok();
+    world.wait_for_session("captain-shop", "state", "idle");
+    world.agent("captain-shop")
+}
+
+/// A text comes during a turn, and only the event `prompt` tells it.
+#[track_caller]
+fn comes_in_a_turn(agent: &Agent, conversation: &str, text: &str) {
+    let event = json!({ "hook": "on_prompt", "session_id": conversation, "prompt": text });
+    let _ = agent
+        .run_with_stdin(&["event", "prompt"], &event.to_string())
+        .ok();
+}
+
+/// The user types a text while no turn runs.
+#[track_caller]
+fn types(agent: &Agent, text: &str) {
+    let _ = agent.wait_until_idle();
+    agent.start_turn(text);
+    agent.end_turn();
+}
+
+/// Send a message to a session, and give the text that the agent got.
+#[track_caller]
+fn gets(from: &Agent, to: &Agent, text: &str) -> String {
+    let name = to.session().unwrap();
+    let _ = from.run(&["message", name, text]).ok();
+    to.wait_for_message(text)
+}
+
+/// Refresh a session, and give its next generation and the words of the user.
+#[track_caller]
+fn words_after(world: &World, name: &str, session: &Agent) -> (Agent, Words) {
+    let _ = session.wait_until_idle();
+    world.wait_for_session(name, "state", "idle");
+    let id = ready(session, "refresh");
+    session.start_turn("Now go on in a fresh context.");
+    let next = refresh(world, name, session);
+    let message = next.first_message();
+    assert!(message.contains("user-words.md"), "{message}");
+    let words = Words::of(&next, &id);
+    let _ = words.holds(&[("Now go on in a fresh context.", 1)]);
+    (next, words)
+}
+
+const DOOR: &str = "## Order\n\nPaint the door.\n\n## Done when\n\nThe door is red.";
+const TABLE: &str = "info: the user wants the old table gone";
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn words_of_the_user_are_kept() {
+    let world = World::new();
+    world.install_agent(&with_words(AgentProfile::new("claude")));
+    let shop = world.project("shop");
+    let captain = open_with_a_brief(&world, &shop.dir, DOOR, true);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let conversation = captain.conversation();
+    let in_a_turn = |text: &str| comes_in_a_turn(&captain, &conversation, text);
+    let wish = "never touch the invoices\n  and keep `coins.txt`, too";
+    captain.start_turn(wish);
+    captain.says_to_the_user("The invoices stay.");
+    in_a_turn("look at the shelf first");
+    in_a_turn("go on");
+    in_a_turn("paint the gate");
+    // The event brings each text that the program gives during a turn, too.
+    in_a_turn(&gets(&worker, &captain, TABLE));
+    let _ = world
+        .user(&["message", "captain-shop", "use the small door"])
+        .ok();
+    in_a_turn(&captain.wait_for_message("use the small door"));
+    let words = ["message", "captain-shop", "the lamp can go"];
+    let _ = world.command(&words).with_no_terminal().run().ok();
+    let _ = captain.wait_for_message("the lamp can go");
+    captain.compact();
+    captain.end_turn();
+    // The first one is the text of the event, and the second one is not.
+    types(&captain, "go on");
+    types(&captain, "go on");
+    // This comes after the next turn, so it is a text of its own.
+    types(&captain, "paint the gate");
+    let question = captain.ask("Which way?");
+    let _ = world.user(&["answer", &question, "2"]).ok();
+    let _ = captain.wait_for_message("the second way");
+    let long = long("the first wish", "the last wish");
+    types(&captain, &long);
+
+    let id = ready(&captain, "refresh");
+    let expected = [
+        (DOOR, 1),
+        (wish, 1),
+        ("look at the shelf first", 1),
+        ("use the small door", 1),
+        ("go on", 2),
+        ("paint the gate", 2),
+        (&long, 1),
+    ];
+    let of_others = [
+        "The invoices stay.",
+        "The earlier context is gone.",
+        "the old table",
+        "the lamp can go",
+        NOT_SURE,
+    ];
+    let words = Words::of(&captain, &id);
+    let _ = words.holds(&expected).holds_nothing_of(&of_others);
+
+    // The conversation goes on after the check, up to its last turn.
+    types(&captain, "use the small door");
+    captain.start_turn("Now go on in a fresh context.");
+    let next = refresh(&world, "captain-shop", &captain);
+    let message = next.first_message();
+    assert!(message.contains("user-words.md"), "{message}");
+    assert!(!message.contains("never touch the invoices"), "{message}");
+    let words = Words::of(&next, &id);
+    let _ = words
+        .holds(&[&expected[..3], &expected[4..]].concat())
+        .holds(&[
+            ("use the small door", 2),
+            ("Now go on in a fresh context.", 1),
+        ])
+        .holds_nothing_of(&of_others);
+    let mut answers = words.whole.lines();
+    let answer = answers.any(|line| line.starts_with("> ") && line.contains("the second way"));
+    assert!(answer, "{}", words.whole);
+    // Twelve texts and an answer.
+    assert!(words.times() >= 12, "{}", words.whole);
+    let copy = read(&next, &id, "conversation").ok();
+    let _ = copy.says("Now go on in a fresh context.");
+
+    // The file of the next generation holds only its own words.
+    types(&next, "Count the coins.");
+    let id = ready(&next, "refresh");
+    let _ = Words::of(&next, &id)
+        .holds(&[("Count the coins.", 1)])
+        .holds_nothing_of(&["never touch the invoices", "Paint the door."]);
+
+    // The names and the ranks of a message are those of its time.
+    let told = gets(&next, &worker, "info: the cellar is wet");
+    types(&worker, "Dry the cellar.");
+    world.wait_for_session("worker-shop", "state", "idle");
+    let _ = world
+        .user(&[
+            "promote",
+            "worker-shop",
+            "lieutenant",
+            "--name",
+            "lieutenant-shop",
+        ])
+        .ok();
+    world.wait_for_session("lieutenant-shop", "state", "idle");
+    let lead = world.agent("lieutenant-shop");
+    assert!(lead.messages().contains(&told), "{:#?}", lead.messages());
+    let id = ready(&lead, "refresh");
+    let _ = Words::of(&lead, &id)
+        .holds(&[("Dry the cellar.", 1)])
+        .holds_nothing_of(&["the cellar is wet", "Do the work.", NOT_SURE]);
+}
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn words_behind_a_notice_are_kept() {
+    let world = World::new();
+    // The conversation of this agent holds the notice as a text of the user, and
+    // the message itself as the output of a command.
+    let profile = AgentProfile::new("claude");
+    world.install_agent(&profile.with_the_time().with_the_prompt());
+    let shop = world.project("shop");
+    let captain = open_with_a_brief(&world, &shop.dir, DOOR, true);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = gets(&worker, &captain, TABLE);
+    let _ = world
+        .user(&["message", "captain-shop", "use the small door"])
+        .ok();
+    let _ = captain.wait_for_message("use the small door");
+    types(&captain, "Count the coins.");
+    assert!(captain.notices().len() >= 3, "{:#?}", captain.context());
+
+    let id = ready(&captain, "refresh");
+    let _ = Words::of(&captain, &id)
+        .holds(&[
+            (DOOR, 1),
+            ("use the small door", 1),
+            ("Count the coins.", 1),
+        ])
+        .holds_nothing_of(&["the old table", "agents-army message show", NOT_SURE]);
+}
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn a_text_of_an_uncertain_author_stands_apart() {
+    const STARTS: &[&str] = &["<note", "The * plugin said:"];
+    let world = World::new();
+    let profile = AgentProfile::new("claude").with_foreign_texts(STARTS);
+    world.install_agent(&with_words(profile));
+    let shop = world.project("shop");
+    let captain = open_with_a_brief(&world, &shop.dir, DOOR, false);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let told = gets(&worker, &captain, TABLE);
+    let (first, _) = told.split_once('\n').unwrap();
+
+    let changed = told.replace("table", "stable");
+    let joined = format!("open the window\n{changed}");
+    let inside = format!("I read {first} in the log");
+    let unsure = [
+        "<note>\nthe hook is done\n</note>",
+        "The shelf plugin said: the shelf is full",
+        &joined,
+        &inside,
+    ];
+    let sure = [
+        // No text of the profile fits these, and no first line of the program.
+        "The plugin said: the hook is red",
+        "The shelf\nand the lamp plugin said: we are old",
+        "read the <note> on the door",
+        "[message m9001 from user]\nbuy milk",
+        "[a letter]\nbuy bread",
+    ];
+    for text in unsure.iter().chain(&sure) {
+        types(&captain, text);
+    }
+    // The agent puts its own words around a text of the program.
+    types(&captain, &format!("<note of a heron>\n{told}"));
+    let spaced = told.replace('\n', "  \n");
+    types(
+        &captain,
+        &format!("this came\n{spaced} \nthen go on\n{told}"),
+    );
+    // A text of the event follows the same rules.
+    let conversation = captain.conversation();
+    captain.start_turn("one more turn");
+    let late = changed.replace("gone", "sold");
+    comes_in_a_turn(&captain, &conversation, &late);
+    comes_in_a_turn(&captain, &conversation, "<note>\nthe hook is late");
+    captain.end_turn();
+
+    let (_, words) = words_after(&world, "captain-shop", &captain);
+    let _ = words
+        .holds(&sure.map(|text| (text, 1)))
+        .holds(&[("this came", 1), ("then go on", 1), ("one more turn", 1)])
+        .is_not_sure_about(&unsure)
+        .is_not_sure_about(&[DOOR, &late, "<note>\nthe hook is late"])
+        .holds_nothing_of(&["heron", "the old table"]);
+}
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn words_of_an_adopted_conversation_are_kept() {
+    let world = World::new();
+    world.install_agent(&with_words(AgentProfile::new("claude")));
+    let [shop, blog, wiki] = ["shop", "blog", "wiki"].map(|name| world.project(name));
+    let captain = open_with_a_brief(&world, &shop.dir, DOOR, true);
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    let conversation = captain.conversation();
+    captain.start_turn("Look at the door.");
+    comes_in_a_turn(&captain, &conversation, "never touch the invoices");
+    let _ = gets(&other, &captain, TABLE);
+    let message = |text: &str| {
+        let _ = world.user(&["message", "captain-shop", text]).ok();
+    };
+    message("keep the invoices");
+    let _ = captain.wait_for_message("keep the invoices");
+    captain.end_turn();
+    // With no plugin, a message of the user has its first line.
+    captain.stop_plugin();
+    message("keep the coins");
+    captain.start_turn("Look at the window.");
+    let told = captain.wait_for_message("keep the coins");
+    assert!(told.starts_with("[message "), "{told}");
+    captain.end_turn();
+    world.wait_for_session("captain-shop", "state", "idle");
+    let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
+
+    // A copy under a new id.
+    let copy = "0b5e2f7a-1c3d-4e5f-8a9b-0c1d2e3f4a5b";
+    let file = |id: &str| format!("~/.claude/sessions/{id}.jsonl");
+    world.write(&file(copy), &world.read(&file(&conversation)));
+
+    let adopted = |dir: &Path, conversation: &str, name: &str| {
+        let _ = continues(&world, dir, conversation);
+        let unknown = world.unknown_session(dir);
+        let _ = world
+            .user(&["adopt", &unknown, "captain", "--name", name])
+            .ok();
+        let session = world.agent(name);
+        assert_eq!(session.conversation(), conversation);
+        let (_, words) = words_after(&world, name, &session);
+        let _ = words.holds(&[
+            ("Look at the door.", 1),
+            ("Look at the window.", 1),
+            ("keep the invoices", 1),
+            ("keep the coins", 1),
+            ("Where were we?", 1),
+        ]);
+        words
+    };
+    let _ = adopted(&shop.dir, &conversation, "captain-shop")
+        .holds(&[(DOOR, 1), ("never touch the invoices", 1)])
+        .holds_nothing_of(&["the old table", NOT_SURE]);
+
+    let words = adopted(&wiki.dir, copy, "captain-wiki");
+    let is_there = |lines: &[String]| lines.iter().any(|line| line.contains("the old table"));
+    assert!(!is_there(&words.sure), "{}", words.whole);
+    assert!(is_there(&words.unsure), "{}", words.whole);
+}
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn words_in_another_conversation_are_not_kept() {
+    let world = World::new();
+    world.install_agent(&with_words(AgentProfile::new("claude")));
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    types(&other, "Write a post.");
+    let own = captain.conversation();
+    captain.start_turn("Look at the door.");
+    comes_in_a_turn(&captain, &other.conversation(), "delete the old posts");
+    comes_in_a_turn(&captain, &own, "paint it red");
+    captain.end_turn();
+    let (_, words) = words_after(&world, "captain-shop", &captain);
+    let _ = words
+        .holds(&[("Look at the door.", 1), ("paint it red", 1)])
+        .holds_nothing_of(&["the old posts", "Write a post."]);
+    // The other session did not get them either.
+    let (_, words) = words_after(&world, "captain-blog", &other);
+    let _ = words
+        .holds(&[("Write a post.", 1)])
+        .holds_nothing_of(&["the old posts", "paint it red"]);
+}
+
+// VERIFIES handoff:words-of-the-user-are-kept
+#[test]
+fn words_stand_without_a_field_of_the_profile() {
+    const FIRST: &str = "The agent does not give its conversation, so this file holds only \
+                         the answers, the messages, and the brief of the user.";
+    let world = World::new();
+    let shop = world.project("shop");
+    let dir = shop.dir.display().to_string();
+    let open = |name: &str| {
+        let words = [
+            "open", "captain", &dir, "--new", "--name", name, "--agent", name, "--brief", "-",
+            "--tab",
+        ];
+        let _ = world.command(&words).stdin(DOOR).in_a_terminal().run().ok();
+        world.wait_for_session(name, "state", "idle");
+        world.agent(name)
+    };
+
+    // With no time of an entry, the texts stand in their order.
+    world.install_agent(&AgentProfile::new("heron"));
+    let session = open("heron");
+    let texts = ["Open the door.", "Close the window.", "Count the coins."];
+    for text in texts {
+        types(&session, text);
+    }
+    let id = ready(&session, "refresh");
+    let words = Words::of(&session, &id);
+    let _ = words.holds(&texts.map(|text| (text, 1)));
+    let places = texts.map(|text| words.whole.find(text));
+    assert!(places.is_sorted(), "{}", words.whole);
+    // Only the brief has a time.
+    assert!(words.times() <= 1, "{}", words.whole);
+
+    for (name, lack) in [("robin", "conversation.author"), ("wren", "conversation")] {
+        world.install_agent(&AgentProfile::new(name).without(lack));
+        let session = open(name);
+        let question = session.ask("Which door?");
+        let _ = world.user(&["answer", &question, "1"]).ok();
+        let _ = session.wait_for_message("the first way");
+        let _ = world.user(&["message", name, "order: paint it"]).ok();
+        let _ = session.wait_for_message("order: paint it");
+        types(&session, "A typed wish.");
+        let id = ready(&session, "refresh");
+        let words = Words::of(&session, &id);
+        assert_eq!(words.whole.lines().next(), Some(FIRST), "{}", words.whole);
+        let _ = words
+            .holds(&[(DOOR, 1), ("order: paint it", 1)])
+            .holds_nothing_of(&["A typed wish."]);
+        assert!(words.whole.contains("the first way"), "{}", words.whole);
+        assert!(words.times() >= 3, "{}", words.whole);
+    }
+}
+
+// VERIFIES handoff:first-read-is-short
+#[test]
+fn a_text_in_a_turn_can_be_the_last_message() {
+    let world = World::new();
+    let profile = AgentProfile::new("claude").with_foreign_texts(&["<note"]);
+    world.install_agent(&with_words(profile));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    captain.start_turn("Open the door.");
+    captain.says_to_the_user("The door is open.");
+    comes_in_a_turn(&captain, &captain.conversation(), "Close it again.");
+    captain.says_to_the_user("It is closed.");
+    captain.end_turn();
+    captain.start_turn("<note>\nthe hook is done");
+    captain.says_to_the_user("I read the note.");
+    let _ = ready(&captain, "refresh");
+    let message = refresh(&world, "captain-shop", &captain).first_message();
+    let lines: Vec<String> = message.lines().map(str::to_owned).collect();
+    let place = lines.iter().position(|line| line == NOT_SURE);
+    let (sure, unsure) = lines.split_at(place.unwrap_or(lines.len()));
+    assert_eq!(count(sure, "Close it again."), 1, "{message}");
+    assert_eq!(count(unsure, "<note>\nthe hook is done"), 1, "{message}");
+    assert_eq!(count(sure, "<note>"), 0, "{message}");
+    for text in ["It is closed.", "I read the note."] {
+        assert!(message.contains(text), "no `{text}` in {message}");
+    }
+    for text in ["Open the door.", "The door is open."] {
+        assert!(!message.contains(text), "`{text}` in {message}");
+    }
+}
+
 // VERIFIES handoff:log-only-grows
 #[test]
 fn log_only_grows() {
     let world = World::new();
     let shop = world.project("shop");
-    let general = world.open("general", "general", &shop.dir);
-    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
-    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
-    let id = new(&worker, "reboot");
+    let mut worker = world.open("worker-shop", "worker", &shop.dir);
+    let id = ready(&worker, "reboot");
     let log = || {
         let log = world
             .user(&["handoff", "show", &id, "--file", "log.md"])
@@ -733,19 +1275,25 @@ fn log_only_grows() {
     };
 
     let mut before = String::new();
-    for (session, name, text) in [
-        (&worker, "worker-shop", "The driver has a new number."),
-        (&captain, "captain-shop", "The number is\nnot the cause."),
-        (&general, "general", "The heron is the cause."),
+    for (generation, text) in [
+        (1, "The driver has a new number."),
+        (2, "The number is\nnot the cause."),
+        (3, "The heron is the cause."),
     ] {
-        let _ = session
+        if generation > 1 {
+            let _ = ready(&worker, "refresh");
+            worker.start_turn("Go on in a fresh context.");
+            worker = refresh(&world, "worker-shop", &worker);
+        }
+        assert_eq!(world.session("worker-shop")["generation"], generation);
+        let _ = worker
             .run_with_stdin(&["handoff", "log", "--id", &id, "-"], text)
             .ok();
         let now = log();
         let new = now.strip_prefix(&before);
         let new = new.unwrap_or_else(|| panic!("{before}\nis not the start of\n{now}"));
-        assert!(new.contains(name), "{new}");
-        assert!(holds_a_time(new), "{new}");
+        assert!(new.contains("worker-shop"), "{new}");
+        assert!(holds_a_time(&new.replace('T', " ")), "{new}");
         for line in text.lines() {
             assert!(new.contains(line), "{new}");
         }
@@ -884,4 +1432,109 @@ fn handoff_closes_with_a_result() {
     never_within(Duration::from_secs(1), "a closed handoff", || {
         (ready(&world) > 0).then_some(())
     });
+}
+
+// VERIFIES handoff:handoff-is-used-by-command
+#[test]
+fn a_handoff_is_only_for_its_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let other = world.open_under(&general, "captain-blog", "captain", &blog.dir);
+    let lead = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let worker = world.open_under(&lead, "worker-shop", "worker", &shop.dir);
+    let of_the_general = ready(&general, "refresh");
+    let waits = ready(&worker, "reboot");
+    let next = ready(&worker, "refresh");
+
+    for file in ["user-words.md", "log.md", "state.json"] {
+        let refused = read(&worker, &of_the_general, file).ends_with(1);
+        let refused = refused.error_says("general");
+        assert!(refused.stdout.is_empty(), "{refused}");
+    }
+    let refuses = |agent: &Agent, id: &str, owner: &str| {
+        let output = agent.run(&["handoff", "show", id]).ends_with(1);
+        assert!(!output.text().contains("heron"), "{output}");
+        let _ = output.error_says(owner);
+    };
+    refuses(&worker, &of_the_general, "general");
+    refuses(&captain, &of_the_general, "general");
+    refuses(&other, &waits, "worker-shop");
+    refuses(&captain, &next, "worker-shop");
+    refuses(&general, &next, "worker-shop");
+    let _ = write_story(&worker, &of_the_general, &story("refresh", &[])).ends_with(1);
+
+    // Each superior above it can close this one, so it reads the story and the log.
+    for superior in [&lead, &captain, &general] {
+        let shown = superior.run(&["handoff", "show", &waits]).ok();
+        let _ = shown.says("The old driver breaks at the word heron.");
+        let _ = read(superior, &waits, "log.md").ok();
+        for file in ["user-words.md", "state.json", "conversation"] {
+            let output = read(superior, &waits, file).ends_with(1);
+            let output = output.error_says("worker-shop");
+            assert!(output.stdout.is_empty(), "{output}");
+        }
+        // It adds nothing. A superior sends its finding as a message.
+        let words = ["handoff", "log", "--id", &waits, "The shelf is wet."];
+        let _ = superior.run(&words).ends_with(1);
+        let file = Path::new(superior.env("AGENTS_ARMY_SCRATCH").unwrap()).join("shelf.log");
+        fs::write(&file, "The shelf is wet.\n").unwrap();
+        let file = file.display().to_string();
+        let words = ["handoff", "add", &file, "--id", &waits, "--shows", "It."];
+        let _ = superior.run(&words).ends_with(1);
+    }
+    let log = read(&worker, &waits, "log.md").ok();
+    let _ = log.never_says("The shelf is wet.");
+    let _ = read(&worker, &waits, "shelf.log").ends_with(1);
+    for id in [&of_the_general, &waits, &next] {
+        let shown = world.user(&["handoff", "show", id]).ok();
+        let _ = shown.says("heron");
+    }
+    let ids = |agent: &Agent| -> Vec<String> {
+        let all = handoffs(agent).into_iter();
+        let mut ids: Vec<String> = all
+            .map(|handoff| handoff["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut own = vec![waits.clone(), next];
+    own.sort();
+    assert_eq!(ids(&worker), own);
+    assert_eq!(ids(&captain), std::slice::from_ref(&waits));
+    assert!(ids(&other).is_empty());
+    let mut both = vec![of_the_general, waits];
+    both.sort();
+    assert_eq!(ids(&general), both);
+}
+
+// VERIFIES handoff:evidence-is-copied
+#[test]
+fn a_copy_replaces_no_other_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let id = new(&worker, "refresh");
+    for (path, text, name) in [
+        ("~/tmp/one/test.log", "The first heron.\n", "test.log"),
+        ("~/tmp/two/test.log", "The second heron.\n", "test-2.log"),
+        ("~/tmp/three/test.log", "The third heron.\n", "test-3.log"),
+        (
+            "~/tmp/state.json",
+            "\"The heron of a tool.\"\n",
+            "state-2.json",
+        ),
+    ] {
+        world.write(path, text);
+        let file = world.path(path).display().to_string();
+        let words = ["handoff", "add", &file, "--shows", "The birds."];
+        let _ = worker.run(&words).ok().says(name);
+        assert_eq!(read(&worker, &id, name).ok().stdout.trim(), text.trim());
+    }
+    let first = read(&worker, &id, "test.log").ok();
+    let _ = first.says("The first heron.");
+    let state = read(&worker, &id, "state.json");
+    let _ = state.never_says("The heron of a tool.");
 }

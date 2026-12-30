@@ -8,8 +8,8 @@ use super::table::{Cell, Color, facts, is_for_a_person, table};
 use crate::domain::rank::Rank;
 use crate::domain::rule::{Rule, as_one_text};
 use crate::domain::session::State;
-use crate::domain::text::{lines_of, visible};
-use crate::protocol::{Failure, Listed, Opened, ShownPlace};
+use crate::domain::text::{lines_of, marked, visible};
+use crate::protocol::{Failure, Listed, Me, Opened, ShownPlace};
 
 /// Tell which session takes the order, and where it works.
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
@@ -100,28 +100,33 @@ pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
 
 /// Print the facts of the session that calls and its order. `rules` holds its
 /// rules, where the caller wants them.
-pub fn me(session: &Listed, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Failure> {
+pub fn me(me: &Me, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Failure> {
+    let session = &me.session;
     if let Some(rules) = rules {
         return super::text(&lines_of(&as_one_text(rules)));
     }
-    let scope = session.scope.as_deref().unwrap_or("-");
     let rows = [
         ("name", session.name.as_str()),
         ("rank", session.rank.map_or("-", Rank::name)),
         ("superior", &session.superior),
         ("chain", &session.chain),
         ("task", session.task.as_deref().unwrap_or("-")),
-        ("scope", scope),
         ("folder", &session.dir),
         ("agent", &session.agent),
         ("state", session.state.name()),
     ];
-    let no_order = order.is_none().then_some(("order", "-"));
-    let rows = rows.into_iter().chain(no_order);
-    let rows = rows.map(|(word, value)| vec![Cell::plain(word), Cell::plain(value)]);
-    let mut text = table(&rows.collect::<Vec<_>>());
+    let row = |(word, value)| vec![Cell::plain(word), Cell::plain(value)];
+    let mut text = table(&rows.map(row));
+    // An agent with no rank got no first message.
+    text += &me.scope_line.as_ref().map_or_else(
+        || table(&[row(("scope", "-"))]),
+        |line| format!("{}\n", visible(line)),
+    );
     if let Some(order) = order {
-        let _ = write!(text, "\nThe order:\n\n{}", lines_of(order));
+        let end = if order.ends_with('\n') { "" } else { "\n" };
+        let _ = write!(text, "\nThe order:\n\n{}{end}", marked(order));
+    } else {
+        text += &table(&[row(("order", "-"))]);
     }
     super::text(&text)
 }

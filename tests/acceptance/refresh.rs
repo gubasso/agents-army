@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::support::{Agent, AgentProfile, BRIEF, Output, Way, World, never_within, wait_for};
+use crate::support::{
+    Agent, AgentProfile, BRIEF, Doing, Output, Way, World, never_within, wait_for,
+};
 
 /// A story with every part that a refresh needs. The findings hold a mark.
 fn story(mark: &str) -> String {
@@ -175,6 +177,39 @@ fn work_is_never_cut() {
     assert!(knows(&next, "The cause is the cache."));
 }
 
+// VERIFIES refresh:work-is-never-cut
+#[test]
+fn request_shows_the_next_scope() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let ask = |scope: &str| {
+        let words = ["refresh", "worker-login", "--next", scope];
+        let _ = world.user(&words).ok();
+    };
+    let with = |text: &str| {
+        let mut texts = worker.messages();
+        texts.retain(|message| message.contains(text));
+        texts
+    };
+    for scope in ["The door.", "The window."] {
+        ask(scope);
+        let request = worker.wait_for_message(scope);
+        assert!(request.contains("refresh"), "{request}");
+        assert!(request.contains("## Next steps"), "{request}");
+        world.wait_for_session("worker-login", "state", "idle");
+    }
+    // This request names no other scope.
+    ask("The window.");
+    let _ = world.user(&["refresh", "worker-login"]).ok();
+    never_within(Duration::from_secs(1), "third text", || {
+        (with("refresh").len() > 2).then_some(())
+    });
+    assert_eq!(with("The door.").len(), 1);
+    assert_eq!(with("The window.").len(), 1);
+    assert_eq!(world.session("worker-login")["scope"], Value::Null);
+}
+
 // VERIFIES refresh:size-gives-one-notice
 #[test]
 fn size_gives_one_notice() {
@@ -306,6 +341,42 @@ fn refresh_needs_a_passed_handoff() {
     assert_ne!(next.conversation(), conversation);
 }
 
+/// The program refuses the refresh after a passed handoff, and names the
+/// settings. The same conversation goes on.
+#[track_caller]
+fn refuses_the_refresh(world: &World, session: &str, agent: &Agent) {
+    let conversation = agent.conversation();
+    agent.start_turn("Go on in a fresh context.");
+    hand_off(agent, &story("The cause is the cache."));
+    let _ = agent.run(&["handoff", "check"]).ok();
+    let _ = agent
+        .run(&["refresh"])
+        .refused()
+        .error_says("agents-army agent settings");
+    agent.end_turn();
+    never_within(Duration::from_secs(1), "end of the conversation", || {
+        (!agent.runs()).then_some(())
+    });
+    goes_on(world, session, agent, &conversation);
+}
+
+// VERIFIES refresh:refresh-needs-the-end-of-a-turn
+#[test]
+fn an_event_of_an_earlier_process_ends_no_turn() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin"));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let earlier = open_silent(&world, &captain, "worker-robin", "robin", &shop.dir);
+    world.wait_for_session("worker-robin", "state", "idle");
+    std::fs::remove_file(world.path("~/.robin/hooks.json")).unwrap();
+    let _ = world.user(&["restart", "worker-robin"]).refused();
+    let robin = world.agent("worker-robin");
+    assert_ne!(robin.pid(), earlier.pid());
+    let _ = robin.wait_until_idle();
+    refuses_the_refresh(&world, "worker-robin", &robin);
+}
+
 // VERIFIES refresh:refresh-needs-the-end-of-a-turn
 #[test]
 fn refresh_needs_the_end_of_a_turn() {
@@ -314,20 +385,13 @@ fn refresh_needs_the_end_of_a_turn() {
     world.install_agent(&AgentProfile::new("heron").without("turn_ended"));
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let robin = open_silent(&world, &captain, "worker-robin", "robin", &shop.dir);
-    let conversation = robin.conversation();
-    robin.start_turn("Go on in a fresh context.");
-    hand_off(&robin, &story("The cause is the cache."));
-    let _ = robin.run(&["handoff", "check"]).ok();
-    let _ = robin
-        .run(&["refresh"])
-        .refused()
-        .error_says("agents-army agent settings");
-    robin.end_turn();
-    never_within(Duration::from_secs(1), "end of the conversation", || {
-        (!robin.runs()).then_some(())
-    });
-    goes_on(&world, "worker-robin", &robin, &conversation);
+    let dir = shop.dir.display().to_string();
+    let words = ["open", "worker", &dir, "--new", "--name", "worker-robin"];
+    let words = [&words[..], &["--agent", "robin", "--brief", "-"]].concat();
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let robin = world.agent("worker-robin");
+    let _ = robin.wait_until_idle();
+    refuses_the_refresh(&world, "worker-robin", &robin);
 
     // This agent cannot report the end, so the command is the end.
     let heron = open_silent(&world, &captain, "worker-heron", "heron", &shop.dir);
@@ -467,6 +531,65 @@ fn messages_wait_for_the_next_generation() {
     }
 }
 
+/// How often the program asked for the story again, after a text of the user.
+fn requests(agent: &Agent, after: &str) -> usize {
+    let known = agent.context();
+    let place = known.iter().rposition(|entry| entry.text.contains(after));
+    let later = known
+        .into_iter()
+        .skip(place.map_or(usize::MAX, |at| at + 1));
+    let texts = later.filter(|entry| entry.role == "message");
+    texts.filter(|entry| entry.text.contains("story")).count()
+}
+
+#[track_caller]
+fn asks_for_the_story(agent: &Agent, after: &str) {
+    wait_for("request for the story", || {
+        (requests(agent, after) > 0).then_some(())
+    });
+}
+
+// VERIFIES refresh:stopped-refresh-waits
+#[test]
+fn a_sent_text_makes_the_story_old() {
+    const WISH: &str = "use the blue design";
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let conversation = captain.conversation();
+    accept(&captain, "The form is ready.");
+    let tab = world.terminal.tab_of("captain-shop");
+    tab.main().keys(WISH);
+    let _ = tab.main().shows(WISH);
+    captain.end_turn();
+    let _ = world.wait_for_item("stuck", Some("captain-shop"));
+
+    // The session answers first, and then it writes the story again.
+    captain.long_turns(true);
+    tab.main().keys("\r");
+    let _ = captain.wait_until(Doing::Working);
+    captain.says_to_the_user("The design is blue now.");
+    goes_on(&world, "captain-shop", &captain, &conversation);
+    captain.end_turn();
+    asks_for_the_story(&captain, WISH);
+    let _ = captain.wait_until(Doing::Working);
+    goes_on(&world, "captain-shop", &captain, &conversation);
+    let text = story("The button is blue.");
+    let _ = captain
+        .run_with_stdin(&["handoff", "story", "-"], &text)
+        .ok();
+    let _ = captain.run(&["handoff", "check"]).ok();
+    captain.end_turn();
+    let next = next_of(&world, "captain-shop", &captain);
+    assert_eq!(requests(&captain, WISH), 1);
+    let first = next.first_message();
+    for part in ["The button is blue.", WISH] {
+        assert!(first.contains(part), "no `{part}` in {first}");
+    }
+    assert!(!first.contains("The form is ready."), "{first}");
+    wait_for_generation(&world, "captain-shop", 2);
+}
+
 // VERIFIES refresh:stopped-refresh-waits
 #[test]
 fn stopped_refresh_waits() {
@@ -523,6 +646,58 @@ fn stopped_refresh_waits() {
     let end = next_of(&world, "captain-shop", &last);
     assert!(knows(&end, "The page is green."));
     wait_for_generation(&world, "captain-shop", 4);
+}
+
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn a_refresh_waits_for_a_correct_entry() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
+    let set = |args: &[&str]| world.enable_agent_with("robin", &["robin"], "robin", args);
+    set(&["--net"]);
+    let shop = world.project("shop");
+    let dir = shop.dir.display().to_string();
+    let words = [
+        "open", "captain", &dir, "--new", "--agent", "robin", "--tab",
+    ];
+    let _ = world.user(&words).ok();
+    let captain = world.agent("captain-shop");
+    world.wait_for_session("captain-shop", "state", "idle");
+    let conversation = captain.conversation();
+    accept(&captain, "The form is ready.");
+    set(&[]);
+    captain.end_turn();
+    let _ = world.wait_for_item("stuck", Some("captain-shop"));
+    goes_on(&world, "captain-shop", &captain, &conversation);
+
+    // Each message still arrives, and the story is then older than this one.
+    let wish = "use the blue design";
+    let _ = world.user(&["message", "captain-shop", wish]).ok();
+    let _ = captain.wait_for_message(wish);
+    asks_for_the_story(&captain, wish);
+    let _ = captain.wait_until_idle();
+    captain.start_turn("Write the story again.");
+    let text = story("The button is blue.");
+    let _ = captain
+        .run_with_stdin(&["handoff", "story", "-"], &text)
+        .ok();
+    let _ = captain.run(&["handoff", "check"]).ok();
+    captain.end_turn();
+    never_within(Duration::from_millis(500), "next generation", || {
+        (!captain.runs()).then_some(())
+    });
+    assert_eq!(requests(&captain, wish), 1);
+    goes_on(&world, "captain-shop", &captain, &conversation);
+
+    set(&["--net"]);
+    let _ = world.user(&["restart", "captain-shop"]).ok();
+    let next = next_of(&world, "captain-shop", &captain);
+    wait_for_generation(&world, "captain-shop", 2);
+    assert!(knows(&next, "The button is blue."), "{:#?}", next.context());
+    assert!(!knows(&next, "The form is ready."));
+    wait_for("end of the stuck item", || {
+        stuck_items(&world, "captain-shop").is_empty().then_some(())
+    });
 }
 
 // VERIFIES refresh:compaction-gives-the-story-back
@@ -594,6 +769,53 @@ fn compaction_gives_the_story_back() {
         .says("The form is ready.");
 }
 
+/// The text that the agent got after it shortened its context.
+#[track_caller]
+fn text_after_the_compaction(agent: &Agent, part: &str) -> String {
+    agent.compact();
+    wait_for("text after the compaction", || {
+        let mut known = agent.context().into_iter();
+        known.find(|entry| entry.text.contains(part))
+    })
+    .text
+}
+
+// VERIFIES refresh:compaction-gives-the-story-back
+#[test]
+fn words_after_the_handoff_come_back_too() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    accept(&captain, "The form is ready.");
+    captain.end_turn();
+    let next = next_of(&world, "captain-shop", &captain);
+    world.wait_for_session("captain-shop", "state", "idle");
+    next.start_turn("use the blue design");
+    next.end_turn();
+    let text = text_after_the_compaction(&next, "The form is ready.");
+    assert!(text.contains("use the blue design"), "{text}");
+}
+
+// VERIFIES refresh:compaction-gives-the-story-back
+#[test]
+fn rules_from_a_hook_are_read_again() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let first = open_silent(&world, &captain, "worker-robin", "robin", &shop.dir);
+    accept(&first, "The cause is the cache.");
+    first.end_turn();
+    let worker = next_of(&world, "worker-robin", &first);
+    world.wait_for_session("worker-robin", "state", "idle");
+    let request = "agents-army whoami --rules";
+    let text = text_after_the_compaction(&worker, request);
+    let start = text.lines().find(|line| !line.trim().is_empty());
+    assert!(start.unwrap().contains(request), "{text}");
+    let story = text.find("The cause is the cache.");
+    assert!(text.find(request) < story, "{text}");
+}
+
 // VERIFIES refresh:earlier-generations-stay
 #[test]
 fn earlier_generations_stay() {
@@ -614,31 +836,48 @@ fn earlier_generations_stay() {
         entries.sort_unstable();
         entries
     };
-    let mut second = None;
-    for part in 2..=5_u64 {
-        accept(&captain, &format!("The mark is {part}."));
+    world.write("~/tmp/build.log", "The heron stops the build.\n");
+    let log = world.path("~/tmp/build.log").display().to_string();
+    for part in 2..=6_u64 {
+        captain.start_turn(&format!("Look at part {part}."));
+        hand_off(&captain, &story(&format!("The mark is {part}.")));
+        if part == 2 {
+            let words = ["handoff", "add", &log, "--shows", "Why it stops."];
+            let _ = captain.run(&words).ok();
+            let _ = captain.run(&["handoff", "log", "The first line."]).ok();
+        }
+        let _ = captain.run(&["refresh"]).ok();
         captain.end_turn();
         captain = next_of(&world, "captain-shop", &captain);
         world.wait_for_session("captain-shop", "state", "idle");
         wait_for_generation(&world, "captain-shop", part);
-        if part == 2 {
-            second = list(&captain).pop();
-        }
     }
-    let kept = wait_for("three handoffs", || {
-        Some(list(&captain)).filter(|kept| kept.len() == 3)
-    });
+
+    let kept = list(&captain);
     let numbers: Vec<u64> = kept.iter().map(|(number, _)| *number).collect();
-    assert_eq!(numbers, [3, 4, 5]);
-    let (number, deleted) = second.unwrap();
-    assert_eq!(number, 2);
-    let _ = captain.run(&["handoff", "show", &deleted]).refused();
+    assert_eq!(numbers, [2, 3, 4, 5, 6]);
     let text = captain.run(&["handoff", "list"]).ok();
-    for (number, id) in kept {
-        assert!(text.stdout.contains(&id), "no `{id}` in {text}");
+    let file_of = |id: &str, file: &str| captain.run(&["handoff", "show", id, "--file", file]);
+    for (number, id) in &kept {
+        assert!(text.stdout.contains(id), "no `{id}` in {text}");
         let _ = captain
-            .run(&["handoff", "show", &id])
+            .run(&["handoff", "show", id])
             .ok()
             .says(&format!("The mark is {number}."));
+        let own = format!("Look at part {number}.");
+        let _ = file_of(id, "user-words.md").ok().says(&own);
+        let _ = file_of(id, "state.json").ok();
+        // Only the copies of the last three conversations stay.
+        if *number < 4 {
+            wait_for("end of an old copy", || {
+                (file_of(id, "conversation").code != 0).then_some(())
+            });
+        } else {
+            let _ = file_of(id, "conversation").ok().says(&own);
+        }
     }
+    let _ = file_of(&kept[0].1, "build.log")
+        .ok()
+        .says("The heron stops");
+    let _ = file_of(&kept[0].1, "log.md").ok().says("The first line.");
 }

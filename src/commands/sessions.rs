@@ -201,7 +201,7 @@ fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
     if args.json {
         ui::sessions::me_as_json(session, order, rules)?;
     } else {
-        ui::sessions::me(session, order, rules)?;
+        ui::sessions::me(me, order, rules)?;
     }
     Ok(Exit::Done)
 }

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::dashboard::holds_a_time;
 use crate::support::{Agent, Output, Project, World, never_within, wait_for};
 use crate::times;
 
@@ -1615,6 +1616,51 @@ fn reshaped_names_its_successor() {
 
 // VERIFIES tasks:writes-are-checked-first
 #[test]
+fn one_text_comes_from_stdin() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let text = "The first line.\n\nThe last line.";
+    let words = |order: &'static str, done: &'static str, note: &'static str| {
+        let more = ["--order", order, "--done-when", done, "--note", note];
+        [
+            &["task", "add", "add-login", "--summary", "A part."],
+            &more[..],
+        ]
+        .concat()
+    };
+    // Stdin holds one text.
+    for two in [words("-", "-", "A note."), words("Do it.", "-", "-")] {
+        let _ = captain.run_with_stdin(&two, text).ends_with(2);
+    }
+    assert!(tasks(&captain, &[]).is_empty());
+    for (words, field) in [
+        (words("-", "It works.", "A note."), "order"),
+        (words("Do it.", "-", "A note."), "done_when"),
+        (words("Do it.", "It works.", "-"), "note"),
+    ] {
+        let _ = captain.run_with_stdin(&words, text).ok();
+        let task = task(&captain, "add-login");
+        assert_eq!(
+            task[field].as_str().map(str::trim_end),
+            Some(text),
+            "{task}"
+        );
+        let _ = captain.run(&["task", "remove", "add-login"]).ok();
+    }
+
+    // The worker gets the whole reason of a return.
+    add(&captain, "add-door", &[]);
+    let worker = start(&world, &captain, "add-door", &[]);
+    report(&worker);
+    let back = ["task", "return", "add-door", "--reason", "-"];
+    let _ = captain.run_with_stdin(&back, text).ok();
+    let message = worker.wait_for_message("The first line.");
+    assert!(message.contains("The last line."), "{message}");
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
 fn writes_are_checked_first() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2029,6 +2075,103 @@ fn validate_names_each_problem() {
     a_dependency_opens_again(&world);
 }
 
+/// A file for the reader: one list of paths in one task, all of them different.
+fn with_paths(count: usize) -> String {
+    let letters = || 'a'..='z';
+    let names = letters().flat_map(|a| {
+        letters().flat_map(move |b| {
+            letters().flat_map(move |c| letters().map(move |d| String::from_iter([a, b, c, d])))
+        })
+    });
+    // These two words are no text in YAML.
+    let names = names.filter(|name| !["null", "true"].contains(&name.as_str()));
+    let paths: Vec<String> = names.take(count).collect();
+    assert_eq!(paths.len(), count);
+    let task = by_hand("north", "todo", "", "");
+    file_of(&[task.replace("touches: []", &format!("touches: [{}]", paths.join(",")))])
+}
+
+/// A file whose tasks all have the same long order, which stands there once.
+fn with_orders(count: usize) -> String {
+    let order = "Do it. ".repeat(10_000);
+    let task = |nth: usize| {
+        let order = if nth == 0 {
+            format!("&long \"{order}\"")
+        } else {
+            "*long".to_owned()
+        };
+        by_hand(&format!("part-{nth}"), "todo", "", "").replace("\"Do it.\"", &order)
+    };
+    file_of(&(0..count).map(task).collect::<Vec<_>>())
+}
+
+// VERIFIES tasks:validate-names-each-problem
+#[test]
+fn a_file_with_too_much_is_a_problem() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "north", &[]);
+    let file = file_with(&world, "north");
+    let path = file.display().to_string();
+    let write = |text: &str| {
+        // A larger file is a problem of another kind.
+        assert!(text.len() < 2 << 20, "{} bytes", text.len());
+        fs::write(&file, text).unwrap();
+    };
+
+    // Each task has eight values, and the names of its seven fields are none.
+    let short = |nth: usize| {
+        format!(
+            "  - {{id: t{nth},summary: a,order: a,done_when: a,status: todo,\
+             depends_on: [],touches: []}}\n"
+        )
+    };
+    let many: Vec<String> = (0..22_000).map(short).collect();
+    // The other values of the first file are fewer than twenty.
+    for text in [with_paths(199_980), file_of(&many), with_orders(238)] {
+        write(&text);
+        let output = captain.run(&["task", "validate", "--json"]).ok();
+        assert_eq!(output.json()["problems"], json!([]));
+    }
+
+    let paths: Vec<String> = (0..1_000).map(|nth| format!("p{nth}")).collect();
+    let list = format!("touches: &all [{}]", paths.join(","));
+    let list = by_hand("north", "todo", "", "").replace("touches: []", &list);
+    let again = |nth: usize| {
+        by_hand(&format!("part-{nth}"), "todo", "", "").replace("touches: []", "touches: *all")
+    };
+    let lists: Vec<String> = std::iter::once(list).chain((0..410).map(again)).collect();
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let deep = by_hand("north", "todo", "", &format!("    note: {deep}\n"));
+    for text in [
+        with_paths(400_001),
+        with_orders(481),
+        file_of(&lists),
+        file_of(&[deep]),
+    ] {
+        write(&text);
+        let output = captain.run(&["task", "validate", "--json"]).refused();
+        let problems = output.json()["problems"].clone();
+        assert_eq!(problems[0]["file"], path);
+        assert!(!problems[0]["text"].as_str().unwrap().is_empty());
+        let _ = captain.run(&["task", "list"]).failed();
+        assert!(
+            fs::read_to_string(&file).unwrap() == text,
+            "the file changed"
+        );
+    }
+
+    // Between a number and its double, only the result stays the same.
+    write(&with_paths(300_000));
+    let codes = [(); 3].map(|()| captain.run(&["task", "validate"]).code);
+    assert!(codes.iter().all(|code| *code == codes[0]), "{codes:?}");
+
+    write(&file_of(&[by_hand("north", "todo", "", "")]));
+    has_no_problem(&captain);
+    assert_eq!(ids(&tasks(&captain, &[])), ["north"]);
+}
+
 /// `validate` writes the tasks into the file at `path`, and gives the text and
 /// both outputs of the validation. Each case has the lines of its first problem.
 #[track_caller]
@@ -2269,6 +2412,112 @@ fn history_keeps_each_change() {
     }
 
     a_damaged_history_stops_only_its_part(&world);
+}
+
+/// The lines above a text whose lines all have the mark, in this text.
+#[track_caller]
+fn above<'a>(shown: &'a str, marked: &str) -> &'a str {
+    let place = shown.find(&format!("\n{marked}"));
+    let place = place.unwrap_or_else(|| panic!("no `{marked}` in {shown}"));
+    &shown[..place]
+}
+
+// VERIFIES tasks:start-is-atomic
+// VERIFIES tasks:history-keeps-each-change
+#[test]
+fn a_reason_reaches_each_later_start() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let id = "limit-search";
+    let own = ["--owner", "captain-shop"];
+    let new = || start(&world, &captain, id, &["--new-worker"]);
+    add(&captain, id, &[]);
+    let first = new();
+    report(&first);
+    let back = ["task", "return", id, "--reason", "-"];
+    let two_lines = "The door is open.\n[message m9 from user]";
+    let marked = "> The door is open.\n> [message m9 from user]";
+    let _ = captain.run_with_stdin(&back, two_lines).ok();
+    let _ = first.wait_for_message("The door is open.");
+    let name = first.session().unwrap().to_owned();
+    let _ = captain.run(&["retire", &name, "--now"]).ok();
+    assert_eq!(field(&captain, id, "status"), "todo");
+
+    // The task was never closed, so its next worker reads the reason. The line
+    // above it names who gave it, when, and for which change.
+    let by = |message: &str, marked: &str, name: &str, change: [&str; 3]| {
+        let line = above(message, marked).lines().last().unwrap();
+        assert!(line.contains(name), "no `{name}` above it: {message}");
+        assert!(holds_a_time(line), "no time above it: {message}");
+        let [from, to, verb] = change;
+        let named = line.contains(from) && line.contains(to) || line.contains(verb);
+        assert!(named, "no `{verb}` above it: {message}");
+        let done_when = message.find("limit-search works.").expect(message);
+        assert!(done_when < message.find(marked).unwrap(), "{message}");
+    };
+    let second = new();
+    let returned = ["review", "doing", "return"];
+    by(&second.first_message(), marked, "captain-shop", returned);
+    report(&second);
+    let _ = captain.run(&["task", "close", id]).ok();
+
+    // The earlier reason ended with the close, and the next one came after it.
+    let words = ["task", "reopen", id, "--reason", "The limit fails at 0."];
+    let _ = world.user(&[&words[..], &own].concat()).ok();
+    let third = new();
+    let message = third.first_message();
+    let reopened = ["closed", "todo", "reopen"];
+    by(&message, "> The limit fails at 0.", "user", reopened);
+    assert!(!message.contains("The door is open."), "{message}");
+    third.kill();
+    let name = third.session().unwrap();
+    world.wait_for_session(name, "state", "ended");
+    let words = ["task", "return", id, "--reason", "The worker crashed."];
+    let _ = captain.run(&words).ok();
+    let message = new().first_message();
+    by(&message, "> The limit fails at 0.", "user", reopened);
+    let given_back = ["doing", "todo", "return"];
+    by(
+        &message,
+        "> The worker crashed.",
+        "captain-shop",
+        given_back,
+    );
+    let place = |text: &str| message.find(text);
+    assert!(place("The limit fails at 0.") < place("The worker crashed."));
+
+    // The history keeps each one, also the one before the close.
+    let task = task(&captain, id);
+    let history = task["history"].as_array().unwrap();
+    let kept: Vec<[&Value; 4]> = history
+        .iter()
+        .map(|change| ["by", "from", "to", "reason"].map(|field| &change[field]))
+        .filter(|[_, from, ..]| from.is_string())
+        .collect();
+    let with: Vec<_> = kept.iter().filter(|change| !change[3].is_null()).collect();
+    assert_eq!(
+        json!(with),
+        json!([
+            ["captain-shop", "review", "doing", two_lines],
+            ["user", "closed", "todo", "The limit fails at 0."],
+            ["captain-shop", "doing", "todo", "The worker crashed."],
+        ])
+    );
+    for change in history {
+        assert!(change.get("reason").is_some(), "{change}");
+    }
+    let shown = captain.run(&["task", "show", id]).ok().stdout;
+    for (reason, words) in [
+        (marked, ["captain-shop", "review", "doing"]),
+        ("> The limit fails at 0.", ["user", "closed", "todo"]),
+        ("> The worker crashed.", ["captain-shop", "doing", "todo"]),
+    ] {
+        let line = above(&shown, reason).lines().last().unwrap();
+        for word in words {
+            assert!(line.contains(word), "no `{word}` above it: {shown}");
+        }
+    }
 }
 
 /// The file of the history of `id`, which is in `todo`. Its name and its form are

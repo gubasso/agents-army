@@ -5,10 +5,13 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Output, Project, UserRun, WIDE, Wait, World,
-    ignored_signals, is_running, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, UserRun, WIDE,
+    Wait, World, ignored_signals, is_running, marked, never_within, wait_for, wait_up_to,
 };
+use crate::{handoff, service};
 
 /// How long the program gets for something that it must not do.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -1241,6 +1244,25 @@ fn session_works_at_its_home() {
 
 // VERIFIES sessions:brief-is-the-first-message
 #[test]
+fn the_start_holds_only_a_notice() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let builder = world.open_under(&captain, "builder", "worker", &shop.dir);
+    has_the_brief(
+        &builder.first_message(),
+        "captain-shop, your superior",
+        BRIEF,
+    );
+    assert_eq!(builder.notices().len(), 1);
+    let start = builder.argv().join(" ");
+    for line in BRIEF.lines().filter(|line| !line.is_empty()) {
+        assert!(!start.contains(line), "{start}");
+    }
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
 fn brief_is_the_first_message() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1268,19 +1290,16 @@ fn brief_is_the_first_message() {
     let _ = captain.run_with_stdin(&with_a_brief, &brief).ok();
     let builder = world.agent("builder");
     let message = builder.first_message();
-    let home = scratch(&builder).display().to_string();
     for part in [
         "builder",
         "worker",
         "captain-shop",
-        "shop",
-        &folder,
-        "Build the cart.",
-        "The tests of the cart pass.",
-        &home,
+        "~/Projects/shop",
+        "/agents-army/scratch/builder",
     ] {
         assert!(message.contains(part), "no `{part}` in {message}");
     }
+    has_the_brief(&message, "captain-shop, your superior", &brief);
     assert_eq!(builder.messages().len(), 1);
 
     let mut with_a_scope = with_a_brief.clone();
@@ -1293,10 +1312,62 @@ fn brief_is_the_first_message() {
     // The user gives the order later.
     let waiting = world.open("waiting", "worker", &shop.dir);
     let message = waiting.first_message();
-    for part in ["waiting", "worker", &scratch(&waiting).to_string_lossy()] {
+    for part in ["waiting", "worker", "/agents-army/scratch/waiting"] {
         assert!(message.contains(part), "no `{part}` in {message}");
     }
     brief_of_the_user_is_followed();
+}
+
+/// The first message names the author of the brief, and below that line it holds
+/// the brief with a mark in front of each line.
+#[track_caller]
+fn has_the_brief(message: &str, author: &str, brief: &str) {
+    let part = format!("\nThe brief of {author}:\n{}", marked(brief.trim_end()));
+    assert!(message.contains(&part), "no `{part}` in {message}");
+}
+
+/// The line of a text that shows the scope of a session. A text that repeats it
+/// shows no other one.
+#[track_caller]
+pub fn scope_line(text: &str) -> &str {
+    let lines = text.lines().filter(|line| line.starts_with("Scope: "));
+    let mut lines: Vec<&str> = lines.collect();
+    lines.dedup();
+    assert_eq!(lines.len(), 1, "the scope in {text}");
+    lines[0]
+}
+
+// VERIFIES sessions:brief-is-the-first-message
+#[test]
+fn first_message_shows_the_scope() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let beside = world.open_under(&captain, "worker-login", "worker", &login);
+    let words = ["open", "lieutenant", "--new", "--name", "painter"];
+    let given = ["--scope", "The colors of the cart.", "--brief", "-"];
+    let words = [&words[..], &given].concat();
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let painter = world.agent("painter");
+
+    let root = "Scope: the project shop in ~/Projects/shop";
+    let in_the_worktree = format!("{root}, in the worktree ~/Projects/shop@login");
+    for (agent, line) in [
+        (&general, "Scope: every project"),
+        (&captain, root),
+        (&beside, &in_the_worktree),
+        (&painter, "Scope: The colors of the cart."),
+    ] {
+        assert_eq!(scope_line(&agent.first_message()), line);
+        assert_eq!(scope_line(&agent.run(&["whoami"]).ok().stdout), line);
+    }
+    // The program shows this scope, and nobody gave it.
+    for agent in [&general, &captain, &beside] {
+        let me = agent.run(&["whoami", "--json"]).ok().json();
+        assert_eq!(me["session"].get("scope"), Some(&Value::Null), "{me}");
+    }
 }
 
 const FREE: &str = "Fix the total of the cart.";
@@ -1327,12 +1398,17 @@ fn first_messages(brief: Option<&str>) -> Vec<(&'static str, String, Vec<String>
         let mut new = chain(&world);
         new.retain(|name| !before.contains(name));
         let message = world.agent(&new[0]).first_message();
-        let lines = message.replace(brief.unwrap_or_default().trim(), "");
-        let lines = lines.replace(&home, "~/").replace(". ", ".\n");
-        let lines = lines.lines().map(str::trim).filter(|line| {
-            let mut given = brief.unwrap_or_default().lines();
-            !line.is_empty() && !given.any(|own| own.trim() == *line)
-        });
+        // The line with the author can also hold what the program asks for.
+        let is_of_the_brief = |line: &&str| {
+            let names_only_the_author = line.starts_with("The brief of ") && !line.contains(". ");
+            line.starts_with('>') || names_only_the_author
+        };
+        let own: Vec<&str> = message
+            .lines()
+            .filter(|line| !is_of_the_brief(line))
+            .collect();
+        let lines = own.join("\n").replace(&home, "~/").replace(". ", ".\n");
+        let lines = lines.lines().map(str::trim).filter(|line| !line.is_empty());
         let lines = lines.map(|line| line.replace(|letter: char| letter.is_ascii_digit(), ""));
         let lines = lines.collect();
         (*rank, message, lines)
@@ -1417,12 +1493,7 @@ fn brief_is_only_text() {
         let _ = captain.run_with_stdin(&words, stdin).ok();
         let worker = world.agent(name);
         let message = worker.first_message();
-        for line in brief.lines().filter(|line| !line.is_empty()) {
-            assert!(
-                message.lines().any(|own| own == line),
-                "no line `{line}` in {message}"
-            );
-        }
+        has_the_brief(&message, "captain-shop, your superior", &brief);
         assert_ne!(worker.conversation(), "old");
         assert!(!knows(&worker, "An old secret."));
     }
@@ -1502,6 +1573,139 @@ fn start_is_confirmed() {
     assert_eq!(task_status(&captain, "add-login"), "doing");
     next_service_ends_the_opening(&world, &captain);
     a_silent_window_ends_no_opening();
+}
+
+/// The hook of the agent reports its start late.
+#[track_caller]
+fn reports_its_start(agent: &Agent) {
+    let event = json!({ "hook": "on_start", "session_id": agent.conversation() });
+    let words = ["event", "started"];
+    let _ = agent.run_with_stdin(&words, &event.to_string()).ok();
+}
+
+/// The stuck item of a session with a missing report.
+#[track_caller]
+fn missing_report(world: &World, session: &str) -> Value {
+    // The program gives the report 20 seconds.
+    wait_up_to(Duration::from_secs(40), "item for the report", || {
+        world.pending().into_iter().find(|item| {
+            let title = item["title"].as_str().unwrap_or_default();
+            item["kind"] == "stuck" && item["session"] == session && title.starts_with("events: ")
+        })
+    })
+}
+
+// VERIFIES sessions:start-is-confirmed
+#[test]
+fn a_missing_report_keeps_the_session() {
+    let world = World::new();
+    // The hook at the start gives the rules, so its report has to come.
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin.without_its_settings());
+    world.configure("[ranks.worker]\nagent = \"robin\"\n");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_task(&captain, "add-login");
+    let name = "worker-add-login";
+
+    let start = Instant::now();
+    let _ = captain
+        .run(&["task", "start", "add-login"])
+        .refused()
+        .error_says(name)
+        .error_says("no report; look in the tab for a question");
+    let took = start.elapsed().as_secs();
+    assert!((15..40).contains(&took), "{took} seconds");
+    let worker = world.agent(name);
+    assert_eq!(world.session(name)["state"], "starting");
+    assert_eq!(task_status(&captain, "add-login"), "doing");
+    let tab = world.terminal.tab_of(name).id;
+    let title = missing_report(&world, name)["title"].clone();
+    let title = title.as_str().unwrap();
+    assert!(title.contains("look in the tab for a question"), "{title}");
+    for next in [
+        "agents-army agent settings robin",
+        "agents-army restart worker-add-login",
+    ] {
+        assert!(title.contains(next), "no `{next}` in {title}");
+    }
+
+    // No message reaches it until the report comes, and then it goes on.
+    let words = ["message", name, "info: the door is open"];
+    let _ = captain.run(&words).ok();
+    never_within(Duration::from_secs(1), "message", || {
+        let texts = worker.messages();
+        texts.into_iter().find(|text| text.contains("the door"))
+    });
+    assert_eq!(world.session(name)["state"], "starting");
+    reports_its_start(&worker);
+    let _ = worker.wait_for_message("the door is open");
+    // The report also frees its brief, which the agent reads now.
+    let _ = worker.wait_for_message("Build that part.");
+    // No event tells the end of its turn, so it does not have to be idle.
+    assert_ne!(world.session(name)["state"], "starting");
+    wait_for("end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    assert_eq!(world.agent(name).pid(), worker.pid());
+    assert_eq!(world.terminal.tab_of(name).id, tab);
+
+    // The agent ends before its report, so this opening failed after all.
+    add_task(&captain, "add-logout");
+    let _ = captain.run(&["task", "start", "add-logout"]).refused();
+    assert_eq!(task_status(&captain, "add-logout"), "doing");
+    world.agent("worker-add-logout").kill();
+    wait_for("end of the failed opening", || {
+        (task_status(&captain, "add-logout") == "todo").then_some(())
+    });
+    assert_eq!(chain(&world), ["captain-shop", name]);
+}
+
+// VERIFIES sessions:start-is-confirmed
+#[test]
+fn a_missing_report_stays_out_of_the_terminal() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    // The hook at the start gives the rules, so its report has to come.
+    let robin = AgentProfile::new("robin").with_rules_from_its_hook();
+    world.install_agent(&robin.without_its_settings());
+    let shop = world.project("shop");
+    let open = |name: &str| {
+        let words = ["agents-army", "open", "worker", "--new", "--here"];
+        let words = [&words[..], &["--name", name, "--agent", "robin"]].concat();
+        world.in_terminal_with(&words, &shop.dir, WIDE, &[])
+    };
+    let terminal = open("worker-here");
+    let agent = world.agent("worker-here");
+    let title = missing_report(&world, "worker-here")["title"].clone();
+    let title = title.as_str().unwrap();
+    let place = "look in the terminal for a question";
+    assert!(title.contains(place), "{title}");
+    wait_for("notification", || {
+        let shown = desktop.shown();
+        let text = |one: &Notification| one.text.contains("worker-here");
+        shown.iter().any(text).then_some(())
+    });
+    assert_eq!(world.session("worker-here")["state"], "starting");
+
+    // The terminal belongs to the agent, and so does the exit code.
+    let of_the_program = ["no report", "look in", "agents-army agent settings"];
+    let raw = terminal.raw();
+    for text in of_the_program {
+        assert!(!raw.contains(text), "{raw}");
+    }
+    assert!(terminal.end().is_none());
+    agent.end();
+    assert_eq!(terminal.wait_for_the_end(), 0);
+    for text in of_the_program {
+        assert!(!terminal.raw().contains(text), "{}", terminal.raw());
+    }
+
+    world.program_fails_with("robin", "Please log in", 7);
+    let terminal = open("worker-late");
+    assert_eq!(terminal.wait_for_the_end(), 7);
+    assert!(terminal.raw().contains("Please log in"));
 }
 
 /// A list that is not complete says nothing about a tab that it does not show.
@@ -1644,6 +1848,58 @@ fn environment_is_clean() {
             assert_eq!(worker.env(name), Some(world.env()[name].as_str()));
         }
     }
+}
+
+// VERIFIES sessions:environment-is-clean
+#[test]
+fn each_start_gets_a_new_login_shell() {
+    let world = World::new();
+    let shop = world.project("shop");
+    // The terminal of the user gives no variable of its own to the session.
+    let words = ["agents-army", "open", "worker", "--new", "--here", "--name"];
+    let words = [&words[..], &["worker-here"]].concat();
+    let own = [("SHOP_TOKEN", "heron")];
+    let _terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &own);
+    let here = world.agent("worker-here");
+    assert_eq!(here.env("SHOP_TOKEN"), None);
+    assert_eq!(here.env("EDITOR"), Some("quill"));
+
+    let first = world.open("worker-shop", "worker", &shop.dir);
+    first.start_turn("Look at the door.");
+    first.end_turn();
+    let set = |bird: &str| {
+        for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
+            let text = world.read(file);
+            let mut lines: Vec<&str> = text.lines().collect();
+            lines.retain(|line| !line.starts_with("export BIRD="));
+            let line = format!("export BIRD={bird}");
+            lines.push(&line);
+            world.write(file, &(lines.join("\n") + "\n"));
+        }
+    };
+    let has = |name: &str, bird: &str| {
+        world.wait_for_session(name, "state", "idle");
+        let agent = world.agent(name);
+        assert_eq!(agent.env("BIRD"), Some(bird));
+        agent
+    };
+    assert_eq!(first.env("BIRD"), None);
+    world.wait_for_session("worker-shop", "state", "idle");
+    set("heron");
+    let _ = world.user(&["restart", "worker-shop"]).ok();
+    has("worker-shop", "heron").end();
+    world.wait_for_session("worker-shop", "state", "ended");
+    set("swan");
+    let _ = world.user(&["resume", "worker-shop"]).ok();
+    let agent = has("worker-shop", "swan");
+    set("wren");
+    let _ = handoff::ready(&agent, "refresh");
+    agent.start_turn("Go on in a fresh context.");
+    let _ = handoff::refresh(&world, "worker-shop", &agent);
+    let _ = has("worker-shop", "wren");
+    set("robin");
+    let _ = world.user(&["promote", "worker-shop", "lieutenant"]).ok();
+    let _ = has("worker-shop", "robin");
 }
 
 // VERIFIES sessions:scratch-belongs-to-the-session
@@ -2244,6 +2500,109 @@ fn a_refresh_waits_for_its_terminal(world: &World) {
     assert_eq!(world.session("far-refresh")["generation"], 2);
 }
 
+// VERIFIES sessions:session-comes-back-as-it-was
+#[test]
+fn a_message_comes_with_the_return() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    let end = |agent: &Agent| {
+        agent.end();
+        world.wait_for_session("worker-shop", "state", "ended");
+    };
+    end(&worker);
+    let resume = ["resume", "worker-shop", "--message", "-"];
+    let known = world.agents().len();
+    // A session starts its text with its state, here as in each other message.
+    for text in ["paint it red", "", "\n"] {
+        let _ = captain.run_with_stdin(&resume, text).refused();
+        assert_eq!(world.session("worker-shop")["state"], "ended");
+        assert_eq!(world.agents().len(), known);
+    }
+
+    // A failed resume sends nothing.
+    world.program_fails("claude", "Please log in");
+    let text = "order: feed the swans";
+    let _ = captain.run_with_stdin(&resume, text).failed();
+    world.program_works("claude");
+    let text = "order: paint it red\n  and let it dry";
+    let _ = captain.run_with_stdin(&resume, text).ok();
+    let worker = world.agent("worker-shop");
+    let message = worker.wait_for_message("paint it red");
+    let first = message.lines().next().unwrap();
+    assert!(first.contains(" from captain-shop, captain"), "{message}");
+    assert!(message.contains(&marked(text)), "{message}");
+    let _ = worker.wait_until_idle();
+    world.wait_for_session("worker-shop", "state", "idle");
+    assert!(!knows(&worker, "feed the swans"));
+    let sent = captain.run(&["message", "list", "--json"]).ok();
+    let _ = sent.says("paint it red").never_says("feed the swans");
+
+    end(&worker);
+    let command = world.command(&resume).stdin("mind the wet paint");
+    let _ = command.in_a_terminal().run().ok();
+    let worker = world.agent("worker-shop");
+    let message = worker.wait_for_message("mind the wet paint");
+    let first = message.lines().next().unwrap();
+    assert!(first.contains(" from user"), "{message}");
+}
+
+// VERIFIES sessions:adoption-keeps-the-conversation
+#[test]
+fn an_adoption_needs_a_known_conversation() {
+    let world = World::new();
+    let general = world.open("general", "general", &world.project("shop").dir);
+    let robin = AgentProfile::new("robin").without("fields.conversation");
+    world.install_agent(&robin);
+    let blog = world.project("blog");
+    let agent = world.agent_on(world.in_lark(&blog.dir, &["robin"]).main());
+    agent.wait_until_idle();
+    agent.start_turn("The word is heron.");
+    agent.end_turn();
+    let unknown = world.unknown_session(&blog.dir);
+    let known = chain(&world);
+    let output = world.user(&["adopt", &unknown, "captain"]).refused();
+    let _ = output.error_says("agents-army adopt --conversation");
+    assert!(agent.runs());
+    assert_eq!(chain(&world), known);
+
+    // The user learns which session had the conversation before.
+    let wiki = world.project("wiki");
+    let first = world.open("captain-wiki", "captain", &wiki.dir);
+    first.start_turn("The word is wren.");
+    first.end_turn();
+    world.wait_for_session("captain-wiki", "state", "idle");
+    let _ = world.user(&["retire", "captain-wiki", "--now"]).ok();
+    let by_hand = service::continues(&world, &wiki.dir, &first.conversation());
+    let unknown = world.unknown_session(&wiki.dir);
+    let action = format!("adopt {unknown} worker general");
+    let output = general.run(&["ask", "--authorize", &action]).ok();
+    let id = output.stdout.trim().strip_prefix("id=").unwrap();
+    let mut items = world.pending().into_iter();
+    let item = items.find(|item| item["id"] == id).unwrap();
+    let title = item["title"].as_str().unwrap();
+    assert!(title.contains("captain-wiki"), "{item}");
+    let _ = world.user(&["answer", id, "1"]).ok();
+    let words = [
+        "adopt",
+        &unknown,
+        "worker",
+        "--superior",
+        "general",
+        "--name",
+        "worker-wiki",
+        "--order",
+        id,
+    ];
+    let _ = general.run(&words).ok().says("captain-wiki");
+    assert!(!by_hand.runs());
+    let adopted = world.agent("worker-wiki");
+    assert_eq!(adopted.conversation(), first.conversation());
+}
+
 // VERIFIES sessions:one-process-for-one-conversation
 #[test]
 fn one_process_for_one_conversation() {
@@ -2662,4 +3021,75 @@ fn old_name_starts_empty() {
     let back = world.agent("worker-shop");
     assert_eq!(back.conversation(), second.conversation());
     changed_name_starts_empty(&world);
+}
+
+// VERIFIES sessions:old-name-starts-empty
+#[test]
+fn a_fresh_session_takes_the_tasks_over() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let other = world.open("captain-blog", "captain", &blog.dir);
+    add_task(&captain, "add-login");
+    add_task(&captain, "add-logout");
+    let handoff = handoff::ready(&captain, "refresh");
+    captain.end();
+    captain.wait_for_the_end();
+    world.wait_for_session("captain-shop", "state", "ended");
+
+    let (below, outside) = ("info: the form is ready", "info: the blog is ready");
+    let _ = worker.run(&["message", "captain-shop", below]).ok();
+    let _ = other.run(&["message", "captain-shop", outside]).ok();
+    let id_of = |agent: &Agent, line: &str| {
+        let list = agent.run(&["message", "list", "--json"]).ok().json();
+        let mut all = list["messages"].as_array().unwrap().iter();
+        let entry = all.rfind(|entry| entry["first_line"] == line).unwrap();
+        entry["id"].as_str().unwrap().to_owned()
+    };
+    let (id_below, id_outside) = (id_of(&worker, below), id_of(&other, outside));
+
+    let opened = world.user_in(&shop.dir, &["open", "captain", "--new"]).ok();
+    let value = |key: &str| {
+        let mut lines = opened.stdout.lines();
+        let value = lines.find_map(|line| line.strip_prefix(&format!("{key}=")));
+        value.unwrap_or_else(|| panic!("no `{key}` in {opened}"))
+    };
+    assert_eq!(value("open_tasks"), "2");
+    let left: Vec<&str> = value("not_delivered").split_whitespace().collect();
+    assert!(left.contains(&id_outside.as_str()), "{left:?}");
+    assert!(!left.contains(&id_below.as_str()), "{left:?}");
+
+    let fresh = world.agent("captain-shop");
+    assert_ne!(fresh.pid(), captain.pid());
+    assert_ne!(fresh.conversation(), captain.conversation());
+    let _ = fresh.wait_for_message("the form is ready");
+    let first = fresh.first_message();
+    assert!(
+        first.contains(&format!("agents-army handoff show {handoff}")),
+        "{first}"
+    );
+    let list = fresh.run(&["task", "list"]).ok();
+    let _ = list.says("add-login").says("add-logout");
+    never_within(A_MOMENT, "message for the ended session", || {
+        let texts = fresh.messages().join("\n");
+        texts.contains(outside).then_some(texts)
+    });
+
+    // It reads the story and the log of the last handoff, and nothing more of it.
+    let words = ["handoff", "show", &handoff];
+    let _ = fresh.run(&words).ok().says("the word heron");
+    let _ = fresh
+        .run(&[&words[..], &["--file", "log.md"]].concat())
+        .ok();
+    for file in ["conversation", "state.json"] {
+        let output = fresh
+            .run(&[&words[..], &["--file", file]].concat())
+            .ends_with(1);
+        assert!(output.stdout.is_empty(), "{output}");
+    }
+    let story = ["handoff", "story", "--id", &handoff, "-"];
+    let _ = fresh.run_with_stdin(&story, STORY).failed();
+    assert_eq!(world.session("captain-shop")["generation"], 1);
 }

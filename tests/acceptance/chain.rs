@@ -756,6 +756,10 @@ fn unknown_session_stands_under_user() {
     let blog = world.project("blog");
     let general = world.open("general", "general", &shop.dir);
     let first = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    // Before its first turn, two profiles fit the agent.
+    let _ = first.wait_until_idle();
+    first.start_turn("Hello.");
+    first.end_turn();
     let terminal = world.in_terminal_with(&["robin"], &blog.dir, WIDE, &[]);
     let second = world.agent_on(&terminal);
 

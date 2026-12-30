@@ -72,7 +72,7 @@ fn an_aide_gets_the_whole_question_once() {
     // The item still waits for the user, whose answer goes to the asker.
     assert_eq!(world.pending()[0]["id"], *id);
     let _ = world.user(&["answer", &id, "1"]).ok();
-    let _ = worker.wait_for_message("answer: 1, left");
+    let _ = worker.wait_for_message("answer:\n> 1, left");
     wait_for("end of the turns", || {
         let messages = aide.messages();
         messages

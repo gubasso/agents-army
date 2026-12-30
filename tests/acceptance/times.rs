@@ -47,3 +47,13 @@ pub fn is_utc(value: &Value) {
         });
     assert!(fits, "no time in UTC with seconds: {value}");
 }
+
+/// The text of a message or an answer with no line for its time.
+/// `agents-army message show` adds that line below the heading, and a text that
+/// arrives by itself has none.
+pub fn without_the_time(text: &str) -> String {
+    let is_time = |line: &str| line.starts_with("Sent on ") || line.starts_with("Answered on ");
+    let lines = text.lines().enumerate();
+    let own = lines.filter(|(place, line)| *place != 1 || !is_time(line));
+    own.map(|(_, line)| line).collect::<Vec<_>>().join("\n")
+}

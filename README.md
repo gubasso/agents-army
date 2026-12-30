@@ -62,10 +62,13 @@ You and each session can write to any session. A session asks you a question wit
 ```bash
 target/debug/agents-army message worker-shop "Use the new logo." # the agent gets it now or with its next event
 target/debug/agents-army message list                            # each message that you sent or got
+target/debug/agents-army message show m42                        # one message in full, or the answer to `d12` by its id
 target/debug/agents-army ask "Which login method?" --context "The shop has none." --option "password" --option "magic link" # in a session
 target/debug/agents-army answer d12 2                            # the number of an option, or a text for an open question
 target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes over the question
 ```
+
+In a message, each line that starts with `>` is a text of its sender, and each other line is one of the program. While a command runs, each session of this computer can see its arguments. So give a private text with `-` in the place of the argument, and write it to stdin. The help of each command names the arguments that take `-`.
 
 The questions need `git`, which keeps the history of each item in the state folder.
 
@@ -133,7 +136,7 @@ Each session gets the rules of its rank as text. The shipped ones are in [`asset
 
 ```bash
 target/debug/agents-army rules show captain # the rules of a rank, each with its source
-target/debug/agents-army whoami             # in a session: its name, rank, superior, and order
+target/debug/agents-army whoami             # in a session: its name, rank, superior, scope, and order
 ```
 
 ### With Nix

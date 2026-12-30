@@ -4,6 +4,13 @@
 /// something else.
 const LONGEST: usize = 15;
 
+/// The number of an id, only in the form that the program prints: `d3`, and not `d03`
+/// or `d+3`.
+pub fn number_of(letter: char, id: &str) -> Option<u64> {
+    let number = id.strip_prefix(letter)?.parse::<u64>().ok()?;
+    (format!("{letter}{number}") == id).then_some(number)
+}
+
 /// The highest number that stands behind a letter in a text, such as 12 for `d12`. A part
 /// of another word, such as of a hash, does not count.
 pub fn highest_number(letter: char, text: &str) -> Option<u64> {
@@ -47,6 +54,18 @@ pub fn without_escapes(json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // VERIFIES questions:answer-goes-to-the-asker
+    #[test]
+    fn an_id_has_one_form() {
+        assert_eq!(number_of('d', "d3"), Some(3));
+        assert_eq!(number_of('m', "m40"), Some(40));
+        for other in [
+            "d03", "d+3", "d-3", "d 3", "d3 ", "D3", "m3", "3", "d", "", "dd3",
+        ] {
+            assert_eq!(number_of('d', other), None, "{other}");
+        }
+    }
 
     // VERIFIES service:damaged-file-stops-only-itself
     #[test]

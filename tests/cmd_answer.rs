@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use serde_json::Value;
 use support::{Agent, AgentProfile, Output, Way, World, never_within, wait_for};
 
@@ -35,6 +36,24 @@ fn drop_the_saved_session(world: &World, name: &str) {
     fs::remove_dir_all(record).unwrap();
 }
 
+/// The service was down, and each record with this time has an earlier one now. In a
+/// test, everything else happens within one minute.
+#[track_caller]
+fn it_was_at(world: &World, folder: &str, at: &str, earlier: &str) {
+    world.service.stop();
+    let mut changed = 0;
+    for file in fs::read_dir(world.state_dir().join(folder)).unwrap() {
+        let file = file.unwrap().path();
+        let text = fs::read_to_string(&file).unwrap();
+        if text.contains(at) {
+            fs::write(&file, text.replace(at, earlier)).unwrap();
+            changed += 1;
+        }
+    }
+    assert_ne!(changed, 0, "no record holds {at}");
+    world.start_service();
+}
+
 fn box_of(world: &World, id: &str) -> Value {
     let all = world.pending();
     let item = all.iter().find(|item| item["id"] == id);
@@ -54,7 +73,9 @@ fn the_answer_goes_whole_and_once_to_the_asker_alone() {
     let id = output.stdout.trim().strip_prefix("id=").unwrap().to_owned();
     let text = format!("--a heron\n{}\nat the pond", "x".repeat(500));
     let _ = world.user(&["answer", &id, &text]).ok();
-    let expected = format!("[answer to {id} from the user]\nquestion: Which bird?\nanswer: {text}");
+    let answer = format!("> --a heron\n> {}\n> at the pond", "x".repeat(500));
+    let expected =
+        format!("[answer to {id} from the user]\nquestion:\n> Which bird?\nanswer:\n{answer}");
     assert_eq!(worker.wait_for_message("at the pond"), expected);
     never_within(A_MOMENT, "the answer again", || {
         let is_right = with(&worker, "at the pond").len() == 1;
@@ -78,7 +99,7 @@ fn an_answer_waits_for_a_session_that_cannot_get_it_now() {
     world.service.crash();
     world.service.wait_until_ready();
     robin.start_turn("Go on.");
-    let answer = robin.wait_for_message("answer: 2, the second way");
+    let answer = robin.wait_for_message("answer:\n> 2, the second way");
     assert!(
         answer.starts_with(&format!("[answer to {id} from the user]\n")),
         "{answer}"
@@ -112,7 +133,7 @@ fn no_agent_answers() {
     assert_eq!(box_of(&world, &id), "inbox");
     assert_eq!(with(&one, "[answer to"), [""; 0]);
     let _ = world.user(&["answer", &id, "1"]).ok();
-    let _ = one.wait_for_message("answer: 1, the first way");
+    let _ = one.wait_for_message("answer:\n> 1, the first way");
 }
 
 // VERIFIES questions:only-the-user-answers
@@ -125,7 +146,7 @@ fn a_refused_answer_needs_no_number_of_a_message() {
     let id = one.ask("Which way?");
     let open = one.ask("Which door?");
     let _ = world.user(&["answer", &id, "1"]).ok();
-    let _ = one.wait_for_message("answer: 1, the first way");
+    let _ = one.wait_for_message("answer:\n> 1, the first way");
     world.service.stop();
     let folder = world.state_dir().join("messages");
     fs::write(folder.join("last-number"), "x").unwrap();
@@ -386,7 +407,7 @@ fn an_authorization_takes_only_its_two_options() {
     }
     let _ = world.user(&["answer", &id, "2"]).ok();
     let answer = one.wait_for_message("[answer to");
-    assert!(answer.ends_with("\nanswer: 2, no"), "{answer}");
+    assert!(answer.ends_with("\nanswer:\n> 2, no"), "{answer}");
 }
 
 // VERIFIES program:output-fits-its-reader
@@ -414,10 +435,132 @@ fn an_answer_tells_its_facts() {
     let form = "2026-12-28T09:12:00Z";
     assert_eq!(facts[3].1.len(), form.len(), "{output}");
 
+    // A text of several lines stays one fact, with its columns.
+    let words = ["ask", "Which\tdoor?", "--context", "Any.", "--open"];
+    let id = agent.run(&words).ok().stdout.trim().replace("id=", "");
+    let output = world
+        .user(&["answer", &id, "left\tdoor\nanswer=right"])
+        .ok();
+    for line in [
+        "question=Which\\tdoor?",
+        "answer=left\\tdoor\\nanswer=right",
+    ] {
+        let all = output.stdout.lines();
+        assert_eq!(all.filter(|one| *one == line).count(), 1, "{output}");
+    }
+
     // A person gets the same facts in a layout, with the local time.
     let id = agent.ask("Which door?");
     let terminal = world.in_terminal(&["agents-army", "answer", &id, "2"]);
     assert_eq!(terminal.wait_for_the_end(), 0);
     let shown = terminal.shows(&id).shows("`one`").shows("Which door?");
     assert!(!shown.screen().contains("id="), "{}", shown.screen());
+}
+
+// VERIFIES questions:only-the-user-answers
+#[test]
+fn an_answer_comes_from_stdin() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let answer = |id: &str, text: &str| world.command(&["answer", id, "-"]).stdin(text).run();
+    for (text, end) in [("2", ""), ("2\n", ""), ("2\r\n", "")] {
+        let id = one.ask("Which way?");
+        let _ = answer(&id, text).ok();
+        let shown = world.user(&["message", "show", &id]).ok().stdout;
+        let expected = format!("\nanswer:\n> 2, the second way\n{end}");
+        assert!(shown.ends_with(&expected), "{text:?}: {shown}");
+    }
+    // The option has no other form.
+    let id = one.ask("Which way?");
+    for wrong in ["", "\n", "3\n"] {
+        let _ = answer(&id, wrong).refused();
+    }
+    assert_eq!(box_of(&world, &id), "inbox");
+
+    let words = ["ask", "Which bird?", "--context", "Any.", "--open"];
+    let id = one.run(&words).ok().stdout.trim().replace("id=", "");
+    let _ = answer(&id, "a heron\nat the pond\n").ok();
+    let text = one.wait_for_message("Which bird?");
+    assert!(
+        text.contains("\nanswer:\n> a heron\n> at the pond"),
+        "{text}"
+    );
+}
+
+// VERIFIES questions:answer-goes-to-the-asker
+#[test]
+fn an_answer_shows_by_the_id_of_its_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &shop.dir);
+    let id = one.ask("Which way?");
+    for reader in [
+        one.run(&["message", "show", &id]),
+        world.user(&["message", "show", &id]),
+    ] {
+        let reader = reader.ends_with(1).error_says("has no answer yet");
+        assert_eq!(reader.stdout, "");
+    }
+    // An id has one form, and nothing else tells of the question.
+    let number = &id[1..];
+    let others = [
+        "d999".to_owned(),
+        format!("d0{number}"),
+        format!("d+{number}"),
+    ];
+    let is_unknown = || {
+        for other in &others {
+            let shown = one.run(&["message", "show", other]).refused();
+            let _ = shown
+                .error_says(&format!("no message has the id `{other}`"))
+                .never_says("answer");
+            let answered = world.user(&["answer", other, "1"]).refused();
+            let _ = answered.error_says(&format!("no question has the id `{other}`"));
+        }
+    };
+    is_unknown();
+
+    let _ = world.user(&["answer", &id, "1"]).ok();
+    let _ = one.wait_for_message("the first way");
+    is_unknown();
+    for (shown, reader) in [
+        (one.run(&["message", "show", &id]), ""),
+        (world.user(&["message", "show", &id]), ", to one"),
+        (two.run(&["message", "show", &id]), ", to one, not to you"),
+    ] {
+        let shown = shown.ok().stdout;
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(lines[0], format!("[answer to {id} from the user{reader}]"));
+        assert!(lines[1].starts_with("Answered on 2"), "{shown}");
+        assert!(lines[1].ends_with('.'), "{shown}");
+        let rest = ["question:", "> Which way?", "answer:", "> 1, the first way"];
+        assert_eq!(lines[2..], rest);
+    }
+}
+
+// VERIFIES questions:answer-goes-to-the-asker
+#[test]
+fn a_shown_answer_has_the_time_of_the_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let id = one.ask("Which way?");
+    let output = world.user(&["answer", &id, "1"]).ok().stdout;
+    let mut lines = output.lines();
+    let at = lines.find_map(|line| line.strip_prefix("answered_at="));
+    let at = at.unwrap();
+    let _ = one.wait_for_message("the first way");
+    let shows = |time: &str| {
+        let words = ["message", "show", &id];
+        let shown = world.command(&words).env("TZ", "ZONE-24").run().ok();
+        // This time zone is a day ahead.
+        let time = time.parse::<Timestamp>().unwrap() + Duration::from_hours(24);
+        let expected = time.strftime("Answered on %Y-%m-%d %H:%M.").to_string();
+        assert_eq!(shown.stdout.lines().nth(1), Some(&*expected));
+    };
+    shows(at);
+    it_was_at(&world, "messages", at, "2026-03-04T05:06:07Z");
+    shows("2026-03-04T05:06:07Z");
 }

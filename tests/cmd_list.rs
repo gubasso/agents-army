@@ -171,6 +171,9 @@ fn an_agent_of_the_user_shows_as_long_as_it_runs() {
     let shop = world.project("shop");
     let tab = world.in_lark(&shop.dir, &["claude"]);
     let agent = world.agent_on(tab.main());
+    // Before its first turn, two profiles fit the agent.
+    agent.start_turn("Hello.");
+    agent.end_turn();
     let name = world.unknown_session(&shop.dir);
     let session = world.session(&name);
     assert_eq!(session["superior"], "user");
@@ -358,7 +361,11 @@ fn an_agent_of_the_user_has_the_id_of_the_one_entry_with_its_profile() {
     let shop = world.project("shop");
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
     agent.wait_until_idle();
+    // Before its first turn, two profiles fit the agent.
     let name = world.unknown_session(&shop.dir);
+    assert_eq!(world.session(&name)["agent"], "unknown");
+    agent.start_turn("Hello.");
+    agent.end_turn();
     let text = |entries: &[&str], default: &str| {
         let entries = entries.iter().map(|id| {
             format!("[[agents.list]]\nid = \"{id}\"\ncommand = [\"env\", \"claude\"]\nprofile = \"claude\"\n")

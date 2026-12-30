@@ -1,14 +1,16 @@
 //! The rules of `docs/specs/SPEC-closing.md`.
 
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::dashboard;
-use crate::handoff::ready;
+use crate::handoff::{ready, refresh};
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Pty, World, is_running, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, Output, Pty, WIDE, Way, World, is_running, never_within,
+    wait_for, wait_up_to,
 };
 
 #[track_caller]
@@ -136,6 +138,39 @@ fn retirement_waits_for_the_report() {
     let _ = retire.wait().ok();
     assert!(!worker.runs());
     assert!(!is_listed(&world, "worker-slow"));
+}
+
+// VERIFIES closing:retirement-waits-for-the-report
+#[test]
+fn a_terminal_out_of_reach_keeps_the_session() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let words = ["agents-army", "open", "worker", "--name", "worker-far"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    let agent = world.agent_on(&terminal);
+    world.wait_for_session("worker-far", "state", "idle");
+    let runs_on = |words: &[&str]| {
+        let output = world.user(words).refused();
+        let output = output.error_says("closing/no-terminal");
+        let mut words = output.stderr.split(|sign: char| !sign.is_alphabetic());
+        let ends = words.any(|word| word.eq_ignore_ascii_case("end"));
+        assert!(ends, "{output}");
+        let _ = output.error_says("agents-army retire worker-far");
+        assert!(agent.runs());
+        assert!(is_listed(&world, "worker-far"));
+    };
+    let _ = agent.first_message();
+    let before = agent.messages();
+    runs_on(&["retire", "worker-far", "--now"]);
+    assert_eq!(agent.messages(), before);
+    agent.on_next_message(&["message", "user", "done: the shop works"]);
+    runs_on(&["retire", "worker-far"]);
+    assert!(agent.messages().len() > before.len());
+
+    agent.end();
+    world.wait_for_session("worker-far", "state", "ended");
+    let _ = world.user(&["retire", "worker-far"]).ok();
+    assert!(!is_listed(&world, "worker-far"));
 }
 
 // VERIFIES closing:open-work-stops-a-retirement
@@ -565,8 +600,7 @@ fn restart_keeps_the_place() {
         "~/.config/agents-army/rules/mine.toml",
         "[captain-coordinates]\ntext = \"Lead the project, and drink some water.\"\n",
     );
-    world
-        .configure("[places]\ndesktop = \"roost\"\n\n[ranks.captain]\nargs = [\"--model=blue\"]\n");
+    world.enable_agent_with("claude", &["claude"], "claude", &["--model=blue"]);
     let _ = world.user(&["restart", "captain-shop"]).ok();
     let again = world.agent("captain-shop");
     assert_ne!(again.pid(), captain.pid());
@@ -599,6 +633,232 @@ fn restart_keeps_the_place() {
     let place = tabs.iter().position(|tab| tab.id == new.id).unwrap();
     assert_eq!(new.window, old.window);
     assert_eq!(tabs.get(place + 1).map(|tab| &tab.id), Some(&old.id));
+}
+
+/// Open a worker with a brief, with the agent `robin`.
+#[track_caller]
+fn open_robin(world: &World, dir: &Path, name: &str) -> Output {
+    let words = ["open", "worker", "--new", "--agent", "robin", "--name"];
+    let words = [&words[..], &[name, "--brief", "-"]].concat();
+    world.command(&words).dir(dir).stdin(BRIEF).run()
+}
+
+/// The place of an entry with a text in the context of an agent.
+#[track_caller]
+fn place_of(agent: &Agent, text: &str) -> usize {
+    wait_for(&format!("`{text}` in the context"), || {
+        let entries = agent.context();
+        entries.iter().position(|entry| entry.text.contains(text))
+    })
+}
+
+/// The window of a session, and the titles of the tabs there in their order.
+fn stands_among(world: &World, session: &str) -> (String, Vec<String>) {
+    let tab = world.terminal.tab_of(session);
+    (tab.window, world.terminal.titles_beside(session))
+}
+
+/// The agent of this worker never reported, and then the user corrects the cause.
+#[track_caller]
+fn starts_anew(broken: AgentProfile, correct: &AgentProfile) -> (World, Agent, Output) {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.install_agent(&broken);
+    drop(broken);
+    let _ = open_robin(&world, &shop.dir, "worker-shop").refused();
+    // A tab after its own, so that the order can change.
+    let _ = world.open("worker-last", "worker", &shop.dir);
+    let first = world.agent("worker-shop");
+    let before = stands_among(&world, "worker-shop");
+    assert!(
+        texts(&first)
+            .iter()
+            .all(|text| !text.contains("Do the work."))
+    );
+
+    world.install_agent(correct);
+    let output = world.user(&["restart", "worker-shop"]).ok();
+    let next = world.agent("worker-shop");
+    assert_ne!(next.pid(), first.pid());
+    assert_ne!(next.conversation(), first.conversation());
+    assert!(next.argv().iter().all(|word| !word.starts_with("--resume")));
+    let _ = place_of(&next, "Do the work.");
+    assert_eq!(stands_among(&world, "worker-shop"), before);
+    world.wait_for_session("worker-shop", "state", "idle");
+    let session = world.session("worker-shop");
+    assert_eq!(session["conversation"], next.conversation());
+    assert_eq!(session["generation"], 1);
+    (world, first, output)
+}
+
+/// The text of each entry in the context of an agent.
+fn texts(agent: &Agent) -> Vec<String> {
+    let entries = agent.context();
+    entries.into_iter().map(|entry| entry.text).collect()
+}
+
+// VERIFIES closing:restart-keeps-the-place
+#[test]
+fn a_conversation_with_no_report_starts_anew() {
+    // The user went on with no trust in the hook, which gives the rules.
+    let robin = || AgentProfile::new("robin").with_rules_from_its_hook();
+    let (world, first, output) = starts_anew(robin().without_its_settings(), &robin());
+    // Nothing gave the program the id of this conversation, and the user learns
+    // that it does not go on.
+    let about = |line: &str| line.contains("conversation") && line.contains("not");
+    assert!(output.text().lines().any(about), "{output}");
+    // The first turn ran with the notice alone.
+    assert!(
+        texts(&first)
+            .iter()
+            .any(|text| text.contains("message show"))
+    );
+    let next = world.agent("worker-shop");
+    let rules = place_of(&next, "Only these rules of `agents-army` count now.");
+    assert!(rules < place_of(&next, "Do the work."));
+}
+
+// VERIFIES closing:restart-keeps-the-place
+#[test]
+fn a_conversation_with_no_turn_starts_anew() {
+    // The plugin did not load, and it gives the first message.
+    let robin = || AgentProfile::new("robin").with_an_id_and_a_plugin();
+    let (world, first, _) = starts_anew(robin().without_its_settings(), &robin());
+    let log = world.snapshot("~/.local/state/agents-army/log");
+    let keeps = |content: &[u8]| String::from_utf8_lossy(content).contains(&first.conversation());
+    assert!(log.values().any(|(_, content)| keeps(content)));
+
+    // This conversation had its turn, so it goes on.
+    let known = world.agent("worker-shop");
+    let _ = world.user(&["restart", "worker-shop"]).ok();
+    let again = world.agent("worker-shop");
+    assert_ne!(again.pid(), known.pid());
+    assert_eq!(again.conversation(), known.conversation());
+}
+
+/// The commands that give the work of a session again, in an error.
+#[track_caller]
+fn names_the_way(output: &Output, commands: &[&str]) {
+    for command in commands {
+        assert!(
+            output.stderr.contains(command),
+            "no `{command}` in {output}"
+        );
+    }
+}
+
+// VERIFIES closing:restart-keeps-the-place
+#[test]
+fn an_unknown_conversation_stops_the_restart() {
+    for ability in ["fields.conversation", "resume"] {
+        let mut world = World::new();
+        let robin = AgentProfile::new("robin").way(Way::Event);
+        world.install_agent(&robin.without(ability));
+        let shop = world.project("shop");
+        let captain = world.open("captain-shop", "captain", &shop.dir);
+        let _ = open_robin(&world, &shop.dir, "worker-shop").ok();
+        world.configure("[ranks.worker]\nagent = \"robin\"\n");
+        add_task(&captain, "add-login");
+        let _ = captain.run(&["task", "start", "add-login"]).ok();
+        let words = ["open", "captain", "--new", "--agent", "robin"];
+        let blog = world.project("blog");
+        let _ = world.user_in(&blog.dir, &words).ok();
+
+        for (name, commands) in [
+            ("worker-shop", &["agents-army open"][..]),
+            (
+                "worker-add-login",
+                &[
+                    "agents-army task return add-login",
+                    "agents-army task start add-login",
+                ],
+            ),
+            ("captain-blog", &["agents-army open", "--new"]),
+        ] {
+            world.wait_for_session(name, "state", "idle");
+            let agent = world.agent(name);
+            let output = world.user(&["restart", name]).refused();
+            names_the_way(&output, commands);
+            assert!(agent.runs(), "without `{ability}`");
+            assert_eq!(world.agent(name).pid(), agent.pid());
+            assert_eq!(world.session(name)["state"], "idle");
+        }
+
+        // A ready handoff for a restart of the host is something to go on from.
+        let worker = world.agent("worker-shop");
+        let _ = ready(&worker, "reboot");
+        world.restart_the_host();
+        let _ = world.user(&["resume", "worker-shop"]).ok();
+        let next = world.agent("worker-shop");
+        assert_ne!(next.conversation(), worker.conversation());
+        let first = next.first_message();
+        let known = "The old driver breaks at the word heron.";
+        assert!(first.contains(known), "{first}");
+    }
+}
+
+// VERIFIES closing:restart-keeps-the-place
+#[test]
+fn an_unclear_turn_keeps_the_conversation() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").without("conversation");
+    // No event tells the program of the turn, and the agent reads no text.
+    world.install_agent(&robin.without("prompt").without("turn_ended"));
+    world.long_turns_from_the_start("robin");
+    world.leaves_notices_from_the_start("robin");
+    let shop = world.project("shop");
+    for name in ["worker-shop", "worker-gone"] {
+        let _ = open_robin(&world, &shop.dir, name).ok();
+        let first = world.agent(name);
+        let _ = first.wait_until(Doing::Working);
+        first.kill();
+        world.wait_for_session(name, "state", "ended");
+        let conversation = first.conversation();
+        let resume = ["resume", name];
+        if name == "worker-shop" {
+            let _ = world.user(&resume).ok();
+            let next = world.agent(name);
+            assert_eq!(next.conversation(), conversation);
+            assert_eq!(world.session(name)["conversation"], conversation);
+            continue;
+        }
+        // The agent does not know this conversation any more.
+        let file = format!("~/.robin/sessions/{conversation}.jsonl");
+        fs::remove_file(world.path(&file)).unwrap();
+        let output = world.user(&resume).refused();
+        names_the_way(&output, &["agents-army message show ", "agents-army open"]);
+        let error = output.error_says("possibly");
+        assert!(error.stderr.contains(" turn"), "{error}");
+        assert_eq!(world.session(name)["state"], "ended");
+    }
+}
+
+// VERIFIES closing:close-waits-for-the-turn
+#[test]
+fn the_help_tells_the_end_of_a_command_in_the_background() {
+    let world = World::new();
+    for command in ["restart", "retire"] {
+        let output = world.user(&[command, "--help"]).ok();
+        assert!(output.stdout.contains("background"), "{output}");
+    }
+}
+
+// VERIFIES closing:close-waits-for-the-turn
+#[test]
+fn a_command_in_the_background_holds_no_restart() {
+    let world = World::new();
+    world.install_command("copy");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _copy = worker.start_program(&["copy"]);
+    assert!(world.running_command("copy").runs());
+    world.wait_for_session("worker-shop", "state", "idle");
+    let words = ["restart", "worker-shop", "--wait", "5s"];
+    let _ = captain.run(&words).ok();
+    let next = world.agent("worker-shop");
+    assert_ne!(next.pid(), worker.pid());
+    assert_eq!(next.conversation(), worker.conversation());
 }
 
 /// The lines of an output that name a session, in the list of the closed ones
@@ -650,6 +910,24 @@ fn each_close_is_recorded() {
             .count(),
         2
     );
+}
+
+// VERIFIES closing:each-close-is-recorded
+#[test]
+fn the_next_generation_gets_the_line_of_its_refresh() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = ready(&captain, "refresh");
+    captain.start_turn("Go on in a fresh context.");
+    let next = refresh(&world, "captain-shop", &captain);
+    let first = next.first_message();
+    let closed = world.user(&["list", "--closed"]).ok().stdout;
+    let mut lines = closed.lines().filter(|line| line.contains("refresh"));
+    let line = lines.next().unwrap_or_else(|| panic!("{closed}"));
+    assert!(line.contains("captain-shop"), "{line}");
+    assert!(dashboard::holds_a_time(line), "{line}");
+    assert!(first.contains(line), "no `{line}` in {first}");
 }
 
 /// The one line of `agents-army prune` about a session.
@@ -815,8 +1093,9 @@ fn empty_window_is_kept() {
         let _ = world.open("worker-shop", "worker", &shop.dir);
         let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
         assert!(world.pending().is_empty());
-        world.empty_editor().draw("quill: shop.rs\nfn shop() {}\n");
     });
+    // The user opened this file since the question.
+    world.empty_editor().draw("quill: shop.rs\nfn shop() {}\n");
     let _ = world.user(&["answer", &id, "1"]);
     wait_for("item that names the editor", || {
         let mut items = world.pending().into_iter();
@@ -831,17 +1110,33 @@ fn empty_window_is_kept() {
     });
 
     // A program in the shell counts too.
-    let blog = world.project("blog");
-    let (window, id) = empty_window(&world, &blog.dir, |window| {
+    let follow = |window: &str| {
         let tabs = world.terminal.tabs();
         let first = tabs.iter().find(|tab| tab.window == *window).unwrap();
         first.panes[1].keys("tail -f README.md\r");
         let _ = first.panes[1].shows("A project.");
-    });
+    };
+    let blog = world.project("blog");
+    let (window, id) = empty_window(&world, &blog.dir, |_| {});
+    follow(&window);
     let _ = world.user(&["answer", &id, "1"]);
     never_within(Duration::from_secs(1), "the end of the window", || {
         (!has_window(&world, &window)).then_some(())
     });
+
+    // Where it runs already at the close, no question comes.
+    let tea = world.project("tea");
+    let _ = world.open("captain-tea", "captain", &tea.dir);
+    let window = world.terminal.tab_of("captain-tea").window;
+    follow(&window);
+    let known = world.pending();
+    let output = world.user(&["retire", "captain-tea", "--now"]).ok();
+    assert!(output.text().contains("tail"), "{output}");
+    never_within(Duration::from_secs(1), "a decision", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "decision" && !known.contains(item))
+    });
+    assert!(has_window(&world, &window));
 
     // The user keeps one empty window, and closes another one.
     let wiki = world.project("wiki");
@@ -856,4 +1151,66 @@ fn empty_window_is_kept() {
     wait_up_to(Duration::from_secs(10), "window that closes", || {
         (!has_window(&world, &window)).then_some(())
     });
+}
+
+/// No decision about a window waits, and none comes.
+#[track_caller]
+fn asks_nothing(world: &World) {
+    never_within(Duration::from_secs(1), "a decision", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "decision")
+    });
+}
+
+// VERIFIES closing:empty-window-is-kept
+#[test]
+fn the_user_closes_an_empty_window_by_a_command() {
+    let world = World::new();
+    let closes = |window: &str| {
+        wait_up_to(Duration::from_secs(10), "window that closes", || {
+            (!has_window(&world, window)).then_some(())
+        });
+    };
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let window = world.terminal.tab_of("captain-shop").window;
+    captain.on_next_message(&["message", "user", "done: the shop works"]);
+    let words = ["retire", "captain-shop", "--window"];
+    let _ = world.user(&words).ok();
+    assert!(!is_listed(&world, "captain-shop"));
+    closes(&window);
+    asks_nothing(&world);
+
+    // The command also closes a window that the program already asked about.
+    let blog = world.project("blog");
+    let (window, _) = empty_window(&world, &blog.dir, |_| {});
+    let close = ["window", "close", "captain-blog"];
+    let _ = world.user(&close).ok();
+    closes(&window);
+    asks_nothing(&world);
+    // Now the session has no window any more.
+    let _ = world.user(&close).refused();
+
+    // What runs in the window keeps it, and the output names it.
+    let wiki = world.project("wiki");
+    let captain = world.open("captain-wiki", "captain", &wiki.dir);
+    let window = world.terminal.tab_of("captain-wiki").window;
+    let stays = || {
+        never_within(Duration::from_secs(1), "the end of the window", || {
+            (!has_window(&world, &window)).then_some(())
+        });
+    };
+    let close = ["window", "close", "captain-wiki"];
+    for words in [&close, &["retire", "captain-wiki", "--window"]] {
+        let _ = captain.run(words).refused();
+    }
+    assert!(captain.runs());
+    world.empty_editor().draw("quill: wiki.md\nA page.\n");
+    let words = ["retire", "captain-wiki", "--now", "--window"];
+    let output = world.user(&words).ok();
+    assert!(output.text().contains("quill"), "{output}");
+    assert!(!is_listed(&world, "captain-wiki"));
+    stays();
+    let _ = world.user(&close).refused().error_says("quill");
+    stays();
 }

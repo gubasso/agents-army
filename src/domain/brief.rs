@@ -1,8 +1,10 @@
 //! The brief of a session, and the first message that carries it.
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use super::rank::Rank;
+use super::text::{marked, visible};
 
 /// The headings of a brief that a session cannot start without.
 const REQUIRED: [&str; 2] = ["## Order", "## Done when"];
@@ -10,8 +12,7 @@ const REQUIRED: [&str; 2] = ["## Order", "## Done when"];
 const HEADINGS: [&str; 4] = [REQUIRED[0], REQUIRED[1], "## Report", "## Context"];
 
 // The words that ask a session for its next step.
-const FOLLOW: &str = "This is your brief:";
-const FOLLOW_THE_USER: &str = "This is your brief. Follow all of it:";
+const FOLLOW_THE_USER: &str = "Follow the whole brief of the user below.";
 const WORK_WITH_THE_USER: &str = "Introduce yourself to the user in one line, with your scope. Then work on that scope with \
      the user.";
 const WAIT: &str = "Then wait for the order of your superior, and start no work before.";
@@ -96,41 +97,73 @@ pub struct Facts<'a> {
     pub rank: Rank,
     /// The name of the superior, or `None` for the user.
     pub superior: Option<&'a str>,
-    pub scope: Option<&'a str>,
-    /// The name of the project and its folder.
-    pub project: Option<(&'a str, &'a str)>,
+    /// The whole line with the scope.
+    pub scope: &'a str,
     pub dir: &'a str,
     pub scratch: &'a str,
-    /// Whether the user opens the session.
-    pub is_of_the_user: bool,
+    /// The session that opens this one, or `None` for the user.
+    pub opener: Option<&'a str>,
+}
+
+/// Where a session works.
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    /// The root of its project.
+    pub project: Option<&'a Path>,
+    pub dir: &'a Path,
+    /// The home folder of the user.
+    pub home: &'a Path,
+}
+
+/// The line that tells a session its scope. Without a given one, it is the project.
+pub fn scope_line(rank: Rank, given: Option<&str>, place: &Place<'_>) -> String {
+    if let Some(given) = given {
+        return format!("Scope: {}", visible(given));
+    }
+    if rank == Rank::General {
+        return "Scope: every project".to_owned();
+    }
+    let short = |folder: &Path| visible(&with_a_tilde(folder, place.home));
+    let root = place.project.unwrap_or(place.dir);
+    let name = root.file_name().unwrap_or(root.as_os_str());
+    let name = visible(&name.to_string_lossy());
+    let mut line = format!("Scope: the project {name} in {}", short(root));
+    if place.dir != root {
+        let _ = write!(line, ", in the worktree {}", short(place.dir));
+    }
+    line
+}
+
+/// A path as a user writes it, with `~` for the home folder.
+fn with_a_tilde(folder: &Path, home: &Path) -> String {
+    match folder.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => folder.display().to_string(),
+    }
 }
 
 /// The first message of a session. Without a brief, the session asks for its order.
 pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
-    let project = facts
-        .project
-        .map(|(name, folder)| format!("the project `{name}` in `{folder}`"));
-    let scope = facts.scope.map(str::to_owned).or(project);
-    let scope = scope.unwrap_or_else(|| format!("the folder `{}`", facts.dir));
     let superior = facts
         .superior
         .map_or_else(|| "the user".to_owned(), |name| format!("`{name}`"));
     let mut message = format!("You are `{}`, a session of `agents-army`.\n\n", facts.name);
-    for (word, value) in [
-        ("Rank", facts.rank.name()),
-        ("Superior", &superior),
-        ("Scope", &scope),
-        ("Folder", &format!("`{}`", facts.dir)),
-        (
-            "Scratch folder, for your temporary files",
-            &format!("`{}`", facts.scratch),
+    for line in [
+        &format!("Rank: {}", facts.rank.name()),
+        &format!("Superior: {superior}"),
+        facts.scope,
+        &format!("Folder: `{}`", visible(facts.dir)),
+        &format!(
+            "Scratch folder, for your temporary files: `{}`",
+            visible(facts.scratch)
         ),
     ] {
-        let _ = writeln!(message, "- {word}: {value}");
+        let _ = writeln!(message, "{line}");
     }
     message.push('\n');
     let brief = brief.map(Brief::as_str);
-    if facts.is_of_the_user {
+    if facts.opener.is_none() {
         if facts.rank.needs_a_scope() {
             let _ = writeln!(message, "{WORK_WITH_THE_USER}\n");
         } else if brief.is_none() {
@@ -146,12 +179,19 @@ pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
         }
     }
     if let Some(text) = brief {
-        let follow = if facts.is_of_the_user {
-            FOLLOW_THE_USER
-        } else {
-            FOLLOW
-        };
-        let _ = write!(message, "{follow}\n\n{text}");
+        let author = facts.opener.map_or_else(
+            || format!("{FOLLOW_THE_USER}\nThe brief of the user:"),
+            |name| {
+                let is_the_superior = facts.superior == Some(name);
+                let superior = if is_the_superior {
+                    ", your superior"
+                } else {
+                    ""
+                };
+                format!("The brief of {name}{superior}:")
+            },
+        );
+        let _ = write!(message, "{author}\n{}", marked(text));
     }
     message
 }
@@ -166,11 +206,10 @@ mod tests {
         name: "worker-login",
         rank: Rank::Worker,
         superior: Some("captain-shop"),
-        scope: None,
-        project: Some(("shop", "/work/shop")),
+        scope: "Scope: the login",
         dir: "/work/shop@login",
         scratch: "/state/scratch/worker-login",
-        is_of_the_user: false,
+        opener: Some("captain-shop"),
     };
 
     fn missing(text: &str) -> Vec<&'static str> {
@@ -214,22 +253,57 @@ mod tests {
             "worker-login",
             "Rank: worker",
             "Superior: `captain-shop`",
-            "Scope: the project `shop` in `/work/shop`",
+            "\nScope: the login\n",
             "Folder: `/work/shop@login`",
             "/state/scratch/worker-login",
-            "\nBuild.\n",
-            "\nIt works.\n",
+            "\nThe brief of captain-shop, your superior:\n> ## Order\n> Build.\n",
+            "\n> It works.\n",
         ] {
             assert!(message.contains(part), "no `{part}` in {message}");
         }
-        let given = Facts {
-            scope: Some("The login."),
+        let other = Facts {
             superior: None,
             ..FACTS
         };
-        let message = first_message(&given, None);
-        assert!(message.contains("Scope: The login."), "{message}");
-        assert!(message.contains("Superior: the user"), "{message}");
+        let message = first_message(&other, Some(&brief));
+        assert!(message.contains("Superior: the user\n"), "{message}");
+        assert!(
+            message.contains("The brief of captain-shop:\n"),
+            "{message}"
+        );
+    }
+
+    // VERIFIES sessions:brief-is-the-first-message
+    #[test]
+    fn the_line_of_the_scope_names_the_project() {
+        let line = |rank, given, project: Option<&str>, dir: &str| {
+            let place = Place {
+                project: project.map(Path::new),
+                dir: Path::new(dir),
+                home: Path::new("/home/me"),
+            };
+            scope_line(rank, given, &place)
+        };
+        let root = Some("/home/me/Projects/shop");
+        for (dir, expected) in [
+            (
+                "/home/me/Projects/shop",
+                "Scope: the project shop in ~/Projects/shop",
+            ),
+            (
+                "/home/me/Projects/shop@login",
+                "Scope: the project shop in ~/Projects/shop, in the worktree \
+                 ~/Projects/shop@login",
+            ),
+        ] {
+            assert_eq!(line(Rank::Worker, None, root, dir), expected);
+        }
+        let outside = line(Rank::Captain, None, Some("/srv/a\nb"), "/srv/a\nb");
+        assert_eq!(outside, "Scope: the project a\\nb in /srv/a\\nb");
+        let general = line(Rank::General, None, None, "/home/me");
+        assert_eq!(general, "Scope: every project");
+        let given = line(Rank::Aide, Some("the login\u{1b}"), root, "/srv");
+        assert_eq!(given, "Scope: the login\\u001b");
     }
 
     /// What the first message asks for, below the facts.
@@ -237,7 +311,7 @@ mod tests {
         let facts = Facts {
             rank,
             superior,
-            is_of_the_user: true,
+            opener: None,
             ..FACTS
         };
         let brief = Brief::of_the_user(brief).unwrap();
@@ -275,7 +349,10 @@ mod tests {
         ] {
             for rank in Rank::ALL {
                 let asked = asks(rank, Some("general"), text);
-                assert!(asked.ends_with(&format!("{FOLLOW_THE_USER}\n\n{text}")));
+                assert!(asked.ends_with(&format!(
+                    "{FOLLOW_THE_USER}\nThe brief of the user:\n{}",
+                    marked(text)
+                )));
                 assert!(!asked.contains(WAIT), "{asked}");
                 let is_helper = matches!(rank, Rank::Aide | Rank::Colonel);
                 assert_eq!(asked.contains(WORK_WITH_THE_USER), is_helper, "{asked}");
@@ -310,8 +387,7 @@ mod tests {
             let text = format!("{text}\n~~~\n~~~\n```\n```\n## Order\nx\n## Done when\ny\n");
             if let Ok(brief) = Brief::parse(&text) {
                 let message = first_message(&FACTS, Some(&brief));
-                prop_assert!(message.ends_with(&text));
-                prop_assert!(!message.starts_with('-'));
+                prop_assert!(message.ends_with(&marked(&text)));
             }
         }
     }

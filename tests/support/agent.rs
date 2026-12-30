@@ -19,15 +19,25 @@ use super::wait::{SOON, look_until, wait_for};
 /// How a message of the program arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
-    /// At once, through `<agent> queue <conversation> <message>`.
+    /// Through `<agent> queue <conversation> <message>`, which gives the agent a
+    /// notice of the message.
     Command,
     /// With the answer to the next event.
     Event,
+    /// With the answer to an event. While no turn runs, `<agent> queue` gives the
+    /// agent a notice of the message.
+    EventOrCommand,
     /// With the answer to an event, and typed into the terminal while no turn runs.
     EventOrTerminal,
     /// With the answer to an event. While no turn runs, `agents-army message wait`
     /// waits in the background, and its end wakes the agent up.
     EventOrWait,
+    /// Through a plugin of the agent, which runs `agents-army message wait --json`
+    /// and can end a turn. While it does not run, with the answer to an event.
+    Plugin,
+    /// Never by itself. The session reads each message with
+    /// `agents-army message show`.
+    OnlyShow,
     /// Typed into the terminal.
     Terminal,
 }
@@ -36,6 +46,17 @@ pub enum Way {
 const START: &str = "start = [\"--name={name}\", \"--rules={rules}\", \"--\", \"{message}\"]\n";
 const RESUME: &str =
     "resume = [\"--resume={conversation}\", \"--name={name}\", \"--rules={rules}\"]\n";
+
+/// The start of an earlier conversation begins a turn too.
+const RESUME_WITH_A_TURN: &str = "resume = [\"--resume={conversation}\", \"--name={name}\", \"--rules={rules}\", \"--\", \"{message}\"]\n";
+
+/// The same two, where the hook at the start of the agent gives the rules.
+const START_WITH_THE_HOOK: &str = "start = [\"--name={name}\", \"--\", \"{message}\"]\n";
+const RESUME_WITH_THE_HOOK: &str = "resume = [\"--resume={conversation}\", \"--name={name}\"]\n";
+
+/// The start with an id of the program, where the plugin gives the first message.
+const START_WITH_AN_ID: &str =
+    "start = [\"--id={conversation}\", \"--name={name}\", \"--rules={rules}\"]\n";
 
 const STATUS: &str = r#"
 [status]
@@ -52,10 +73,26 @@ live = { alive = "yes" }
 pub struct AgentProfile {
     pub name: String,
     way: Way,
+    start: &'static str,
+    resume: &'static str,
     lacks: Vec<String>,
     settings_installed: bool,
+    /// The events that not each profile has.
+    more_events: Vec<(&'static str, &'static str)>,
+    /// The field `message.after_stop`, or an empty text.
+    after_stop: &'static str,
+    /// The field `message.notice`, or an empty text.
+    notice: &'static str,
     tokens_in_two_fields: bool,
     path_in_two_fields: bool,
+    /// The field of an entry with its time.
+    time: Option<&'static str>,
+    /// The field of the event `prompt` with the text of the turn.
+    prompt: Option<&'static str>,
+    /// The starts of an entry that the user possibly did not type.
+    foreign: &'static [&'static str],
+    /// The table `sandbox`, or an empty text.
+    sandbox: &'static str,
     /// The table `status`, or an empty text.
     status: &'static str,
     process: Vec<String>,
@@ -77,10 +114,19 @@ impl AgentProfile {
         Self {
             name: name.to_owned(),
             way: Way::Command,
+            start: START,
+            resume: RESUME,
             lacks: Vec::new(),
             settings_installed: true,
+            more_events: Vec::new(),
+            after_stop: "",
+            notice: "",
             tokens_in_two_fields: false,
             path_in_two_fields: false,
+            time: None,
+            prompt: None,
+            foreign: &[],
+            sandbox: "",
             status: "",
             process: vec![name.to_owned()],
         }
@@ -89,6 +135,31 @@ impl AgentProfile {
     #[must_use]
     pub const fn way(mut self, way: Way) -> Self {
         self.way = way;
+        self
+    }
+
+    /// The command line holds no rules. The answer to `started` gives them.
+    #[must_use]
+    pub const fn with_rules_from_its_hook(mut self) -> Self {
+        self.start = START_WITH_THE_HOOK;
+        self.resume = RESUME_WITH_THE_HOOK;
+        self
+    }
+
+    /// An agent that goes on with a conversation begins a turn at once, with a
+    /// text of the program.
+    #[must_use]
+    pub const fn with_a_first_turn(mut self) -> Self {
+        self.resume = RESUME_WITH_A_TURN;
+        self
+    }
+
+    /// The program makes the id of each conversation, and the plugin gives the
+    /// first message.
+    #[must_use]
+    pub const fn with_an_id_and_a_plugin(mut self) -> Self {
+        self.start = START_WITH_AN_ID;
+        self.way = Way::Plugin;
         self
     }
 
@@ -103,6 +174,33 @@ impl AgentProfile {
         self
     }
 
+    /// The agent also reports `step`, the end of its running tool calls, by
+    /// [`Agent::step`].
+    #[must_use]
+    pub fn with_steps(mut self) -> Self {
+        self.more_events.push(("step", "on_step"));
+        self
+    }
+
+    /// The answer at `step` carries only a notice of each message. It needs
+    /// [`AgentProfile::with_steps`].
+    #[must_use]
+    pub const fn with_notices_at_steps(mut self) -> Self {
+        self.notice = "notice = [\"step\"]\n";
+        self
+    }
+
+    /// The agent also reports `interrupted`, the end of a turn by the key Esc.
+    /// With `waits`, it begins no turn then until the user types something.
+    #[must_use]
+    pub fn with_stops(mut self, waits: bool) -> Self {
+        self.more_events.push(("interrupted", "on_interrupt"));
+        if waits {
+            self.after_stop = "after_stop = \"wait\"\n";
+        }
+        self
+    }
+
     /// The user did not install the settings, so the agent sends no event.
     #[must_use]
     pub const fn without_its_settings(mut self) -> Self {
@@ -114,6 +212,38 @@ impl AgentProfile {
     #[must_use]
     pub const fn tokens_in_two_fields(mut self) -> Self {
         self.tokens_in_two_fields = true;
+        self
+    }
+
+    /// The profile names the field with the time of an entry.
+    #[must_use]
+    pub const fn with_the_time(mut self) -> Self {
+        self.time = Some("at");
+        self
+    }
+
+    /// The profile names the field of the event `prompt` with the text.
+    #[must_use]
+    pub const fn with_the_prompt(mut self) -> Self {
+        self.prompt = Some("prompt");
+        self
+    }
+
+    /// The user possibly did not type an entry that starts with one of these
+    /// texts. A `*` stands for any text inside one line.
+    #[must_use]
+    pub const fn with_foreign_texts(mut self, starts: &'static [&'static str]) -> Self {
+        self.foreign = starts;
+        self
+    }
+
+    /// The agent runs each command of a turn in a sandbox of its own, and
+    /// `sandbox -- <command>` behind its other arguments runs one command there. The
+    /// sandbox closes the folder of the sockets, except with the argument `--net`.
+    /// [`World::sandbox_calls`](super::World::sandbox_calls) gives each such run.
+    #[must_use]
+    pub const fn with_own_sandbox(mut self) -> Self {
+        self.sandbox = "\n[sandbox]\nargs = [\"sandbox\", \"--\"]\n";
         self
     }
 
@@ -150,7 +280,9 @@ impl AgentProfile {
     }
 
     fn events(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
-        EVENTS.into_iter().filter(|(event, _)| self.has(event))
+        let more = self.more_events.iter().copied();
+        let all = EVENTS.into_iter().chain(more);
+        all.filter(|(event, _)| self.has(event))
     }
 
     pub(super) fn settings(&self) -> Option<String> {
@@ -164,6 +296,10 @@ impl AgentProfile {
                 let command = "agents-army message wait --exit-code 7".to_owned();
                 settings.insert(own, command);
             }
+        }
+        if self.way == Way::Plugin {
+            let command = "agents-army message wait --json".to_owned();
+            settings.insert("plugin", command);
         }
         self.settings_installed
             .then(|| serde_json::to_string_pretty(&settings).unwrap_or_default())
@@ -188,11 +324,32 @@ impl AgentProfile {
             };
         }
         if self.has("conversation.author") {
-            text += "author = \"role\"\nuser = [\"user\", \"message\"]\n";
+            text += "author = \"role\"\nuser = [\"user\", \"message\", \"notice\"]\n";
             text += "agent = [\"agent\"]\ntext = \"text\"\n";
+            if let Some(time) = self.time {
+                let _ = writeln!(text, "time = \"{time}\"");
+            }
+            if !self.foreign.is_empty() {
+                let _ = writeln!(text, "foreign = {:?}", self.foreign);
+            }
         }
         if self.has("conversation.skip") {
             text += "skip = [\"summary\"]\n";
+        }
+        text
+    }
+
+    /// The table that tells how to read a call of a tool.
+    fn tools_table(&self) -> String {
+        let mut text = String::new();
+        if self.has("tool") {
+            text += "\n[tools]\nedit = [\"write_file\", \"edit_file\"]\nmenu = [\"ask_user\"]\n";
+            text += if self.path_in_two_fields {
+                "path = [\"input.target\", \"input.path\"]\n"
+            } else {
+                "path = \"input.path\"\n"
+            };
+            text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
         }
         text
     }
@@ -201,9 +358,9 @@ impl AgentProfile {
     #[must_use]
     pub fn toml(&self) -> String {
         let name = &self.name;
-        let mut text = START.to_owned();
+        let mut text = self.start.to_owned();
         if self.has("resume") {
-            text += RESUME;
+            text += self.resume;
         }
         let _ = writeln!(text, "process = {:?}", self.process);
         if self.has("quiet") {
@@ -230,17 +387,27 @@ impl AgentProfile {
         text += match self.way {
             Way::Command => "way = \"command\"\n",
             Way::Event => "way = \"event\"\n",
+            Way::EventOrCommand => "way = \"event\"\nwhen_idle = \"command\"\n",
             Way::EventOrTerminal => "way = \"event\"\nwhen_idle = \"terminal\"\n",
             Way::EventOrWait => "way = \"event\"\nwhen_idle = \"wait\"\n",
+            Way::OnlyShow => "",
+            Way::Plugin => "way = \"event\"\nown_words = \"plugin\"\n",
             Way::Terminal => "way = \"terminal\"\n",
         };
-        if self.way == Way::Command {
+        if matches!(self.way, Way::Command | Way::EventOrCommand) {
             text += "args = [\"queue\", \"{conversation}\", \"{message}\"]\n";
         }
+        if self.way == Way::Plugin && self.has("message.cut") {
+            text += "cut = true\n";
+        }
+        text += self.after_stop;
+        text += self.notice;
         text += "\n[message.answers]\n";
         for (event, _) in self.events() {
             match event {
-                "started" | "prompt" | "compacted" => {
+                // A text that waits there goes to the plugin, which starts too.
+                "started" if self.way == Way::Plugin => {}
+                "started" | "prompt" | "step" | "compacted" => {
                     let _ = writeln!(text, "{event} = '{{ \"context\": \"{{message}}\" }}'");
                 }
                 "turn_ended" => {
@@ -254,16 +421,14 @@ impl AgentProfile {
         for (event, own) in self.events() {
             let _ = writeln!(text, "{event} = \"{own}\"");
         }
-        if self.has("tool") {
-            text += "\n[tools]\nedit = [\"write_file\", \"edit_file\"]\nmenu = [\"ask_user\"]\n";
-            text += if self.path_in_two_fields {
-                "path = [\"input.target\", \"input.path\"]\n"
-            } else {
-                "path = \"input.path\"\n"
-            };
-            text += "deny = '{ \"allow\": false, \"reason\": \"{reason}\" }'\n";
+        text += &self.tools_table();
+        text += "\n[fields]\n";
+        if self.has("fields.conversation") {
+            text += "conversation = \"session_id\"\n";
         }
-        text += "\n[fields]\nconversation = \"session_id\"\n";
+        if let Some(prompt) = self.prompt {
+            let _ = writeln!(text, "prompt = \"{prompt}\"");
+        }
         if self.has("tool") {
             text += "tool = \"tool_name\"\n";
         }
@@ -277,6 +442,7 @@ impl AgentProfile {
                 let _ = writeln!(text, "{kind} = [\"{}\"]", wait.own_word());
             }
         }
+        text += self.sandbox;
         text += self.status;
         if let Some(settings) = self.settings() {
             let _ = writeln!(
@@ -295,7 +461,7 @@ impl AgentProfile {
 /// One entry of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// `rules`, `message` for a text of the program, `user`, `answer`,
+    /// `rules`, `message` for a text of the program, `notice`, `user`, `answer`,
     /// `agent` for a text to the user, `refusal`, or `command`.
     pub role: String,
     pub text: String,
@@ -426,14 +592,17 @@ impl Agent {
         wait_for("end of the agent", || (!self.runs()).then_some(()));
     }
 
-    /// The file of the conversation, line by line.
+    /// The file of the conversation, line by line. A conversation with no turn has
+    /// its lines in another folder.
     fn lines(&self) -> Vec<Value> {
         let home = PathBuf::from(self.env("HOME").unwrap_or_default());
-        let file = home
-            .join(format!(".{}", self.program()))
-            .join("sessions")
-            .join(format!("{}.jsonl", self.conversation()));
-        fs::read_to_string(file)
+        let folder = home.join(format!(".{}", self.program()));
+        let name = format!("{}.jsonl", self.conversation());
+        let read = |part: &str| fs::read_to_string(folder.join(part).join(&name));
+        read("sessions")
+            // The file moves at the first turn, possibly between two reads.
+            .or_else(|_| read("before"))
+            .or_else(|_| read("sessions"))
             .unwrap_or_default()
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok())
@@ -449,15 +618,31 @@ impl Agent {
         lines[summary.map_or(0, |place| place + 1)..]
             .iter()
             .filter_map(|line| {
+                let role = match line["role"].as_str()? {
+                    // What the agent read with the command of a notice.
+                    "shown" => "message",
+                    role => role,
+                };
                 Some(Entry {
-                    role: line["role"].as_str()?.to_owned(),
+                    role: role.to_owned(),
                     text: whole_text(&line["text"])?,
                 })
             })
             .collect()
     }
 
-    /// The texts that the program gave to the agent, without the rules.
+    /// The notices of a message that the agent got, each one with no word of the
+    /// sender. The agent reads the message of each one, unless the test says so
+    /// with [`Agent::leaves_notices`].
+    #[must_use]
+    pub fn notices(&self) -> Vec<String> {
+        let mut entries = self.context();
+        entries.retain(|entry| entry.role == "notice");
+        entries.into_iter().map(|entry| entry.text).collect()
+    }
+
+    /// The texts that the program gave to the agent, without the rules. After a
+    /// notice, this is what `agents-army message show` printed.
     #[must_use]
     pub fn messages(&self) -> Vec<String> {
         self.context()
@@ -627,6 +812,56 @@ impl Agent {
     #[track_caller]
     pub fn long_turns(&self, on: bool) {
         self.fake.order(Order::LongTurns { on });
+    }
+
+    /// Whether the agent leaves each message unread after its notice.
+    #[track_caller]
+    pub fn leaves_notices(&self, on: bool) {
+        self.fake.order(Order::LeaveNotices { on });
+    }
+
+    /// The running tool calls ended, and the turn goes on.
+    #[track_caller]
+    pub fn step(&self) {
+        self.fake.order(Order::Step);
+    }
+
+    /// Whether the plugin holds each text back, so that the agent gets none. An
+    /// order that cuts the turn ends this.
+    #[track_caller]
+    pub fn holds_texts(&self, on: bool) {
+        self.fake.order(Order::HoldTexts { on });
+    }
+
+    /// The user opens this conversation, or a new one, between two turns. No event
+    /// tells it, and the title of the agent shows the start of its id.
+    #[track_caller]
+    pub fn open_conversation(&self, id: Option<&str>) {
+        let id = id.map(str::to_owned);
+        self.fake.order(Order::OpenConversation { id });
+    }
+
+    /// End the command that the plugin runs.
+    #[track_caller]
+    pub fn stop_plugin(&self) {
+        self.fake.order(Order::StopPlugin);
+    }
+
+    /// Each line that the command of the plugin printed.
+    #[must_use]
+    pub fn plugin_lines(&self) -> Vec<Value> {
+        let mut entries = self.context();
+        entries.retain(|entry| entry.role == "plugin");
+        let line = |entry: Entry| serde_json::from_str(&entry.text).unwrap_or(Value::Null);
+        entries.into_iter().map(line).collect()
+    }
+
+    /// The texts that reached the agent as the own words of the user.
+    #[must_use]
+    pub fn words_of_the_user(&self) -> Vec<String> {
+        let mut entries = self.context();
+        entries.retain(|entry| entry.role == "user");
+        entries.into_iter().map(|entry| entry.text).collect()
     }
 
     /// In the turn of the next message, run `agents-army` with these words.

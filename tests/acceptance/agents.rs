@@ -204,19 +204,41 @@ fn caller_changes_no_command(world: &World, captain: &Agent, dir: &Path) {
     assert!(!starts.exists(), "a false program started");
 }
 
+/// Whether an agent got the arguments of the user, each one filled in.
+fn has_the_args(agent: &Agent) -> bool {
+    let folder = format!("--model={}/{{rules}}", agent.dir().display());
+    let argv = agent.argv();
+    let blue = argv.iter().position(|word| word == "--model=blue");
+    // They stand together, in their order.
+    blue.is_some_and(|place| argv.get(place + 1) == Some(&folder))
+}
+
 /// Each new process uses the present entry and the present keys, except the
 /// keys that name an agent.
 #[track_caller]
 fn present_entry_counts(world: &World, captain: &Agent, name: &str) {
-    world.configure(
-        "[agents]\ndefault = \"claude\"\n\n[ranks.worker]\nagent = \"claude\"\n\
-         args = [\"--model=blue\"]\n",
-    );
+    world.configure("[agents]\ndefault = \"claude\"\n\n[ranks.worker]\nagent = \"claude\"\n");
+    let args = ["--model=blue", "--model={dir}/{rules}"];
+    world.enable_agent_with("codex-safe", &SAFE, "codex", &args);
+    let entry = listed(world, "codex-safe").unwrap();
+    assert_eq!(entry["args"], json!(args), "{entry}");
+    // A running session keeps its process, and its next one gets the arguments.
+    assert!(!has_the_args(&world.agent(name)));
     let _ = captain.run(&["restart", name]).ok();
     let worker = world.agent(name);
     let _ = worker.wait_until_idle();
     runs_in_the_tool(world, &worker, name);
-    assert!(worker.argv().iter().any(|word| word == "--model=blue"));
+    assert!(has_the_args(&worker), "{:?}", worker.argv());
+    let folder = worker.dir().display().to_string();
+    let new = open_words(&folder, "worker-new", &["--agent", "codex-safe"]);
+    let _ = captain.run_with_stdin(&new, BRIEF).ok();
+    let new = world.agent("worker-new");
+    assert!(has_the_args(&new), "{:?}", new.argv());
+    // No other agent gets them, also one of the same rank.
+    let other = open_words(&folder, "worker-other", &["--agent", "claude"]);
+    let _ = captain.run_with_stdin(&other, BRIEF).ok();
+    let other = world.agent("worker-other");
+    assert!(!has_the_args(&other), "{:?}", other.argv());
 
     let mut changed = SAFE.to_vec();
     let scratch = SAFE[4].replace("--write", "--open");
@@ -380,10 +402,8 @@ fn agents_mix_in_one_chain() {
     opens("by-rank", &blog.dir, &[], "robin");
     world.configure(&format!("{}\n{general}", levels[1]));
     opens("by-project", &shop.dir, &[], "pi");
-    world.configure(&format!(
-        "{}\n[ranks.worker]\nargs = [\"--model=blue\"]\n",
-        levels[3]
-    ));
+    world.configure(levels[3]);
+    world.enable_agent_with("heron", &["heron"], "heron", &["--model=blue"]);
     let last = opens("by-default", &shop.dir, &[], "heron");
     assert!(last.argv().iter().any(|word| word == "--model=blue"));
     for session in world.sessions() {
@@ -708,19 +728,13 @@ fn event_of_another_agent_never_counts() {
     assert_eq!(again.conversation(), conversation);
 }
 
-/// The stuck item of a session, if there is one.
-#[track_caller]
-fn stuck(world: &World, session: &str) -> Option<Value> {
-    let mut items = world.pending().into_iter();
-    items.find(|item| item["kind"] == "stuck" && item["session"] == session)
-}
-
 #[track_caller]
 fn names_the_settings(world: &World, agent: &str, session: &str) {
     let item = world.wait_for_item("stuck", Some(session));
     let title = item["title"].as_str().unwrap();
-    let after = title.strip_prefix(&format!("events: agents-army agent settings {agent}"));
-    let after = after.unwrap_or_else(|| panic!("no command for the settings in {title}"));
+    assert!(title.starts_with("events: "), "{title}");
+    let after = title.split_once(&format!("agents-army agent settings {agent}"));
+    let (_, after) = after.unwrap_or_else(|| panic!("no command for the settings in {title}"));
     assert!(
         after.contains(&format!("agents-army restart {session}")),
         "{title}"
@@ -731,13 +745,25 @@ fn names_the_settings(world: &World, agent: &str, session: &str) {
 #[test]
 fn missing_events_are_found() {
     let world = World::new();
+    // The rules are in a file, and the start command holds the first message. So
+    // no part has to report, and only the turn shows that the events are missing.
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
+    world.long_turns_from_the_start("robin");
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let more = ["--agent", "robin"];
-    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
+    let dir = shop.dir.display().to_string();
+    let words = open_words(&dir, "worker-login", &["--agent", "robin"]);
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let worker = world.agent("worker-login");
+    let _ = worker.wait_until(Doing::Working);
     let _ = world.open_under(&captain, "worker-cart", "worker", &shop.dir);
-    worker.start_turn("Go on.");
+    let no_item_comes = || {
+        never_within(Duration::from_secs(1), "an item before the end", || {
+            world.pending().pop()
+        });
+    };
+    no_item_comes();
+    worker.says_to_the_user("The door is open.");
     worker.end_turn();
     names_the_settings(&world, "robin", "worker-login");
     let others = world.pending();
@@ -759,8 +785,13 @@ fn missing_events_are_found() {
     let _ = captain.run(&["resume", "worker-door"]).ok();
     let worker = world.agent("worker-door");
     let _ = worker.wait_until_idle();
-    assert_eq!(stuck(&world, "worker-door"), None);
+    let of_the_door = || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["session"] == "worker-door")
+    };
+    never_within(Duration::from_secs(1), "an item before a turn", of_the_door);
     worker.start_turn("Go on.");
+    worker.says_to_the_user("The door is red.");
     worker.end_turn();
     names_the_settings(&world, "owl", "worker-door");
 }
@@ -1276,4 +1307,323 @@ fn broken_profile_stops_only_itself() {
     world.write(PROFILE, &text);
     let old = open_with(&world, &captain, "worker-old", &shop.dir, &more);
     assert_eq!(old.program(), "robin");
+}
+
+/// What the error says when the test of a sandbox gave no answer.
+const NO_ANSWER: &str = "the command of the entry possibly does not pass sandbox on";
+
+const A_MOMENT: Duration = Duration::from_millis(500);
+
+/// Enable `robin` with a sandbox that is open or closed.
+#[track_caller]
+fn set_the_sandbox(world: &World, is_open: bool) {
+    let args: &[&str] = if is_open { &["--net"] } else { &[] };
+    world.enable_agent_with("robin", &["robin"], "robin", args);
+}
+
+/// The test ran like the agent itself: with its arguments before the message, in
+/// its folder, and with its environment.
+#[track_caller]
+fn tested_like(world: &World, agent: &Agent) {
+    let calls = world.sandbox_calls("robin");
+    let call = calls.last().unwrap();
+    let words: Vec<&str> = call["argv"].as_array().unwrap()[1..]
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .collect();
+    let split = words.iter().position(|word| *word == "sandbox").unwrap();
+    let mut before = words[..split].to_vec();
+    let own = agent.argv()[1..].iter().map(String::as_str);
+    let own = own.take_while(|word| *word != "--");
+    // The words of a start count, also for an agent that goes on.
+    let mut own: Vec<&str> = own.filter(|word| !word.starts_with("--resume=")).collect();
+    before.sort_unstable();
+    own.sort_unstable();
+    assert_eq!(before, own, "{call}");
+    assert!(before.contains(&"--net"), "{call}");
+    assert_eq!(words[split + 1], "--", "{call}");
+    assert_eq!(call["dir"], json!(agent.dir()), "{call}");
+    let socket = agent.env("AGENTS_ARMY_SOCKET").unwrap();
+    assert_eq!(call["socket"], socket, "{call}");
+}
+
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn own_sandbox_is_tested() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let words = [
+        "task",
+        "add",
+        "fix-cart",
+        "--summary",
+        "A part.",
+        "--order",
+        "Do it.",
+        "--done-when",
+        "It works.",
+        "--agent",
+        "robin",
+    ];
+    let _ = captain.run(&words).ok();
+    let task = || {
+        let output = captain.run(&["task", "show", "fix-cart", "--json"]);
+        output.ok().json()["task"].clone()
+    };
+    let known = |world: &World| {
+        let tabs = world.terminal.tabs().len();
+        (world.agents().len(), tabs, world.session_names())
+    };
+    let before = known(&world);
+    let start = ["task", "start", "fix-cart", "--new-worker"];
+    let output = captain.run(&start).refused().never_says(NO_ANSWER);
+    assert!(!output.stderr.trim().is_empty(), "{output}");
+    assert_eq!(known(&world), before);
+    assert_eq!(task()["status"], "todo");
+    assert_eq!(world.sandbox_calls("robin").len(), 1);
+
+    set_the_sandbox(&world, true);
+    let _ = captain.run(&start).ok();
+    let task = task();
+    let name = task["session"].as_str().unwrap();
+    let worker = world.agent(name);
+    world.wait_for_session(name, "state", "idle");
+    tested_like(&world, &worker);
+
+    // A changed entry never costs a running session.
+    set_the_sandbox(&world, false);
+    for words in [&["restart", name][..], &["promote", name, "lieutenant"]] {
+        let _ = world.user(words).refused().never_says(NO_ANSWER);
+        assert!(worker.runs());
+        assert_eq!(world.agent(name).pid(), worker.pid());
+        assert_eq!(world.session(name)["rank"], "worker");
+    }
+    worker.end();
+    world.wait_for_session(name, "state", "ended");
+    let before = known(&world);
+    let _ = world.user(&["resume", name]).refused();
+    assert_eq!(known(&world), before);
+    assert_eq!(world.session(name)["state"], "ended");
+
+    // The same holds for an agent that the user started.
+    let blog = world.project("blog");
+    let by_hand = world.agent_on(world.in_lark(&blog.dir, &["robin", "--net"]).main());
+    let _ = by_hand.wait_until_idle();
+    by_hand.start_turn("Look at the post.");
+    by_hand.end_turn();
+    let unknown = world.unknown_session(&blog.dir);
+    let adopt = ["adopt", &unknown, "worker", "--name", "worker-blog"];
+    let _ = world.user(&adopt).refused();
+    assert!(by_hand.runs());
+
+    set_the_sandbox(&world, true);
+    let _ = world.user(&["resume", name]).ok();
+    let _ = world.user(&adopt).ok();
+    assert!(!by_hand.runs());
+    for name in [name, "worker-blog"] {
+        world.wait_for_session(name, "state", "idle");
+        let _ = world.user(&["restart", name]).ok();
+        world.wait_for_session(name, "state", "idle");
+    }
+    tested_like(&world, &world.agent("worker-blog"));
+}
+
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn a_test_with_no_answer_is_no_yes() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
+    let shop = world.project("shop");
+    let dir = shop.dir.display().to_string();
+    let refuses = |name: &str, code: &str, line: &str| {
+        let words = [
+            "open",
+            "captain",
+            &dir,
+            "--new",
+            "--name",
+            "captain-new",
+            "--agent",
+            name,
+            "--tab",
+        ];
+        let output = world.user(&words).refused().error_says(NO_ANSWER);
+        let (_, cause) = output.stderr.split_once(NO_ANSWER).unwrap();
+        let mut words = cause.split(|sign: char| !sign.is_alphanumeric());
+        assert!(words.any(|word| word == code), "no `{code}` in {output}");
+        assert!(cause.contains(line), "no `{line}` in {output}");
+        assert!(world.sessions().is_empty());
+        assert!(world.agents().is_empty());
+    };
+    let install = |name: &str, then: &str| {
+        let text = format!(
+            "for word; do if [ \"$word\" = sandbox ]; then {then}; fi; done\nexec robin \"$@\"\n"
+        );
+        world.install_shell_program(name, &text);
+        world.enable_agent_with(name, &[name], "robin", &["--net"]);
+    };
+    install(
+        "wrap",
+        "echo 'wrap: first' >&2; echo 'wrap: unknown word' >&2; exit 43",
+    );
+    refuses("wrap", "43", "wrap: unknown word");
+    // A tool that prints its arguments and works gives no yes.
+    install("echoes", "echo \"$@\"; echo 'echoes: done' >&2; exit 0");
+    refuses("echoes", "0", "echoes: done");
+}
+
+/// The folders that both forms of Codex close, when this one is its own.
+fn closed_folders(codex: &Path) -> Vec<String> {
+    vec![codex.display().to_string()]
+}
+
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn codex_gets_two_forms_for_its_sandbox() {
+    let world = World::new();
+    world.install_agent_program("codex");
+    world.enable_agent("codex", &["codex"], "codex");
+    let shop = world.project("shop");
+    let dir = shop.dir.display().to_string();
+    let folders = ["~/accounts/one", "~/accounts/two"].map(|path| {
+        world.write(&format!("{path}/config.toml"), "");
+        world.path(path)
+    });
+    std::os::unix::fs::symlink(&folders[0], world.path("~/.codex")).unwrap();
+    let login = world.read("~/.bash_profile");
+    for (codex, variable) in folders.iter().zip([None, Some("CODEX_HOME")]) {
+        if let Some(name) = variable {
+            let line = format!("export {name}='{}'\n", codex.display());
+            world.write("~/.bash_profile", &format!("{login}{line}"));
+        }
+        let words = [
+            "open", "captain", &dir, "--new", "--agent", "codex", "--tab",
+        ];
+        let output = world.user(&words).refused().never_says(NO_ANSWER);
+        assert!(world.sessions().is_empty());
+        for text in [
+            // A user with a fitting profile of their own.
+            r#"default_permissions="<name of the profile>""#,
+            r#"permissions.<name of the profile>.filesystem={"{scratch}"="write"}"#,
+            // Both forms, and what only one of them holds.
+            "permissions.agents-army.network.enabled=true",
+            r#"default_permissions="agents-army""#,
+            "features.shell_snapshot=false",
+            r#"permissions.agents-army.extends=":workspace""#,
+            r#""{scratch}"="write""#,
+            r#"permissions.agents-army.extends=":read-only""#,
+            r#"":root"="write""#,
+            r#""/.git"="write""#,
+            r#""/.agents"="write""#,
+            r#""/.codex"="write""#,
+            r#""/.aws"="write""#,
+            // A skill in a closed folder cannot be read.
+            "~/.agents/skills",
+        ] {
+            assert!(output.stderr.contains(text), "no `{text}` in {output}");
+        }
+        for folder in closed_folders(codex) {
+            let closes = format!(r#""{folder}"="deny""#);
+            let forms = output.stderr.matches(&closes).count();
+            assert!(forms >= 2, "`{closes}` is not in both forms: {output}");
+        }
+    }
+}
+
+/// The items on a brief that nobody read.
+fn still_waits_for_a_reader(world: &World) -> Vec<String> {
+    let mut items = world.pending();
+    items.retain(|item| {
+        let title = item["title"].as_str().unwrap();
+        item["kind"] == "stuck" && title.starts_with("brief: ")
+    });
+    let session = |item: &Value| {
+        let title = item["title"].as_str().unwrap();
+        let cause = "this session did not read its brief: \
+                     possibly its commands do not reach the service";
+        assert!(title.contains(cause), "{item}");
+        item["session"].as_str().unwrap().to_owned()
+    };
+    items.iter().map(session).collect()
+}
+
+/// Read the message of the first notice.
+#[track_caller]
+fn reads_its_brief(agent: &Agent) {
+    let notice = wait_for("notice", || agent.notices().into_iter().next());
+    let (_, command) = notice.split_once("`agents-army ").unwrap();
+    let words: Vec<&str> = command.trim_end_matches(['.', '`']).split(' ').collect();
+    let _ = agent.run(&words).ok();
+}
+
+// VERIFIES agents:own-sandbox-is-tested
+#[test]
+fn a_brief_that_nobody_read_is_seen() {
+    let world = World::new();
+    let robin = AgentProfile::new("robin").with_own_sandbox();
+    world.install_agent(&robin.with_stops(false).with_a_first_turn());
+    set_the_sandbox(&world, true);
+    world.leaves_notices_from_the_start("robin");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let is_seen = |names: &[&str]| {
+        wait_for("item on the brief", || {
+            (still_waits_for_a_reader(&world) == names).then_some(())
+        });
+    };
+    let robin = ["--agent", "robin"];
+    let one = open_with(&world, &captain, "worker-one", &shop.dir, &robin);
+    is_seen(&["worker-one"]);
+    reads_its_brief(&one);
+    is_seen(&[]);
+    let two = open_with(&world, &captain, "worker-two", &shop.dir, &robin);
+    is_seen(&["worker-two"]);
+    two.end();
+    is_seen(&[]);
+
+    // A turn that waits for the user, or that the user stopped, did not end.
+    world.long_turns_from_the_start("robin");
+    let dir = shop.dir.display().to_string();
+    let words = open_words(&dir, "worker-three", &robin);
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let three = world.agent("worker-three");
+    let _ = three.wait_until(Doing::Working);
+    let is_quiet = || {
+        never_within(A_MOMENT, "item on the brief", || {
+            still_waits_for_a_reader(&world).into_iter().next()
+        });
+    };
+    is_quiet();
+    three.wait_for_the_user(Wait::Permission);
+    is_quiet();
+    let tab = world.terminal.tab_of("worker-three");
+    tab.main().keys("\x1b");
+    let _ = three.wait_until_idle();
+    is_quiet();
+    three.start_turn("Go on.");
+    three.end_turn();
+    is_seen(&["worker-three"]);
+    three.end();
+    is_seen(&[]);
+
+    // The first turn of an adopted agent begins with no notice.
+    let blog = world.project("blog");
+    let by_hand = world.agent_on(world.in_lark(&blog.dir, &["robin", "--net"]).main());
+    let _ = by_hand.wait_until_idle();
+    by_hand.start_turn("Look at the post.");
+    by_hand.end_turn();
+    let unknown = world.unknown_session(&blog.dir);
+    let adopt = ["adopt", &unknown, "worker", "--name", "worker-blog"];
+    let _ = world.user(&adopt).ok();
+    let worker = world.agent("worker-blog");
+    let _ = worker.wait_until(Doing::Working);
+    assert!(worker.notices().is_empty(), "{:?}", worker.notices());
+    worker.end_turn();
+    wait_for("notice", || worker.notices().into_iter().next());
+    is_quiet();
+    reads_its_brief(&worker);
+    worker.end_turn();
+    is_quiet();
 }

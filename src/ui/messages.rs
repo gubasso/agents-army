@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::table::{Cell, facts, is_for_a_person, table};
 use crate::domain::message::Status;
-use crate::domain::text::{lines_of, visible};
+use crate::domain::text::visible;
 use crate::protocol::{Answered, Failure, ListedMessage, ShownMessage};
 
 /// Say what is on its way, and why it does not arrive at once.
@@ -73,8 +73,15 @@ pub fn list(
     super::text(&table(&rows.collect::<Vec<_>>()))
 }
 
-/// Print one message in full.
-pub fn show(message: &ShownMessage) -> Result<(), Failure> {
-    let text = lines_of(&message.text);
-    super::text(&format!("{}\n{text}", visible(&message.heading)))
+/// Print one message in full. `local` gives a time the form for a person.
+pub fn show(message: &ShownMessage, local: fn(&str) -> String) -> Result<(), Failure> {
+    let what = if message.is_an_answer {
+        "Answered"
+    } else {
+        "Sent"
+    };
+    let (heading, at) = (visible(&message.heading), local(&message.at));
+    let text = &message.text;
+    let end = if text.ends_with('\n') { "" } else { "\n" };
+    super::text(&format!("{heading}\n{what} on {at}.\n{text}{end}"))
 }

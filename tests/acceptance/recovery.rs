@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::dashboard::{self, holds_a_time};
-use crate::handoff::{check, new, ready, story, write_story};
-use crate::support::{Agent, AgentProfile, Output, World, never_within, wait_for};
+use crate::handoff::{check, new, ready, refresh, story, write_story};
+use crate::support::{Agent, AgentProfile, BRIEF, Output, World, never_within, wait_for};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(1000);
@@ -188,6 +188,36 @@ fn user_starts_the_recovery() {
     only_these_run(&world, &["captain-blog", "general"]);
 }
 
+// VERIFIES recovery:user-starts-the-recovery
+#[test]
+fn archived_sessions_come_back() {
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let other = world.open_under(&captain, "worker-idle", "worker", &shop.dir);
+    let _ = ready(&worker, "reboot");
+    // The owner goes first, so that it keeps its superior.
+    for (name, agent) in [
+        ("worker-idle", &other),
+        ("worker-shop", &worker),
+        ("captain-shop", &captain),
+    ] {
+        agent.kill();
+        world.wait_for_session(name, "state", "ended");
+        let _ = world.user(&["prune"]).ok().says(name);
+    }
+
+    world.restart_the_host();
+    let _ = offered(&world, "worker-shop");
+    let _ = world.user(&["recover"]).ok();
+    only_these_run(&world, &["captain-shop", "general", "worker-shop"]);
+    let _ = world.agent("worker-shop").wait_for_message(STORY[0]);
+    let session = world.session("worker-shop");
+    assert_eq!(session["superior"], "captain-shop");
+}
+
 // VERIFIES recovery:superior-comes-first
 #[test]
 fn superior_comes_first() {
@@ -285,19 +315,21 @@ fn owner_continues_from_the_handoff() {
     let _ = check(&captain, &id).ok();
     shop.commit("late.rs", "fn late() {}\n");
     let commit = shop.git(&["rev-parse", "--short=7", "HEAD"]);
+    let before = captain.messages().len();
 
     world.restart_the_host();
     let _ = world.user(&["recover"]).ok();
     let owner = world.agent("captain-shop");
-    let first = owner.first_message();
+    // The conversation also holds the messages from before the restart.
+    let first = wait_for("the handoff", || owner.messages().get(before).cloned());
     for part in [STORY[0], STORY[1], check_part] {
         assert!(first.contains(part), "no `{part}` in {first}");
     }
     assert!(first.contains("agents-army handoff show"), "{first}");
     let shown = owner.run(&["handoff", "show"]).ok().stdout;
-    let named = shown.contains(&commit) || shown.contains("Change late.rs");
-    assert!(named, "no `{commit}` in {shown}");
     for text in [&first, &shown] {
+        let named = text.contains(&commit) || text.contains("Change late.rs");
+        assert!(named, "no `{commit}` in {text}");
         assert!(!text.contains("Change early.rs"), "{text}");
     }
 
@@ -313,6 +345,64 @@ fn owner_continues_from_the_handoff() {
         .run(&["handoff", "show", &id, "--file", "log.md"])
         .ok()
         .says("The driver works.");
+}
+
+// VERIFIES recovery:owner-continues-from-the-handoff
+#[test]
+fn an_owner_that_refreshes_keeps_its_handoff() {
+    const PAGE: &str = "The page is green.";
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = ready(&captain, "reboot");
+    world.restart_the_host();
+    let _ = world.user(&["recover"]).ok();
+    let owner = world.agent("captain-shop");
+    let _ = owner.wait_for_message(STORY[1]);
+    world.wait_for_session("captain-shop", "state", "idle");
+
+    owner.start_turn("Go on in a fresh context.");
+    let id = new(&owner, "refresh");
+    let text = story("refresh", &[("## Findings", Some(PAGE))]);
+    let _ = write_story(&owner, &id, &text).ok();
+    let next = refresh(&world, "captain-shop", &owner);
+    let first = next.first_message();
+    let place = |text: &str| {
+        let place = first.find(text);
+        place.unwrap_or_else(|| panic!("no `{text}` in {first}"))
+    };
+    assert!(place(PAGE) < place(STORY[1]), "{first}");
+}
+
+// VERIFIES recovery:owner-continues-from-the-handoff
+#[test]
+fn an_owner_with_no_known_conversation_continues() {
+    let mut world = World::new();
+    // This agent never gives the id of its conversation.
+    world.install_agent(&AgentProfile::new("robin").without("fields.conversation"));
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let dir = shop.dir.display().to_string();
+    let words = ["open", "worker", &dir, "--new", "--name", "worker-robin"];
+    let words = [&words[..], &["--agent", "robin", "--brief", "-"]].concat();
+    let _ = captain.run_with_stdin(&words, BRIEF).ok();
+    let worker = world.agent("worker-robin");
+    worker.wait_until_idle();
+    assert_eq!(world.session("worker-robin")["conversation"], Value::Null);
+    let text = story("reboot", &[]);
+    let id = new(&worker, "reboot");
+    let _ = write_story(&worker, &id, &text).ok();
+    let _ = check(&worker, &id).ok();
+    let earlier = worker.conversation();
+
+    world.restart_the_host();
+    let _ = world.user(&["recover"]).ok();
+    let owner = world.agent("worker-robin");
+    let first = owner.first_message();
+    for part in STORY {
+        assert!(first.contains(part), "no `{part}` in {first}");
+    }
+    assert_ne!(owner.conversation(), earlier);
 }
 
 // VERIFIES recovery:superior-learns-only-its-part
@@ -363,10 +453,11 @@ fn running_owner_gets_a_message() {
     world.wait_for_session("captain-shop", "state", "idle");
     let owner = world.agent("captain-shop");
     let count = || owner.messages().join("\n").matches(STORY[0]).count();
-    assert_eq!(count(), 0);
+    // The resume gave it the handoff, so the recovery gives no second one.
+    let _ = owner.wait_for_message(STORY[0]);
+    assert_eq!(count(), 1);
     let output = world.user(&["recover"]).ok();
     let _ = line(&output, "running captain-shop");
-    let _ = owner.wait_for_message(STORY[0]);
     never_within(A_MOMENT, "another start or message", || {
         (world.agents().len() != 1 || count() != 1).then_some(())
     });

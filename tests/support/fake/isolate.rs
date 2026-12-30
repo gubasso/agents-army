@@ -118,7 +118,8 @@ pub fn beside_terminal(argv: &[OsString]) -> io::Result<i32> {
 /// that `--open` and `--write` name, and it closes the network with
 /// `--no-network`.
 ///
-/// It refuses to start when a folder to open does not exist.
+/// It refuses to start when a folder to open does not exist, except the one of
+/// `--open-if-there`.
 pub fn cage(argv: &[String]) -> io::Result<i32> {
     let split = argv.iter().position(|word| word == "--");
     let Some(split) = split else {
@@ -133,6 +134,11 @@ pub fn cage(argv: &[String]) -> io::Result<i32> {
             closed.push(PathBuf::from(path));
         } else if let Some(path) = option.strip_prefix("--open=") {
             opened.push((PathBuf::from(path), false));
+        } else if let Some(path) = option.strip_prefix("--open-if-there=") {
+            let path = PathBuf::from(path);
+            if path.exists() {
+                opened.push((path, false));
+            }
         } else if let Some(path) = option.strip_prefix("--write=") {
             opened.push((PathBuf::from(path), true));
         } else if option == "--no-network" {

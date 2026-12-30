@@ -73,7 +73,7 @@ fn list(as_json: bool) -> Result<Exit, Failure> {
 fn show(id: String) -> Result<Exit, Failure> {
     match call(&Request::ShowMessage { id }, NOT_SHOWN)? {
         Reply::Message(message) => {
-            ui::messages::show(&message)?;
+            ui::messages::show(&message, clock::local)?;
             Ok(Exit::Done)
         }
         _ => Err(client::wrong_answer(NOT_SHOWN)),
@@ -108,7 +108,7 @@ pub fn ask(args: AskArgs) -> Result<Exit, Failure> {
 }
 
 pub fn answer(args: AnswerArgs) -> Result<Exit, Failure> {
-    let (id, text) = (args.id, args.answer);
+    let (id, text) = (args.id, text_of(args.answer, NOT_ANSWERED)?);
     match call(&Request::Answer { id, text }, NOT_ANSWERED)? {
         Reply::Answered(answered) => {
             ui::messages::answered(&answered, clock::local)?;

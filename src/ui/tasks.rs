@@ -38,7 +38,7 @@ pub fn list(listed: &ListedTasks, as_json: bool) -> Result<(), Failure> {
     let domains = listed.domains.iter().map(|domain| {
         vec![
             Cell::plain(&domain.id),
-            Cell::plain(&in_one_line(&domain.summary)),
+            Cell::plain(&domain.summary),
             Cell::plain(&domain.open.to_string()),
         ]
     });
@@ -180,11 +180,6 @@ fn with_causes(blockers: &[Blocker]) -> String {
         format!("{}{}", one.id, cause.unwrap_or_default())
     });
     shown.collect::<Vec<_>>().join(", ")
-}
-
-/// A text of several lines as one.
-fn in_one_line(text: &str) -> String {
-    text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
 }
 
 const fn color_of(status: Status) -> Color {

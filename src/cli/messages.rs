@@ -27,20 +27,22 @@ pub struct MessageArgs {
     pub session: Option<String>,
     /// The text, or `-` for stdin. For a session, it starts with `order:`, `done:`,
     /// `blocked:`, `question:`, or `info:`. Only the direct superior gives an order.
+    /// Other sessions can see an argument while the command runs, but not stdin.
     #[arg(required = true, allow_hyphen_values = true)]
     pub text: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum MessageCommand {
-    /// Print one message in full.
+    /// Print one message in full, also one of another session.
     #[command(after_help = "\
 Exit codes:
   0  the message was shown
-  1  you sent and got no such message, or the command failed
+  1  no message has the id, the question has no answer yet, or the command failed
   2  wrong use")]
     Show {
-        /// The id of the message, such as `m42`.
+        /// The id of the message, such as `m42`, or of an answered question, such as
+        /// `d12`.
         id: String,
     },
     /// Show each message that you sent or got. You have each waiting one after it.
@@ -75,13 +77,17 @@ With a text, the command ends with the code of `--exit-code`.")]
 Exit codes:
   0  the user has the question, and its id was printed
   1  the command was refused or failed
-  2  wrong use, or a part of the question is missing")]
+  2  wrong use, or a part of the question is missing
+
+Only the context can come from stdin. Other sessions can see the question and each
+option while the command runs, so put private details only into the context.")]
 pub struct AskArgs {
-    /// The question in one line.
+    /// The question in one line. Other sessions can see it while the command runs.
     #[arg(required_unless_present = "authorize", allow_hyphen_values = true)]
     pub question: Option<String>,
     /// What the user needs to know, or `-` for stdin. They read it without your
-    /// conversation.
+    /// conversation. Other sessions can see an argument while the command runs, but
+    /// not stdin.
     #[arg(
         long,
         value_name = "TEXT",
@@ -89,7 +95,8 @@ pub struct AskArgs {
         allow_hyphen_values = true
     )]
     pub context: Option<String>,
-    /// One possible answer in one line. Give it two times or more.
+    /// One possible answer in one line. Give it two times or more. Other sessions can
+    /// see it while the command runs.
     #[arg(long = "option", value_name = "TEXT", allow_hyphen_values = true)]
     pub options: Vec<String>,
     /// The number of the option that you recommend.
@@ -123,7 +130,9 @@ Exit codes:
 pub struct AnswerArgs {
     /// The id of the question, such as `d12`.
     pub id: String,
-    /// The number of an option, or the text for an open question.
+    /// The number of an option, or the text for an open question. `-` reads either one
+    /// from stdin. Other sessions can see an argument while the command runs, but not
+    /// stdin.
     #[arg(allow_hyphen_values = true)]
     pub answer: String,
 }

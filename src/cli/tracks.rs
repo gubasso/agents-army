@@ -17,7 +17,8 @@ Exit codes:
         /// The new id, in lowercase words with dashes.
         #[arg(value_parser = id)]
         id: String,
-        /// What the track is, in one line.
+        /// What the track is, in one line. Other sessions can see it while the command
+        /// runs.
         #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
         summary: String,
         /// The branch of the track.
@@ -42,7 +43,8 @@ Exit codes:
         /// The id of the track.
         #[arg(value_parser = id)]
         id: String,
-        /// What the track is, in one line.
+        /// What the track is, in one line. Other sessions can see it while the command
+        /// runs.
         #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
         summary: Option<String>,
         /// The branch of the track. An empty value takes it away.

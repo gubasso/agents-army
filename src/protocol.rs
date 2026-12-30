@@ -378,6 +378,10 @@ pub struct ListedMessage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownMessage {
     pub heading: String,
+    /// When it was sent, or when the user answered.
+    pub at: String,
+    pub is_an_answer: bool,
+    /// The text below the first line, with its marks.
     pub text: String,
 }
 
@@ -462,6 +466,8 @@ pub struct ListedAgent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
     pub session: Listed,
+    /// The line with the scope of its first message. An agent with no rank has none.
+    pub scope_line: Option<String>,
     pub instructions: Option<Instructions>,
 }
 

@@ -1,13 +1,16 @@
 //! A coding agent with no language model.
 //!
-//! It holds a conversation in `~/.<name>/sessions/<id>.jsonl`, sends the events
+//! It holds a conversation in `~/.<name>/sessions/<id>.jsonl`, which exists from
+//! the first turn on. Until then, its lines stand in `~/.<name>/before/`, where no
+//! profile looks. The agent sends the events
 //! of its settings in `~/.<name>/hooks.json`, shows an input line on its
 //! screen, and does in a turn what the test says.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,8 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
 
+use crate::isolate;
 use crate::link::{self, Sender};
-use crate::protocol::{AgentState, Doing, Order, Role, ToFake, ToWorld, Wait};
+use crate::protocol::{AgentState, Doing, Order, Plan, Role, ToFake, ToWorld, Wait};
 use crate::roles;
 
 /// The exit code of a command in the background that wakes the agent up.
@@ -30,6 +34,8 @@ enum Input {
     Order(u64, Order),
     /// The command in the background ended with a text.
     Woken(String),
+    /// A line of the command that the plugin runs.
+    Plugin(Value),
     TestEnded,
 }
 
@@ -37,6 +43,8 @@ enum Input {
 #[derive(Default)]
 struct Options {
     resume: Option<String>,
+    /// The id of a new conversation.
+    id: Option<String>,
     rules: Option<String>,
     message: Option<String>,
     quiet: bool,
@@ -54,6 +62,9 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         Some("list") => return list_the_sessions(name),
         _ => {}
     }
+    if let Some(split) = argv.windows(2).position(|two| two == ["sandbox", "--"]) {
+        return run_in_the_sandbox(name, argv, split);
+    }
     let options = match read_options(&argv[1..]) {
         Ok(options) => options,
         Err(word) => {
@@ -62,14 +73,15 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         }
     };
     let (sender, mut receiver, plan) = link::connect(root, Role::Agent, name, argv)?;
-    if let Some(answer) = plan.end_at_once {
+    if let Some(answer) = &plan.end_at_once {
         print!("{}", answer.stdout);
         eprint!("{}", answer.stderr);
         return Ok(answer.code);
     }
     let home = std::env::var_os("HOME").map_or_else(PathBuf::new, PathBuf::from);
     let folder = home.join(format!(".{name}"));
-    let conversation = options.resume.clone().unwrap_or_else(new_id);
+    let id = options.resume.clone().or_else(|| options.id.clone());
+    let conversation = id.unwrap_or_else(new_id);
     let file = folder
         .join("sessions")
         .join(format!("{conversation}.jsonl"));
@@ -77,7 +89,9 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         eprintln!("{name}: no conversation with the id {conversation}");
         return Ok(1);
     }
-    fs::create_dir_all(folder.join("sessions"))?;
+    for part in ["sessions", "before"] {
+        fs::create_dir_all(folder.join(part))?;
+    }
 
     let (inputs, input) = mpsc::channel();
     let keyboard = io::stdin().is_terminal();
@@ -112,7 +126,7 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
             doing: Doing::Starting,
             turns: 0,
         },
-        long_turns: plan.long_turns,
+        plan,
         quiet: options.quiet,
         once: options.once,
         ended: None,
@@ -121,12 +135,46 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         held: VecDeque::new(),
         next: VecDeque::new(),
         wake,
+        plugin: None,
+        kept: VecDeque::new(),
     };
     let result = agent.live(&options, &input);
     if let Some(before) = before {
         tcsetattr(io::stdin(), OptionalActions::Now, &before)?;
     }
     result
+}
+
+/// `<name> … sandbox -- <command>`: run one command as the agent runs it in a
+/// turn. The test reads the call in `~/.<name>/sandbox.calls`.
+fn run_in_the_sandbox(name: &str, argv: &[String], split: usize) -> io::Result<i32> {
+    // An open stdin would hold the command here.
+    io::stdin().read_to_end(&mut Vec::new())?;
+    let variable = |name: &str| std::env::var(name).unwrap_or_default();
+    let folder = PathBuf::from(variable("HOME")).join(format!(".{name}"));
+    fs::create_dir_all(&folder)?;
+    let call = json!({
+        "argv": argv,
+        "dir": std::env::current_dir()?,
+        "socket": variable("AGENTS_ARMY_SOCKET"),
+    });
+    let mut calls = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join("sandbox.calls"))?;
+    calls.write_all(format!("{call}\n").as_bytes())?;
+
+    let mut words = vec!["cage".to_owned()];
+    if !argv[..split].iter().any(|word| word == "--net") {
+        words.push(format!("--close={}", variable("XDG_RUNTIME_DIR")));
+    }
+    words.push("--".to_owned());
+    words.extend_from_slice(&argv[split + 2..]);
+    // A tool around a command can print a text and add an argument.
+    words.push("--from-the-sandbox".to_owned());
+    print!("The sandbox starts. ");
+    io::stdout().flush()?;
+    isolate::cage(&words)
 }
 
 /// `<name> list --json`: print what the test wrote as the states of the running
@@ -163,13 +211,15 @@ fn read_options(words: &[String]) -> Result<Options, String> {
             break;
         } else if let Some(id) = word.strip_prefix("--resume=") {
             options.resume = Some(id.to_owned());
+        } else if let Some(id) = word.strip_prefix("--id=") {
+            options.id = Some(id.to_owned());
         } else if let Some(rules) = word.strip_prefix("--rules=") {
             options.rules = Some(rules.to_owned());
         } else if word == "--no-notifications" {
             options.quiet = true;
         } else if word == "--once" {
             options.once = true;
-        } else if !word.starts_with("--name=") && !word.starts_with("--model=") {
+        } else if word != "--net" && !word.starts_with("--name=") && !word.starts_with("--model=") {
             return Err(word.clone());
         }
     }
@@ -180,7 +230,9 @@ fn new_id() -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_nanos());
-    format!("{now:x}-{}", std::process::id())
+    // The form of a UUID, because the program looks for it in a title.
+    let id = format!("{:032x}", now << 32 | u128::from(std::process::id()));
+    [&id[..8], &id[8..12], &id[12..16], &id[16..20], &id[20..]].join("-")
 }
 
 /// Send each key as it comes, and a paste as one piece.
@@ -211,7 +263,7 @@ struct Agent {
     file: PathBuf,
     sender: Sender,
     state: AgentState,
-    long_turns: bool,
+    plan: Plan,
     quiet: bool,
     once: bool,
     ended: Option<i32>,
@@ -222,13 +274,25 @@ struct Agent {
     held: VecDeque<String>,
     next: VecDeque<Vec<String>>,
     wake: mpsc::Sender<Input>,
+    /// The command of the plugin, while it runs.
+    plugin: Option<Child>,
+    /// The texts that the plugin got, and that the agent did not get yet.
+    kept: VecDeque<Value>,
 }
 
 impl Agent {
     fn live(&mut self, options: &Options, input: &mpsc::Receiver<Input>) -> io::Result<i32> {
         if let Some(rules) = &options.rules {
-            self.remember("rules", rules)?;
+            // The text, or the path of a file with it.
+            let file = Path::new(rules).is_absolute();
+            let text = if file {
+                fs::read_to_string(rules)?
+            } else {
+                rules.clone()
+            };
+            self.remember("rules", &text)?;
         }
+        self.start_the_plugin()?;
         let context = self.event("started", &json!({}))?;
         self.wait_in_the_background("on_start_wait")?;
         self.take_context(&context)?;
@@ -241,9 +305,11 @@ impl Agent {
                 Ok(Input::Typed(text)) => self.keys(&text)?,
                 Ok(Input::Order(id, order)) => self.obey(id, order)?,
                 Ok(Input::Woken(text)) => self.wake_up(&text)?,
+                Ok(Input::Plugin(line)) => self.plugin_gets(line)?,
                 Ok(Input::TestEnded) | Err(_) => return Ok(1),
             }
         }
+        self.stop_the_plugin()?;
         self.event("ended", &json!({}))?;
         Ok(self.ended.unwrap_or(0))
     }
@@ -296,6 +362,7 @@ impl Agent {
                 }
             }
             Order::Compact => {
+                self.has_a_turn()?;
                 self.write(&json!({
                     "role": "user",
                     "text": "The earlier context is gone.",
@@ -305,13 +372,35 @@ impl Agent {
                 self.take_context(&context)?;
             }
             Order::SetContextTokens { tokens } => {
+                self.has_a_turn()?;
                 self.write(&json!({ "role": "usage", "usage": {
                     "total_tokens": tokens,
                     "new_tokens": tokens / 3,
                     "known_tokens": tokens - tokens / 3,
                 } }))?;
             }
-            Order::LongTurns { on } => self.long_turns = on,
+            Order::Step => {
+                let context = self.event("step", &json!({}))?;
+                self.take_context(&context)?;
+            }
+            Order::HoldTexts { on } => {
+                self.plan.holds_texts = on;
+                self.sender.done(id, result)?;
+                return self.give_the_kept();
+            }
+            Order::OpenConversation { id } => {
+                self.state.conversation = id.unwrap_or_else(new_id);
+                let file = format!("{}.jsonl", self.state.conversation);
+                self.file.set_file_name(file);
+                self.set(Doing::Idle)?;
+                // The title cuts the id, as an agent with a narrow title does.
+                let id = &self.state.conversation[..29];
+                print!("\x1b]2;{} {id}...\x07", self.name);
+                io::stdout().flush()?;
+            }
+            Order::StopPlugin => self.stop_the_plugin()?,
+            Order::LongTurns { on } => self.plan.long_turns = on,
+            Order::LeaveNotices { on } => self.plan.leaves_notices = on,
             Order::OnNextMessage { argv } => self.next.push_back(argv),
             Order::SetTitle { text } => {
                 print!("\x1b]2;{text}\x07");
@@ -333,7 +422,7 @@ impl Agent {
         match self.state.doing {
             Doing::Starting | Doing::Idle => self.turn(role, text),
             Doing::Working => {
-                self.remember(role, text)?;
+                self.take(role, text)?;
                 self.do_what_comes_next()
             }
             Doing::WaitingForTheUser => {
@@ -346,16 +435,17 @@ impl Agent {
     fn turn(&mut self, role: &str, text: &str) -> io::Result<()> {
         self.start_turn(role, text)?;
         self.do_what_comes_next()?;
-        if self.long_turns || self.state.doing != Doing::Working {
+        if self.plan.long_turns || self.state.doing != Doing::Working {
             return Ok(());
         }
         self.end_turn()
     }
 
     fn start_turn(&mut self, role: &str, text: &str) -> io::Result<()> {
+        self.has_a_turn()?;
         self.set(Doing::Working)?;
         let context = self.event("prompt", &json!({ "prompt": text }))?;
-        self.remember(role, text)?;
+        self.take(role, text)?;
         self.take_context(&context)
     }
 
@@ -385,7 +475,7 @@ impl Agent {
             self.set(Doing::Working)?;
             self.take_context(&answer)?;
             self.do_what_comes_next()?;
-            if !self.long_turns {
+            if !self.plan.long_turns {
                 return self.end_turn();
             }
         }
@@ -411,15 +501,120 @@ impl Agent {
         Ok(())
     }
 
+    /// Start the command that the settings name for the plugin. Each of its lines
+    /// is a text for the agent.
+    fn start_the_plugin(&mut self) -> io::Result<()> {
+        let argv = self.command_of("plugin")?;
+        let Some((program, words)) = argv.split_first() else {
+            return Ok(());
+        };
+        let mut child = Command::new(program)
+            .args(words)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let lines = child.stdout.take().map(BufReader::new);
+        self.plugin = Some(child);
+        let wake = self.wake.clone();
+        thread::spawn(move || {
+            for line in lines
+                .into_iter()
+                .flat_map(BufRead::lines)
+                .map_while(Result::ok)
+            {
+                let line = serde_json::from_str(&line).unwrap_or(Value::String(line));
+                // The agent can have ended.
+                let _ = wake.send(Input::Plugin(line));
+            }
+        });
+        Ok(())
+    }
+
+    fn stop_the_plugin(&mut self) -> io::Result<()> {
+        if let Some(mut plugin) = self.plugin.take() {
+            // It can have ended by itself.
+            let _ = plugin.kill();
+            plugin.wait()?;
+        }
+        Ok(())
+    }
+
+    /// The plugin got a text. An order that cuts ends the turn, and comes before
+    /// each text that the agent did not get yet.
+    fn plugin_gets(&mut self, line: Value) -> io::Result<()> {
+        self.write(&json!({ "role": "plugin", "text": line.to_string() }))?;
+        if line["cut"] != true {
+            self.kept.push_back(line);
+            return self.give_the_kept();
+        }
+        for dropped in &mut self.kept {
+            let text = dropped["text"].as_str().unwrap_or_default();
+            let first = dropped["first_line"].as_str().unwrap_or_default();
+            if dropped["as_user"] == true && !text.starts_with(first) {
+                let lines: Vec<String> = text.lines().map(|line| format!("> {line}")).collect();
+                dropped["text"] = json!(format!("{first}\n{}", lines.join("\n")));
+            }
+        }
+        self.kept.push_front(line);
+        self.plan.holds_texts = false;
+        self.interrupt()?;
+        self.give_the_kept()
+    }
+
+    /// Give each text of the plugin to the agent, and tell the program so.
+    fn give_the_kept(&mut self) -> io::Result<()> {
+        if self.plan.holds_texts || self.state.doing == Doing::WaitingForTheUser {
+            return Ok(());
+        }
+        let starts = self.state.doing != Doing::Working && !self.kept.is_empty();
+        while let Some(line) = self.kept.pop_front() {
+            let text = line["text"].as_str().unwrap_or_default();
+            let role = if line["as_user"] == true {
+                "user"
+            } else {
+                "message"
+            };
+            if self.state.doing == Doing::Working {
+                self.take(role, text)?;
+            } else {
+                self.start_turn(role, text)?;
+            }
+            let id = line["id"].as_str().unwrap_or_default();
+            let argv = ["agents-army", "message", "taken", id].map(str::to_owned);
+            let result = roles::run(&argv, "");
+            if result["code"] != 0 {
+                self.remember("command", &format!("{}\n{result}", argv.join(" ")))?;
+            }
+            self.do_what_comes_next()?;
+        }
+        if starts && !self.plan.long_turns {
+            return self.end_turn();
+        }
+        Ok(())
+    }
+
+    /// The turn ends before its end, as after the key Esc.
+    fn interrupt(&mut self) -> io::Result<()> {
+        if !matches!(self.state.doing, Doing::Working | Doing::WaitingForTheUser) {
+            return Ok(());
+        }
+        self.wait = None;
+        self.state.turns += 1;
+        self.set(Doing::Idle)?;
+        self.event("interrupted", &json!({})).map(drop)
+    }
+
     /// A turn that nobody typed. No event tells its start.
     fn wake_up(&mut self, text: &str) -> io::Result<()> {
         if self.state.doing != Doing::Idle {
             return self.receive("message", text);
         }
+        self.has_a_turn()?;
         self.set(Doing::Working)?;
-        self.remember("message", text)?;
+        self.take("message", text)?;
         self.do_what_comes_next()?;
-        if self.long_turns {
+        if self.plan.long_turns {
             return Ok(());
         }
         self.end_turn()
@@ -463,10 +658,11 @@ impl Agent {
                 if matches!(key, 'y' | 'n' | '\r') {
                     self.answer(key == 'n')?;
                 } else if key == '\x1b' {
-                    // The turn ends too, and no event tells it.
-                    self.wait = None;
-                    self.set(Doing::Idle)?;
+                    // The turn ends too. Only a profile with `interrupted` tells it.
+                    self.interrupt()?;
                 }
+            } else if key == '\x1b' {
+                self.interrupt()?;
             } else if key == '\r' {
                 let line = std::mem::take(&mut self.typed);
                 if !line.is_empty() {
@@ -489,9 +685,10 @@ impl Agent {
         self.remember("answer", if no { "no" } else { "yes" })?;
         self.set(Doing::Working)?;
         while let Some(text) = self.held.pop_front() {
-            self.remember("message", &text)?;
+            self.take("message", &text)?;
         }
-        if self.long_turns {
+        self.give_the_kept()?;
+        if self.plan.long_turns {
             return Ok(());
         }
         self.end_turn()
@@ -534,7 +731,36 @@ impl Agent {
     fn take_context(&self, answer: &Value) -> io::Result<()> {
         answer["context"]
             .as_str()
-            .map_or(Ok(()), |text| self.remember("message", text))
+            .map_or(Ok(()), |text| self.take("message", text))
+    }
+
+    /// Add a text of the program or of the user. After a notice of a message, the
+    /// agent runs the command of the notice, and so it reads the message. The
+    /// output of the command is no text of the user, and so it has its own role.
+    fn take(&self, role: &str, text: &str) -> io::Result<()> {
+        let notices = if role == "message" {
+            notices_in(text)
+        } else {
+            Vec::new()
+        };
+        if notices.is_empty() {
+            return self.remember(role, text);
+        }
+        self.remember("notice", text)?;
+        if self.plan.leaves_notices {
+            return Ok(());
+        }
+        for id in notices {
+            let argv = ["agents-army", "message", "show", id].map(str::to_owned);
+            let result = roles::run(&argv, "");
+            if result["code"] == 0 {
+                let shown = result["stdout"].as_str().unwrap_or_default();
+                self.remember("shown", shown.trim_end())?;
+            } else {
+                self.remember("command", &format!("{}\n{result}", argv.join(" ")))?;
+            }
+        }
+        Ok(())
     }
 
     /// Add a text to the conversation.
@@ -543,11 +769,36 @@ impl Agent {
     }
 
     fn write(&self, line: &Value) -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file)?;
+        let mut line = line.clone();
+        line["at"] = json!(jiff::Timestamp::now().to_string());
+        let mut file =
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(if self.file.exists() {
+                    self.file.clone()
+                } else {
+                    self.before()
+                })?;
         file.write_all(format!("{line}\n").as_bytes())
+    }
+
+    /// The lines of a conversation with no turn.
+    fn before(&self) -> PathBuf {
+        let name = self.file.file_name().unwrap_or_default();
+        self.settings.with_file_name("before").join(name)
+    }
+
+    /// From its first turn on, the conversation has its file.
+    fn has_a_turn(&self) -> io::Result<()> {
+        if self.file.exists() {
+            return Ok(());
+        }
+        let before = self.before();
+        if before.exists() {
+            return fs::rename(before, &self.file);
+        }
+        fs::write(&self.file, "")
     }
 
     fn set(&mut self, doing: Doing) -> io::Result<()> {
@@ -574,6 +825,20 @@ impl Agent {
     }
 }
 
+/// The id of each notice in a text of the program. A notice is one line of the
+/// program in brackets, and one line with the command that reads the message.
+fn notices_in(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let pairs = lines.windows(2);
+    pairs
+        .filter(|pair| pair[0].starts_with('[') && pair[0].ends_with(", not shown yet]"))
+        .filter_map(|pair| {
+            let id = pair[1].strip_prefix("Read it with `agents-army message show ")?;
+            id.strip_suffix("`.")
+        })
+        .collect()
+}
+
 /// The name that the agent gives to an event.
 fn own_name(event: &str) -> &'static str {
     match event {
@@ -583,6 +848,8 @@ fn own_name(event: &str) -> &'static str {
         "needs_user" => "on_permission",
         "turn_ended" => "on_stop",
         "ended" => "on_end",
+        "step" => "on_step",
+        "interrupted" => "on_interrupt",
         _ => "on_compact",
     }
 }

@@ -19,6 +19,7 @@ use super::{Caller, Service};
 use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::config::{nearest, place};
+use crate::domain::id::number_of;
 use crate::domain::question::Question;
 use crate::domain::session::{Session, SessionId};
 use crate::domain::task::history::History;
@@ -132,8 +133,7 @@ fn in_full(service: &Service, mut ready: ReadyTasks) -> ReadyTasks {
 }
 
 fn decision(service: &Service, id: &str) -> Decision {
-    let number = id.strip_prefix('d').and_then(|id| id.parse::<u64>().ok());
-    let Some(number) = number.filter(|number| format!("d{number}") == id) else {
+    let Some(number) = number_of('d', id) else {
         return Decision::Unknown;
     };
     let state = |question: &Question| {

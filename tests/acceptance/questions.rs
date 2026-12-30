@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::dashboard;
 use crate::support::{Agent, BRIEF, Doing, Output, World, never_within, wait_for};
+use crate::times;
 
 const A_MOMENT: Duration = Duration::from_millis(500);
 
@@ -54,9 +55,9 @@ fn answer_goes_to_the_asker() {
     let question = worker.ask("Which way?");
 
     let _ = world.user(&["answer", &question, "2"]).ok();
-    let message = worker.wait_for_message("the second way");
+    let message = times::without_the_time(&worker.wait_for_message("the second way"));
     let form = |id: &str, question: &str, answer: &str| {
-        format!("[answer to {id} from the user]\nquestion: {question}\nanswer: {answer}")
+        format!("[answer to {id} from the user]\nquestion:\n> {question}\nanswer:\n> {answer}")
     };
     let expected = form(&question, "Which way?", "2, the second way");
     assert_eq!(message.trim_end(), expected);
@@ -72,7 +73,7 @@ fn answer_goes_to_the_asker() {
     let openly = ask_openly(&worker, "Which bird?");
     let text = format!("a heron {} at the pond", "-".repeat(9000));
     let _ = world.user(&["answer", &openly, &text]).ok();
-    let message = worker.wait_for_message("at the pond");
+    let message = times::without_the_time(&worker.wait_for_message("at the pond"));
     assert_eq!(message.trim_end(), form(&openly, "Which bird?", &text));
 
     // An edit is an answer too.
@@ -84,8 +85,9 @@ fn answer_goes_to_the_asker() {
     // The editor shows the title too, but not the boxes.
     inbox.shows("Drafts").keys("s");
     inbox.keys("y");
-    let message = worker.wait_for_message(&edited);
-    let start = form(&edited, "Which door?", "edited\n");
+    let message = times::without_the_time(&worker.wait_for_message(&edited));
+    let start =
+        format!("[answer to {edited} from the user]\nquestion:\n> Which door?\nanswer: edited\n> ");
     let change = message.strip_prefix(&start);
     let change = change.unwrap_or_else(|| panic!("no `{start}` in {message}"));
     assert!(change.contains("the second way, by boat"), "{message}");
@@ -113,11 +115,39 @@ fn only_the_user_answers() {
         .says("a heron");
     assert!(dashboard::holds_a_time(&second.text()), "{second}");
     let message = captain.wait_for_message("a heron");
-    assert_eq!(message.lines().last(), Some("answer: a heron"));
+    assert_eq!(message.lines().last(), Some("> a heron"));
     never_within(A_MOMENT, "another answer", || {
         let refused = count(&captain, "a swan") + count(&captain, "a robin");
         (refused > 0 || count(&captain, "a heron") != 1).then_some(())
     });
+}
+
+// VERIFIES questions:only-the-user-answers
+#[test]
+fn an_answer_comes_from_stdin() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let answer = |id: &str, text: &str| world.command(&["answer", id, "-"]).stdin(text).run();
+
+    // A line end after the number is no part of it.
+    let way = captain.ask("Which way?");
+    let _ = answer(&way, "2\n").ok();
+    let _ = captain.wait_for_message("the second way");
+    let open = ask_openly(&captain, "Which bird?");
+    let _ = answer(&open, "").refused();
+    assert_eq!(box_of(&world, &open), "inbox");
+    let _ = answer(&open, "a heron\nand a swan\n").ok();
+    let message = captain.wait_for_message("a heron");
+    assert!(message.contains("and a swan"), "{message}");
+
+    // The result of a question comes in the same way.
+    let words = ["close", &way, "--result", "-"];
+    let _ = captain.run_with_stdin(&words, "The bridge stands.\n").ok();
+    assert!(item(&world, &way).is_none());
+    let done = dashboard::open(&world, &["--tab", "decisions"]);
+    dashboard::go_to_box(&done, "Done");
+    done.shows("The bridge stands.");
 }
 
 /// Neither the user nor an agent with no rank can ask.
@@ -457,7 +487,10 @@ fn authorization_names_one_action() {
         "promote captain-shop lieutenant captain-blog",
         &["promote", "captain-shop", "lieutenant", "captain-blog"],
     );
-    let _ = world.in_lark(&shop.dir, &["claude"]);
+    let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
+    let _ = by_hand.wait_until_idle();
+    by_hand.start_turn("Hello.");
+    by_hand.end_turn();
     let unknown = world.unknown_session(&shop.dir);
     let _ = authorize(
         &format!("adopt {unknown} worker captain-blog"),

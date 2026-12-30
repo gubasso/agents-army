@@ -14,6 +14,7 @@ use tokio::time::sleep;
 
 use super::config::missing;
 use super::focus;
+use super::list::scope_line;
 use super::messages::Messages;
 use super::messages::{caller_of, known};
 use super::people::{People, of_a_session as party_of};
@@ -25,7 +26,7 @@ use crate::adapters::processes::{self, Process, is_running};
 use crate::adapters::project::wrong_pointer;
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
-use crate::domain::message::{Delivery, Form, with_no_false_heading};
+use crate::domain::message::{Delivery, Form};
 use crate::domain::name::USER;
 use crate::domain::party::Party;
 use crate::domain::process::ProcessId;
@@ -363,8 +364,17 @@ fn create(
     // The files of the login shell can change the `PATH` of the terminal.
     let program = agents::find_program(&new.agent.id, &command[0], &env, NOT_OPENED)?;
     command[0] = program.display().to_string();
-    let message = message_of(new, draft, &session, &scratch);
-    let given = with_no_false_heading(&message);
+    let mut first = Messages::draw_up(
+        Party::program(),
+        party_of(&session),
+        Form::Whole,
+        message_of(service, new, draft, &session, &scratch)
+            .trim_end()
+            .to_owned(),
+    );
+    // Nothing waits from here to the record of the message, so it gets this number.
+    first.number = service.messages.next_number();
+    let given = first.as_it_arrives(&first.from, false, 0);
     command.extend(arguments_of(new, &session, &rules, &given)?);
     env.extend(agents::places_of(service, &session));
 
@@ -387,12 +397,6 @@ fn create(
     }
     let not_kept = |error| failed(NOT_OPENED, &error);
     let own = Sessions::change_of(&session).map_err(not_kept)?;
-    let mut first = Messages::draw_up(
-        Party::program(),
-        party_of(&session),
-        Form::Bare,
-        message.trim_end().to_owned(),
-    );
     // It is an argument of the agent, so it is there from the start.
     first.delivery = Delivery::Arrived;
     let kept = service
@@ -418,24 +422,25 @@ fn create(
 }
 
 /// The first message of a session.
-fn message_of(new: &New, draft: &Draft<'_>, session: &Session, scratch: &Path) -> String {
+fn message_of(
+    service: &Service,
+    new: &New,
+    draft: &Draft<'_>,
+    session: &Session,
+    scratch: &Path,
+) -> String {
     let (dir, scratch) = (
         session.dir.display().to_string(),
         scratch.display().to_string(),
     );
-    let project = new.home.project_folder.as_ref();
-    let project = project.map(|(name, folder)| (name.as_str(), folder.display().to_string()));
     let facts = Facts {
         name: session.name.as_str(),
         rank: session.rank,
         superior: new.superior_name.as_deref().filter(|name| *name != USER),
-        scope: session.scope.as_deref(),
-        project: project
-            .as_ref()
-            .map(|(name, folder)| (*name, folder.as_str())),
+        scope: &scope_line(service, session),
         dir: &dir,
         scratch: &scratch,
-        is_of_the_user: draft.caller.is_none(),
+        opener: draft.caller.as_ref().map(|caller| caller.name.as_str()),
     };
     first_message(&facts, draft.brief.as_ref())
 }

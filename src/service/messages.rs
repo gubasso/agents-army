@@ -27,8 +27,9 @@ use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::config::profile::agent::Agent;
 use crate::config::{Configuration, Key};
+use crate::domain::id::number_of;
 use crate::domain::message::{
-    BETWEEN, Delivery, Form, Message, NoMessage, Status, text_of, that_fit,
+    BETWEEN, Delivery, Form, Message, NoMessage, Reader, Status, text_of, that_fit,
 };
 use crate::domain::party::{Party, PartyId};
 use crate::domain::session::Event;
@@ -109,11 +110,17 @@ impl Messages {
             number: 0,
             from,
             to,
+            is_from_the_superior: false,
             at: clock::now(),
             form,
             text,
             delivery: Delivery::Waits,
         }
+    }
+
+    /// The number of the next message.
+    pub const fn next_number(&self) -> u64 {
+        self.records.new_number()
     }
 
     /// Make the change of a new message together with others, take it, and tell its id.
@@ -396,7 +403,8 @@ pub async fn send(
     let is_the_superior = people.is_the_superior(&from.id, &to.id);
     let text = text_of(text, &from.id, is_the_superior).map_err(not_sent)?;
     let messages = &service.messages;
-    let message = Messages::draw_up(from, to.clone(), Form::Message, text);
+    let mut message = Messages::draw_up(from, to.clone(), Form::Message, text);
+    message.is_from_the_superior = is_the_superior;
     let id = messages
         .send_now(&service.sessions, message, Vec::new())
         .map_err(|error| failed(NOT_SENT, &error))?;
@@ -468,7 +476,8 @@ pub fn list(service: &Service, caller: &Caller, pid: Option<u32>) -> Result<Give
     Ok(read_by_the_caller(service, reply, &numbers))
 }
 
-/// `message show <id>`: one of these messages in full.
+/// `message show <id>`: one message in full, by its id or by the id of the question that
+/// it answers.
 pub fn show(
     service: &Service,
     caller: &Caller,
@@ -476,29 +485,46 @@ pub fn show(
     id: &str,
 ) -> Result<Given, Failure> {
     let people = People::look(service).map_err(|error| failed(NOT_SHOWN, &error))?;
-    let own = caller_of(service, &people, caller, pid, NOT_SHOWN)?.id;
-    let number = id.strip_prefix('m').and_then(|id| id.parse::<u64>().ok());
+    // Nobody knows the name of an agent that this service does not know.
+    let reader = people.caller(service, caller, pid).map(|reader| reader.id);
+    let number = number_of('m', id);
     let all = service.messages.records.all();
-    let message = number.and_then(|number| all.get(&number)).filter(|one| {
-        let is_own = one.from.id == own || one.to.id == own;
-        is_own || own == PartyId::User
-    });
-    let Some(message) = message else {
-        let why = format!("you sent and got no message `{}`", visible(id));
-        return Err(
-            Failure::new(Exit::Failed, "messages/unknown", NOT_SHOWN, why)
-                .next("Run `agents-army message list`, which shows each one."),
-        );
+    let message = number.map_or_else(
+        || all.values().find(|message| message.answers(id)),
+        |number| all.get(&number),
+    );
+    let message = message.ok_or_else(|| not_there(service, id))?;
+    let to = people.now(&message.to).name;
+    let is_the_receiver = reader.as_ref() == Some(&message.to.id);
+    let role = match reader {
+        _ if is_the_receiver => Reader::Receiver {
+            is_the_superior: people.is_the_superior(&message.from.id, &message.to.id),
+        },
+        Some(PartyId::User) => Reader::User { to: &to },
+        _ => Reader::Another { to: &to },
     };
-    let from = people.now(&message.from);
-    let is_the_superior = people.is_the_superior(&from.id, &message.to.id);
     let reply = Reply::Message(ShownMessage {
-        heading: message.heading(&from, is_the_superior),
-        text: message.text.clone(),
+        heading: message.heading_for(&people.now(&message.from).name, role),
+        at: message.at.clone(),
+        is_an_answer: message.form == Form::Bare,
+        text: message.body(),
     });
-    let read = (message.to.id == own && waits(message)).then_some(message.number);
+    let read = (is_the_receiver && waits(message)).then_some(message.number);
     drop(all);
     Ok(read_by_the_caller(service, reply, read.as_slice()))
+}
+
+/// The refusal of an id that no message has.
+fn not_there(service: &Service, id: &str) -> Failure {
+    let number = number_of('d', id);
+    if number.is_some_and(|number| service.questions.all().contains_key(&number)) {
+        let why = format!("the question `{id}` has no answer yet");
+        return Failure::new(Exit::Failed, "questions/no-answer", NOT_SHOWN, why)
+            .next("Wait for the answer. It comes to the session that asked.");
+    }
+    let why = format!("no message has the id `{}`", visible(id));
+    Failure::new(Exit::Failed, "messages/unknown", NOT_SHOWN, why)
+        .next("Run `agents-army message list`, which shows each one that you sent or got.")
 }
 
 fn read_by_the_caller(service: &Service, reply: Reply, numbers: &[u64]) -> Given {

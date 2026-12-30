@@ -513,6 +513,9 @@ fn an_authorized_adoption_names_its_agent() {
     let general = world.open("general", "general", &shop.dir);
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
     agent.wait_until_idle();
+    // Before its first turn, two profiles fit the agent.
+    agent.start_turn("Hello.");
+    agent.end_turn();
     let name = world.unknown_session(&shop.dir);
     let adopt = |more: &str| {
         let action = format!("adopt {name} worker general{more}");

@@ -451,8 +451,19 @@ impl Terminal {
                         let processes: Vec<Value> = tab
                             .panes
                             .iter()
-                            .flat_map(|pane| family(pane.pid))
-                            .map(|process| json!({ "pid": process.pid, "command": process.argv }))
+                            .flat_map(|pane| {
+                                let title = Some(pane.title()).filter(|title| !title.is_empty());
+                                let family = family(pane.pid).into_iter();
+                                family.map(move |process| (process, title.clone()))
+                            })
+                            .map(|(process, title)| {
+                                let mut process =
+                                    json!({ "pid": process.pid, "command": process.argv });
+                                if let Some(title) = title {
+                                    process["program_title"] = json!(title);
+                                }
+                                process
+                            })
                             .collect();
                         json!({
                             "tab": tab.id,

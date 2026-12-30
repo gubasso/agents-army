@@ -33,7 +33,8 @@ pub struct OpenArgs {
     /// The file with the order, or `-` for stdin. Only the user can leave it out.
     #[arg(long, value_name = "FILE")]
     pub brief: Option<PathBuf>,
-    /// The part of the work in one line. An aide and a colonel need one.
+    /// The part of the work in one line. An aide and a colonel need one. Other sessions
+    /// can see it while the command runs.
     #[arg(long, allow_hyphen_values = true)]
     pub scope: Option<String>,
     /// The session above this one, or `user`. Only the user can give it. By default,

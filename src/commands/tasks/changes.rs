@@ -69,36 +69,38 @@ pub fn track(command: TrackCommand) -> Result<Exit, Failure> {
 }
 
 pub fn add(args: AddTaskArgs) -> Result<Exit, Failure> {
+    let [order, done_when, note] = texts([Some(args.order), Some(args.done_when), args.note])?;
     let fields = TaskFields {
         track: args.track,
         domain: args.domain,
         branch: args.branch,
         agent: args.agent,
         summary: Some(args.summary),
-        order: Some(order(args.order)?),
-        done_when: Some(args.done_when),
+        order,
+        done_when,
         depends_on: Some(args.depends_on),
         touches: Some(args.touches),
         waits_for: Some(args.waits_for),
-        note: args.note,
+        note,
     };
     let id = args.id;
     send(TaskChange::AddTask { id, fields }, args.owner, "was added")
 }
 
 pub fn edit(args: EditTaskArgs) -> Result<Exit, Failure> {
+    let [order, done_when, note] = texts([args.order, args.done_when, args.note])?;
     let fields = TaskFields {
         track: args.track,
         domain: args.domain,
         branch: args.branch,
         agent: args.agent,
         summary: args.summary,
-        order: args.order.map(order).transpose()?,
-        done_when: args.done_when,
+        order,
+        done_when,
         depends_on: list(args.depends_on, "--depends-on")?,
         touches: list(args.touches, "--touches")?,
         waits_for: list(args.waits_for, "--waits-for")?,
-        note: args.note,
+        note,
     };
     let id = args.id;
     send(TaskChange::EditTask { id, fields }, args.owner, HAS_THEM)
@@ -153,13 +155,26 @@ fn wrong_use(why: String) -> Failure {
     Failure::new(Exit::WrongUse, "program/wrong-use", NOT_CHANGED, why)
 }
 
-/// The order of an argument, or of stdin.
-fn order(argument: String) -> Result<String, Failure> {
-    let text = messages::text_of(argument, NOT_CHANGED)?;
-    if text.is_empty() {
-        return Err(wrong_use("stdin holds no order".to_owned()));
+/// The options of a task that take a text of several lines, as an argument or from stdin.
+const TEXTS: [&str; 3] = ["--order", "--done-when", "--note"];
+
+/// The texts of these options. Stdin holds the text of one of them at most.
+fn texts(mut given: [Option<String>; 3]) -> Result<[Option<String>; 3], Failure> {
+    let both = TEXTS.iter().zip(&mut given);
+    let mut from_stdin = both.filter(|(_, text)| text.as_deref() == Some("-"));
+    let Some((option, text)) = from_stdin.next() else {
+        return Ok(given);
+    };
+    if let Some((other, _)) = from_stdin.next() {
+        let why = format!("`{option}` and `{other}` are both `-`, and stdin holds one text");
+        return Err(wrong_use(why).next("Give one of the two as an argument."));
     }
-    Ok(text)
+    let read = messages::text_of("-".to_owned(), NOT_CHANGED)?;
+    if read.is_empty() {
+        return Err(wrong_use(format!("stdin holds no text for `{option}`")));
+    }
+    *text = Some(read);
+    Ok(given)
 }
 
 /// The new list of an option, or `None` where nobody gave the option.

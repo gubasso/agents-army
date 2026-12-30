@@ -37,6 +37,14 @@ pub(super) const COMMAND_LIMIT: Duration = Duration::from_secs(75);
 /// A brief with an order and a condition of completion.
 pub const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
 
+/// A text of another author as an output of the program shows it, with the mark
+/// in front of each line.
+#[must_use]
+pub fn marked(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(|line| format!("> {line}")).collect();
+    lines.join("\n")
+}
+
 /// An entry of `agents.list`: its id, and its text.
 fn entry(id: &str, command: &[&str], profile: &str) -> (String, String) {
     let text =
@@ -350,6 +358,19 @@ impl World {
         self.write_configuration();
     }
 
+    /// Add or replace an entry as [`World::enable_agent`] does, with arguments
+    /// of the user for the agent.
+    #[track_caller]
+    pub fn enable_agent_with(&self, id: &str, command: &[&str], profile: &str, args: &[&str]) {
+        self.enable_agent(id, command, profile);
+        let mut configuration = self.configuration();
+        let agents = &mut configuration.agents;
+        let own = agents.iter_mut().find(|(known, _)| known == id).unwrap();
+        own.1 = format!("{}args = {args:?}\n", own.1);
+        drop(configuration);
+        self.write_configuration();
+    }
+
     /// Remove an entry from `agents.list`. Its profile and its program stay.
     #[track_caller]
     pub fn disable_agent(&self, id: &str) {
@@ -575,9 +596,14 @@ impl World {
 
     /// Each later start of this program prints a text and ends.
     pub fn program_fails(&self, name: &str, text: &str) {
+        self.program_fails_with(name, text, 1);
+    }
+
+    /// As [`World::program_fails`], with this exit code.
+    pub fn program_fails_with(&self, name: &str, text: &str, code: i32) {
         self.registry.plan(name, |plan| {
             plan.end_at_once = Some(Answer {
-                code: 1,
+                code,
                 stdout: format!("{text}\n"),
                 stderr: String::new(),
             });
@@ -592,6 +618,12 @@ impl World {
     /// Each agent of this name starts with long turns, its first one included.
     pub fn long_turns_from_the_start(&self, name: &str) {
         self.registry.plan(name, |plan| plan.long_turns = true);
+    }
+
+    /// Each agent of this name leaves its messages unread after their notices,
+    /// its first one included.
+    pub fn leaves_notices_from_the_start(&self, name: &str) {
+        self.registry.plan(name, |plan| plan.leaves_notices = true);
     }
 
     /// Install a command that waits for the test, for a step of a script.
@@ -632,12 +664,36 @@ impl World {
         ] {
             words.push(format!("--close={}", folder.display()));
         }
+        // The agent can read its rules in a file of the program.
+        let rules = self.path("~/.local/state/agents-army/rules");
+        words.push(format!("--open-if-there={}", rules.display()));
         words.extend(options.iter().map(|option| (*option).to_owned()));
         words.extend(
             ["--write={socket_dir}", "--write={scratch}", "--", "claude"].map(str::to_owned),
         );
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         self.enable_agent("caged", &words, "claude");
+    }
+
+    /// Each run of one command in the own sandbox of an agent: its arguments in
+    /// `argv`, its folder in `dir`, and `AGENTS_ARMY_SOCKET` in `socket`.
+    #[track_caller]
+    #[must_use]
+    pub fn sandbox_calls(&self, name: &str) -> Vec<Value> {
+        let file = self.path(&format!("~/.{name}/sandbox.calls"));
+        let text = fs::read_to_string(file).unwrap_or_default();
+        let calls = text.lines().map(serde_json::from_str);
+        calls.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// No systemd of the user answers, as in a container.
+    #[track_caller]
+    pub fn without_systemd(&self) {
+        const CAUSE: &str = "Failed to connect to the bus: no such file";
+        self.registry
+            .answer_with("systemctl", |_, _| super::terminal::failure(CAUSE));
+        // The stand-in starts a scope with no question, so another one fails.
+        self.install_shell_program("systemd-run", &format!("echo '{CAUSE}' >&2\nexit 1\n"));
     }
 
     /// Start the session bus with a server of notifications. Before it, no
@@ -948,6 +1004,18 @@ impl World {
             .filter(|fake| fake.runs() && is_running(fake.hello.pid))
             .filter(|fake| fake.hello.argv.get(1).is_none_or(|word| word != "queue"))
             .map(|fake| Agent { fake })
+            .collect()
+    }
+
+    /// The texts of each `<agent> queue <conversation> <message>` until now, from
+    /// the first to the last.
+    #[must_use]
+    pub fn queued(&self) -> Vec<String> {
+        self.registry
+            .all(Role::Agent)
+            .into_iter()
+            .filter(|fake| fake.hello.argv.get(1).is_some_and(|word| word == "queue"))
+            .filter_map(|fake| fake.hello.argv.get(3).cloned())
             .collect()
     }
 
@@ -1315,6 +1383,14 @@ impl UserCommand {
     pub const fn with_no_terminal(mut self) -> Self {
         self.beside_a_terminal = false;
         self.shows_its_errors = false;
+        self
+    }
+
+    /// The user types the command in a terminal, which is a sign of the user.
+    /// `message` and `answer` run there without this.
+    #[must_use]
+    pub const fn in_a_terminal(mut self) -> Self {
+        self.beside_a_terminal = true;
         self
     }
 
