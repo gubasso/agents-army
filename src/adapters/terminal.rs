@@ -120,9 +120,11 @@ struct Typing<'a> {
     text: &'a str,
 }
 
-/// The text on the screen.
+/// The text on the screen. The words of an action that failed can hold a part of the
+/// screen, and so a text that the user did not send. So no error carries them.
 pub async fn screen(command: &[String], at: &Part) -> Result<String, ActionError> {
-    let printed = act("screen", command, at, LIMIT).await?;
+    let printed = act("screen", command, at, LIMIT).await;
+    let printed = printed.map_err(ActionError::without_the_words)?;
     parse("screen", &printed).map(|screen: Screen| screen.text)
 }
 

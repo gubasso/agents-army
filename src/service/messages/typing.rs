@@ -65,9 +65,9 @@ pub async fn give(service: &Service, people: &People, to: &PartyId, events: u64)
         }
     };
     match look.unsent {
-        Some(text) if text.is_empty() => change_draft(service, to, None),
-        Some(text) => {
-            change_draft(service, to, Some(&text));
+        Some(text) if text.is_empty() => change_draft(service, to, false),
+        Some(_) => {
+            change_draft(service, to, true);
             return Step::Pause(None);
         }
         // Nobody knows what the input line holds.
@@ -117,8 +117,7 @@ pub async fn look_at_the_draft(service: &Service, people: &People, to: &PartyId)
         return;
     }
     match Look::at(service, receiver).await {
-        Ok(look) if look.unsent.as_deref() == Some("") => change_draft(service, to, None),
-        // The next look that can type keeps the new text.
+        Ok(look) if look.unsent.as_deref() == Some("") => change_draft(service, to, false),
         Ok(_) => {}
         Err(why) => tracing::warn!("The input line was not read. {why}"),
     }
@@ -159,17 +158,15 @@ impl Look {
     }
 }
 
-/// Keep the unsent text that stops a message, or forget it.
-fn change_draft(service: &Service, to: &PartyId, text: Option<&str>) {
+/// Keep that an unsent text stops a message, or forget it. The text itself stays on the
+/// screen.
+fn change_draft(service: &Service, to: &PartyId, is_there: bool) {
     let new = |old: Option<&Draft>| {
-        let text = text?.to_owned();
         let fresh = || Draft {
             number: None,
             since: clock::now(),
-            text: String::new(),
         };
-        let draft = old.cloned().unwrap_or_else(fresh);
-        Some(Draft { text, ..draft })
+        is_there.then(|| old.cloned().unwrap_or_else(fresh))
     };
     match to {
         PartyId::Session(id) => {
@@ -193,7 +190,7 @@ pub fn forget_the_drafts(service: &Service, waiting: &BTreeSet<PartyId>) {
     let agents = service.by_hand.with_a_draft().into_iter();
     for id in sessions.chain(agents.map(PartyId::ByHand)) {
         if !waiting.contains(&id) {
-            change_draft(service, &id, None);
+            change_draft(service, &id, false);
         }
     }
 }

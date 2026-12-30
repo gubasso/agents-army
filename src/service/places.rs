@@ -191,7 +191,7 @@ pub fn failed(kind: &str, name: &str, error: &ActionError, what: &str) -> Failur
     let next = match error {
         ActionError::Missing(_) => format!("Correct {profile}, and try it again."),
         // A window can close during the action, and then nothing is wrong.
-        ActionError::Failed(..) => {
+        ActionError::Failed(..) | ActionError::Told(..) => {
             format!("Try it again. If it fails again, correct {profile}.")
         }
     };

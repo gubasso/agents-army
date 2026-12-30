@@ -14,7 +14,9 @@ use std::time::Duration;
 use jiff::Timestamp;
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use serde_json::{Value, json};
-use support::{Agent, AgentProfile, BRIEF, Doing, Wait, Way, World, never_within, wait_for};
+use support::{
+    Agent, AgentProfile, BRIEF, Doing, Project, Wait, Way, World, never_within, wait_for,
+};
 
 /// The time in which a message that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -492,6 +494,89 @@ fn an_unsent_text_that_stops_a_message_waits_for_the_user() {
     wait_for("end of the item", || {
         world.pending().is_empty().then_some(())
     });
+}
+
+/// Each file of the state, and each object in the history of the items.
+fn everything_kept(world: &World, project: &Project) -> String {
+    fn add(folder: &Path, all: &mut Vec<u8>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let (path, kind) = entry.map(|own| (own.path(), own.file_type())).unwrap();
+            let kind = kind.unwrap();
+            if kind.is_dir() {
+                add(&path, all);
+            } else if kind.is_file() {
+                // A file can end during the look.
+                all.extend(fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    let state = world.state_dir();
+    let mut all = Vec::new();
+    add(&state, &mut all);
+    let words = ["cat-file", "--batch-all-objects", "--batch"];
+    let history = project.git_in(&state.join("items"), &words);
+    String::from_utf8_lossy(&all).into_owned() + &history
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn an_unsent_text_stands_in_no_file_and_no_output() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("pi").way(Way::Terminal));
+    // The words of an action that fails can hold the screen.
+    let text = "IFS= read -r line; screen=$(lark screen <<< \"$line\")\n\
+                if [ -e ~/fails ]; then printf '%s\\n' \"$screen\" >&2; exit 1; fi\n\
+                printf '%s\\n' \"$screen\"\n";
+    replace_the_action(&world, "screen", "looker", text);
+    world.write("~/fails", "");
+    let shop = world.project("shop");
+    let pi = open(&world, &shop.dir, "one", "pi");
+    let tab = world.terminal.tab_of("one");
+    tab.main().keys("blue harbor 42");
+    tab.main().shows("> blue harbor 42");
+    send(&world, "one", "The first text.");
+    let log = world.state_dir().join("log/service.log");
+    wait_for("failed look in the log", || {
+        let log = fs::read_to_string(&log).ok()?;
+        log.contains("the action `screen` failed").then_some(())
+    });
+    fs::remove_file(world.path("~/fails")).unwrap();
+    let title = "draft: unsent text in the input line";
+    let has_no_copy = |versions: usize| {
+        let form = ["log", "--format=%s", "items"];
+        wait_for("history of the item", || {
+            let items = world.state_dir().join("items");
+            let is_there = items.join(".git/refs/heads/items").exists();
+            let log = is_there.then(|| shop.git_in(&items, &form))?;
+            (log.lines().count() == versions).then_some(())
+        });
+        let kept = everything_kept(&world, &shop);
+        assert!(kept.contains(title), "{kept}");
+        assert!(!kept.contains("harbor"), "{kept}");
+        for words in [
+            &["pending"][..],
+            &["pending", "--json"],
+            &["list"],
+            &["list", "--json"],
+        ] {
+            let shown = world.user(words).ok();
+            assert!(!shown.stdout.contains("harbor"), "{words:?}: {shown}");
+            assert!(!shown.stderr.contains("harbor"), "{words:?}: {shown}");
+        }
+    };
+    let item = world.wait_for_item("stuck", Some("one"));
+    assert_eq!(item["title"], title);
+    has_no_copy(1);
+    world.service.stop();
+    world.start_service();
+    assert_eq!(world.wait_for_item("stuck", Some("one")), item);
+    has_no_copy(1);
+    tab.main().keys("\u{15}");
+    arrives_once(&pi, "The first text.");
+    wait_for("end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
+    has_no_copy(2);
 }
 
 // VERIFIES inbox:go-to-a-stuck-session

@@ -50,6 +50,9 @@ pub enum ItemBox {
     Sent,
 }
 
+/// The title of an item for an unsent text. No output of a command holds the text.
+const UNSENT: &str = "draft: unsent text in the input line";
+
 impl Item {
     /// The item of a session that waits, or `None` before it has a number.
     pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Option<Self> {
@@ -82,7 +85,7 @@ impl Item {
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
             session: Some(session.to_owned()),
-            title: visible(&format!("draft: {}", draft.text)),
+            title: UNSENT.to_owned(),
             mark: None,
             since: draft.since.clone(),
             last: None,
@@ -176,16 +179,15 @@ mod tests {
 
     // VERIFIES inbox:go-to-a-stuck-session
     #[test]
-    fn a_draft_shows_its_text_in_one_line() {
+    fn a_draft_has_a_fixed_title() {
         let draft = Draft {
             number: Some(4),
             since: String::new(),
-            text: "please\u{1b} also".to_owned(),
         };
         let item = Item::draft("one", &draft).unwrap();
         assert_eq!(
             (&*item.id, &*item.title),
-            ("w4", "draft: please\\u001b also")
+            ("w4", "draft: unsent text in the input line")
         );
         assert_eq!(item.kind, ItemKind::Stuck);
     }

@@ -41,14 +41,14 @@ pub struct Wait {
     pub process: Option<ProcessId>,
 }
 
-/// A text in the input line of a session that stops a message.
+/// A text in the input line of a session that stops a message. The text itself
+/// stands in no file and no output of a command, because anybody can keep those.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     /// No wait and no other draft has it. It is `None` until the item gets one.
     pub number: Option<u64>,
     /// When the program found it, in UTC and in whole seconds.
     pub since: String,
-    pub text: String,
 }
 
 impl Wait {
