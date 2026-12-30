@@ -104,7 +104,9 @@ pub async fn notes(service: &Service) -> Result<Vec<HostCheck>, StateError> {
         let Err(why) = check(service, &sessions, session, stray.process, files, id) else {
             continue;
         };
+        let had = who_had_it(&why);
         let (why, next) = explain(service, &sessions, &session.agent, id, &why, end).await;
+        let why = had.unwrap_or(why);
         notes.push(HostCheck {
             name: HostCheckName::Conversation,
             result: Look::default().result_of(Finding::Fact),
@@ -118,6 +120,21 @@ pub async fn notes(service: &Service) -> Result<Vec<HostCheck>, StateError> {
         });
     }
     Ok(notes)
+}
+
+/// The words of a note about an agent by hand that had a conversation, and is not in it now.
+/// While that agent runs, the user can look for its name.
+fn who_had_it(why: &NotOwn) -> Option<String> {
+    let NotOwn::OfAnAgent { agent, is_in_it } = why else {
+        return None;
+    };
+    match agent {
+        Holder::Named(_) if *is_in_it => None,
+        Holder::Named(name) => Some(format!(
+            "is not free: `{name}`, an agent that you started by hand, had it"
+        )),
+        Holder::Ended => Some("is not free: an agent that you started by hand had it".to_owned()),
+    }
 }
 
 /// Why a conversation is not the own one, and how the user goes on with it.

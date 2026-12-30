@@ -323,14 +323,20 @@ fn an_agent_of_the_user_has_its_place_in_the_line() {
         "{all:?}"
     );
     // The next step follows the state at the time of the check.
+    let adopt = "agents-army adopt --conversation in-a-tab";
+    let had = |who: &str| {
+        let all = notes(&world);
+        assert!(
+            all[0].0.contains(who) && all[0].1.contains(adopt),
+            "{all:?}"
+        );
+        all[0].0.contains(&name)
+    };
+    // The agent runs on in another conversation, so its name still helps.
+    assert_eq!(told(&in_a_tab, "started", "another-one"), "");
+    assert!(had(", an agent that you started by hand, had it"));
     in_a_tab.end();
-    let all = notes(&world);
-    assert!(
-        all[0]
-            .1
-            .contains("agents-army adopt --conversation in-a-tab"),
-        "{all:?}"
-    );
+    assert!(!had("an agent that you started by hand had it"));
     assert_eq!(told(&one, "prompt", &own), "");
 
     // This terminal is no `lark`.
