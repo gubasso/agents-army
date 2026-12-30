@@ -79,6 +79,79 @@ fn an_event_changes_only_the_session_of_its_socket() {
     world.wait_for_session("one", "state", "idle");
 }
 
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn only_a_new_conversation_becomes_the_own_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let folder = "~/.claude/sessions";
+    // The user began it before in an agent outside the program.
+    let old = format!("{folder}/old-1.jsonl");
+    world.write(&old, "{}\n");
+    let agent = world.open("one", "worker", &shop.dir);
+    let own = agent.conversation();
+    fs::write(world.path(&old), "{}\n{}\n").unwrap();
+    // Nobody can tell the age of a file behind a link.
+    symlink("old-1.jsonl", world.path(&format!("{folder}/link-1.jsonl"))).unwrap();
+    let send = |event: &str, id: &str| {
+        let text = serde_json::json!({ "session_id": id }).to_string();
+        agent.run_with_stdin(&["event", event], &text).ok()
+    };
+    let keeps_its_own = |output: &support::Output, reason: &str| {
+        assert_eq!(output.stderr.lines().count(), 1, "{output}");
+        assert!(output.stderr.contains(reason), "no `{reason}` in {output}");
+        assert_eq!(world.session("one")["conversation"], own);
+    };
+    for id in ["old-1", "link-1"] {
+        let adopt = format!("agents-army adopt --conversation {id} ");
+        keeps_its_own(&send("started", id), &adopt);
+        // Everything else in the event counts.
+        for (event, state) in [("prompt", "working"), ("turn_ended", "idle")] {
+            keeps_its_own(&send(event, id), &adopt);
+            assert_eq!(world.session("one")["state"], state);
+        }
+    }
+    keeps_its_own(&send("started", "../one"), "`../one` is no id");
+
+    // One with no file yet is new, and so is one whose file is new.
+    world.write(&format!("{folder}/new-2.jsonl"), "{}\n");
+    for id in ["new-1", "new-2", &own] {
+        assert_eq!(send("started", id).stderr, "");
+        assert_eq!(world.session("one")["conversation"], *id);
+    }
+}
+
+// VERIFIES service:file-is-read-as-the-caller
+#[test]
+fn a_conversation_of_another_session_stays_there() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let two = world.open("two", "worker", &world.project("blog").dir);
+    let (own, first) = (one.conversation(), two.conversation());
+    let send = |event: &str, id: &str| {
+        let text = serde_json::json!({ "session_id": id }).to_string();
+        one.run_with_stdin(&["event", event], &text).ok()
+    };
+    let text = "{\"session_id\": \"later-1\"}";
+    let _ = two.run_with_stdin(&["event", "started"], text).ok();
+    for state in ["idle", "ended"] {
+        if state == "ended" {
+            two.end();
+        }
+        world.wait_for_session("two", "state", state);
+        // The earlier one of the other session is not free either.
+        for id in [&*first, "later-1"] {
+            for (event, state) in [("prompt", "working"), ("turn_ended", "idle")] {
+                let _ = send(event, id).error_says("agents-army resume two");
+                let session = world.session("one");
+                assert_eq!(session["conversation"], own);
+                assert_eq!(session["state"], state);
+            }
+        }
+    }
+}
+
 /// The agent goes on with another conversation, such as after a command that clears it.
 // VERIFIES agents:profile-adds-an-agent
 #[test]

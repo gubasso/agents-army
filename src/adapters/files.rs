@@ -242,6 +242,110 @@ fn find_below<T>(
         .find_map(|entry| go_on(entry.file_name()))
 }
 
+/// What the files that stand at a place tell about the start of a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Birth {
+    NoFile,
+    /// When the file was made that changed last.
+    At(SystemTime),
+    /// The file system does not tell it, or something other than a plain file is there.
+    Unknown,
+}
+
+/// Look when the file at this place was made. It opens no file to read it. A file behind
+/// a link does not count, so nobody can tell its time.
+pub fn birth(place: &Below) -> Birth {
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::PATH | OFlags::DIRECTORY).bits().cast_signed())
+        .open(&place.folder);
+    let mut look = BirthLook::default();
+    match folder {
+        Ok(folder) => look.below(&folder.into(), &place.names, false),
+        Err(error) => look.is_unsure = !is_nothing(&error),
+    }
+    match look.newest {
+        Some((_, born)) => born.map_or(Birth::Unknown, Birth::At),
+        None if look.is_unsure => Birth::Unknown,
+        None => Birth::NoFile,
+    }
+}
+
+/// What a look at the files of a place found up to now.
+#[derive(Default)]
+struct BirthLook {
+    /// When the plain file changed that changed last, and when it was made.
+    newest: Option<(SystemTime, Option<SystemTime>)>,
+    /// Whether something was there that does not count, or that nobody can look at.
+    is_unsure: bool,
+}
+
+impl BirthLook {
+    /// `is_behind_a_link` tells whether a link led to this folder.
+    fn below(&mut self, folder: &OwnedFd, names: &[String], is_behind_a_link: bool) {
+        let Some((name, rest)) = names.split_first() else {
+            return;
+        };
+        if !name.contains('*') {
+            match CString::new(name.as_str()) {
+                Ok(name) => self.at(folder, &name, rest, is_behind_a_link),
+                Err(_) => self.is_unsure = true,
+            }
+            return;
+        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let list = openat(folder, ".", flags, Mode::empty()).and_then(Dir::read_from);
+        let Ok(list) = list else {
+            self.is_unsure = true;
+            return;
+        };
+        for entry in list {
+            let Ok(entry) = entry else {
+                self.is_unsure = true;
+                return;
+            };
+            let own = entry.file_name().to_str();
+            if own.is_ok_and(|own| !matches!(own, "." | "..") && fits(name, own)) {
+                self.at(folder, entry.file_name(), rest, is_behind_a_link);
+            }
+        }
+    }
+
+    fn at(&mut self, folder: &OwnedFd, name: &CStr, rest: &[String], is_behind_a_link: bool) {
+        let open = |flags: OFlags| {
+            let flags = flags | OFlags::PATH | OFlags::CLOEXEC;
+            openat(folder, name, flags, Mode::empty()).map_err(io::Error::from)
+        };
+        let found = open(OFlags::NOFOLLOW).and_then(|found| {
+            let found = File::from(found);
+            let data = found.metadata()?;
+            if !data.is_symlink() {
+                return Ok((found, data, is_behind_a_link));
+            }
+            let target = File::from(open(OFlags::empty())?);
+            let data = target.metadata()?;
+            Ok((target, data, true))
+        });
+        match found {
+            Ok((found, data, _)) if !rest.is_empty() && !data.is_dir() => drop(found),
+            Ok((found, _, is_behind)) if !rest.is_empty() => {
+                self.below(&found.into(), rest, is_behind);
+            }
+            Ok((_, data, false)) if data.is_file() => {
+                let changed = data.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if self.newest.is_none_or(|(newest, _)| changed > newest) {
+                    let born = data.created().ok();
+                    // A file system with no such time can give the start of 1970.
+                    let born = born.filter(|born| *born > SystemTime::UNIX_EPOCH);
+                    self.newest = Some((changed, born));
+                }
+            }
+            Ok(_) => self.is_unsure = true,
+            Err(error) => self.is_unsure |= !is_nothing(&error),
+        }
+    }
+}
+
 /// When an open file changed last.
 pub fn changed(file: &File) -> Option<SystemTime> {
     file.metadata().and_then(|data| data.modified()).ok()
@@ -468,6 +572,55 @@ mod tests {
         }
         // A star is no way up.
         assert!(!is_there(&below(&real, "*/other/b.jsonl")));
+    }
+
+    // VERIFIES service:file-is-read-as-the-caller
+    #[test]
+    fn only_a_plain_file_tells_when_it_was_made() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        fs::create_dir_all(real.join("one/d.jsonl")).unwrap();
+        fs::create_dir(root.path().join("other")).unwrap();
+        fs::write(root.path().join("other/b.jsonl"), "").unwrap();
+        let before = SystemTime::now() - Duration::from_secs(1);
+        let file = real.join("one/a.jsonl");
+        fs::write(&file, "").unwrap();
+        // The time of the last change says nothing about the start.
+        let changed = File::options().append(true).open(&file).unwrap();
+        changed
+            .set_modified(before - Duration::from_hours(1))
+            .unwrap();
+        symlink("a.jsonl", real.join("one/c.jsonl")).unwrap();
+        symlink("nothing", real.join("one/e.jsonl")).unwrap();
+        symlink("../other", real.join("two")).unwrap();
+        let birth_of = |names: &str| birth(&below(&real, names));
+        for names in ["one/a.jsonl", "*/a.jsonl", "*/*.jsonl"] {
+            assert!(
+                matches!(birth_of(names), Birth::At(time) if time > before),
+                "{names}"
+            );
+        }
+        for names in [
+            "one/c.jsonl",
+            "*/c.jsonl",
+            "one/d.jsonl",
+            "two/b.jsonl",
+            "*/b.jsonl",
+        ] {
+            assert_eq!(birth_of(names), Birth::Unknown, "{names}");
+        }
+        for names in [
+            "one/f.jsonl",
+            "one/e.jsonl",
+            "*/f.jsonl",
+            "none/a.jsonl",
+            "*/a.jsonl/f",
+        ] {
+            assert_eq!(birth_of(names), Birth::NoFile, "{names}");
+        }
+        let no_folder = root.path().join("none");
+        assert_eq!(birth(&below(&no_folder, "*/a.jsonl")), Birth::NoFile);
     }
 
     fn below(folder: &Path, names: &str) -> Below {

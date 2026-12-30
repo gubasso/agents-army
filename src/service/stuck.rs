@@ -243,8 +243,8 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": "1", "name": "one", "rank": "worker", "superior": "user",
                 "agent": "robin", "profile": "robin", "state": state, "dir": "/shop", "project": null,
-                "scope": null, "generation": 1, "conversation": null, "tab": null,
-                "has_events": has_events, "is_given_up": false,
+                "scope": null, "generation": 1, "conversation": null,
+                "conversations": [], "tab": null, "has_events": has_events, "is_given_up": false,
                 "instructions": { "order": null, "rules": [] },
             }))
             .unwrap()

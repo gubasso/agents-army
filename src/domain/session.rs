@@ -34,6 +34,9 @@ pub struct Session {
     pub generation: u32,
     /// The id of the conversation, once the agent told it.
     pub conversation: Option<String>,
+    /// The id of each conversation that it had, with the present one. No other session
+    /// has one of them.
+    pub conversations: Vec<String>,
     /// The tab, where the session runs in one.
     pub tab: Option<Tab>,
     /// Whether an event of the agent arrived.
@@ -390,6 +393,7 @@ mod tests {
             scope: None,
             generation: 1,
             conversation: None,
+            conversations: Vec::new(),
             tab: None,
             has_events: false,
             process: None,

@@ -42,6 +42,7 @@ mod tests {
             scope: None,
             generation: 1,
             conversation: None,
+            conversations: Vec::new(),
             tab: None,
             has_events: false,
             process: None,

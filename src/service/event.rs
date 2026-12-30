@@ -1,5 +1,7 @@
 //! What the agent of a session reports.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use serde_json::Value;
 
 use super::by_hand::{Profiles, leads_to};
@@ -7,6 +9,7 @@ use super::people::People;
 use super::sessions::failed;
 use super::{Caller, Given, Service, messages, pending, stuck};
 use crate::adapters::clock;
+use crate::adapters::files::{self, Birth};
 use crate::adapters::processes::{self, Process};
 use crate::config::profile::{
     self,
@@ -14,9 +17,12 @@ use crate::config::profile::{
 };
 use crate::domain::conversation::field as field_of;
 use crate::domain::message::BETWEEN;
+use crate::domain::own_conversation::{self, Made, NotOwn};
 use crate::domain::party::PartyId;
+use crate::domain::path_pattern::Below;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
 use crate::domain::session::{Event, Session, State};
+use crate::domain::text::in_a_shell;
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Failure, Reply};
 
@@ -25,6 +31,9 @@ pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 
 /// The most bytes of the id of a conversation. A longer one is no id.
 const LONGEST_ID: usize = 1024;
+
+/// The most characters of a refused id that a line shows.
+const LONGEST_SHOWN: usize = 64;
 
 /// Why the program denies a menu. The agent reads it.
 const HOW_TO_ASK: &str = "The user does not see a menu of this session. Ask them with \
@@ -56,6 +65,7 @@ pub fn take(
             agent.map(|id| Taken {
                 from: PartyId::ByHand(id),
                 denial: None,
+                warning: None,
             })
         }
         (None, None) => None,
@@ -69,12 +79,21 @@ pub fn take(
             .messages
             .end_the_wait(&service.sessions, &taken.from);
     }
-    if let Some(denial) = taken.denial {
+    let mut given = if let Some(denial) = taken.denial {
         // A waiting text comes with the next event.
-        return Ok(Reply::ForTheAgent(denial).into());
+        Reply::ForTheAgent(denial).into()
+    } else {
+        let people = People::look(service).map_err(not_kept)?;
+        texts(service, &people, &taken.from, event, &report)
+    };
+    if let Some(warning) = taken.warning {
+        let text = match given.reply {
+            Reply::ForTheAgent(text) => Some(text),
+            _ => None,
+        };
+        given.reply = Reply::Warned { text, warning };
     }
-    let people = People::look(service).map_err(not_kept)?;
-    Ok(texts(service, &people, &taken.from, event, &report))
+    Ok(given)
 }
 
 /// An event that counts.
@@ -82,6 +101,8 @@ struct Taken {
     from: PartyId,
     /// The answer that denies the tool of the event.
     denial: Option<String>,
+    /// Why the conversation of the event does not count.
+    warning: Option<String>,
 }
 
 /// Each text that waits for an agent at its event, as one text.
@@ -198,7 +219,16 @@ fn take_of_a_session(
     let conversation = profile
         .as_ref()
         .and_then(Agent::conversation_field)
-        .and_then(|field| conversation(report, field));
+        .and_then(|field| named(report, field));
+    let files = profile.as_ref().and_then(Agent::conversation_files);
+    let own = conversation.map(|id| {
+        let start = sender.or(session.process).or(session.first);
+        own_conversation(service, sessions, session, start, files, id?)
+    });
+    let (conversation, warning) = match own.transpose() {
+        Ok(own) => (own, None),
+        Err(why) => (None, Some(why)),
+    };
     let told = profile
         .as_ref()
         .and_then(|profile| profile.wait_in(event, report));
@@ -224,8 +254,11 @@ fn take_of_a_session(
         } else {
             session.state.after(event, tells_turns)
         };
-        if conversation.is_some() {
-            session.conversation = conversation;
+        if let Some(own) = conversation {
+            if !session.conversations.contains(&own) {
+                session.conversations.push(own.clone());
+            }
+            session.conversation = Some(own);
         }
         if event == Event::Ended {
             session.draft = None;
@@ -234,7 +267,75 @@ fn take_of_a_session(
     Ok(Some(Taken {
         from: PartyId::Session(id.clone()),
         denial,
+        warning,
     }))
+}
+
+/// The conversation of an event, where it is the own one of its session, or a line with
+/// the reason. `start` is the process of the agent, and `files` comes from its profile.
+fn own_conversation(
+    service: &Service,
+    sessions: &[Session],
+    session: &Session,
+    start: Option<ProcessId>,
+    files: Option<&str>,
+    id: String,
+) -> Result<String, String> {
+    let home = service.folders.home.display().to_string();
+    let made = || {
+        let Some(place) = files.and_then(|files| Below::of(files, &id, &home)) else {
+            return Made::Unknown;
+        };
+        let start = start.map_or_else(
+            || UNIX_EPOCH + Duration::from_millis(session.id.time()),
+            processes::start_of,
+        );
+        match files::birth(&place) {
+            Birth::NoFile => Made::AfterTheStart,
+            Birth::At(time) if time >= start => Made::AfterTheStart,
+            Birth::At(_) => Made::BeforeTheStart,
+            Birth::Unknown => Made::Unknown,
+        }
+    };
+    let why = match own_conversation::check(session, sessions, &id, made) {
+        Ok(()) => return Ok(id),
+        Err(why) => why,
+    };
+    let adopt = [
+        "agents-army",
+        "adopt",
+        "--conversation",
+        &id,
+        "--agent",
+        &session.agent,
+    ];
+    let adopt = in_a_shell(&adopt.map(str::to_owned));
+    let (why, next) = match why {
+        NotOwn::Of(other) => (
+            format!("belongs to `{other}`"),
+            format!("agents-army resume {other}"),
+        ),
+        NotOwn::Old => ("is older than the agent".to_owned(), adopt),
+        NotOwn::Unsure => ("has a start that nobody can tell".to_owned(), adopt),
+    };
+    Err(format!(
+        "`{}` keeps its own conversation, because `{id}` {why}. To go on with that one, run \
+         `{next}`.",
+        session.name
+    ))
+}
+
+/// The id of the conversation in the field of an event, or a line for an id that the
+/// program refuses. The result is `None` where the event names none.
+fn named(report: &Value, field: &str) -> Option<Result<String, String>> {
+    let text = field_of(report, field)?
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    let refused = || {
+        let start: String = text.chars().take(LONGEST_SHOWN).collect();
+        format!("The conversation does not count, because `{start}` is no id of one.")
+    };
+    Some(conversation(report, field).ok_or_else(refused))
 }
 
 /// The id of the conversation in the field of an event, such as `session.id`.

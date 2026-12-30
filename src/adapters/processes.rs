@@ -5,13 +5,19 @@ use std::fs;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
+use rustix::param::clock_ticks_per_second;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::time::{ClockId, clock_gettime};
 
 use crate::domain::process::ProcessId;
+
+/// The time of a new file and the one of a process come from clocks with steps of up to
+/// ten milliseconds.
+const UNSURE: Duration = Duration::from_millis(20);
 
 /// One process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +210,18 @@ pub fn variable(pid: u32, name: &str) -> Option<String> {
     let mut all = all.split(|byte| *byte == 0);
     let value = all.find_map(|one| one.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
     value.map(|value| String::from_utf8_lossy(value).into_owned())
+}
+
+/// When a process started. A file that the process made has no earlier time, so the result
+/// lies up to [`UNSURE`] before the real start.
+pub fn start_of(id: ProcessId) -> SystemTime {
+    let running = clock_gettime(ClockId::Boottime);
+    let seconds = u64::try_from(running.tv_sec).unwrap_or(0);
+    let nanoseconds = u32::try_from(running.tv_nsec).unwrap_or(0);
+    let boot = SystemTime::now() - Duration::new(seconds, nanoseconds);
+    let ticks = clock_ticks_per_second().max(1);
+    let after = Duration::from_millis(id.started.saturating_mul(1000) / ticks);
+    boot + after.saturating_sub(UNSURE)
 }
 
 /// Whether a process runs the program of this one.

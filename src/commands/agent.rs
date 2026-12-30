@@ -66,8 +66,15 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
         text: String::from_utf8_lossy(&text).into_owned(),
     };
     let reply = client::call(&socket, &request, Some(LIMIT), NOT_KEPT)?;
-    if let Reply::ForTheAgent(answer) = reply {
+    let (answer, warning) = match reply {
+        Reply::ForTheAgent(answer) => (Some(answer), None),
+        Reply::Warned { text, warning } => (text, Some(warning)),
+        _ => (None, None),
+    };
+    // The agent gets its text also where nobody reads stderr.
+    if let Some(answer) = answer {
         ui::text(&format!("{answer}\n"))?;
     }
+    ui::warn(warning.as_slice());
     Ok(Exit::Done)
 }

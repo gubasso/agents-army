@@ -226,6 +226,11 @@ pub enum Reply {
     Assigned(Sent),
     /// The answer to an event, for the agent.
     ForTheAgent(String),
+    /// The same, where a part of the event does not count, with the reason.
+    Warned {
+        text: Option<String>,
+        warning: String,
+    },
     Tasks(ListedTasks),
     Ready(ShownReady),
     /// The problems of a task file, also where the caller wants its tasks.
