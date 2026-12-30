@@ -362,6 +362,7 @@ impl Profile for Agent {
         field("events.tool", Takes::Text),
         field("events.needs_user", Takes::Text),
         field("events.turn_ended", Takes::Text),
+        field("events.interrupted", Takes::Text),
         field("events.ended", Takes::Text),
         field("events.compacted", Takes::Text),
         field("settings.file", Takes::Path),

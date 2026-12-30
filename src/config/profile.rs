@@ -185,6 +185,8 @@ mod tests {
         no_ability.contains(&path)
             || (has_status && ["status.list", "status.live"].contains(&path))
             || whole.is_some_and(|(_, whole)| is_gap(whole))
+            // The settings can report a turn that the user stopped as `turn_ended`.
+            || path == "events.interrupted"
             // Only the way `event` does not reach an idle session.
             || (path == "message.when_idle" && way != "event")
             // With the way `wait`, the agent starts the command itself, and the command
@@ -377,11 +379,12 @@ mod tests {
             let profile = shipped(name);
             let settings = profile["settings"]["text"].as_str().unwrap();
             let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
-            for ignores in ["StopFailure", "Interrupt"] {
+            for (ignores, own) in [("StopFailure", "turn_ended"), ("Interrupt", "interrupted")] {
                 let hooks = settings["hooks"][ignores][0]["hooks"].as_array().unwrap();
                 assert_eq!(hooks.len(), 1, "{name} {ignores}");
                 let command = hooks[0]["command"].as_str().unwrap();
                 let event = command.strip_prefix("agents-army event ").unwrap();
+                assert_eq!(event, own, "{name} {ignores}");
                 assert!(profile["message"]["answers"].get(event).is_none());
             }
         }

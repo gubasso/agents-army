@@ -139,6 +139,8 @@ pub enum Event {
     /// It waits at a permission prompt, a dialog, or a menu.
     NeedsUser,
     TurnEnded,
+    /// The user stopped the turn. A command that it started can go on.
+    Interrupted,
     /// The conversation or the program ended.
     Ended,
     /// It shortened its context.
@@ -146,12 +148,13 @@ pub enum Event {
 }
 
 impl Event {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Started,
         Self::Prompt,
         Self::Tool,
         Self::NeedsUser,
         Self::TurnEnded,
+        Self::Interrupted,
         Self::Ended,
         Self::Compacted,
     ];
@@ -163,6 +166,7 @@ impl Event {
             Self::Tool => "tool",
             Self::NeedsUser => "needs_user",
             Self::TurnEnded => "turn_ended",
+            Self::Interrupted => "interrupted",
             Self::Ended => "ended",
             Self::Compacted => "compacted",
         }
@@ -188,7 +192,8 @@ impl State {
             (Event::Prompt | Event::Tool, _)
             | (Event::Started, Self::Starting | Self::Stuck)
             | (Event::Compacted, Self::Stuck) => Self::Working,
-            (Event::TurnEnded, _) | (Event::Started, Self::Ended | Self::Unknown) => Self::Idle,
+            (Event::TurnEnded | Event::Interrupted, _)
+            | (Event::Started, Self::Ended | Self::Unknown) => Self::Idle,
             // The agent can report these in the middle of a turn too.
             (Event::Started | Event::Compacted, state) => state,
         }
@@ -668,7 +673,7 @@ mod tests {
 
     #[test]
     fn each_event_says_what_the_agent_does_now() {
-        use Event::{Compacted, Ended, NeedsUser, Prompt, Started, Tool, TurnEnded};
+        use Event::{Compacted, Ended, Interrupted, NeedsUser, Prompt, Started, Tool, TurnEnded};
         let after = |state: State, events: &[Event]| {
             let step = |state: State, event: &Event| state.after(*event, true);
             events.iter().fold(state, step)
@@ -684,7 +689,11 @@ mod tests {
         for event in [Started, Prompt, Tool, Compacted] {
             assert_eq!(after(State::Stuck, &[event]), State::Working, "{event:?}");
         }
-        assert_eq!(after(State::Stuck, &[TurnEnded]), State::Idle);
+        for state in [State::Working, State::Stuck] {
+            for end in [TurnEnded, Interrupted] {
+                assert_eq!(after(state, &[end]), State::Idle, "{state:?} {end:?}");
+            }
+        }
         // The user can shorten the context between two turns.
         assert_eq!(after(State::Idle, &[Compacted]), State::Idle);
         // The agent starts another conversation in the same process.

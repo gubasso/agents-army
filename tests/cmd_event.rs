@@ -27,6 +27,21 @@ fn the_events_of_an_agent_give_its_state() {
     state("ended");
 }
 
+/// The user stops the turn with a key.
+// VERIFIES closing:close-waits-for-the-turn
+#[test]
+fn an_interrupt_ends_the_turn_and_gets_no_text() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = world.open("one", "worker", &shop.dir);
+    agent.start_turn("Look at the cart.");
+    world.wait_for_session("one", "state", "working");
+    let _ = world.user(&["message", "one", "Look at the shelf."]).ok();
+    let output = agent.run_with_stdin(&["event", "interrupted"], "{}").ok();
+    assert_eq!((&*output.stdout, &*output.stderr), ("", ""));
+    assert_eq!(world.session("one")["state"], "idle");
+}
+
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
 fn an_agent_that_tells_no_turns_has_no_known_state() {

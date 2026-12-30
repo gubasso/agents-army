@@ -40,6 +40,7 @@ prompt = "UserPromptSubmit"
 tool = "PreToolUse"
 needs_user = "PermissionRequest"
 turn_ended = "Stop"
+interrupted = "Interrupt"
 ended = "SessionEnd"
 compacted = "PostCompact"
 
@@ -159,7 +160,7 @@ text = '''
         "hooks": [
           {
             "type": "command",
-            "command": "agents-army event turn_ended"
+            "command": "agents-army event interrupted"
           }
         ]
       }
