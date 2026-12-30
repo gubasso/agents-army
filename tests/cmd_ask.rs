@@ -569,7 +569,8 @@ fn an_authorization_names_who_had_the_conversation() {
     captain.end_turn();
     world.wait_for_session("captain-shop", "state", "idle");
     // The user goes on with this conversation in a second terminal.
-    let resume = format!("--resume={}", captain.conversation());
+    let old = captain.conversation();
+    let resume = format!("--resume={old}");
     let by_hand = world.in_lark(&shop.dir, &["claude", &resume]);
     let by_hand = world.agent_on(by_hand.main());
     by_hand.wait_until_idle();
@@ -596,6 +597,24 @@ fn an_authorization_names_who_had_the_conversation() {
     // It had the conversation before.
     let had = title(&authorize("promote").ok());
     assert!(had.contains(end), "{had}");
+
+    // The user goes on with it in a third terminal too.
+    let third = world.agent_on(world.in_lark(&shop.dir, &["claude", &resume]).main());
+    third.wait_until_idle();
+    third.start_turn("Hello.");
+    third.end_turn();
+    let both = title(&authorize("promote").ok());
+    let sessions = world.sessions();
+    let other = sessions
+        .iter()
+        .find(|one| one["rank"].is_null() && one["name"] != *name && one["conversation"] == *old);
+    let other = other.unwrap()["name"].as_str().unwrap();
+    assert!(both.contains("`captain-shop`"), "{both}");
+    assert!(both.contains(&format!("`{other}`")), "{both}");
+    third.end();
+    wait_for("end of the third one", || {
+        (!world.session_names().iter().any(|one| one == other)).then_some(())
+    });
 
     // Only an adoption can name one of two agents.
     world.enable_agent("claude-safe", &["env", "claude"], "claude");

@@ -619,6 +619,21 @@ mod tests {
         ] {
             assert_eq!(birth_of(names), Birth::NoFile, "{names}");
         }
+        // Of several files, the one that changed last tells it, whatever their order is.
+        let first = birth_of("one/a.jsonl");
+        std::thread::sleep(Duration::from_millis(20));
+        fs::create_dir(real.join("six")).unwrap();
+        let other = real.join("six/a.jsonl");
+        fs::write(&other, "").unwrap();
+        let second = birth_of("six/a.jsonl");
+        assert_ne!(first, second);
+        let changed = File::options().append(true).open(&other).unwrap();
+        for (hours, newest) in [(2, first), (0, second)] {
+            changed
+                .set_modified(before - Duration::from_hours(hours))
+                .unwrap();
+            assert_eq!(birth_of("*/a.jsonl"), newest);
+        }
         let no_folder = root.path().join("none");
         assert_eq!(birth(&below(&no_folder, "*/a.jsonl")), Birth::NoFile);
     }

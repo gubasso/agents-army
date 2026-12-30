@@ -1122,6 +1122,20 @@ fn a_session_in_a_terminal_takes_only_the_named_variables_of_it() {
     assert_ne!(agent.env("AGENTS_ARMY_SCRATCH"), Some("/nowhere"));
 }
 
+// VERIFIES sessions:environment-is-clean
+#[test]
+fn a_session_in_a_terminal_takes_no_variable_of_the_service() {
+    let world = World::without_service();
+    world.configure("[run]\nvariables = [\"SHOP_COLOR\"]\n");
+    let shop = world.project("shop");
+    let service = world.command(&["service", "run"]);
+    let _service = service.env("SHOP_COLOR", "red").start();
+    world.service.wait_until_ready();
+    let words = ["agents-army", "open", "worker", "--here", "--name=here"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, support::WIDE, &[]);
+    assert_eq!(world.agent_on(&terminal).env("SHOP_COLOR"), None);
+}
+
 // VERIFIES places:caller-gives-the-place
 #[test]
 fn a_terminal_of_the_user_holds_the_session() {
