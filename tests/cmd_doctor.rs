@@ -974,6 +974,12 @@ fn a_host_with_no_git_has_no_damaged_history() {
 fn a_file_in_the_place_of_a_folder_is_named() {
     for name in ["log", "items", "messages", "scratch", "sessions/robin"] {
         let world = World::new();
+        // Without its file, each last number is lost with the folder.
+        support::wait_for("the last number of each letter", || {
+            let mut all = ["questions", "messages", "waits"].into_iter();
+            all.all(|kind| world.state_dir().join(kind).join("last-number").exists())
+                .then_some(())
+        });
         world.service.stop();
         let place = world.state_dir().join(name);
         fs::create_dir_all(place.parent().unwrap()).unwrap();
@@ -982,13 +988,9 @@ fn a_file_in_the_place_of_a_folder_is_named() {
         let named = || {
             let shown = world.user(&DOCTOR).ends_with(1).json();
             let files = part(&shown, "files");
-            // With no messages or items, the last number of an id is lost too.
-            let count = if name == "messages" || name == "items" {
-                1..=3
-            } else {
-                1..=1
-            };
-            assert!(count.contains(&files.len()), "{shown:#}");
+            // The folder of the messages holds the last number of their ids.
+            let most = if name == "messages" { 2 } else { 1 };
+            assert!((1..=most).contains(&files.len()), "{shown:#}");
             let path = place.display().to_string();
             for (result, text, _) in files {
                 assert_eq!(result, "failed");
