@@ -79,31 +79,48 @@ struct Question {
 /// Ask each agent that waits for the user, until its wait is over.
 pub async fn watch(service: Rc<Service>) {
     let login = Login::default();
+    let ask_one = |id: PartyId, told: Told, start: Instant| {
+        let (service, login) = (service.clone(), login.clone());
+        async move { ask(&service, &login, &id, told, start).await }
+    };
+    let end_one = |id: &PartyId, number: u64| end(&service, id, number);
+    follow(|| waits(&service), ask_one, end_one).await;
+}
+
+/// Follow each wait. `ask` tells whether the agent still waits, and `end` ends its wait.
+async fn follow<A: Future<Output = Option<bool>> + 'static>(
+    waits: impl Fn() -> BTreeMap<PartyId, Told>,
+    ask: impl Fn(PartyId, Told, Instant) -> A,
+    end: impl Fn(&PartyId, u64),
+) {
     let mut followed: BTreeMap<PartyId, Told> = BTreeMap::new();
     let mut questions: JoinSet<(PartyId, Told, Option<bool>)> = JoinSet::new();
     let mut looks = interval(LOOK);
     let ask_after = |questions: &mut JoinSet<_>, pause: Duration, id: PartyId, told: Told| {
-        let (service, login) = (service.clone(), login.clone());
         let start = Instant::now() + pause;
+        let question = ask(id.clone(), told, start);
         questions.spawn_local(async move {
-            let answer = ask(&service, &login, &id, told, start).await;
+            let answer = question.await;
+            // An agent that nobody can ask gives no answer at once, and the next question
+            // follows this one.
+            sleep_until(start).await;
             (id, told, answer)
         });
     };
     loop {
         tokio::select! {
             Some(Ok((id, told, answer))) = questions.join_next() => {
-                if waits(&service).get(&id) != Some(&told) {
+                if waits().get(&id) != Some(&told) {
                     // The next look follows another wait.
                 } else if answer == Some(false) {
-                    end(&service, &id, told.number);
+                    end(&id, told.number);
                     followed.remove(&id);
                 } else {
                     ask_after(&mut questions, PAUSE, id, told);
                 }
             }
             _ = looks.tick() => {
-                let now = waits(&service);
+                let now = waits();
                 followed.retain(|id, told| now.get(id) == Some(told));
                 for (id, told) in now {
                     if followed.insert(id.clone(), told).is_none() {
@@ -222,5 +239,45 @@ fn end(service: &Service, id: &PartyId, number: u64) {
         }
         PartyId::ByHand(id) => service.by_hand.end_the_wait(*id, number, state),
         PartyId::Program | PartyId::User => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::future::pending;
+
+    use tokio::task::LocalSet;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// A profile with no way to ask gives no answer at once.
+    // VERIFIES agents:stuck-session-is-noticed
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_that_nobody_can_ask_keeps_the_pause() {
+        let told = Told {
+            number: 1,
+            events: 1,
+        };
+        let passes = Rc::new(Cell::new(0));
+        let own = passes.clone();
+        let ask = move |_: PartyId, _: Told, _: Instant| {
+            own.set(own.get() + 1);
+            // Without a pause, the clock of the test stands still for ever.
+            let is_too_often = own.get() > 100;
+            async move {
+                if is_too_often {
+                    pending::<()>().await;
+                }
+                None
+            }
+        };
+        let waits = || BTreeMap::from([(PartyId::User, told)]);
+        let end = |_: &PartyId, _: u64| unreachable!("nobody said that the wait is over");
+        let minute = timeout(Duration::from_secs(60), follow(waits, ask, end));
+        assert!(LocalSet::new().run_until(minute).await.is_err());
+        // One pass each five seconds. Each of them looks at the profile, and calls no agent.
+        assert!((11..=13).contains(&passes.get()), "{}", passes.get());
     }
 }
