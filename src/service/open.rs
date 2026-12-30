@@ -24,6 +24,7 @@ use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
 use crate::adapters::processes::{self, Process, is_running};
 use crate::adapters::project::wrong_pointer;
+use crate::adapters::systemd;
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::brief::{Facts, first_message};
 use crate::domain::message::{Delivery, Form};
@@ -56,6 +57,9 @@ fn refused(code: &str, why: impl Into<String>) -> Failure {
 /// opening.
 #[derive(Debug, Default)]
 pub struct OpeningOfTheGeneral(Mutex<Option<Failure>>);
+
+/// How long the systemd of the user can take for its answer.
+const LIMIT_OF_SYSTEMD: Duration = Duration::from_secs(10);
 
 /// How often the service looks whether a caller that waits is still there.
 const LOOK: Duration = Duration::from_millis(500);
@@ -220,6 +224,17 @@ fn open_here(
     })))
 }
 
+/// Each new tab runs in a scope of the systemd of the user, so that it goes on after the
+/// end of the service. Without this systemd, nothing opens.
+async fn systemd_must_answer() -> Result<(), Failure> {
+    let answer = systemd::environment(LIMIT_OF_SYSTEMD).await;
+    answer.map(drop).map_err(|error| {
+        let why = format!("the systemd of the user does not answer: {error}");
+        refused("sessions/no-systemd", why)
+            .next("Start the systemd of the user, or let the user open the session with `--here`.")
+    })
+}
+
 /// Make the session, and start its agent in a tab. `planned` tells which programs
 /// show it.
 async fn open_in_a_tab(
@@ -228,6 +243,7 @@ async fn open_in_a_tab(
     planned: &New,
     mut variables: Variables,
 ) -> Result<Ended, Failure> {
+    systemd_must_answer().await?;
     let screen = Screen::look(service, draft, planned).await?;
     // As in a terminal, nothing waits from here to the record of the session.
     let new = match plan::plan(service, draft)? {

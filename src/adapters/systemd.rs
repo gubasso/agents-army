@@ -12,6 +12,12 @@ const OF_A_DESKTOP: [&str; 2] = ["DISPLAY", "WAYLAND_DISPLAY"];
 
 /// Whether the systemd of the user holds the variables of a desktop.
 pub async fn holds_a_desktop(limit: Duration) -> io::Result<bool> {
+    environment(limit).await.map(|list| names_a_desktop(&list))
+}
+
+/// The environment of the systemd of the user, with one variable in each line. An error
+/// says that this systemd does not answer.
+pub async fn environment(limit: Duration) -> io::Result<String> {
     let mut command = Command::new("systemctl");
     command.args(["--user", "show-environment"]);
     let done = process::run(command, b"", limit).await;
@@ -20,7 +26,7 @@ pub async fn holds_a_desktop(limit: Duration) -> io::Result<bool> {
         io::Error::new(error.kind(), why)
     })?;
     if done.is_ok {
-        return Ok(names_a_desktop(&String::from_utf8_lossy(&done.stdout)));
+        return Ok(String::from_utf8_lossy(&done.stdout).into_owned());
     }
     let cause = String::from_utf8_lossy(&done.stderr);
     let cause = cause.trim();

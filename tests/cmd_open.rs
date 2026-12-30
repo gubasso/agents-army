@@ -1633,6 +1633,60 @@ fn a_terminal_opens_apart_from_the_service() {
     }
 }
 
+/// An opening in a tab that the systemd of the user stops, with `cause` in its error.
+#[track_caller]
+fn opens_nothing(world: &World, dir: &Path, cause: &str) {
+    let state = || {
+        let mut files = world.snapshot("~/.local/state/agents-army");
+        files.retain(|path, _| !path.ends_with("service.log"));
+        files
+    };
+    let (before, actions) = (state(), world.actions_of("lark").len());
+    let refused = world.user_in(dir, &["open", "worker"]).ends_with(1);
+    let refused = refused
+        .error_says("the systemd of the user")
+        .error_says(cause);
+    let _ = refused.error_says("--here").never_says("lark");
+    // No record, no folder, and no message.
+    assert_eq!(state(), before);
+    assert_eq!(world.actions_of("lark").len(), actions);
+    assert!(world.agents().is_empty() && world.session_names().is_empty());
+}
+
+// VERIFIES service:failure-loses-nothing
+// VERIFIES places:any-terminal-works
+#[test]
+fn without_the_systemd_of_the_user_no_tab_opens() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.without_systemd();
+    opens_nothing(&world, &shop.dir, "Failed to connect to the bus");
+    let words = ["agents-army", "open", "worker", "--here"];
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    let agent = world.agent_on(&terminal);
+    assert_eq!(agent.session(), Some("worker-shop"));
+}
+
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn a_missing_systemctl_opens_no_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.uninstall("systemctl");
+    opens_nothing(&world, &shop.dir, "`systemctl`");
+}
+
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn a_systemd_with_no_answer_opens_no_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let gate = world.path("~/gate");
+    pipe(&gate);
+    world.install_shell_program("systemctl", "read -r word < ~/gate\n");
+    opens_nothing(&world, &shop.dir, "`systemctl`");
+}
+
 // VERIFIES places:one-window-per-project
 #[test]
 fn an_empty_window_waits_for_the_next_session_of_its_project() {
