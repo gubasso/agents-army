@@ -16,7 +16,7 @@ pub struct Checkout {
     shared: PathBuf,
     pub is_linked_worktree: bool,
     /// Whether `top` is a git folder, or the folder that holds a bare one. No
-    /// session can work there.
+    /// soldier can work there.
     pub has_no_files: bool,
     has_a_wrong_pointer: bool,
 }
@@ -108,7 +108,7 @@ fn shared_by(own: &Path) -> io::Result<(PathBuf, bool)> {
     let Some(named) = read(&own.join("commondir"))? else {
         return Ok((own, false));
     };
-    // A session can write this file in its own git folder. Only a repository
+    // A soldier can write this file in its own git folder. Only a repository
     // itself holds the folders of its worktrees, so no other one belongs to it.
     let shared = fs::canonicalize(own.join(named.trim())).ok();
     let shared = shared.filter(|shared| {
@@ -134,7 +134,7 @@ fn leads_to(top: &Path, shared: &Path) -> bool {
 
 impl Checkout {
     /// The root of the project, which each worktree has too, or `None` where this is
-    /// no project. `known` holds the roots of the sessions that can tell the one of a
+    /// no project. `known` holds the roots of the soldiers that can tell the one of a
     /// linked worktree, where the repository does not.
     pub fn root(&self, known: &[&Path]) -> Option<PathBuf> {
         match &self.main {

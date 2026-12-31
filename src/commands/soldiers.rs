@@ -6,18 +6,18 @@ use std::time::Duration;
 
 use super::{client, help};
 use crate::adapters::{environment, files, process};
-use crate::cli::sessions::{FocusArgs, ListArgs, OpenArgs, StartArgs, WhoamiArgs};
+use crate::cli::soldiers::{FocusArgs, ListArgs, OpenArgs, StartArgs, WhoamiArgs};
 use crate::domain::rank::Rank;
-use crate::domain::session::SessionId;
+use crate::domain::soldier::SoldierId;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Me, Opened, Order, Reply, Request, Start};
 use crate::ui;
 
-const NOT_OPENED: &str = "No session opened.";
+const NOT_OPENED: &str = "No soldier opened.";
 const NOT_STARTED: &str = "No agent started in this tab.";
 const NOT_FOCUSED: &str = "Nothing came to the front.";
-const NOT_SHOWN: &str = "The sessions were not shown.";
-const NOT_KNOWN: &str = "The session was not shown.";
+const NOT_SHOWN: &str = "The soldiers were not shown.";
+const NOT_KNOWN: &str = "The soldier was not shown.";
 
 /// How long the process of a new tab waits for the answer of a service that runs.
 const TO_ANSWER: Duration = Duration::from_secs(10);
@@ -49,7 +49,7 @@ fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
     };
     match client::call(&socket, &Request::Open(order), None, NOT_OPENED)? {
         Reply::Opened(opened) => {
-            ui::sessions::opened(&opened)?;
+            ui::soldiers::opened(&opened)?;
             let start = opened.start.as_ref();
             start.map_or(Ok(Exit::Done), |start| {
                 become_the_agent(&socket, &opened, start)
@@ -71,10 +71,10 @@ pub fn show_the_general() -> Result<Exit, Failure> {
 
 pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_FOCUSED)?;
-    let request = Request::Focus { name: args.session };
+    let request = Request::Focus { name: args.soldier };
     match client::call(&socket, &request, None, NOT_FOCUSED)? {
         Reply::Place(place) => {
-            ui::sessions::place(&place)?;
+            ui::soldiers::place(&place)?;
             Ok(Exit::Done)
         }
         _ => Err(client::wrong_answer(NOT_FOCUSED)),
@@ -84,7 +84,7 @@ pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {
 /// Read the brief with the access of the caller.
 fn brief(file: &Path) -> Result<GivenBrief, Failure> {
     let failure = |why: String| {
-        Failure::new(Exit::Failed, "sessions/brief", NOT_OPENED, why)
+        Failure::new(Exit::Failed, "soldiers/brief", NOT_OPENED, why)
             .next("Give a text file with the order, or `-` for stdin.")
     };
     let (text, source) = if file == Path::new("-") {
@@ -106,18 +106,18 @@ fn brief(file: &Path) -> Result<GivenBrief, Failure> {
     Ok(GivenBrief { text, file: source })
 }
 
-/// Become the agent in a new tab, where the opening of its session still counts.
+/// Become the agent in a new tab, where the opening of its soldier still counts.
 pub fn start(args: StartArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_STARTED)?;
-    let id = SessionId(args.id);
+    let id = SoldierId(args.id);
     let request = Request::Start { id };
     match client::call(&socket, &request, Some(TO_ANSWER), NOT_STARTED)? {
         Reply::Nothing => {
             let (program, error) = process::become_in_place(&args.agent);
             let program = visible(&program);
             let why = format!("`{program}` does not start: {error}");
-            let failure = Failure::new(Exit::Failed, "sessions/not-started", NOT_STARTED, why);
-            Err(failure.next("Correct the program of the agent, and open the session again."))
+            let failure = Failure::new(Exit::Failed, "soldiers/not-started", NOT_STARTED, why);
+            Err(failure.next("Correct the program of the agent, and open the soldier again."))
         }
         _ => Err(client::wrong_answer(NOT_STARTED)),
     }
@@ -133,9 +133,9 @@ fn become_the_agent(socket: &Path, opened: &Opened, start: &Start) -> Result<Exi
     let request = Request::NotStarted { id };
     let gone = client::call(socket, &request, None, NOT_OPENED);
     let why = format!("`{}` does not start: {error}", start.command[0]);
-    let failure = Failure::new(Exit::Failed, "sessions/not-started", NOT_OPENED, why);
+    let failure = Failure::new(Exit::Failed, "soldiers/not-started", NOT_OPENED, why);
     Err(failure.next(if gone.is_ok() {
-        "Correct the program of the agent, and open the session again.".to_owned()
+        "Correct the program of the agent, and open the soldier again.".to_owned()
     } else {
         format!("Correct the program. `{}` stays in the list.", opened.name)
     }))
@@ -156,8 +156,8 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
         dir: dir.transpose()?,
     };
     match client::call(&socket, &request, None, NOT_SHOWN)? {
-        Reply::Sessions(sessions) => {
-            ui::sessions::list(&sessions, args.json)?;
+        Reply::Soldiers(soldiers) => {
+            ui::soldiers::list(&soldiers, args.json)?;
             Ok(Exit::Done)
         }
         _ => Err(client::wrong_answer(NOT_SHOWN)),
@@ -174,14 +174,14 @@ pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
 
 fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
     // An agent that the user started by hand got neither an order nor rules.
-    let (session, kept) = (&me.session, me.instructions.as_ref());
+    let (soldier, kept) = (&me.soldier, me.instructions.as_ref());
     if args.rules && kept.is_none() {
         let why = format!(
             "`{}` has no rank, and the program knows no rules that it got",
-            session.name
+            soldier.name
         );
         return Err(
-            Failure::new(Exit::Failed, "sessions/no-rank", NOT_KNOWN, why)
+            Failure::new(Exit::Failed, "soldiers/no-rank", NOT_KNOWN, why)
                 .next("Run `agents-army whoami` with no `--rules`."),
         );
     }
@@ -189,15 +189,15 @@ fn show_me(me: &Me, args: &WhoamiArgs) -> Result<Exit, Failure> {
     let order = order.map(|order| &*order.text);
     let rules = kept.filter(|_| args.rules).map(|kept| &kept.rules[..]);
     if args.json {
-        ui::sessions::me_as_json(session, order, rules)?;
+        ui::soldiers::me_as_json(soldier, order, rules)?;
     } else {
-        ui::sessions::me(me, order, rules)?;
+        ui::soldiers::me(me, order, rules)?;
     }
     Ok(Exit::Done)
 }
 
 fn no_folder(what: &str, why: String) -> Failure {
-    Failure::new(Exit::Failed, "sessions/no-folder", what, why)
+    Failure::new(Exit::Failed, "soldiers/no-folder", what, why)
 }
 
 pub fn current_folder(what: &str) -> Result<PathBuf, Failure> {

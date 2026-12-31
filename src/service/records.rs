@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::numbers::Numbers;
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use crate::adapters::state::{Change, StateError};
 use crate::domain::id::record_with;
 
@@ -29,9 +29,9 @@ pub struct Records<T> {
 
 impl<T: Serialize + DeserializeOwned> Records<T> {
     /// Read each record. A damaged one stays as it is and stops only itself.
-    pub fn load(sessions: &Sessions, folder: &'static str) -> Result<Self, StateError> {
-        let mut own = Self::of_a_letter(sessions, folder, ' ')?;
-        match sessions.last_number(folder) {
+    pub fn load(soldiers: &Soldiers, folder: &'static str) -> Result<Self, StateError> {
+        let mut own = Self::of_a_letter(soldiers, folder, ' ')?;
+        match soldiers.last_number(folder) {
             Ok(kept) => own.numbers.raise(kept.unwrap_or(0)),
             Err(error) => {
                 tracing::error!("{error}");
@@ -44,14 +44,14 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     /// The same, where an id holds the letter and the number. Only [`Numbers`] tells
     /// whether a new one can come.
     pub fn of_a_letter(
-        sessions: &Sessions,
+        soldiers: &Soldiers,
         folder: &'static str,
         letter: char,
     ) -> Result<Self, StateError> {
         let mut all = BTreeMap::new();
         let mut last = 0;
         let mut damaged = BTreeSet::new();
-        for name in sessions.names_in(folder)? {
+        for name in soldiers.names_in(folder)? {
             let number = name
                 .strip_suffix(".json")
                 .and_then(|name| name.parse().ok());
@@ -59,7 +59,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
                 continue;
             };
             last = last.max(number);
-            match sessions.read(&format!("{folder}/{name}")) {
+            match soldiers.read(&format!("{folder}/{name}")) {
                 Ok(Some(record)) => {
                     all.insert(number, record);
                 }
@@ -101,14 +101,14 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
     }
 
     /// Write a record, and take it.
-    pub fn save(&self, sessions: &Sessions, number: u64, record: T) -> Result<(), StateError> {
-        sessions.commit(&self.change(number, &record)?)?;
+    pub fn save(&self, soldiers: &Soldiers, number: u64, record: T) -> Result<(), StateError> {
+        soldiers.commit(&self.change(number, &record)?)?;
         self.set(number, record);
         Ok(())
     }
 
-    pub fn remove(&self, sessions: &Sessions, number: u64) -> Result<(), StateError> {
-        sessions.commit(&[self.removal(number)])?;
+    pub fn remove(&self, soldiers: &Soldiers, number: u64) -> Result<(), StateError> {
+        soldiers.commit(&[self.removal(number)])?;
         self.drop_one(number);
         Ok(())
     }

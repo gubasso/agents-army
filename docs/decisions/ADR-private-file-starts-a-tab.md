@@ -20,7 +20,7 @@ Enforced by `places:profile-adds-a-terminal`.
 
 ## Consequences
 
-- Good: a secret in the environment reaches no command line, and no name of a session or a folder reaches a shell.
+- Good: a secret in the environment reaches no command line, and no name of a soldier or a folder reaches a shell.
 - Bad: if the computer stops between the file and the start, the file stays until the user logs out.
 
 ## Status

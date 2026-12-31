@@ -1,2 +1,2 @@
 [rank-is-in-the-first-message]
-text = "Your name, rank, superior, scope, and order are in your first message. `agents-army whoami` prints them again."
+text = "You are a soldier: one agent with a name and a rank. Your name, rank, superior, scope, and order are in your first message. `agents-army whoami` prints them again."

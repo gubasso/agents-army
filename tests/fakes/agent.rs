@@ -97,7 +97,7 @@ fn the_first_message_and_the_rules_are_in_the_context() {
 
     assert_eq!(agent.rules(), "Be kind.");
     assert_eq!(agent.first_message(), "--resume old\n\nDo it.");
-    assert_eq!(agent.session(), Some("worker-a"));
+    assert_eq!(agent.soldier(), Some("worker-a"));
     wait_for("three events", || {
         (event_names(&world).len() == 3).then_some(())
     });

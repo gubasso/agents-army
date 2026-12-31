@@ -101,7 +101,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::plain_terminal_run
 
 When a script names needs, the program MUST start it only after each of them ended as `ok`.
 
-A need is a script of any session. A need that ended as `ok` counts as met. A need that does not exist, or that ended in another way, is refused when the session sends the script.
+A need is a script of any soldier. A need that ended as `ok` counts as met. A need that does not exist, or that ended in another way, is refused when the soldier sends the script.
 
 A new version of a waiting script can name other needs. If the needs of a script lead back to it, directly or through other scripts, then the program refuses it and names the circle.
 
@@ -115,9 +115,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::needs_run_first)'`
 
 ### `queue:failed-need-blocks-only-its-chain` — A failure stops only what depends on it
 
-If a script does not end as `ok`, then the program MUST mark each script that needs it, directly or through other scripts, as `blocked`, tell each of their sessions once, and run the others.
+If a script does not end as `ok`, then the program MUST mark each script that needs it, directly or through other scripts, as `blocked`, tell each of their soldiers once, and run the others.
 
-A script that is withdrawn stops them in the same way. A need names a slug, so a new script with the slug of a withdrawn need takes its place. A script that waits for the correction of a held need stays in its place. A blocked script is `waiting` again, with no action of its session, as soon as each script that it needs, directly or through other scripts, exists and is not `failed`, `interrupted`, or `withdrawn`. It then waits for a start of the user.
+A script that is withdrawn stops them in the same way. A need names a slug, so a new script with the slug of a withdrawn need takes its place. A script that waits for the correction of a held need stays in its place. A blocked script is `waiting` again, with no action of its soldier, as soon as each script that it needs, directly or through other scripts, exists and is not `failed`, `interrupted`, or `withdrawn`. It then waits for a start of the user.
 
 #### Scenario: One of three scripts fails
 
@@ -131,7 +131,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=queue::failed_need_blocks
 
 While the execution queue holds a script whose needs ended well, and fewer scripts run than `run.jobs` allows, the program MUST start the next one with no action of the user.
 
-The script that the user started first is the next one. Of scripts that one start covers, the one that its session sent first is the next one. `agents-army run` lists the waiting scripts in the order in which their sessions sent them. A script whose need still runs keeps its turn, and takes no place.
+The script that the user started first is the next one. Of scripts that one start covers, the one that its soldier sent first is the next one. `agents-army run` lists the waiting scripts in the order in which their soldiers sent them. A script whose need still runs keeps its turn, and takes no place.
 
 #### Scenario: Six scripts and four places
 

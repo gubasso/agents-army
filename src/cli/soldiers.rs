@@ -17,52 +17,52 @@ pub fn rank() -> impl clap::builder::TypedValueParser<Value = Rank> {
 #[derive(Debug, Default, Args)]
 #[command(after_help = "\
 Exit codes:
-  0   a session opened, or one of the user already fits
+  0   a soldier opened, or one of the user already fits
   1   the opening was refused or failed
   2   wrong use
   78  the configuration or a profile holds a mistake")]
 pub struct OpenArgs {
-    /// The rank of the session. For the user, it is `captain` by default.
+    /// The rank of the soldier. For the user, it is `captain` by default.
     #[arg(value_parser = rank())]
     pub rank: Option<Rank>,
     /// A folder of the project. It is the current folder by default.
     pub dir: Option<PathBuf>,
-    /// The name of the session. By default, it comes from the rank and the project.
+    /// The name of the soldier. By default, it comes from the rank and the project.
     #[arg(long)]
     pub name: Option<String>,
     /// The file with the order, or `-` for stdin. Only the user can leave it out.
     #[arg(long, value_name = "FILE")]
     pub brief: Option<PathBuf>,
-    /// The part of the work in one line. An aide and a colonel need one. Other sessions
+    /// The part of the work in one line. An aide and a colonel need one. Other soldiers
     /// can see it while the command runs.
     #[arg(long, allow_hyphen_values = true)]
     pub scope: Option<String>,
-    /// The session above this one, or `user`. Only the user can give it. By default,
+    /// The soldier above this one, or `user`. Only the user can give it. By default,
     /// it is the caller, and for a colonel and an aide the general.
-    #[arg(long, value_name = "SESSION")]
+    #[arg(long, value_name = "SOLDIER")]
     pub superior: Option<String>,
     /// The id of an agent in `agents.list`. By default, it is the one of the rank.
     #[arg(long)]
     pub agent: Option<String>,
-    /// The desktop of the window. A session in this terminal keeps it for a later start
+    /// The desktop of the session. A soldier in this terminal keeps it for a later start
     /// in a tab. An aide and a colonel take none, because they open beside their
     /// superior.
     #[arg(long)]
     pub desktop: Option<String>,
-    /// Open a session also where another one can take the order.
+    /// Open a soldier also where another one can take the order.
     #[arg(long)]
     pub new: bool,
-    /// Run the session in this terminal. Only the user can use it.
+    /// Run the soldier in this terminal. Only the user can use it.
     #[arg(long, conflicts_with = "tab")]
     pub here: bool,
-    /// Run the session in a tab.
+    /// Run the soldier in a tab.
     #[arg(long)]
     pub tab: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct StartArgs {
-    /// The id of the session.
+    /// The id of the soldier.
     pub id: String,
     /// The program of the agent and its arguments.
     #[arg(last = true, required = true)]
@@ -73,12 +73,12 @@ pub struct StartArgs {
 #[command(after_help = "\
 Exit codes:
   0   the tab is in front, or its place was printed
-  1   no session has the name, or no tab holds it
+  1   no soldier has the name, or no tab holds it
   2   wrong use
   78  a profile holds a mistake")]
 pub struct FocusArgs {
-    /// The name of the session.
-    pub session: String,
+    /// The name of the soldier.
+    pub soldier: String,
 }
 
 #[derive(Debug, Args)]
@@ -88,10 +88,10 @@ Exit codes:
   1  the command failed
   2  wrong use")]
 pub struct ListArgs {
-    /// Show only the sessions whose agent runs.
+    /// Show only the soldiers whose agent runs.
     #[arg(long)]
     pub live: bool,
-    /// Show only the sessions of the project that holds this folder.
+    /// Show only the soldiers of the project that holds this folder.
     #[arg(long, value_name = "FOLDER")]
     pub dir: Option<PathBuf>,
     /// Print JSON.
@@ -102,12 +102,12 @@ pub struct ListArgs {
 #[derive(Debug, Args)]
 #[command(after_help = "\
 Exit codes:
-  0  the session was shown
+  0  the soldier was shown
   1  the command failed, the user ran it, or `--rules` found no kept rules
   2  wrong use")]
 pub struct WhoamiArgs {
-    /// Print the rules that the session got last. With `--json`, they stand beside
-    /// the session and its order.
+    /// Print the rules that the soldier got last. With `--json`, they stand beside
+    /// the soldier and its order.
     #[arg(long)]
     pub rules: bool,
     /// Print JSON.

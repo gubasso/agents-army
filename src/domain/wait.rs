@@ -1,11 +1,11 @@
-//! The wait of a session for the user.
+//! The wait of a soldier for the user.
 
 use serde::{Deserialize, Serialize};
 
 use super::process::ProcessId;
-use super::session::Event;
+use super::soldier::Event;
 
-/// Why a session waits.
+/// Why a soldier waits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WaitKind {
@@ -100,7 +100,7 @@ mod tests {
         after.map(|wait| (wait.kind, wait.number.unwrap()))
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[test]
     fn the_event_tells_the_kind() {
         use WaitKind::{Dialog, Events, Menu, Permission, Unknown};
@@ -119,7 +119,7 @@ mod tests {
         }
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[test]
     fn each_other_event_ends_the_wait() {
         for event in Event::ALL {

@@ -4,7 +4,7 @@
 
 - [Purpose](#purpose)
 - [Requirements](#requirements)
-  - [`refresh:session-or-user-decides` — The session or the user decides on a refresh](#refreshsession-or-user-decides--the-session-or-the-user-decides-on-a-refresh)
+  - [`refresh:soldier-or-user-decides` — The soldier or the user decides on a refresh](#refreshsoldier-or-user-decides--the-soldier-or-the-user-decides-on-a-refresh)
   - [`refresh:work-is-never-cut` — A refresh never stops work in the middle](#refreshwork-is-never-cut--a-refresh-never-stops-work-in-the-middle)
   - [`refresh:size-gives-one-notice` — A large context gives one notice](#refreshsize-gives-one-notice--a-large-context-gives-one-notice)
   - [`refresh:refresh-needs-a-passed-handoff` — A refresh starts only from a passed handoff](#refreshrefresh-needs-a-passed-handoff--a-refresh-starts-only-from-a-passed-handoff)
@@ -20,17 +20,17 @@
 
 ## Purpose
 
-How a session continues its work with an empty context, for better work and fewer tokens. What it carries over belongs to `SPEC-handoff.md`. The commands and the configuration are in [the interface contract](./SPEC-refresh/interface-contract.md).
+How a soldier continues its work with an empty context, for better work and fewer tokens. What it carries over belongs to `SPEC-handoff.md`. The commands and the configuration are in [the interface contract](./SPEC-refresh/interface-contract.md).
 
 ## Requirements
 
-### `refresh:session-or-user-decides` — The session or the user decides on a refresh
+### `refresh:soldier-or-user-decides` — The soldier or the user decides on a refresh
 
-When a session asks for its own refresh, or the user asks for it, the program MUST accept it with no authorization, and refuse a request of any other session.
+When a soldier asks for its own refresh, or the user asks for it, the program MUST accept it with no authorization, and refuse a request of any other soldier.
 
-A superior can propose a refresh in a message. If the session does not run, the program refuses the request of the user, and names `agents-army resume`.
+A superior can propose a refresh in a message. If the soldier does not run, the program refuses the request of the user, and names `agents-army resume`.
 
-A refresh is accepted when `agents-army refresh` of the session passed the check. A request of the user alone is no accepted refresh. From then on, and until the next generation starts, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the session for its story again. A second request of the user before the refresh is accepted changes only the next scope, when it names one, and the count of the failed checks stays.
+A refresh is accepted when `agents-army refresh` of the soldier passed the check. A request of the user alone is no accepted refresh. From then on, and until the next generation starts, the program refuses another request, and names the cause and `agents-army restart`, except where `refresh:stopped-refresh-waits` asks the soldier for its story again. A second request of the user before the refresh is accepted changes only the next scope, when it names one, and the count of the failed checks stays.
 
 #### Scenario: A captain wants a fresh worker
 
@@ -38,13 +38,13 @@ A refresh is accepted when `agents-army refresh` of the session passed the check
 - WHEN its captain runs `agents-army refresh worker-login`
 - THEN the command fails, and the worker works on
 
-Verify: `cargo nextest run --test acceptance -E 'test(=refresh::session_or_user_decides)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=refresh::soldier_or_user_decides)'`
 
 ### `refresh:work-is-never-cut` — A refresh never stops work in the middle
 
-When the user asks for a refresh, the program MUST tell the session once, and let the session choose the point where it writes its handoff.
+When the user asks for a refresh, the program MUST tell the soldier once, and let the soldier choose the point where it writes its handoff.
 
-The user can name the next scope with the request. The text to the session then shows it, and says that it belongs into `## Next steps` of the story. When a second request names another scope, the session gets one more text, with the new scope.
+The user can name the next scope with the request. The text to the soldier then shows it, and says that it belongs into `## Next steps` of the story. When a second request names another scope, the soldier gets one more text, with the new scope.
 
 #### Scenario: The user asks during a hard problem
 
@@ -56,7 +56,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::work_is_never_cu
 
 ### `refresh:size-gives-one-notice` — A large context gives one notice
 
-When the context of a session passes the size in `refresh.notice_at`, the program MUST tell that session once, and nobody else.
+When the context of a soldier passes the size in `refresh.notice_at`, the program MUST tell that soldier once, and nobody else.
 
 Where an agent cannot tell its size, no notice comes, and `agents-army doctor agents` says so.
 
@@ -70,37 +70,37 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::size_gives_one_n
 
 ### `refresh:refresh-needs-a-passed-handoff` — A refresh starts only from a passed handoff
 
-When a session asks for its refresh, the program MUST check its handoff first, and refuse the refresh with each problem while the check fails.
+When a soldier asks for its refresh, the program MUST check its handoff first, and refuse the refresh with each problem while the check fails.
 
-The session works on with its full context until the check passes. Only the checks of `agents-army refresh` count, not those of `agents-army handoff check`. After three failed checks in a row, the program ends the request and lists the session as stuck with the problems, so that the user can look.
+The soldier works on with its full context until the check passes. Only the checks of `agents-army refresh` count, not those of `agents-army handoff check`. After three failed checks in a row, the program ends the request and lists the soldier as stuck with the problems, so that the user can look.
 
 #### Scenario: A story without its next steps
 
 - GIVEN a handoff with no next steps
-- WHEN its session runs `agents-army refresh`
+- WHEN its soldier runs `agents-army refresh`
 - THEN the same conversation goes on, and the output names `## Next steps`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::refresh_needs_a_passed_handoff)'`
 
 ### `refresh:refresh-needs-the-end-of-a-turn` — A refresh needs a known end of the turn
 
-If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the session, then the program MUST refuse its refresh and name `agents-army agent settings`, and `agents-army restart` for a session that started before its settings.
+If the profile maps the end of a turn, and neither the event `started` nor `turn_ended` arrived from the running process of the soldier, then the program MUST refuse its refresh and name `agents-army agent settings`, and `agents-army restart` for a soldier that started before its settings.
 
 A restart and a resume start a new process, and an event of an earlier one does not count.
 
 If the agent reports a value of `status.idle` while an accepted refresh waits, the turn counts as ended, and the refresh goes on. If the profile maps the end of a turn and has no `status`, only an event ends the turn. The event `interrupted` ends a turn too.
 
-For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the session stops its work after it.
+For an agent that cannot report the end, the command `agents-army refresh` itself is the end: the soldier stops its work after it.
 
 #### Scenario: The settings of the agent are not installed
 
-- GIVEN a session whose agent never sent an event
+- GIVEN a soldier whose agent never sent an event
 - WHEN it asks for its refresh after a passed handoff
 - THEN the same conversation goes on, and the error names the settings
 
 #### Scenario: The settings go away before a restart
 
-- GIVEN a session whose earlier process sent its events, and whose settings no longer call the program
+- GIVEN a soldier whose earlier process sent its events, and whose settings no longer call the program
 - WHEN it restarts, and then asks for its refresh after a passed handoff
 - THEN the same conversation goes on, and the error names the settings
 
@@ -132,9 +132,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::messages_wait_fo
 
 ### `refresh:superior-sees-the-generation` — The superior sees a refresh without a turn
 
-When a refresh ends, the program MUST show the new generation in the heading of each later message of the session, and send no message about the refresh.
+When a refresh ends, the program MUST show the new generation in the heading of each later message of the soldier, and send no message about the refresh.
 
-A message would start a turn of the superior for nothing. `agents-army list` shows the generation of each session too.
+A message would start a turn of the superior for nothing. `agents-army list` shows the generation of each soldier too.
 
 #### Scenario: A report after a refresh
 
@@ -146,12 +146,12 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::superior_sees_th
 
 ### `refresh:stopped-refresh-waits` — A refresh that cannot finish waits
 
-If the next generation cannot start, then the program MUST keep the handoff, list the session as stuck with the cause, and finish the refresh when the cause is gone.
+If the next generation cannot start, then the program MUST keep the handoff, list the soldier as stuck with the cause, and finish the refresh when the cause is gone.
 
 When unsent text was the cause, the next step depends on what the user does with it:
 
 - If the user deletes the text, the refresh goes on by itself.
-- If the user sends the text, the handoff is older than the last words of the user, so no generation starts from it. The session answers first. The program then asks it once to write the story of the handoff again, and the refresh goes on after the handoff passes its check. Until then, each message reaches the session as usual.
+- If the user sends the text, the handoff is older than the last words of the user, so no generation starts from it. The soldier answers first. The program then asks it once to write the story of the handoff again, and the refresh goes on after the handoff passes its check. Until then, each message reaches the soldier as usual.
 
 If the program cannot tell which of the two happened, it treats the text as sent. For each other cause, the next restart or resume finishes the refresh, with no authorization.
 
@@ -165,15 +165,15 @@ If the program cannot tell which of the two happened, it treats the text as sent
 
 - GIVEN a refresh that waits, because the input line holds `use the blue design`
 - WHEN the user sends that text
-- THEN the session answers it, writes its story again, and the next generation starts from the new story, with that text as the last message
+- THEN the soldier answers it, writes its story again, and the next generation starts from the new story, with that text as the last message
 
 Verify: `cargo nextest run --test acceptance -E 'test(=refresh::stopped_refresh_waits)'`
 
 ### `refresh:compaction-gives-the-story-back` — A compaction by the agent gives the story back
 
-When the agent shortens its own context, the program MUST give the session its name, its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
+When the agent shortens its own context, the program MUST give the soldier its name, its rank, its superior, its tasks, its open questions, and the story of its last handoff again, with each text of the user since that handoff.
 
-The texts of the user are those of `handoff:words-of-the-user-are-kept`, and they stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers, the messages, and the brief of the user. A session with no handoff gets the texts since its start, and no story. Where the agent got its rules from a hook, the text starts with the request to read them again with `agents-army whoami --rules`, before it goes on with its work. When a part is missing, the line on the missing bytes comes first, and the request follows it.
+The texts of the user are those of `handoff:words-of-the-user-are-kept`, and they stand word for word. Where the agent does not take the whole text, its first line says how many bytes are missing, and names `agents-army whoami --words` and `agents-army handoff show`. The first one prints all texts of the user, and the second one the story. Where the profile has no `conversation.author`, these texts are the answers, the messages, and the brief of the user. A soldier with no handoff gets the texts since its start, and no story. Where the agent got its rules from a hook, the text starts with the request to read them again with `agents-army whoami --rules`, before it goes on with its work. When a part is missing, the line on the missing bytes comes first, and the request follows it.
 
 Where the agent does not report a compaction, `agents-army whoami` gives the same text.
 
@@ -201,7 +201,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=refresh::compaction_gives
 
 When a refresh ends, the program MUST keep the story, the evidence, the log, the state, and the words of the user of each earlier generation, and the copy of the conversation of the last three.
 
-They stay as long as the program has a record of the session, also after its retirement. Only the older copies of the conversation go, because they are large.
+They stay as long as the program has a record of the soldier, also after its retirement. Only the older copies of the conversation go, because they are large.
 
 #### Scenario: A detail from last week
 

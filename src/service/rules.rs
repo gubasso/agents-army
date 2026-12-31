@@ -8,7 +8,7 @@ use crate::config::{Configuration, Context, Problem};
 use crate::domain::rank::Rank;
 use crate::protocol::{Answer, Exit, Failure, Reply, ShownRules};
 
-/// The rules that a new session of this rank would get, without each table that
+/// The rules that a new soldier of this rank would get, without each table that
 /// has a mistake.
 pub fn show(folders: &Folders, rank: Rank, context: &Context) -> Answer {
     let configuration = Configuration::load(folders, context).map_err(|error| {

@@ -45,13 +45,13 @@ pub struct Config {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Agents {
-    /// Each agent that a session can use, with the command that starts it.
+    /// Each agent that a soldier can use, with the command that starts it.
     #[cfg_attr(test, schemars(extend(
         "x-type" = "list of tables",
         "x-accepted" = "one or more tables with `id`, `command`, and the optional `profile` and `args`",
     )))]
     list: Vec<Enabled>,
-    /// The agent of each session that no other key gives one.
+    /// The agent of each soldier that no other key gives one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
         "x-accepted" = "the id of an agent in `agents.list`",
@@ -68,7 +68,7 @@ struct Ranks(BTreeMap<Rank, RankTable>);
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct RankTable {
-    /// The agent of the sessions of this rank.
+    /// The agent of the soldiers of this rank.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
         "x-accepted" = "the id of an agent in `agents.list`",
@@ -81,7 +81,7 @@ struct RankTable {
         "x-default" = "true for captain, lieutenant, and worker, else false",
     )))]
     quiet: Option<bool>,
-    /// Whether a session of this rank can edit the files of its project.
+    /// Whether a soldier of this rank can edit the files of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(extend(
         "x-default" = false,
@@ -108,7 +108,7 @@ struct General {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Places {
-    /// The terminal where a session opens in a tab.
+    /// The terminal where a soldier opens in a tab.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
         "x-accepted" = "the name of a profile",
@@ -119,28 +119,28 @@ struct Places {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend("x-accepted" = "the name of a profile")))]
     desktop: Option<Profile>,
-    /// The programs in the first tab of a new window.
+    /// The programs in the first tab of a new session.
     #[cfg_attr(test, schemars(extend(
         "x-accepted" = "editor, shell, or a command. An empty list opens no such tab",
     )))]
     first_tab: Vec<String>,
-    /// The desktop of each session that no other key gives one.
+    /// The desktop of each soldier that no other key gives one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend("x-accepted" = "the name of a desktop")))]
     default: Option<Desktop>,
-    /// The desktop of the session with this name.
+    /// The desktop of the soldier with this name.
     #[cfg_attr(test, schemars(with = "BTreeMap<String, String>", extend(
-        "x-word" = "<session>",
+        "x-word" = "<soldier>",
         "x-accepted" = "the name of a desktop",
     )))]
-    sessions: BTreeMap<String, Desktop>,
-    /// The desktop of the sessions of this rank.
+    soldiers: BTreeMap<String, Desktop>,
+    /// The desktop of the soldiers of this rank.
     #[cfg_attr(test, schemars(with = "BTreeMap<String, String>", extend(
         "x-word" = "<rank>",
         "x-accepted" = "the name of a desktop",
     )))]
     ranks: BTreeMap<Rank, Desktop>,
-    /// The desktop of the sessions of this project. The path can hold `*`.
+    /// The desktop of the soldiers of this project. The path can hold `*`.
     #[cfg_attr(test, schemars(with = "BTreeMap<String, String>", extend(
         "x-word" = "<path>",
         "x-accepted" = "the name of a desktop",
@@ -161,7 +161,7 @@ struct Messages {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Refresh {
-    /// The size of the context, in tokens, after which a session gets one notice.
+    /// The size of the context, in tokens, after which a soldier gets one notice.
     #[cfg_attr(test, schemars(extend("x-accepted" = "a number of tokens, or 0 for no notice")))]
     notice_at: u64,
 }
@@ -200,7 +200,7 @@ struct Run {
     /// The files whose changes show before a script starts.
     #[cfg_attr(test, schemars(extend("x-accepted" = "patterns in the syntax of gitignore")))]
     watch: Vec<String>,
-    /// The variables of the desktop session that each script and session gets.
+    /// The variables of the desktop session that each script and soldier gets.
     #[cfg_attr(test, schemars(with = "Vec<String>", extend("x-accepted" = "names of variables")))]
     variables: Vec<Variable>,
 }
@@ -222,7 +222,7 @@ struct Scripts {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Project {
-    /// The agent of the sessions of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.
+    /// The agent of the soldiers of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schemars(with = "Option<String>", extend(
         "x-accepted" = "the id of an agent in `agents.list`",
@@ -348,7 +348,7 @@ impl Default for Places {
             desktop: None,
             first_tab: words(&["editor", "shell"]),
             default: None,
-            sessions: BTreeMap::new(),
+            soldiers: BTreeMap::new(),
             ranks: BTreeMap::new(),
             projects: BTreeMap::new(),
         }

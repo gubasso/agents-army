@@ -193,17 +193,17 @@ impl Pty {
         })
     }
 
-    /// As [`Pty::start`], but as a child of the program of a window. Nobody tells
+    /// As [`Pty::start`], but as a child of the program of a session. Nobody tells
     /// its exit code.
     pub(super) fn start_in(
-        window: &Fake,
+        session: &Fake,
         argv: &[String],
         dir: &Path,
         env: &BTreeMap<String, String>,
         size: Size,
     ) -> std::io::Result<Self> {
         Self::start_with(&[], argv, size, |words, place| {
-            let started = window.send(Order::Start {
+            let started = session.send(Order::Start {
                 argv: words.to_vec(),
                 dir: dir.to_owned(),
                 env: env.clone(),

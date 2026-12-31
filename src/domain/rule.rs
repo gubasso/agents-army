@@ -1,4 +1,4 @@
-//! The rules that tell a session how to work.
+//! The rules that tell a soldier how to work.
 
 use std::fmt::Write as _;
 
@@ -60,7 +60,7 @@ pub fn with_changes(mut rules: Vec<Rule>, changes: impl IntoIterator<Item = Chan
     rules
 }
 
-/// The rules as the agent of a session gets them.
+/// The rules as the agent of a soldier gets them.
 pub fn as_one_text(rules: &[Rule]) -> String {
     let mut text = String::new();
     for rule in rules {
@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(rules[1].source, "mine.toml");
     }
 
-    // VERIFIES agents:session-gets-the-rules-of-its-rank
+    // VERIFIES agents:soldier-gets-the-rules-of-its-rank
     #[test]
     fn the_text_for_an_agent_holds_each_rule() {
         let text = as_one_text(&shipped());

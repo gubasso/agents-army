@@ -5,16 +5,16 @@ use serde::{Deserialize, Serialize};
 use super::name::USER;
 use super::process::ProcessId;
 use super::rank::Rank;
-use super::session::SessionId;
+use super::soldier::SoldierId;
 
-/// Who it is. The name of a session can change, and this never does.
+/// Who it is. The name of a soldier can change, and this never does.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PartyId {
     /// The program itself.
     Program,
     User,
-    Session(SessionId),
+    Soldier(SoldierId),
     /// An agent that the user started by hand.
     ByHand(ProcessId),
     /// Nobody could tell who sent it.

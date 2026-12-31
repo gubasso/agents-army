@@ -14,7 +14,7 @@ Each item needs an id that no earlier item had. Otherwise a click on an old noti
 
 Chosen option: the last number in one file of the state — the id stays short, and a restart does not repeat one.
 
-Enforced by `agents:stuck-session-is-noticed`.
+Enforced by `agents:stuck-soldier-is-noticed`.
 
 ## Consequences
 

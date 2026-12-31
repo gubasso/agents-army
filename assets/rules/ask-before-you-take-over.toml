@@ -1,3 +1,3 @@
 [ask-before-you-take-over]
 ranks = ["general", "colonel", "captain", "lieutenant"]
-text = "Before you command a session outside your chain, ask the user for its move with `agents-army ask --authorize`."
+text = "Before you command a soldier outside your chain, ask the user for its move with `agents-army ask --authorize`."

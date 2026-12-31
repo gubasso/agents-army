@@ -1,9 +1,9 @@
 //! The conversations of each agent that the user started by hand. They stay after the end
-//! of the agent and of the service, so no session takes one.
+//! of the agent and of the service, so no soldier takes one.
 
 use std::cell::{Cell, RefCell};
 
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use crate::adapters::processes::id_of_the_boot;
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::process::ProcessId;
@@ -22,12 +22,12 @@ pub struct OwnersByHand {
 }
 
 impl OwnersByHand {
-    pub fn load(sessions: &Sessions) -> Self {
-        let (all, is_damaged) = match sessions.read::<Vec<Owner>>(FILE) {
+    pub fn load(soldiers: &Soldiers) -> Self {
+        let (all, is_damaged) = match soldiers.read::<Vec<Owner>>(FILE) {
             Ok(all) => (all.unwrap_or_default(), false),
             Err(error) => {
                 tracing::error!(
-                    "a session can take a conversation of an agent that the user started by \
+                    "a soldier can take a conversation of an agent that the user started by \
                      hand, because nobody knows these conversations: {error}"
                 );
                 (Vec::new(), true)
@@ -42,7 +42,7 @@ impl OwnersByHand {
     }
 
     /// Take the conversation of an event, as each of these profiles reads it.
-    pub fn take(&self, sessions: &Sessions, process: ProcessId, named: Vec<(String, String)>) {
+    pub fn take(&self, soldiers: &Soldiers, process: ProcessId, named: Vec<(String, String)>) {
         if named.is_empty() {
             return;
         }
@@ -59,7 +59,7 @@ impl OwnersByHand {
         if self.is_damaged || (*all == before && !self.is_behind.get()) {
             return;
         }
-        let written = sessions.write(FILE, &*all);
+        let written = soldiers.write(FILE, &*all);
         self.is_behind.set(written.is_err());
         if let Err(error) = written {
             tracing::error!(

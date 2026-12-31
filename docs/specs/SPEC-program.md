@@ -42,13 +42,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::exit_code_says_w
 
 ### `program:refused-command-changes-nothing` — A refused command changes nothing
 
-If a command refuses or gets a wrong use, then the program MUST leave every file, session, and item as it was.
+If a command refuses or gets a wrong use, then the program MUST leave every file, soldier, and item as it was.
 
 #### Scenario: Half of a change is possible
 
 - GIVEN a promotion whose rank is allowed and whose new name is in use
 - WHEN the user runs it
-- THEN the session has its old rank and its old name
+- THEN the soldier has its old rank and its old name
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::refused_command_changes_nothing)'`
 
@@ -58,9 +58,9 @@ When a command fails, the program MUST print on stderr what it did not do, why, 
 
 #### Scenario: A wrong name
 
-- GIVEN no session `worker-logn`
+- GIVEN no soldier `worker-logn`
 - WHEN the user runs `agents-army resume worker-logn`
-- THEN stderr says that no session was resumed, that the name is unknown, and names `worker-login`
+- THEN stderr says that no soldier was resumed, that the name is unknown, and names `worker-login`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::error_names_the_next_step)'`
 
@@ -72,7 +72,7 @@ The object holds `schema_version`. A field changes its meaning or goes away only
 
 #### Scenario: A warning at the same time
 
-- GIVEN a session with older rules
+- GIVEN a soldier with older rules
 - WHEN a script reads `agents-army list --json`
 - THEN stdout is valid JSON, and the warning is on stderr
 
@@ -88,9 +88,9 @@ A command that starts or changes something and has no `--json` gives its facts t
 
 #### Scenario: A list in a pipe
 
-- GIVEN three sessions
+- GIVEN three soldiers
 - WHEN the user runs `agents-army list | grep worker`
-- THEN each line is one session, with no color code in it
+- THEN each line is one soldier, with no color code in it
 
 #### Scenario: A captain needs the name of its new worker
 
@@ -112,7 +112,7 @@ When a caller passes `--help` or `-h`, or runs `agents-army help <command>`, the
 
 #### Scenario: An agent learns a command
 
-- GIVEN a session that never used `task`
+- GIVEN a soldier that never used `task`
 - WHEN it runs `agents-army help task add`
 - THEN it reads the options with one full example, and no task exists
 
@@ -126,7 +126,7 @@ The topics cover each domain of the overview and one guide for the first day. A 
 
 #### Scenario: A host without a browser
 
-- GIVEN a session inside a sandbox with no network
+- GIVEN a soldier inside a sandbox with no network
 - WHEN it runs `agents-army docs refresh`
 - THEN it reads how a refresh works
 
@@ -134,11 +134,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::manual_is_inside
 
 ### `program:shell-completes-names` — The shell completes commands and names
 
-When the user presses the completion key in a supported shell, the program MUST offer the commands, the options, and the names of the sessions, tasks, and items that fit.
+When the user presses the completion key in a supported shell, the program MUST offer the commands, the options, and the names of the soldiers, tasks, and items that fit.
 
 #### Scenario: A long name
 
-- GIVEN the sessions `worker-login` and `worker-cart`
+- GIVEN the soldiers `worker-login` and `worker-cart`
 - WHEN the user types `agents-army focus worker-l` and presses the key
 - THEN the name `worker-login` completes
 
@@ -153,14 +153,14 @@ It uses no other program in its place.
 #### Scenario: A script in Python without uv
 
 - GIVEN a host without `uv`
-- WHEN a session sends a script in Python
+- WHEN a soldier sends a script in Python
 - THEN the script is refused, and the error names `uv` and what needs it
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::missing_tool_is_named_first)'`
 
 ### `program:files-follow-the-xdg-folders` — The files follow the XDG folders
 
-The program MUST keep its configuration, state, data, and sockets in the folders that the XDG variables name, and end with an error when `XDG_RUNTIME_DIR` is not set, except for the commands that the contract names and for a command of a session, which finds its socket in `AGENTS_ARMY_SOCKET`.
+The program MUST keep its configuration, state, data, and sockets in the folders that the XDG variables name, and end with an error when `XDG_RUNTIME_DIR` is not set, except for the commands that the contract names and for a command of a soldier, which finds its socket in `AGENTS_ARMY_SOCKET`.
 
 #### Scenario: Another folder for the configuration
 
@@ -172,7 +172,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::files_follow_the
 
 ### `program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard
 
-When work of the service or a command with no terminal fails, the program MUST write it to the log and, where nobody reads the error, show one item in the tab for stuck sessions, which the user ends with a key.
+When work of the service or a command with no terminal fails, the program MUST write it to the log and, where nobody reads the error, show one item in the tab for stuck soldiers, which the user ends with a key.
 
 An agent that runs a command reads its error, so that failure goes only to the log. Nobody reads the error in three cases:
 
@@ -180,23 +180,23 @@ An agent that runs a command reads its error, so that failure goes only to the l
 - a command of the user with no terminal on its stderr, such as from a menu or a key of the desktop
 - `agents-army event` and `agents-army message wait`, which the settings of an agent run. An error of `agents-army event` counts here, although it ends with 0
 
-While the service runs, an event counts as failed when the service refuses it or cannot read it, such as one with an unknown kind or a broken text on stdin. The state of the session on the dashboard can then be wrong. An event that the program leaves out on purpose is no failure, such as one of an agent inside the session, by `agents:event-counts-for-its-own-session`, or one that comes after the session ended. One with the id of another conversation is none either, by `service:file-is-read-as-the-caller`. `agents-army message wait` counts only when it ends with an error. It does not count while it tries again to reach the service, or when it ends with the code of `--exit-code`, because it then printed a text.
+While the service runs, an event counts as failed when the service refuses it or cannot read it, such as one with an unknown kind or a broken text on stdin. The state of the soldier on the dashboard can then be wrong. An event that the program leaves out on purpose is no failure, such as one of an agent that a soldier started inside its own work, by `agents:event-counts-for-its-own-soldier`, or one that comes after the soldier ended. One with the id of another conversation is none either, by `service:file-is-read-as-the-caller`. `agents-army message wait` counts only when it ends with an error. It does not count while it tries again to reach the service, or when it ends with the code of `--exit-code`, because it then printed a text.
 
 The item counts in the one notification. After the user ended it, the next such failure makes a new item with a notification.
 
 For the first two cases, the same command with the same error text adds no second item while the item is open, and the item in full shows the first and the last time. When it is a command of the user, the notification shows again, also after the user closed it. For work of the service, no new notification shows. An error text that differs only in a time or a number can make a second item.
 
-For the third case, each session has at most one open item for all its failures, whatever their texts say. All agents that are no session share one more. Each further failure joins the open item, and no new notification shows. The title stays the cause of the first failure. The item in full shows the number of the failures, the first and the last one with their times, and the path of the log for the others.
+For the third case, each soldier has at most one open item for all its failures, whatever their texts say. All agents that are no soldier share one more. Each further failure joins the open item, and no new notification shows. The title stays the cause of the first failure. The item in full shows the number of the failures, the first and the last one with their times, and the path of the log for the others.
 
-When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself. `agents-army event` and `agents-army message wait` then write the line into the log themselves and show no notification. An event of an agent that is no session writes no line then, by `service:missing-service-is-named`. When the service starts again, each such failure since it last ran counts for the item of its session.
+When no service runs, a command of the user writes the log and shows a notification itself, which goes away by itself. `agents-army event` and `agents-army message wait` then write the line into the log themselves and show no notification. An event of an agent that is no soldier writes no line then, by `service:missing-service-is-named`. When the service starts again, each such failure since it last ran counts for the item of its soldier.
 
-Where a sandbox closes the log, the command writes the line into the scratch folder of the session, and the service takes it from there at its start. The service reads only a plain file there, and follows no link. Each line counts as a failure of that session, whatever it says, and `inbox:text-is-shown-safely` holds for its text.
+Where a sandbox closes the log, the command writes the line into the scratch folder of the soldier, and the service takes it from there at its start. The service reads only a plain file there, and follows no link. Each line counts as a failure of that soldier, whatever it says, and `inbox:text-is-shown-safely` holds for its text.
 
 #### Scenario: A restart in the background
 
 - GIVEN an accepted refresh, whose new conversation does not start
 - WHEN nobody looks at the tab
-- THEN one item names the session, the cause, and the next step
+- THEN one item names the soldier, the cause, and the next step
 
 #### Scenario: A start from the menu of the desktop
 
@@ -225,8 +225,8 @@ Where a sandbox closes the log, the command writes the line into the scratch fol
 #### Scenario: A hook that fails with another text each time
 
 - GIVEN a worker whose hook failed thirty times, each time with another error text, and a captain whose hook failed one time
-- WHEN the user looks at the tab for stuck sessions, ends the item of the worker, and the hook of the worker fails again
-- THEN the tab first holds one item for each of the two sessions, and the one of the worker shows the number 30. After the new failure, a new item of the worker and a notification show
+- WHEN the user looks at the tab for stuck soldiers, ends the item of the worker, and the hook of the worker fails again
+- THEN the tab first holds one item for each of the two soldiers, and the one of the worker shows the number 30. After the new failure, a new item of the worker and a notification show
 
 #### Scenario: A worker uses a wrong name
 
@@ -240,7 +240,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=program::failure_without_
 
 While a command waits for more than one second, the program MUST print what it waits for.
 
-A wait for an agent names its session and the reason, such as a turn that runs, a prompt, or the question for its state.
+A wait for an agent names its soldier and the reason, such as a turn that runs, a prompt, or the question for its state.
 
 #### Scenario: A turn that takes long
 

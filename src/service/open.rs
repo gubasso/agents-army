@@ -1,4 +1,4 @@
-//! The start of a session.
+//! The start of a soldier.
 
 mod failed;
 mod first_tab;
@@ -17,8 +17,8 @@ use super::focus;
 use super::list::scope_line;
 use super::messages::Messages;
 use super::messages::{caller_of, known};
-use super::people::{NoCaller, People, of_a_session as party_of};
-use super::sessions::{Sessions, failed};
+use super::people::{NoCaller, People, of_a_soldier as party_of};
+use super::soldiers::{Soldiers, failed};
 use super::{Caller, Service, agents, messages, questions, started};
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::files;
@@ -34,7 +34,7 @@ use crate::domain::process::ProcessId;
 use crate::domain::rank::Rank;
 use crate::domain::rule::as_one_text;
 use crate::domain::run::Run;
-use crate::domain::session::{Instructions, KeptBrief, Session, SessionId, Superior, Tab};
+use crate::domain::soldier::{Instructions, KeptBrief, Soldier, SoldierId, Superior, Tab};
 use crate::domain::template::{fill, with_options};
 use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
@@ -43,7 +43,7 @@ use plan::{Draft, New, Plan};
 pub use failed::watch as watch_the_failed;
 pub use place::{FILE as REMEMBERED, Openings, Remembered};
 
-const NOT_OPENED: &str = "No session opened.";
+const NOT_OPENED: &str = "No soldier opened.";
 const NOT_STARTED: &str = "No agent started in this tab.";
 
 /// The most bytes of one argument that Linux gives to a program.
@@ -65,7 +65,7 @@ const LIMIT_OF_SYSTEMD: Duration = Duration::from_secs(10);
 /// How often the service looks whether a caller that waits is still there.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// Open a session, or name the one that can take the order. For the general of the
+/// Open a soldier, or name the one that can take the order. For the general of the
 /// user, wait for another call that opens it.
 pub async fn open(
     service: &Service,
@@ -117,7 +117,7 @@ pub async fn open(
     }
     let ended = open_one(service, &draft, caller_pid).await;
     *last = ended.as_ref().err().cloned();
-    // The opening ended here. To show a session that fits can take long, and no other
+    // The opening ended here. To show a soldier that fits can take long, and no other
     // call waits for that.
     drop(last);
     answer(service, &draft, ended?).await
@@ -126,14 +126,14 @@ pub async fn open(
 /// How an opening ended without a failure.
 enum Ended {
     Opened(Box<Opened>),
-    /// This session can take the order, and nothing opened.
-    Fits(Box<Session>),
+    /// This soldier can take the order, and nothing opened.
+    Fits(Box<Soldier>),
 }
 
 async fn answer(service: &Service, draft: &Draft<'_>, ended: Ended) -> Answer {
     match ended {
         Ended::Opened(opened) => Ok(Reply::Opened(*opened)),
-        Ended::Fits(session) => fits(service, draft, &session).await,
+        Ended::Fits(soldier) => fits(service, draft, &soldier).await,
     }
 }
 
@@ -149,14 +149,14 @@ async fn open_one(
     caller_pid: Option<u32>,
 ) -> Result<Ended, Failure> {
     let new = match plan::plan(service, draft)? {
-        Plan::Fits(session) => return Ok(Ended::Fits(session)),
+        Plan::Fits(soldier) => return Ok(Ended::Fits(soldier)),
         Plan::New(new) => new,
     };
-    // The first message of the session needs an id.
+    // The first message of the soldier needs an id.
     let numbers = service.messages.numbers();
     numbers.must_find(service, NOT_OPENED).await?;
     let variables = environment::of_a_login().await.map_err(|error| {
-        refused("sessions/no-environment", error.to_string())
+        refused("soldiers/no-environment", error.to_string())
             .next("Start a login shell of your own, and correct what it reports.")
     })?;
     if draft.order.is_here {
@@ -166,15 +166,15 @@ async fn open_one(
     }
 }
 
-fn general_that_runs(service: &Service) -> Result<Option<Session>, Failure> {
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
-    let mut live = sessions.into_iter().filter(Session::is_live);
-    Ok(live.find(|session| session.rank == Rank::General))
+fn general_that_runs(service: &Service) -> Result<Option<Soldier>, Failure> {
+    let soldiers = service.soldiers.all();
+    let soldiers = soldiers.map_err(|error| failed(NOT_OPENED, &error))?;
+    let mut live = soldiers.into_iter().filter(Soldier::is_live);
+    Ok(live.find(|soldier| soldier.rank == Rank::General))
 }
 
 /// Nothing opens, so only a mistake that hides the general stops this.
-async fn show_the_general(service: &Service, general: &Session) -> Answer {
+async fn show_the_general(service: &Service, general: &Soldier) -> Answer {
     let configuration = Configuration::load(&service.folders, &Context::General);
     let mut problems = Vec::new();
     if let Ok(mut configuration) = configuration {
@@ -191,10 +191,10 @@ async fn show_the_general(service: &Service, general: &Session) -> Answer {
     }
 }
 
-fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
+fn there_already(soldier: &Soldier, warnings: Vec<String>) -> Reply {
     Reply::Opened(Opened {
-        name: session.name.to_string(),
-        dir: session.dir.display().to_string(),
+        name: soldier.name.to_string(),
+        dir: soldier.dir.display().to_string(),
         instead_of: None,
         was_there: true,
         start: None,
@@ -204,7 +204,7 @@ fn there_already(session: &Session, warnings: Vec<String>) -> Reply {
     })
 }
 
-/// Make the session, and let the caller become its agent.
+/// Make the soldier, and let the caller become its agent.
 fn open_here(
     service: &Service,
     draft: &Draft<'_>,
@@ -212,23 +212,23 @@ fn open_here(
     mut variables: Variables,
 ) -> Result<Ended, Failure> {
     // Other requests ran during the waits, and nothing waits from here to the
-    // record of the session.
+    // record of the soldier.
     let new = match plan::plan(service, draft)? {
-        Plan::Fits(session) => return Ok(Ended::Fits(session)),
+        Plan::Fits(soldier) => return Ok(Ended::Fits(soldier)),
         Plan::New(new) => new,
     };
     environment::remove_the_marks_of_a_wrapper(&mut variables);
     // The caller keeps its process when it becomes the agent.
     let first = process_of(caller_pid, NOT_OPENED)?;
-    let (session, mut start) = create(service, draft, &new, variables, Some(first))?;
+    let (soldier, mut start) = create(service, draft, &new, variables, Some(first))?;
     // The caller reads their values itself, so no other variable leaves its terminal.
     let mut names = wanted_variables(&new);
-    let places = agents::places_of(service, &session);
+    let places = agents::places_of(service, &soldier);
     names.retain(|name| places.iter().all(|(place, _)| place != name));
     start.of_the_terminal = names;
     Ok(Ended::Opened(Box::new(Opened {
         start: Some(start),
-        ..opened(&session, &new)
+        ..opened(&soldier, &new)
     })))
 }
 
@@ -238,12 +238,12 @@ async fn systemd_must_answer() -> Result<(), Failure> {
     let answer = systemd::environment(LIMIT_OF_SYSTEMD).await;
     answer.map(drop).map_err(|error| {
         let why = format!("the systemd of the user does not answer: {error}");
-        refused("sessions/no-systemd", why)
-            .next("Start the systemd of the user, or let the user open the session with `--here`.")
+        refused("soldiers/no-systemd", why)
+            .next("Start the systemd of the user, or let the user open the soldier with `--here`.")
     })
 }
 
-/// Make the session, and start its agent in a tab. `planned` tells which programs
+/// Make the soldier, and start its agent in a tab. `planned` tells which programs
 /// show it.
 async fn open_in_a_tab(
     service: &Service,
@@ -253,27 +253,27 @@ async fn open_in_a_tab(
 ) -> Result<Ended, Failure> {
     systemd_must_answer().await?;
     let screen = Screen::look(service, draft, planned).await?;
-    // As in a terminal, nothing waits from here to the record of the session.
+    // As in a terminal, nothing waits from here to the record of the soldier.
     let new = match plan::plan(service, draft)? {
-        Plan::Fits(session) => return Ok(Ended::Fits(session)),
+        Plan::Fits(soldier) => return Ok(Ended::Fits(soldier)),
         Plan::New(new) => new,
     };
     let target = screen.target(service, draft, &new)?;
     give_the_desktop(&mut variables, &new);
-    let (session, start) = create(service, draft, &new, variables.clone(), None)?;
+    let (soldier, start) = create(service, draft, &new, variables.clone(), None)?;
     // The file of the tab goes away where the opening fails or ends with the service.
-    let (prepared, shown) = match place::prepare(&session, start) {
+    let (prepared, shown) = match place::prepare(&soldier, start) {
         Ok((prepared, start)) => {
-            let tab = screen.open(service, &new, &session, start, &target, &variables);
+            let tab = screen.open(service, &new, &soldier, start, &target, &variables);
             (Some(prepared), tab.await)
         }
         Err(failure) => (None, Err(failure)),
     };
     let kept = shown.and_then(|(tab, warnings)| {
-        service.sessions.change(&session.id, |session| {
-            session.tab = Some(Tab {
+        service.soldiers.change(&soldier.id, |soldier| {
+            soldier.tab = Some(Tab {
                 terminal: screen.terminal().to_owned(),
-                window: tab.window.clone(),
+                session: tab.session.clone(),
                 id: tab.tab.clone(),
             });
         })?;
@@ -284,15 +284,15 @@ async fn open_in_a_tab(
             if let Some(prepared) = prepared {
                 prepared.leave();
             }
-            let mut opened = opened(&session, &new);
+            let mut opened = opened(&soldier, &new);
             match screen.desktop_of(&tab, &target).await {
                 Ok(desktop) => opened.desktop = desktop,
                 Err(warning) => opened.warnings.push(warning),
             }
             // Another opening in this project can go on.
             drop(screen);
-            started::wait(service, &session.id).await;
-            let now = service.sessions.one(&session.id).ok().flatten();
+            started::wait(service, &soldier.id).await;
+            let now = service.soldiers.one(&soldier.id).ok().flatten();
             opened.conversation = now.and_then(|now| now.conversation);
             opened.warnings.extend(warnings);
             Ok(Ended::Opened(Box::new(opened)))
@@ -300,7 +300,7 @@ async fn open_in_a_tab(
         Err(failure) => {
             drop(screen);
             drop(prepared);
-            failed::give_up(service, &session).await;
+            failed::give_up(service, &soldier).await;
             Err(failure)
         }
     }
@@ -316,11 +316,11 @@ fn wanted_variables(new: &New) -> Vec<String> {
     new.configuration.texts(&["run", "variables"])
 }
 
-fn opened(session: &Session, new: &New) -> Opened {
+fn opened(soldier: &Soldier, new: &New) -> Opened {
     let pointer = wrong_pointer(new.home.project.as_deref());
     Opened {
-        name: session.name.to_string(),
-        dir: session.dir.display().to_string(),
+        name: soldier.name.to_string(),
+        dir: soldier.dir.display().to_string(),
         instead_of: new.home.instead_of.clone(),
         was_there: false,
         start: None,
@@ -330,13 +330,13 @@ fn opened(session: &Session, new: &New) -> Opened {
     }
 }
 
-/// A live session can take the order.
-async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer {
-    let name = &session.name;
+/// A live soldier can take the order.
+async fn fits(service: &Service, draft: &Draft<'_>, soldier: &Soldier) -> Answer {
+    let name = &soldier.name;
     let mut warnings = Vec::new();
     // Only a call of the user moves the focus, whatever its result is.
     if draft.caller.is_none()
-        && let Err(failure) = focus::show(service, session).await
+        && let Err(failure) = focus::show(service, soldier).await
     {
         let why = if failure.what == focus::POSSIBLY_SHOWN {
             format!("`{name}` is possibly in front: {}", failure.why)
@@ -359,18 +359,18 @@ async fn fits(service: &Service, draft: &Draft<'_>, session: &Session) -> Answer
         } else {
             format!("`{name}` runs already and can take the order")
         };
-        let mut failure = refused("sessions/one-fits", why);
+        let mut failure = refused("soldiers/one-fits", why);
         failure.warnings = warnings.into();
         return Err(failure.next(if draft.order.is_new {
             format!("Use `{name}`. Only one runs at a time.")
         } else {
-            format!("Use `{name}`, or open a new session with `--new`.")
+            format!("Use `{name}`, or open a new soldier with `--new`.")
         }));
     }
-    Ok(there_already(session, warnings))
+    Ok(there_already(soldier, warnings))
 }
 
-/// Write the record of the session, and make its socket and its scratch folder.
+/// Write the record of the soldier, and make its socket and its scratch folder.
 /// After an error, none of them stays.
 fn create(
     service: &Service,
@@ -378,10 +378,10 @@ fn create(
     new: &New,
     mut env: Variables,
     first: Option<ProcessId>,
-) -> Result<(Session, Start), Failure> {
+) -> Result<(Soldier, Start), Failure> {
     let superior = match &new.superior {
         Superior::User => None,
-        Superior::Session(id) => Some(id),
+        Superior::Soldier(id) => Some(id),
     };
     let author = draft.caller.as_ref();
     let instructions = Instructions {
@@ -393,8 +393,8 @@ fn create(
         rules: new.configuration.rules(draft.rank),
     };
     let rules = as_one_text(&instructions.rules);
-    let session = Session {
-        id: Sessions::new_id(&new.sessions),
+    let soldier = Soldier {
+        id: Soldiers::new_id(&new.soldiers),
         name: new.name.clone(),
         rank: draft.rank,
         superior: new.superior.clone(),
@@ -418,87 +418,87 @@ fn create(
         is_given_up: false,
         last_missed: None,
     };
-    let scratch = service.folders.scratch(session.name.as_str());
-    let mut command = agents::command_of(service, &new.agent, Some(&session), NOT_OPENED)?;
+    let scratch = service.folders.scratch(soldier.name.as_str());
+    let mut command = agents::command_of(service, &new.agent, Some(&soldier), NOT_OPENED)?;
     // The files of the login shell can change the `PATH` of the terminal.
     let program = agents::find_program(&new.agent.id, &command[0], &env, NOT_OPENED)?;
     command[0] = program.display().to_string();
     let mut first = Messages::draw_up(
         Party::program(),
-        party_of(&session),
+        party_of(&soldier),
         Form::Whole,
-        message_of(service, new, draft, &session, &scratch)
+        message_of(service, new, draft, &soldier, &scratch)
             .trim_end()
             .to_owned(),
     );
     // Nothing waits from here to the record of the message, so it gets this number.
     first.number = service.messages.next_number();
     let given = first.as_it_arrives(&first.from, false, 0);
-    let args = agents::arguments_of(service, &new.agent, &session, NOT_OPENED)?;
-    command.extend(arguments_of(new, &session, args, (&rules, &given))?);
-    env.extend(agents::places_of(service, &session));
+    let args = agents::arguments_of(service, &new.agent, &soldier, NOT_OPENED)?;
+    command.extend(arguments_of(new, &soldier, args, (&rules, &given))?);
+    env.extend(agents::places_of(service, &soldier));
 
     let at = |path: &Path| {
         let path = path.display().to_string();
         move |error: std::io::Error| {
             refused(
-                "sessions/folder",
+                "soldiers/folder",
                 format!("`{path}` cannot be made: {error}"),
             )
             .next("Make sure that this user can write there.")
         }
     };
-    if session.project.is_none() {
+    if soldier.project.is_none() {
         // The home of the general can be missing.
-        files::create_folder(&session.dir).map_err(at(&session.dir))?;
-    } else if !session.dir.is_dir() {
-        let why = format!("the folder `{}` is gone", session.dir.display());
-        return Err(refused("sessions/no-folder", why).next("Give the folder of a checkout."));
+        files::create_folder(&soldier.dir).map_err(at(&soldier.dir))?;
+    } else if !soldier.dir.is_dir() {
+        let why = format!("the folder `{}` is gone", soldier.dir.display());
+        return Err(refused("soldiers/no-folder", why).next("Give the folder of a checkout."));
     }
     let not_kept = |error| failed(NOT_OPENED, &error);
-    let own = Sessions::change_of(&session).map_err(not_kept)?;
+    let own = Soldiers::change_of(&soldier).map_err(not_kept)?;
     // It is an argument of the agent, so it is there from the start.
     first.delivery = Delivery::Arrived;
     let kept = service
         .messages
-        .send_now(&service.sessions, first, vec![own]);
+        .send_now(&service.soldiers, first, vec![own]);
     kept.map_err(not_kept)?;
     let made = files::create_empty_folder(&scratch)
         .map_err(at(&scratch))
         .and_then(|()| {
-            let socket = service.sessions.socket_of(&session);
-            service.sessions.listen(&session).map_err(at(&socket))
+            let socket = service.soldiers.socket_of(&soldier);
+            service.soldiers.listen(&soldier).map_err(at(&socket))
         });
     if let Err(failure) = made {
-        forget(service, &session);
+        forget(service, &soldier);
         return Err(failure);
     }
     let start = Start {
-        id: session.id.clone(),
+        id: soldier.id.clone(),
         command,
         env,
         of_the_terminal: Vec::new(),
     };
-    Ok((session, start))
+    Ok((soldier, start))
 }
 
-/// The first message of a session.
+/// The first message of a soldier.
 fn message_of(
     service: &Service,
     new: &New,
     draft: &Draft<'_>,
-    session: &Session,
+    soldier: &Soldier,
     scratch: &Path,
 ) -> String {
     let (dir, scratch) = (
-        session.dir.display().to_string(),
+        soldier.dir.display().to_string(),
         scratch.display().to_string(),
     );
     let facts = Facts {
-        name: session.name.as_str(),
-        rank: session.rank,
+        name: soldier.name.as_str(),
+        rank: soldier.rank,
         superior: new.superior_name.as_deref().filter(|name| *name != USER),
-        scope: &scope_line(service, session),
+        scope: &scope_line(service, soldier),
         dir: &dir,
         scratch: &scratch,
         opener: draft.caller.as_ref().map(|caller| caller.name.as_str()),
@@ -509,19 +509,19 @@ fn message_of(
 /// The arguments of the profile, with those of the user and the first message.
 fn arguments_of(
     new: &New,
-    session: &Session,
+    soldier: &Soldier,
     args: Vec<String>,
     (rules, message): (&str, &str),
 ) -> Result<Vec<String>, Failure> {
-    let dir = session.dir.display().to_string();
+    let dir = soldier.dir.display().to_string();
     let words = [
-        ("name", session.name.as_str()),
+        ("name", soldier.name.as_str()),
         ("rules", rules),
         ("message", message),
         ("dir", &dir),
     ];
     let template = &new.profile.start;
-    let quiet = ["ranks", session.rank.name(), "quiet"];
+    let quiet = ["ranks", soldier.rank.name(), "quiet"];
     let mut more = if new.configuration.is_on(&quiet) {
         new.profile.quiet.clone()
     } else {
@@ -552,52 +552,52 @@ fn arguments_of(
             ("the first message", next)
         };
         let why = format!("{what} has more than {LONGEST_ARGUMENT} bytes");
-        return Err(refused("sessions/too-long", why).next(next));
+        return Err(refused("soldiers/too-long", why).next(next));
     }
     Ok(arguments)
 }
 
-/// Whether the process of a new tab can become the agent of this session. A tab can
-/// start after its opening failed, and another session can have the name then. The record
+/// Whether the process of a new tab can become the agent of this soldier. A tab can
+/// start after its opening failed, and another soldier can have the name then. The record
 /// keeps this process, so that a later failure of the opening ends it.
 pub fn still_counts(
     service: &Service,
     caller: &Caller,
     pid: Option<u32>,
-    id: &SessionId,
+    id: &SoldierId,
 ) -> Answer {
     let first = process_of(pid, NOT_STARTED)?;
     // The id is a text of the caller, so it opens no file.
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed(NOT_STARTED, &error))?;
-    let counts = |session: &Session| {
-        // Another tab of the opening came first, or the session runs already. A tab asks
+    let soldiers = service.soldiers.all();
+    let soldiers = soldiers.map_err(|error| failed(NOT_STARTED, &error))?;
+    let counts = |soldier: &Soldier| {
+        // Another tab of the opening came first, or the soldier runs already. A tab asks
         // again when the service stopped before its answer.
-        let is_own = session.first.is_none_or(|own| own == first);
-        // Another session can know the id. The tab itself comes on the socket of the user
+        let is_own = soldier.first.is_none_or(|own| own == first);
+        // Another soldier can know the id. The tab itself comes on the socket of the user
         // only where its own one is gone. After a start of the service, that one opens
         // first.
         let is_the_tab = match caller {
-            Caller::Session(own) => own == id,
+            Caller::Soldier(own) => own == id,
             Caller::User => {
-                let own = files::open_the_name(&service.sessions.socket_of(session));
+                let own = files::open_the_name(&service.soldiers.socket_of(soldier));
                 own.is_ok_and(|own| own.is_none())
             }
         };
-        is_the_tab && !session.is_given_up && session.is_live() && is_own
+        is_the_tab && !soldier.is_given_up && soldier.is_live() && is_own
     };
-    if sessions
+    if soldiers
         .iter()
-        .any(|session| session.id == *id && counts(session))
+        .any(|soldier| soldier.id == *id && counts(soldier))
     {
         let kept = service
-            .sessions
-            .change(id, |session| session.first = Some(first));
+            .soldiers
+            .change(id, |soldier| soldier.first = Some(first));
         return kept.map(|()| Reply::Nothing);
     }
     let why = "the opening of this tab failed before the tab started";
-    let failure = Failure::new(Exit::Failed, "sessions/opening-is-over", NOT_STARTED, why);
-    Err(failure.next("Open the session again with `agents-army open`."))
+    let failure = Failure::new(Exit::Failed, "soldiers/opening-is-over", NOT_STARTED, why);
+    Err(failure.next("Open the soldier again with `agents-army open`."))
 }
 
 /// The process of a caller that becomes an agent. Without it, nobody can tell a second
@@ -611,34 +611,34 @@ fn process_of(pid: Option<u32>, what: &str) -> Result<ProcessId, Failure> {
     })
 }
 
-/// The caller did not become the agent, so the session never ran.
-pub fn not_started(service: &Service, caller: &Caller, pid: Option<u32>, id: &SessionId) -> Answer {
-    let people = People::look(service).map_err(|error| failed("The session stays.", &error))?;
+/// The caller did not become the agent, so the soldier never ran.
+pub fn not_started(service: &Service, caller: &Caller, pid: Option<u32>, id: &SoldierId) -> Answer {
+    let people = People::look(service).map_err(|error| failed("The soldier stays.", &error))?;
     if caller_of(service, &people, caller, pid, NOT_OPENED)? != Party::user() {
         return Err(refused(
             "service/only-the-user",
             "only the user can do this",
         ));
     }
-    let never_ran = |session: &&Session| {
-        session.id == *id && session.tab.is_none() && session.conversation.is_none()
+    let never_ran = |soldier: &&Soldier| {
+        soldier.id == *id && soldier.tab.is_none() && soldier.conversation.is_none()
     };
-    if let Some(session) = people.sessions.iter().find(never_ran) {
-        forget(service, session);
+    if let Some(soldier) = people.soldiers.iter().find(never_ran) {
+        forget(service, soldier);
     }
     Ok(Reply::Nothing)
 }
 
 /// Take back all that an opening made.
-fn forget(service: &Service, session: &Session) {
-    let scratch = service.folders.scratch(session.name.as_str());
+fn forget(service: &Service, soldier: &Soldier) {
+    let scratch = service.folders.scratch(soldier.name.as_str());
     if let Err(error) = files::remove_folder(&scratch) {
         tracing::warn!("`{}` stays: {error}", scratch.display());
     }
-    if let Err(error) = service.sessions.remove(session) {
-        tracing::error!("`{}` stays in the list: {error}", session.name);
+    if let Err(error) = service.soldiers.remove(soldier) {
+        tracing::error!("`{}` stays in the list: {error}", soldier.name);
     }
-    let party = party_of(session);
+    let party = party_of(soldier);
     messages::forget(service, &party);
     questions::take_back(service, &party);
 }

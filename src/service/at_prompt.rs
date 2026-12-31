@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, sleep_until};
 
 use super::Service;
-use super::agents::{beside_a_session, command_of, with_the_id};
+use super::agents::{beside_a_soldier, command_of, with_the_id};
 use super::focus::configuration_of;
 use super::people::People;
 use crate::adapters::environment::{self, Variables};
@@ -133,13 +133,13 @@ async fn follow<A: Future<Output = Option<bool>> + 'static>(
 /// The agents that wait at a prompt, a dialog, or a menu now.
 fn waits(service: &Service) -> BTreeMap<PartyId, Told> {
     // The next command of a caller tells an error of the state.
-    let sessions = service.sessions.all().unwrap_or_default().into_iter();
-    let sessions = sessions
-        .filter(|session| !session.is_given_up)
-        .filter_map(|session| Some((PartyId::Session(session.id), session.wait?)));
+    let soldiers = service.soldiers.all().unwrap_or_default().into_iter();
+    let soldiers = soldiers
+        .filter(|soldier| !soldier.is_given_up)
+        .filter_map(|soldier| Some((PartyId::Soldier(soldier.id), soldier.wait?)));
     let by_hand = service.by_hand.waiting().into_iter();
     let by_hand = by_hand.map(|(id, wait)| (PartyId::ByHand(id), wait));
-    sessions
+    soldiers
         .chain(by_hand)
         .filter(|(_, wait)| wait.is_at_a_prompt())
         .map(|(id, wait)| {
@@ -199,10 +199,10 @@ fn question(service: &Service, id: &PartyId, variables: Variables) -> Option<Que
     if Some(enabled.profile()) != receiver.profile {
         return None;
     }
-    let session = people.session(id);
-    let mut command = command_of(service, &enabled, session, NOT_ASKED).ok()?;
+    let soldier = people.soldier(id);
+    let mut command = command_of(service, &enabled, soldier, NOT_ASKED).ok()?;
     command.extend(args.iter().cloned());
-    let command = beside_a_session(service, &enabled.id, session, &command, variables);
+    let command = beside_a_soldier(service, &enabled.id, soldier, &command, variables);
     let command = command.map_err(|failure| tracing::warn!("{NOT_ASKED} {}", failure.why));
     Some(Question {
         command: command.ok()?,
@@ -214,15 +214,15 @@ fn question(service: &Service, id: &PartyId, variables: Variables) -> Option<Que
 /// End a wait. The turn of the agent runs on, because only an event ends it.
 fn end(service: &Service, id: &PartyId, number: Option<u64>) {
     match id {
-        PartyId::Session(id) => {
-            let kept = service.sessions.change(id, |session| {
-                if session
+        PartyId::Soldier(id) => {
+            let kept = service.soldiers.change(id, |soldier| {
+                if soldier
                     .wait
                     .as_ref()
                     .is_some_and(|wait| wait.number == number)
                 {
-                    session.wait = None;
-                    session.run.end_a_wait();
+                    soldier.wait = None;
+                    soldier.run.end_a_wait();
                 }
             });
             if let Err(failure) = kept {
@@ -245,7 +245,7 @@ mod tests {
     use super::*;
 
     /// A profile with no way to ask gives no answer at once.
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[tokio::test(start_paused = true)]
     async fn an_agent_that_nobody_can_ask_keeps_the_pause() {
         let told = Told {

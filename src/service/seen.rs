@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use crate::adapters::files;
 use crate::adapters::folders::Folders;
 use crate::adapters::processes::{Processes, id_of_the_boot};
@@ -59,8 +59,8 @@ pub struct SeenAgents {
 }
 
 impl SeenAgents {
-    pub fn load(sessions: &Sessions) -> Self {
-        let (all, is_kept) = match sessions.read::<Kept>(FILE) {
+    pub fn load(soldiers: &Soldiers) -> Self {
+        let (all, is_kept) = match soldiers.read::<Kept>(FILE) {
             Ok(all) => (all.unwrap_or_default(), true),
             Err(error) => {
                 tracing::error!("{error}");
@@ -81,7 +81,7 @@ impl SeenAgents {
     }
 
     /// Add the agents of a look, and forget each one whose process ended.
-    pub fn take(&self, sessions: &Sessions, processes: &Processes, now: Seen) {
+    pub fn take(&self, soldiers: &Soldiers, processes: &Processes, now: Seen) {
         let mut all = self.all.borrow_mut();
         let before = all.clone();
         all.extend(now);
@@ -93,7 +93,7 @@ impl SeenAgents {
             boot: self.boot.clone(),
             agents: all.iter().map(|(id, own)| (*id, own.clone())).collect(),
         };
-        if let Err(error) = sessions.write(FILE, &kept) {
+        if let Err(error) = soldiers.write(FILE, &kept) {
             tracing::error!("the running agents were not kept: {error}");
         }
     }
@@ -106,17 +106,17 @@ mod tests {
     use super::*;
     use crate::adapters::state::State;
 
-    // VERIFIES chain:caller-is-session-or-user
+    // VERIFIES chain:caller-is-soldier-or-user
     #[test]
     fn only_an_agent_of_this_boot_stays_known() {
         let folder = tempfile::tempdir().unwrap();
         let state = State::open(folder.path()).unwrap();
-        let sessions = Sessions::new(state, folder.path(), mpsc::channel(1).0);
+        let soldiers = Soldiers::new(state, folder.path(), mpsc::channel(1).0);
         let id = ProcessId { pid: 7, started: 9 };
         for (boot, count) in [(id_of_the_boot(), 1), (Some("earlier".to_owned()), 0)] {
             let agents = vec![(id, vec!["robin".to_owned()])];
-            sessions.write(FILE, &Kept { boot, agents }).unwrap();
-            assert_eq!(SeenAgents::load(&sessions).all().len(), count);
+            soldiers.write(FILE, &Kept { boot, agents }).unwrap();
+            assert_eq!(SeenAgents::load(&soldiers).all().len(), count);
         }
     }
 }

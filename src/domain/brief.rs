@@ -1,4 +1,4 @@
-//! The brief of a session, and the first message that carries it.
+//! The brief of a soldier, and the first message that carries it.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -7,20 +7,20 @@ use super::party::superior_words;
 use super::rank::Rank;
 use super::text::{marked, visible};
 
-/// The headings of a brief that a session cannot start without.
+/// The headings of a brief that a soldier cannot start without.
 const REQUIRED: [&str; 2] = ["## Order", "## Done when"];
 
 const HEADINGS: [&str; 4] = [REQUIRED[0], REQUIRED[1], "## Report", "## Context"];
 
-// The words that ask a session for its next step.
+// The words that ask a soldier for its next step.
 const FOLLOW_THE_USER: &str = "Follow the whole brief of the user below.";
 const WORK_WITH_THE_USER: &str = "Introduce yourself to the user in one line, with your scope. Then work on that scope with \
      the user.";
 const WAIT: &str = "Then wait for the order of your superior, and start no work before.";
 const UNTIL_THE_USER_ENDS_IT: &str =
-    "The user gave no condition of completion, so you are done when the user closes the session.";
+    "The user gave no condition of completion, so you are done when the user closes the soldier.";
 
-/// The text of a caller for a new session. The one of a session has an order and a
+/// The text of a caller for a new soldier. The one of a soldier has an order and a
 /// condition of completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Brief(String);
@@ -102,11 +102,11 @@ pub struct Facts<'a> {
     pub scope: &'a str,
     pub dir: &'a str,
     pub scratch: &'a str,
-    /// The session that opens this one, or `None` for the user.
+    /// The soldier that opens this one, or `None` for the user.
     pub opener: Option<&'a str>,
 }
 
-/// Where a session works.
+/// Where a soldier works.
 #[derive(Clone, Copy, Debug)]
 pub struct Place<'a> {
     /// The root of its project.
@@ -116,7 +116,7 @@ pub struct Place<'a> {
     pub home: &'a Path,
 }
 
-/// The line that tells a session its scope. Without a given one, it is the project.
+/// The line that tells a soldier its scope. Without a given one, it is the project.
 pub fn scope_line(rank: Rank, given: Option<&str>, place: &Place<'_>) -> String {
     if let Some(given) = given {
         return format!("Scope: {}", visible(given));
@@ -144,7 +144,7 @@ fn with_a_tilde(folder: &Path, home: &Path) -> String {
     }
 }
 
-/// The session that wrote a brief.
+/// The soldier that wrote a brief.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Author<'a> {
     pub name: &'a str,
@@ -153,7 +153,7 @@ pub struct Author<'a> {
     pub is_the_superior: bool,
 }
 
-/// The line directly above a brief. The author is the user where no session is.
+/// The line directly above a brief. The author is the user where no soldier is.
 pub fn author_line(author: Option<&Author<'_>>) -> String {
     author.map_or_else(
         || "The brief of the user:".to_owned(),
@@ -164,12 +164,12 @@ pub fn author_line(author: Option<&Author<'_>>) -> String {
     )
 }
 
-/// The first message of a session. Without a brief, the session asks for its order.
+/// The first message of a soldier. Without a brief, the soldier asks for its order.
 pub fn first_message(facts: &Facts<'_>, brief: Option<&Brief>) -> String {
     let superior = facts
         .superior
         .map_or_else(|| "the user".to_owned(), |name| format!("`{name}`"));
-    let mut message = format!("You are `{}`, a session of `agents-army`.\n\n", facts.name);
+    let mut message = format!("You are `{}`, a soldier of `agents-army`.\n\n", facts.name);
     for line in [
         &format!("Rank: {}", facts.rank.name()),
         &format!("Superior: {superior}"),
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(author_line(None), "The brief of the user:");
     }
 
-    // VERIFIES sessions:brief-is-the-first-message
+    // VERIFIES soldiers:brief-is-the-first-message
     #[test]
     fn the_line_of_the_scope_names_the_project() {
         let line = |rank, given, project: Option<&str>, dir: &str| {
@@ -365,9 +365,9 @@ mod tests {
         message.splitn(3, "\n\n").nth(2).unwrap().to_owned()
     }
 
-    // VERIFIES sessions:brief-is-the-first-message
+    // VERIFIES soldiers:brief-is-the-first-message
     #[test]
-    fn a_session_with_no_brief_introduces_itself() {
+    fn a_soldier_with_no_brief_introduces_itself() {
         let ranks = [Rank::Captain, Rank::Lieutenant, Rank::Worker];
         for (rank, superior, name) in ranks
             .map(|rank| (rank, Some("captain-shop"), "`captain-shop`"))
@@ -384,7 +384,7 @@ mod tests {
         }
     }
 
-    // VERIFIES sessions:brief-is-the-first-message
+    // VERIFIES soldiers:brief-is-the-first-message
     #[test]
     fn each_text_of_the_user_is_work_to_do() {
         for (text, has_a_condition) in [
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(Brief::of_the_user("a\0"), Err(NoBrief::Nul));
     }
 
-    // VERIFIES sessions:brief-is-the-first-message
+    // VERIFIES soldiers:brief-is-the-first-message
     #[test]
     fn a_helper_works_on_its_scope_with_the_user() {
         for rank in [Rank::Aide, Rank::Colonel] {
@@ -417,7 +417,7 @@ mod tests {
             assert!(asked.contains(WORK_WITH_THE_USER), "{asked}");
             assert!(!asked.contains(WAIT), "{asked}");
         }
-        // One of a session follows its brief alone.
+        // One of a soldier follows its brief alone.
         let facts = Facts {
             rank: Rank::Aide,
             ..FACTS

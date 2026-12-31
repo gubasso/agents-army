@@ -1,5 +1,5 @@
 {
-  description = "Lead many sessions of coding agents on one computer";
+  description = "Lead many coding agents on one computer";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

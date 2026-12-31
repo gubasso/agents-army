@@ -146,7 +146,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let (folder, file) = (home.path().join("state"), home.path().join("own.json"));
         fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("session"), "of the person").unwrap();
+        fs::write(folder.join("soldier"), "of the person").unwrap();
         fs::write(&file, "of the person").unwrap();
 
         let mut created = Created::default();
@@ -156,7 +156,7 @@ mod tests {
         assert!(why.contains("own.json` exists"), "{why}");
         drop(created);
 
-        for path in [folder.join("session"), file] {
+        for path in [folder.join("soldier"), file] {
             assert_eq!(fs::read_to_string(path).unwrap(), "of the person");
         }
     }
@@ -166,7 +166,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let path = |name: &str| home.path().join(name);
         fs::create_dir(path("state")).unwrap();
-        fs::write(path("state/session"), "of the person").unwrap();
+        fs::write(path("state/soldier"), "of the person").unwrap();
 
         let run = std::panic::catch_unwind(|| {
             let mut created = Created::default();
@@ -179,7 +179,7 @@ mod tests {
 
         assert!(!path("run").exists());
         assert!(!path("own.json").exists());
-        let kept = fs::read_to_string(path("state/session")).unwrap();
+        let kept = fs::read_to_string(path("state/soldier")).unwrap();
         assert_eq!(kept, "of the person");
     }
 

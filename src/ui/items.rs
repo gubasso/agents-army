@@ -21,7 +21,7 @@ pub fn list(items: &[Item], as_json: bool, local: fn(&str) -> String) -> Result<
         vec![
             Cell::plain(&item.id),
             Cell::plain(item.kind.name()),
-            or_none(&item.session),
+            or_none(&item.soldier),
             Cell::plain(&item.title),
             or_none(&item.mark),
             Cell::plain(&local(&item.since)),

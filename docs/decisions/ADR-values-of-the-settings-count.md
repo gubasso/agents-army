@@ -19,7 +19,7 @@ Enforced by `agents:gap-is-stated`.
 ## Consequences
 
 - Good: a file with more hooks of the user is right.
-- Bad: a narrower condition that the user adds to a hook does not show. `agents:missing-events-are-found` finds only a session with no event at all.
+- Bad: a narrower condition that the user adds to a hook does not show. `agents:missing-events-are-found` finds only a soldier with no event at all.
 
 ## Status
 

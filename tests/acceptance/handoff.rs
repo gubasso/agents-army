@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::dashboard::{holds_a_time, times_in};
 use crate::service::continues;
-use crate::sessions::scope_line;
+use crate::soldiers::scope_line;
 use crate::support::{Agent, AgentProfile, BRIEF, Output, World, marked, never_within, wait_for};
 use crate::times;
 
@@ -98,7 +98,7 @@ fn read(agent: &Agent, id: &str, file: &str) -> Output {
     agent.run(&["handoff", "show", id, "--file", file])
 }
 
-/// Start the next generation of a session from a handoff that passes its check.
+/// Start the next generation of a soldier from a handoff that passes its check.
 /// The turn runs already.
 #[track_caller]
 pub fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
@@ -106,7 +106,7 @@ pub fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
     after_the_turn(world, name, old)
 }
 
-/// The next generation of a session whose refresh is accepted.
+/// The next generation of a soldier whose refresh is accepted.
 #[track_caller]
 fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
     old.end_turn();
@@ -114,7 +114,7 @@ fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
         let agent = world.agent(name);
         (agent.pid() != old.pid()).then_some(agent)
     });
-    world.wait_for_session(name, "state", "idle");
+    world.wait_for_soldier(name, "state", "idle");
     next
 }
 
@@ -312,7 +312,7 @@ fn evidence_is_copied() {
     let _ = worker.run(&words).ok();
     let _ = check(&worker, &id).ok();
 
-    // A file in a worktree of the session needs no copy, in a commit or not. A
+    // A file in a worktree of the soldier needs no copy, in a commit or not. A
     // file that is nowhere needs none either.
     shop.commit("src/cart.rs", "fn main() {}\n");
     fs::write(shop.dir.join("src/form.rs"), "fn form() {}\n").unwrap();
@@ -526,7 +526,7 @@ fn a_closed_worktree_is_named() {
     assert_eq!(closed, Some(&expected), "{state}");
 }
 
-/// A session with another agent goes on from a handoff after one turn. This is
+/// A soldier with another agent goes on from a handoff after one turn. This is
 /// the first message of its next generation.
 #[track_caller]
 fn first_message_after(world: &World, name: &str, dir: &Path, asked: &str, said: &str) -> String {
@@ -535,14 +535,14 @@ fn first_message_after(world: &World, name: &str, dir: &Path, asked: &str, said:
         "open", "captain", &dir, "--new", "--name", name, "--agent", "robin", "--tab",
     ];
     let _ = world.user(&words).ok();
-    let session = world.agent(name);
-    world.wait_for_session(name, "state", "idle");
-    session.start_turn(asked);
-    session.says_to_the_user(said);
-    let id = new(&session, "refresh");
-    let _ = write_story(&session, &id, &story("refresh", &[])).ok();
-    let _ = check(&session, &id).ok();
-    refresh(world, name, &session).first_message()
+    let soldier = world.agent(name);
+    world.wait_for_soldier(name, "state", "idle");
+    soldier.start_turn(asked);
+    soldier.says_to_the_user(said);
+    let id = new(&soldier, "refresh");
+    let _ = write_story(&soldier, &id, &story("refresh", &[])).ok();
+    let _ = check(&soldier, &id).ok();
+    refresh(world, name, &soldier).first_message()
 }
 
 /// A text of 5000 bytes, with a word at its start and one at its end.
@@ -550,7 +550,7 @@ fn long(start: &str, end: &str) -> String {
     format!("{start}{}{end}", "-".repeat(5000 - start.len() - end.len()))
 }
 
-/// The first message names the session, its rank, its generation, and its
+/// The first message names the soldier, its rank, its generation, and its
 /// superior, in this order and before the story.
 #[track_caller]
 fn starts_with_the_seat(message: &str) {
@@ -580,7 +580,7 @@ fn first_read_is_short() {
     // The summary of a shorter context is an entry of the user in the file.
     captain.compact();
     captain.end_turn();
-    // A text of another session begins the last exchange too.
+    // A text of another soldier begins the last exchange too.
     captain.long_turns(true);
     let words = ["message", "captain-shop", "info: the blog is done"];
     let _ = other.run(&words).ok();
@@ -639,7 +639,7 @@ fn first_read_is_short() {
     assert!(!message.contains("Line one of many."), "{message}");
     let _ = read(&next, &id, "build.log").ok().says("Line one of many.");
 
-    // The last text to the session, and each text of the agent after it.
+    // The last text to the soldier, and each text of the agent after it.
     for text in [
         "info: the blog is done",
         "The button ",
@@ -680,8 +680,8 @@ fn first_read_is_short() {
     );
 }
 
-/// The user wrote nothing to two of these sessions, and one of the two has a
-/// message of another session. The user wrote to the third one after the start of
+/// The user wrote nothing to two of these soldiers, and one of the two has a
+/// message of another soldier. The user wrote to the third one after the start of
 /// its handoff.
 #[track_caller]
 fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
@@ -691,29 +691,29 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
             "open", "captain", &folder, "--new", "--name", name, "--brief", "-", "--tab",
         ];
         let _ = world.command(&words).stdin(BRIEF).run().ok();
-        world.wait_for_session(name, "state", "idle");
-        let session = world.agent(name);
-        session.long_turns(true);
+        world.wait_for_soldier(name, "state", "idle");
+        let soldier = world.agent(name);
+        soldier.long_turns(true);
         if is_told {
             let _ = other.run(&["message", name, "info: an old word"]).ok();
-            let _ = session.wait_for_message("an old word");
-            session.end_turn();
-            world.wait_for_session(name, "state", "idle");
+            let _ = soldier.wait_for_message("an old word");
+            soldier.end_turn();
+            world.wait_for_soldier(name, "state", "idle");
             let _ = other.run(&["message", name, "info: the pond is dry"]).ok();
-            let _ = session.wait_for_message("the pond is dry");
+            let _ = soldier.wait_for_message("the pond is dry");
         } else {
             // The program itself starts this turn.
-            let known = session.messages().len();
+            let known = soldier.messages().len();
             let _ = world.user(&["refresh", name]).ok();
             wait_for("request for a refresh", || {
-                (session.messages().len() > known).then_some(())
+                (soldier.messages().len() > known).then_some(())
             });
         }
-        session.says_to_the_user("The pond is my work.");
-        let id = new(&session, "refresh");
-        let _ = write_story(&session, &id, &story("refresh", &[])).ok();
-        let _ = check(&session, &id).ok();
-        let message = refresh(world, name, &session).first_message();
+        soldier.says_to_the_user("The pond is my work.");
+        let id = new(&soldier, "refresh");
+        let _ = write_story(&soldier, &id, &story("refresh", &[])).ok();
+        let _ = check(&soldier, &id).ok();
+        let message = refresh(world, name, &soldier).first_message();
         assert_eq!(
             message.contains("The pond is my work."),
             is_told,
@@ -772,7 +772,7 @@ fn an_unread_worktree_stands_in_the_first_message() {
     }
     assert!(!message.contains("coins.txt"), "{message}");
 
-    // The command reads it for the session.
+    // The command reads it for the soldier.
     let shown = next.run(&["handoff", "show"]).ok();
     let _ = shown.says("Change login.rs").says("coins.txt");
 }
@@ -794,7 +794,7 @@ fn next_generation_reads_its_scope() {
     };
     let root = "Scope: the project shop in ~/Projects/shop";
     let second = next(&first, root);
-    // The scope that the user names for the refresh is no scope of the session.
+    // The scope that the user names for the refresh is no scope of the soldier.
     let words = ["refresh", "worker-shop", "--next", "The door."];
     let _ = world.user(&words).ok();
     let _ = second.wait_for_message("The door.");
@@ -804,8 +804,8 @@ fn next_generation_reads_its_scope() {
     let words = ["promote", "worker-shop", "lieutenant"];
     let more = ["--name", "worker-shop", "--scope", "The whole cart."];
     let _ = world.user(&[&words[..], &more].concat()).ok();
-    world.wait_for_session("worker-shop", "rank", "lieutenant");
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "rank", "lieutenant");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     let _ = next(&world.agent("worker-shop"), "Scope: The whole cart.");
 }
 
@@ -897,7 +897,7 @@ fn open_with_a_brief(world: &World, dir: &Path, brief: &str, has_a_terminal: boo
         command.with_no_terminal()
     };
     let _ = command.run().ok();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     world.agent("captain-shop")
 }
 
@@ -918,22 +918,22 @@ fn types(agent: &Agent, text: &str) {
     agent.end_turn();
 }
 
-/// Send a message to a session, and give the text that the agent got.
+/// Send a message to a soldier, and give the text that the agent got.
 #[track_caller]
 fn gets(from: &Agent, to: &Agent, text: &str) -> String {
-    let name = to.session().unwrap();
+    let name = to.soldier().unwrap();
     let _ = from.run(&["message", name, text]).ok();
     to.wait_for_message(text)
 }
 
-/// Refresh a session, and give its next generation and the words of the user.
+/// Refresh a soldier, and give its next generation and the words of the user.
 #[track_caller]
-fn words_after(world: &World, name: &str, session: &Agent) -> (Agent, Words) {
-    let _ = session.wait_until_idle();
-    world.wait_for_session(name, "state", "idle");
-    let id = ready(session, "refresh");
-    session.start_turn("Now go on in a fresh context.");
-    let next = refresh(world, name, session);
+fn words_after(world: &World, name: &str, soldier: &Agent) -> (Agent, Words) {
+    let _ = soldier.wait_until_idle();
+    world.wait_for_soldier(name, "state", "idle");
+    let id = ready(soldier, "refresh");
+    soldier.start_turn("Now go on in a fresh context.");
+    let next = refresh(world, name, soldier);
     let message = next.first_message();
     assert!(message.contains("user-words.md"), "{message}");
     let words = Words::of(&next, &id);
@@ -1035,7 +1035,7 @@ fn words_of_the_user_are_kept() {
     // The names and the ranks of a message are those of its time.
     let told = gets(&next, &worker, "info: the cellar is wet");
     types(&worker, "Dry the cellar.");
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     let _ = world
         .user(&[
             "promote",
@@ -1045,7 +1045,7 @@ fn words_of_the_user_are_kept() {
             "lieutenant-shop",
         ])
         .ok();
-    world.wait_for_session("lieutenant-shop", "state", "idle");
+    world.wait_for_soldier("lieutenant-shop", "state", "idle");
     let lead = world.agent("lieutenant-shop");
     assert!(lead.messages().contains(&told), "{:#?}", lead.messages());
     let id = ready(&lead, "refresh");
@@ -1165,7 +1165,7 @@ fn words_of_an_adopted_conversation_are_kept() {
     let told = captain.wait_for_message("keep the coins");
     assert!(told.starts_with("[message "), "{told}");
     captain.end_turn();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let _ = world.user(&["retire", "captain-shop", "--now"]).ok();
 
     // A copy under a new id.
@@ -1175,13 +1175,13 @@ fn words_of_an_adopted_conversation_are_kept() {
 
     let adopted = |dir: &Path, conversation: &str, name: &str| {
         let _ = continues(&world, dir, conversation);
-        let unknown = world.unknown_session(dir);
+        let unknown = world.unknown_soldier(dir);
         let _ = world
             .user(&["adopt", &unknown, "captain", "--name", name])
             .ok();
-        let session = world.agent(name);
-        assert_eq!(session.conversation(), conversation);
-        let (_, words) = words_after(&world, name, &session);
+        let soldier = world.agent(name);
+        assert_eq!(soldier.conversation(), conversation);
+        let (_, words) = words_after(&world, name, &soldier);
         let _ = words.holds(&[
             ("Look at the door.", 1),
             ("Look at the window.", 1),
@@ -1219,7 +1219,7 @@ fn words_in_another_conversation_are_not_kept() {
     let _ = words
         .holds(&[("Look at the door.", 1), ("paint it red", 1)])
         .holds_nothing_of(&["the old posts", "Write a post."]);
-    // The other session did not get them either.
+    // The other soldier did not get them either.
     let (_, words) = words_after(&world, "captain-blog", &other);
     let _ = words
         .holds(&[("Write a post.", 1)])
@@ -1240,19 +1240,19 @@ fn words_stand_without_a_field_of_the_profile() {
             "--tab",
         ];
         let _ = world.command(&words).stdin(DOOR).in_a_terminal().run().ok();
-        world.wait_for_session(name, "state", "idle");
+        world.wait_for_soldier(name, "state", "idle");
         world.agent(name)
     };
 
     // With no time of an entry, the texts stand in their order.
     world.install_agent(&AgentProfile::new("heron"));
-    let session = open("heron");
+    let soldier = open("heron");
     let texts = ["Open the door.", "Close the window.", "Count the coins."];
     for text in texts {
-        types(&session, text);
+        types(&soldier, text);
     }
-    let id = ready(&session, "refresh");
-    let words = Words::of(&session, &id);
+    let id = ready(&soldier, "refresh");
+    let words = Words::of(&soldier, &id);
     let _ = words.holds(&texts.map(|text| (text, 1)));
     let places = texts.map(|text| words.whole.find(text));
     assert!(places.is_sorted(), "{}", words.whole);
@@ -1261,15 +1261,15 @@ fn words_stand_without_a_field_of_the_profile() {
 
     for (name, lack) in [("robin", "conversation.author"), ("wren", "conversation")] {
         world.install_agent(&AgentProfile::new(name).without(lack));
-        let session = open(name);
-        let question = session.ask("Which door?");
+        let soldier = open(name);
+        let question = soldier.ask("Which door?");
         let _ = world.user(&["answer", &question, "1"]).ok();
-        let _ = session.wait_for_message("the first way");
+        let _ = soldier.wait_for_message("the first way");
         let _ = world.user(&["message", name, "order: paint it"]).ok();
-        let _ = session.wait_for_message("order: paint it");
-        types(&session, "A typed wish.");
-        let id = ready(&session, "refresh");
-        let words = Words::of(&session, &id);
+        let _ = soldier.wait_for_message("order: paint it");
+        types(&soldier, "A typed wish.");
+        let id = ready(&soldier, "refresh");
+        let words = Words::of(&soldier, &id);
         assert_eq!(words.whole.lines().next(), Some(FIRST), "{}", words.whole);
         let _ = words
             .holds(&[(DOOR, 1), ("order: paint it", 1)])
@@ -1335,7 +1335,7 @@ fn log_only_grows() {
             worker.start_turn("Go on in a fresh context.");
             worker = refresh(&world, "worker-shop", &worker);
         }
-        assert_eq!(world.session("worker-shop")["generation"], generation);
+        assert_eq!(world.soldier("worker-shop")["generation"], generation);
         let _ = worker
             .run_with_stdin(&["handoff", "log", "--id", &id, "-"], text)
             .ok();
@@ -1434,7 +1434,7 @@ fn handoff_closes_with_a_result() {
         let items = world.pending();
         let of_the_worker = |item: &&Value| {
             item["kind"] == "reboot"
-                && item["session"] == "worker-shop"
+                && item["soldier"] == "worker-shop"
                 && item["box"] == "inbox"
                 && item["title"] == "The screen shows the shop."
                 && ids.iter().any(|id| item["id"] == id.as_str())
@@ -1489,7 +1489,7 @@ fn handoff_closes_with_a_result() {
 
 // VERIFIES handoff:handoff-is-used-by-command
 #[test]
-fn a_handoff_is_only_for_its_session() {
+fn a_handoff_is_only_for_its_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");

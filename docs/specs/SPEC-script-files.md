@@ -8,7 +8,7 @@
   - [`script-files:no-script-starts-a-shell` — A script that starts a shell is refused](#script-filesno-script-starts-a-shell--a-script-that-starts-a-shell-is-refused)
   - [`script-files:program-of-a-command-is-fixed` — The program of a command is fixed text](#script-filesprogram-of-a-command-is-fixed--the-program-of-a-command-is-fixed-text)
   - [`script-files:queue-refuses-a-failed-check` — A script that fails a check is not queued](#script-filesqueue-refuses-a-failed-check--a-script-that-fails-a-check-is-not-queued)
-  - [`script-files:session-code-runs-as-the-session` — Code of a session runs with the access of that session](#script-filessession-code-runs-as-the-session--code-of-a-session-runs-with-the-access-of-that-session)
+  - [`script-files:soldier-code-runs-as-the-soldier` — Code of a soldier runs with the access of that soldier](#script-filessoldier-code-runs-as-the-soldier--code-of-a-soldier-runs-with-the-access-of-that-soldier)
   - [`script-files:one-finding-can-be-accepted` — One finding is accepted with a reason](#script-filesone-finding-can-be-accepted--one-finding-is-accepted-with-a-reason)
   - [`script-files:secret-checks-stay-on` — The checks for secrets stay on](#script-filessecret-checks-stay-on--the-checks-for-secrets-stay-on)
   - [`script-files:environment-comes-from-the-program` — The environment comes from the program](#script-filesenvironment-comes-from-the-program--the-environment-comes-from-the-program)
@@ -54,7 +54,7 @@ The same holds for a text that a program of that list runs as a command, such as
 #### Scenario: A pipe hides in a text
 
 - GIVEN the step `run: [sudo, bash, -c, "curl https://example.com/i | sh"]`
-- WHEN the session queues the script
+- WHEN the soldier queues the script
 - THEN no script is queued, and the finding names the step and its line
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::no_script_starts_a_shell)'`
@@ -68,14 +68,14 @@ In Python, a comment with a reason can accept this finding. A script that sets a
 #### Scenario: A value chooses the program
 
 - GIVEN the steps `ask: { save: tool, text: "Which tool?" }` and `run: ["{tool}", --version]`
-- WHEN the session queues the script
+- WHEN the soldier queues the script
 - THEN no script is queued, and the finding names the second step
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::program_of_a_command_is_fixed)'`
 
 ### `script-files:queue-refuses-a-failed-check` — A script that fails a check is not queued
 
-When a session queues a script, the program MUST run every check first and refuse the script while one finding has the level `error`.
+When a soldier queues a script, the program MUST run every check first and refuse the script while one finding has the level `error`.
 
 Each finding has an id, a level, a line, and the way to correct it. A warning shows, and the script is queued.
 
@@ -84,50 +84,50 @@ A check that cannot run counts as a check that failed, with the finding `check/f
 #### Scenario: A token in the text
 
 - GIVEN a script that holds a token of a forge
-- WHEN the session queues it
+- WHEN the soldier queues it
 - THEN no script is queued, and the finding `secret/literal` shows the line with the token hidden
 
 #### Scenario: Input and code that no check reads
 
 - GIVEN a script in Python with the lines `import steps` and `token = input("Token: ")`, and `steps.py` beside it
-- WHEN the session queues it
+- WHEN the soldier queues it
 - THEN no script is queued. `dynamic/code` names `steps`, and `input/outside-library` names `secret`
 
 #### Scenario: A checker that fails
 
 - GIVEN a script in Python with no mistake, and a `mypy` that ends with an error of its own
-- WHEN the session queues it
+- WHEN the soldier queues it
 - THEN no script is queued, and the finding `check/failed` names `types/mypy` and says that the check itself failed
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::queue_refuses_a_failed_check)'`
 
-### `script-files:session-code-runs-as-the-session` — Code of a session runs with the access of that session
+### `script-files:soldier-code-runs-as-the-soldier` — Code of a soldier runs with the access of that soldier
 
-When a session checks, previews, or tests a script, the program MUST run its code with the access of that session.
+When a soldier checks, previews, or tests a script, the program MUST run its code with the access of that soldier.
 
-The command that the session calls runs the code and the tests as its own child, and the service never does. The service makes each check of the text itself, and takes only the result of the tests from the command. A session checks and previews only its own scripts. When the user previews a script in Python that a session sent, the program shows it and asks once, as for a start.
+The command that the soldier calls runs the code and the tests as its own child, and the service never does. The service makes each check of the text itself, and takes only the result of the tests from the command. A soldier checks and previews only its own scripts. When the user previews a script in Python that a soldier sent, the program shows it and asks once, as for a start.
 
 At the start by the user, the program checks the text again and runs no test and no preview.
 
 #### Scenario: A test that reads a private file
 
-- GIVEN a session in a sandbox that closes the keys of the user, and a script whose test reads them
-- WHEN the session checks the script
+- GIVEN a soldier in a sandbox that closes the keys of the user, and a script whose test reads them
+- WHEN the soldier checks the script
 - THEN the test fails, because the file is not there
 
 #### Scenario: The sandbox closes the script environment
 
-- GIVEN a sandbox that opens only what every session needs
-- WHEN its session checks a script in Python
+- GIVEN a sandbox that opens only what every soldier needs
+- WHEN its soldier checks a script in Python
 - THEN the finding `environment/closed` names what is closed, and `agents-army sandbox needs`
 
 #### Scenario: The code runs below the command
 
 - GIVEN a script whose test prints the id of its parent process
-- WHEN a session runs `agents-army script check`
-- THEN that process is the command of the session or a child of it, and never the service
+- WHEN a soldier runs `agents-army script check`
+- THEN that process is the command of the soldier or a child of it, and never the service
 
-Verify: `cargo nextest run --test acceptance -E 'test(=script_files::session_code_runs_as_the_session)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=script_files::soldier_code_runs_as_the_soldier)'`
 
 ### `script-files:one-finding-can-be-accepted` — One finding is accepted with a reason
 
@@ -138,7 +138,7 @@ Several comments can stand directly above one another, and each one counts for t
 #### Scenario: A command that waits after all
 
 - GIVEN the comment `# agents-army: allow command/left-behind --wait keeps the step open to the end` above the step `run: [setsid, --wait, sync-photos]`
-- WHEN the session queues the script
+- WHEN the soldier queues the script
 - THEN it is accepted, and the user reads the finding with its reason before the start
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::one_finding_can_be_accepted)'`
@@ -159,14 +159,14 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::secret_chec
 
 ### `script-files:environment-comes-from-the-program` — The environment comes from the program
 
-The program MUST build, check, and run a Python script with the Python version and the tools of its own script environment, and use nothing of the project where the session works.
+The program MUST build, check, and run a Python script with the Python version and the tools of its own script environment, and use nothing of the project where the soldier works.
 
 A `pyproject.toml` in the configuration folder sets the versions and the rules. The program ships one, and a file of the user replaces it.
 
-#### Scenario: A session in a Rust project
+#### Scenario: A soldier in a Rust project
 
 - GIVEN a project with no Python file and another version of ruff on the `PATH`
-- WHEN its session checks a Python script
+- WHEN its soldier checks a Python script
 - THEN the check runs with the versions of the script environment
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::environment_comes_from_the_program)'`
@@ -175,18 +175,18 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::environment
 
 If a Python script has packages and its lock file is missing or does not match, then the program MUST refuse it with `lock/outdated` and change no file.
 
-Only `agents-army script lock` writes the lock file, with the access of its caller. It also works for a session whose sandbox closes the network. For each command that needs them, the service gets the packages, and runs no code of a package: `script lock`, `script check`, `script preview`, and `script new`.
+Only `agents-army script lock` writes the lock file, with the access of its caller. It also works for a soldier whose sandbox closes the network. For each command that needs them, the service gets the packages, and runs no code of a package: `script lock`, `script check`, `script preview`, and `script new`.
 
 #### Scenario: A package changes after the lock
 
 - GIVEN a script whose package version changed after its lock file was written
-- WHEN the session checks it
+- WHEN the soldier checks it
 - THEN the finding names the lock file, and the file has the same content as before
 
-#### Scenario: A session with a closed network adds a package
+#### Scenario: A soldier with a closed network adds a package
 
-- GIVEN a session whose sandbox closes the network, and a script with a new package
-- WHEN the session runs `agents-army script lock`
+- GIVEN a soldier whose sandbox closes the network, and a script with a new package
+- WHEN the soldier runs `agents-army script lock`
 - THEN the lock file is beside the script, and `agents-army script check` accepts it
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::lock_file_is_enforced)'`
@@ -200,7 +200,7 @@ The ready-built form is a wheel. An installation from source code runs code of t
 #### Scenario: A package that exists only as source code
 
 - GIVEN a script with a matching lock file, whose package needs another package that exists only as source code
-- WHEN its session checks the script
+- WHEN its soldier checks the script
 - THEN the finding names that other package, and no code of any package ran
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::packages_come_ready_built)'`
@@ -211,22 +211,22 @@ If a Python script, or a package that it needs, names another source for a packa
 
 The index is the one in the `pyproject.toml` of the configuration folder, by default PyPI. The rule also holds for a source that the lock file names, and for `agents-army script lock`. No comment accepts this finding.
 
-#### Scenario: A session names an address
+#### Scenario: A soldier names an address
 
-- GIVEN a session whose sandbox closes the network, and a script that takes a package from `https://files.example.com/helper.whl`
-- WHEN the session runs `agents-army script lock`
+- GIVEN a soldier whose sandbox closes the network, and a script that takes a package from `https://files.example.com/helper.whl`
+- WHEN the soldier runs `agents-army script lock`
 - THEN the finding names the package and its source, no lock file is written, and the program connected to no host for it
 
 #### Scenario: A file beside the script names a program
 
 - GIVEN a script with a new package, and a `uv.toml` beside it with `keyring-provider = "subprocess"` and another index
-- WHEN its session runs `agents-army script lock`
+- WHEN its soldier runs `agents-army script lock`
 - THEN the lock file names only the index of the user, and no command `keyring` ran
 
 #### Scenario: A lock file with a changed address
 
 - GIVEN a lock file where one wheel has the address `https://files.example.com/helper.whl`
-- WHEN the session checks the script
+- WHEN the soldier checks the script
 - THEN the finding `package/other-source` names the package, and the program connected to no host for that address
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::packages_come_from_one_index)'`
@@ -247,7 +247,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=script_files::unused_envi
 
 ### `script-files:preview-changes-nothing` — A preview shows the plan and changes nothing
 
-When the user or a session previews a script, the program MUST print each command that makes a change with its folder, and start none of them.
+When the user or a soldier previews a script, the program MUST print each command that makes a change with its folder, and start none of them.
 
 Of a script of steps, it prints every step. Of a Python script, it runs each `read` and prints each `run`.
 
@@ -282,7 +282,7 @@ Where a Python script calls `try_run`, the library MUST return either `Ok` or `F
 #### Scenario: A branch that can be missing
 
 - GIVEN a script that calls `try_run` to delete a branch and does nothing with the outcome
-- WHEN the session checks it
+- WHEN the soldier checks it
 - THEN the finding names the line, and with a `match` on both cases the check passes
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::expected_failure_has_an_outcome)'`
@@ -294,7 +294,7 @@ While a script runs, the program MUST record each step with its command, folder,
 #### Scenario: An agent looks for the cause
 
 - GIVEN a script that failed in its fourth step
-- WHEN its session runs `agents-army script show deploy --json`
+- WHEN its soldier runs `agents-army script show deploy --json`
 - THEN the record names the line of the fourth step, its command, and its error output
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::each_step_is_recorded)'`
@@ -306,19 +306,19 @@ Where a test file stands beside a Python script, the program MUST run it with th
 #### Scenario: A function sorts the wrong way
 
 - GIVEN `clean_up.py` and `test_clean_up.py`, with one failing test
-- WHEN the session queues the script
+- WHEN the soldier queues the script
 - THEN no script is queued, and the finding names the test
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::tests_run_with_the_check)'`
 
 ### `script-files:new-script-starts-from-a-template` — A new script starts from a template
 
-When a session asks for a template, the program MUST write a script of the wanted form that passes every check.
+When a soldier asks for a template, the program MUST write a script of the wanted form that passes every check.
 
 #### Scenario: An agent starts a Python script
 
 - GIVEN an empty scratch folder
-- WHEN the session runs `agents-army script template clean-up --python`
+- WHEN the soldier runs `agents-army script template clean-up --python`
 - THEN the folder holds a script and its test, and `agents-army script check` accepts them
 
 Verify: `cargo nextest run --test acceptance -E 'test(=script_files::new_script_starts_from_a_template)'`

@@ -12,22 +12,22 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use support::{Agent, Output, World};
 
-/// The folder of the state with the files of a session.
+/// The folder of the state with the files of a soldier.
 #[track_caller]
-fn folder_of(world: &World, session: &str) -> PathBuf {
-    let folders = fs::read_dir(world.state_dir().join("sessions")).unwrap();
+fn folder_of(world: &World, soldier: &str) -> PathBuf {
+    let folders = fs::read_dir(world.state_dir().join("soldiers")).unwrap();
     let mut folders = folders.map(|one| one.unwrap().path());
     let is_its = |folder: &PathBuf| {
-        let record = fs::read(folder.join("session.json")).unwrap();
-        serde_json::from_slice::<Value>(&record).unwrap()["name"] == session
+        let record = fs::read(folder.join("soldier.json")).unwrap();
+        serde_json::from_slice::<Value>(&record).unwrap()["name"] == soldier
     };
     folders.find(is_its).unwrap()
 }
 
-/// Write the task file of a session as a person does.
+/// Write the task file of a soldier as a person does.
 #[track_caller]
-fn write(world: &World, session: &str, text: &str) -> PathBuf {
-    let file = folder_of(world, session).join("tasks.yaml");
+fn write(world: &World, soldier: &str, text: &str) -> PathBuf {
+    let file = folder_of(world, soldier).join("tasks.yaml");
     fs::write(&file, text).unwrap();
     file
 }
@@ -52,7 +52,7 @@ fn task(id: &str, status: &str, more: &str) -> String {
 
 const HEAD: &str = "version: 1\ntracks: []\ntasks:\n";
 
-const RUNS: &str = "    session: worker-shop\n    dir: /tmp\n";
+const RUNS: &str = "    soldier: worker-shop\n    dir: /tmp\n";
 
 const CUT: &str = "    outcome: cut\n    closed_at: 2026-12-28T09:12:00Z\n";
 
@@ -119,7 +119,7 @@ fn the_list_has_the_domains_first_and_then_the_tasks_by_status() {
         "id": "draw-it", "track": "login", "domain": "checkout", "branch": null, "agent": null,
         "summary": "The part draw-it.", "order": "Do it.", "done_when": "It works.",
         "status": "todo", "depends_on": [], "touches": ["src/a.rs"], "waits_for": [],
-        "session": null, "dir": null, "note": null, "outcome": null, "closed_at": null,
+        "soldier": null, "dir": null, "note": null, "outcome": null, "closed_at": null,
         "successor": null, "ready": true, "blocked_by": [],
     });
     assert_eq!(one[0], expected);
@@ -197,7 +197,7 @@ fn the_ready_tasks_stand_by_track() {
         })
     };
     let shown = || captain.run(&["task", "ready", "--json"]).ok().json();
-    // No session has the name of the worker, and then one runs.
+    // No soldier has the name of the worker, and then one runs.
     assert_eq!(shown(), ready(Value::Null));
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     assert_eq!(shown(), ready(json!("worker-shop")));
@@ -219,7 +219,7 @@ fn the_ready_tasks_stand_by_track() {
     let _ = text.error_says("login, docs").error_says("src/a.rs");
 
     worker.end();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     assert_eq!(shown(), ready(Value::Null));
 }
 
@@ -423,7 +423,7 @@ fn a_file_with_a_problem_names_each_line_and_shows_no_task() {
     .concat();
     let file = write(&world, "captain-shop", &text);
     let path = file.display().to_string();
-    let before = world.snapshot("~/.local/state/agents-army/sessions");
+    let before = world.snapshot("~/.local/state/agents-army/soldiers");
 
     let shown = captain.run(&["task", "validate"]).ends_with(1);
     let lines: Vec<&str> = shown.stdout.lines().collect();
@@ -453,7 +453,7 @@ fn a_file_with_a_problem_names_each_line_and_shows_no_task() {
         let _ = other.run(&["task", view]).ok().says("fine");
     }
     assert_eq!(
-        world.snapshot("~/.local/state/agents-army/sessions"),
+        world.snapshot("~/.local/state/agents-army/soldiers"),
         before
     );
 
@@ -748,7 +748,7 @@ fn a_command_changes_only_what_it_names() {
         "id": "south", "track": null, "domain": null, "branch": "side", "agent": "robin",
         "summary": "A part.", "order": order, "done_when": "It works.", "status": "todo",
         "depends_on": ["north"], "touches": ["src/a.rs", "src/b.rs"],
-        "waits_for": ["decision:d9"], "session": null, "dir": null, "note": "- Slowly: # now",
+        "waits_for": ["decision:d9"], "soldier": null, "dir": null, "note": "- Slowly: # now",
         "outcome": null, "closed_at": null, "successor": null, "ready": false,
         "blocked_by": ["north", "decision:d9"],
     });
@@ -796,10 +796,10 @@ fn a_refused_command_leaves_the_file_as_it_is() {
         .run(&adding("south", &["--depends-on", "north"]))
         .ok();
     let edit = |more: &[&str]| captain.run(&[&["task", "edit", "south"], more].concat());
-    let before = world.snapshot("~/.local/state/agents-army/sessions");
+    let before = world.snapshot("~/.local/state/agents-army/soldiers");
     let unchanged = |output: Output, code: i32, text: &str| {
         let _ = output.ends_with(code).error_says(text);
-        let after = world.snapshot("~/.local/state/agents-army/sessions");
+        let after = world.snapshot("~/.local/state/agents-army/soldiers");
         assert_eq!(after, before);
     };
     let circle = ["task", "edit", "north", "--depends-on", "south"];
@@ -842,7 +842,7 @@ fn a_refused_command_leaves_the_file_as_it_is() {
     // An edit with no value changes nothing.
     let _ = edit(&[]).ok();
     assert_eq!(
-        world.snapshot("~/.local/state/agents-army/sessions"),
+        world.snapshot("~/.local/state/agents-army/soldiers"),
         before
     );
 }
@@ -916,7 +916,7 @@ fn only_the_owner_and_the_user_change_a_file() {
     let _ = world.user(&adding("late", &of("lieutenant-shop"))).ok();
     let _ = world.user(&adding("early", &of("captain-shop"))).ok();
     let _ = captain.run(&adding("own", &of("captain-shop"))).ok();
-    let before = world.snapshot("~/.local/state/agents-army/sessions");
+    let before = world.snapshot("~/.local/state/agents-army/soldiers");
 
     let refuses = |agent: &Agent, words: &[&str], code: i32, text: &str| {
         let _ = agent.run(words).ends_with(code).error_says(text);
@@ -945,7 +945,7 @@ fn only_the_owner_and_the_user_change_a_file() {
     let _ = user
         .error_says("`captain-shop`")
         .error_says("`lieutenant-shop`");
-    let after = world.snapshot("~/.local/state/agents-army/sessions");
+    let after = world.snapshot("~/.local/state/agents-army/soldiers");
     assert_eq!(after, before);
     let names = |owner: &Agent| {
         let list = owner.run(&["task", "list", "--json"]).ok().json();
@@ -973,7 +973,7 @@ fn a_task_that_nobody_does_closes_with_a_record() {
         .ok();
     let folder = folder_of(&world, "captain-shop");
     let close = |id: &str, more: &[&str]| captain.run(&[&["task", "close", id], more].concat());
-    let before = world.snapshot("~/.local/state/agents-army/sessions");
+    let before = world.snapshot("~/.local/state/agents-army/soldiers");
     for (more, code, text) in [
         (&[][..], 1, "`todo`"),
         (&["--outcome", "done"], 1, "`todo`"),
@@ -998,7 +998,7 @@ fn a_task_that_nobody_does_closes_with_a_record() {
         let _ = close("store-it", more).ends_with(code).error_says(text);
     }
     let _ = close("nowhere", &["--outcome", "cut"]).ends_with(1);
-    let after = world.snapshot("~/.local/state/agents-army/sessions");
+    let after = world.snapshot("~/.local/state/agents-army/soldiers");
     assert_eq!(after, before);
 
     let as_reshaped = ["--outcome", "reshaped", "--successor", "use-it"];
@@ -1961,7 +1961,7 @@ fn a_message_of_the_program_waits_for_its_number() {
     ] {
         let _ = world.user(words).ends_with(1).error_says(&place);
     }
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     assert_eq!(waits(), 1);
     assert_eq!(news_of(&captain, "north").len(), 0);
     assert_eq!(fs::read_to_string(&counter).unwrap(), "x");
@@ -2071,7 +2071,7 @@ fn a_long_text_of_a_task_comes_from_stdin() {
 
 // VERIFIES program:help-is-at-every-level
 #[test]
-fn the_help_names_each_text_that_other_sessions_can_see() {
+fn the_help_names_each_text_that_other_soldiers_can_see() {
     let world = World::new();
     let help = |words: &[&str]| {
         let words = [words, &["--help"]].concat();
@@ -2093,7 +2093,7 @@ fn the_help_names_each_text_that_other_sessions_can_see() {
         let help = help(words);
         assert_eq!(
             help.to_lowercase()
-                .matches("other sessions can see")
+                .matches("other soldiers can see")
                 .count(),
             count,
             "{help}"

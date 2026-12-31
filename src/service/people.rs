@@ -8,10 +8,10 @@ use crate::adapters::state::StateError;
 use crate::domain::name::USER;
 use crate::domain::party::{Party, PartyId};
 use crate::domain::process::ProcessId;
-use crate::domain::session::{Session, SessionId, State, Superior};
+use crate::domain::soldier::{Soldier, SoldierId, State, Superior};
 
 pub struct People {
-    pub sessions: Vec<Session>,
+    pub soldiers: Vec<Soldier>,
     pub by_hand: Vec<ByHand>,
 }
 
@@ -31,8 +31,8 @@ pub fn must_be_somebody(
     caller: &Caller,
     pid: Option<u32>,
 ) -> Result<(), NoCaller> {
-    // A call on the socket of a session is one of this session.
-    if matches!(caller, Caller::Session(_)) {
+    // A call on the socket of a soldier is one of this soldier.
+    if matches!(caller, Caller::Soldier(_)) {
         return Ok(());
     }
     let above = pid.map_or_default(processes::above);
@@ -72,9 +72,9 @@ pub struct Receiver<'a> {
 
 impl People {
     pub fn look(service: &Service) -> Result<Self, StateError> {
-        let sessions = started::sessions(service)?;
-        let by_hand = service.by_hand.look(service, &sessions);
-        Ok(Self { sessions, by_hand })
+        let soldiers = started::soldiers(service)?;
+        let by_hand = service.by_hand.look(service, &soldiers);
+        Ok(Self { soldiers, by_hand })
     }
 
     /// Who calls. On the socket of the user, it is the agent around the process of
@@ -86,11 +86,11 @@ impl People {
         caller: &Caller,
         pid: Option<u32>,
     ) -> Result<Party, NoCaller> {
-        let without_an_agent = if let Caller::Session(id) = caller {
-            if let Some(session) = self.present(&PartyId::Session(id.clone())) {
-                return Ok(session);
+        let without_an_agent = if let Caller::Soldier(id) = caller {
+            if let Some(soldier) = self.present(&PartyId::Soldier(id.clone())) {
+                return Ok(soldier);
             }
-            // The session left the records, and its agent can still run.
+            // The soldier left the records, and its agent can still run.
             Err(NoCaller::Unknown)
         } else {
             Ok(Party::user())
@@ -108,9 +108,9 @@ impl People {
             if let Some(agent) = by_hand.find(|agent| agent.id == process.id()) {
                 return Ok(of_an_agent(agent));
             }
-            let mut sessions = self.sessions.iter();
-            if let Some(session) = sessions.find(|one| one.has_the_process(process.id())) {
-                return Ok(of_a_session(session));
+            let mut soldiers = self.soldiers.iter();
+            if let Some(soldier) = soldiers.find(|one| one.has_the_process(process.id())) {
+                return Ok(of_a_soldier(soldier));
             }
         }
         // A known one can stand above the failed look.
@@ -120,11 +120,11 @@ impl People {
         }
     }
 
-    /// The session or the agent with a name.
+    /// The soldier or the agent with a name.
     pub fn find(&self, name: &str) -> Option<Party> {
-        let mut sessions = self.sessions.iter();
-        let session = sessions.find(|one| one.name.as_str() == name);
-        session.map(of_a_session).or_else(|| {
+        let mut soldiers = self.soldiers.iter();
+        let soldier = soldiers.find(|one| one.name.as_str() == name);
+        soldier.map(of_a_soldier).or_else(|| {
             let mut agents = self.by_hand.iter();
             agents
                 .find(|one| one.name.as_str() == name)
@@ -141,9 +141,9 @@ impl People {
     }
 
     pub fn names(&self) -> Vec<String> {
-        let sessions = self.sessions.iter().map(|one| &one.name);
+        let soldiers = self.soldiers.iter().map(|one| &one.name);
         let agents = self.by_hand.iter().map(|one| &one.name);
-        sessions.chain(agents).map(ToString::to_string).collect()
+        soldiers.chain(agents).map(ToString::to_string).collect()
     }
 
     fn present(&self, id: &PartyId) -> Option<Party> {
@@ -151,7 +151,7 @@ impl People {
             PartyId::Program => Some(Party::program()),
             PartyId::User => Some(Party::user()),
             PartyId::Nobody => Some(Party::nobody()),
-            PartyId::Session(_) => self.session(id).map(of_a_session),
+            PartyId::Soldier(_) => self.soldier(id).map(of_a_soldier),
             PartyId::ByHand(process) => {
                 let mut agents = self.by_hand.iter();
                 agents.find(|one| one.id == *process).map(of_an_agent)
@@ -164,25 +164,25 @@ impl People {
         self.present(&party.id).unwrap_or_else(|| party.clone())
     }
 
-    /// The party of a session that is still in the records.
-    pub fn now_of(&self, id: &SessionId) -> Option<Party> {
-        self.present(&PartyId::Session(id.clone()))
+    /// The party of a soldier that is still in the records.
+    pub fn now_of(&self, id: &SoldierId) -> Option<Party> {
+        self.present(&PartyId::Soldier(id.clone()))
     }
 
-    pub fn session(&self, id: &PartyId) -> Option<&Session> {
-        let PartyId::Session(id) = id else {
+    pub fn soldier(&self, id: &PartyId) -> Option<&Soldier> {
+        let PartyId::Soldier(id) = id else {
             return None;
         };
-        self.sessions.iter().find(|session| session.id == *id)
+        self.soldiers.iter().find(|soldier| soldier.id == *id)
     }
 
-    /// The direct superior of a session. An agent of the user stands under the user.
+    /// The direct superior of a soldier. An agent of the user stands under the user.
     pub fn direct_superior(&self, id: &PartyId) -> Option<Party> {
         match id {
             PartyId::ByHand(_) => Some(Party::user()),
-            _ => match &self.session(id)?.superior {
+            _ => match &self.soldier(id)?.superior {
                 Superior::User => Some(Party::user()),
-                Superior::Session(id) => self.present(&PartyId::Session(id.clone())),
+                Superior::Soldier(id) => self.present(&PartyId::Soldier(id.clone())),
             },
         }
     }
@@ -194,14 +194,14 @@ impl People {
     }
 
     pub fn receiver(&self, id: &PartyId) -> Option<Receiver<'_>> {
-        if let Some(session) = self.session(id) {
+        if let Some(soldier) = self.soldier(id) {
             return Some(Receiver {
-                target: Target::Session(session),
-                agent: Some(&session.agent),
-                profile: Some(&session.profile),
-                state: session.state(),
-                conversation: session.conversation.as_deref(),
-                process: session.process,
+                target: Target::Soldier(soldier),
+                agent: Some(&soldier.agent),
+                profile: Some(&soldier.profile),
+                state: soldier.state(),
+                conversation: soldier.conversation.as_deref(),
+                process: soldier.process,
             });
         }
         let PartyId::ByHand(process) = id else {
@@ -219,11 +219,11 @@ impl People {
     }
 }
 
-pub fn of_a_session(session: &Session) -> Party {
+pub fn of_a_soldier(soldier: &Soldier) -> Party {
     Party {
-        id: PartyId::Session(session.id.clone()),
-        name: session.name.to_string(),
-        rank: Some(session.rank),
+        id: PartyId::Soldier(soldier.id.clone()),
+        name: soldier.name.to_string(),
+        rank: Some(soldier.rank),
     }
 }
 
@@ -239,7 +239,7 @@ fn of_an_agent(agent: &ByHand) -> Party {
 mod tests {
     use super::*;
 
-    // VERIFIES chain:caller-is-session-or-user
+    // VERIFIES chain:caller-is-soldier-or-user
     #[test]
     fn only_a_failed_look_with_no_agent_below_it_makes_nobody() {
         let process = |pid, name: &str| Process {

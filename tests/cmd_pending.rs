@@ -1,4 +1,4 @@
-//! The command `pending` of the real binary, with the sessions that are stuck.
+//! The command `pending` of the real binary, with the soldiers that are stuck.
 
 #![allow(clippy::unwrap_used)]
 
@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use support::{Agent, AgentProfile, Project, Wait, World, never_within, wait_for, wait_up_to};
 
-/// The user opens a session with this agent, and it is idle.
+/// The user opens a soldier with this agent, and it is idle.
 fn open(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
     let words = ["open", "worker", "--new", "--name", name, "--agent", agent];
     let _ = world.user_in(dir, &words).ok();
@@ -48,7 +48,7 @@ fn each_reader_gets_its_form() {
     let since = first["since"].as_str().unwrap();
     assert_eq!(since.len(), "2026-12-28T09:12:00Z".len(), "{since}");
     assert_ne!(first["id"], second["id"]);
-    // The oldest item comes first, and a session sees its own ones.
+    // The oldest item comes first, and a soldier sees its own ones.
     assert_eq!(world.pending(), [first.clone(), second.clone()]);
     let own = two.run(&["pending", "--json"]).ok().json();
     assert_eq!(own["items"], Value::from(vec![second]));
@@ -64,7 +64,7 @@ fn each_reader_gets_its_form() {
 
 // VERIFIES questions:reminder-is-short
 #[test]
-fn a_session_sees_the_items_that_its_reminder_counts() {
+fn a_soldier_sees_the_items_that_its_reminder_counts() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("chief", "captain", &shop.dir);
@@ -93,7 +93,7 @@ fn a_session_sees_the_items_that_its_reminder_counts() {
     assert_eq!(world.pending().len(), 3);
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn a_wait_keeps_its_item_until_the_agent_goes_on() {
     let world = World::new();
@@ -113,14 +113,14 @@ fn a_wait_keeps_its_item_until_the_agent_goes_on() {
     });
     let _ = agent.run(&["event", "tool"]).ok();
     assert_eq!(world.pending(), [] as [Value; 0]);
-    assert_eq!(world.session("one")["state"], "working");
+    assert_eq!(world.soldier("one")["state"], "working");
     // The next wait is another item.
     agent.wait_for_the_user(Wait::Permission);
     let next = world.wait_for_item("stuck", Some("one"));
     assert_ne!(next["id"], first["id"]);
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn a_menu_of_a_tool_waits_with_any_text() {
     let world = World::new();
@@ -131,7 +131,7 @@ fn a_menu_of_a_tool_waits_with_any_text() {
     let _ = agent
         .run_with_stdin(&["event", "tool"], &tool("write_file"))
         .ok();
-    assert_eq!(world.session("one")["state"], "working");
+    assert_eq!(world.soldier("one")["state"], "working");
     let _ = agent
         .run_with_stdin(&["event", "tool"], &tool("ask_user"))
         .ok();
@@ -146,13 +146,13 @@ fn a_menu_of_a_tool_waits_with_any_text() {
     }
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn the_end_of_the_agent_ends_its_item() {
     let world = World::new();
     let shop = world.project("shop");
     let agent = world.open("one", "worker", &shop.dir);
-    // Another program of the session goes on after the agent.
+    // Another program of the soldier goes on after the agent.
     let _ = agent
         .run_program(&["sh", "-c", "sleep 60 >/dev/null 2>&1 &"])
         .ok();
@@ -161,21 +161,21 @@ fn the_end_of_the_agent_ends_its_item() {
     let _ = world.wait_for_item("stuck", Some("one"));
     agent.kill();
     wait_for_no_item(&world);
-    assert_eq!(world.session("one")["state"], "ended");
+    assert_eq!(world.soldier("one")["state"], "ended");
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn an_agent_of_the_user_is_stuck_too() {
     let world = World::new();
     let shop = world.project("shop");
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     agent.start_turn("Go on.");
     agent.wait_for_the_user(Wait::Permission);
     let item = world.wait_for_item("stuck", Some(&name));
     assert_eq!(item["title"], format!("permission: {name}"));
-    assert_eq!(world.session(&name)["state"], "stuck");
+    assert_eq!(world.soldier(&name)["state"], "stuck");
     let _ = agent.run(&["event", "tool"]).ok();
     assert_eq!(world.pending(), [] as [Value; 0]);
     agent.wait_for_the_user(Wait::Permission);
@@ -185,7 +185,7 @@ fn an_agent_of_the_user_is_stuck_too() {
 }
 
 /// The user can leave a prompt, and no event tells it.
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn an_agent_tells_that_it_waits_no_more() {
     let world = World::new();
@@ -235,12 +235,12 @@ fn an_agent_tells_that_it_waits_no_more() {
         });
     };
     left(3);
-    assert_eq!(world.session("one")["state"], "working");
-    assert_eq!(world.session("two")["state"], "stuck");
+    assert_eq!(world.soldier("one")["state"], "working");
+    assert_eq!(world.soldier("two")["state"], "stuck");
     tell(["busy", "idle", "idle"]);
     left(1);
     // Without a clear answer, the item stays.
-    assert_eq!(world.pending()[0]["session"], "three");
+    assert_eq!(world.pending()[0]["soldier"], "three");
     let asked = world.read("~/asked");
     assert!(asked.lines().all(|line| line == "agents --json"), "{asked}");
 }
@@ -252,7 +252,7 @@ fn an_event_ends_the_item_about_missing_ones() {
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
     let shop = world.project("shop");
     let agent = open(&world, &shop.dir, "one", "robin");
-    // The name of one session is the start of the name of the other one.
+    // The name of one soldier is the start of the name of the other one.
     let _ = open(&world, &shop.dir, "one-more", "robin");
     agent.start_turn("Go on.");
     agent.end_turn();
@@ -260,7 +260,7 @@ fn an_event_ends_the_item_about_missing_ones() {
     let title = "events: agents-army agent settings robin, and then agents-army restart one";
     assert_eq!(item["title"], title);
     // This item is no wait of the agent for the user.
-    assert_eq!(world.session("one")["state"], "idle");
+    assert_eq!(world.soldier("one")["state"], "idle");
     // Nothing tells that the first turn of the other one is over.
     let time = Duration::from_secs(5);
     never_within(time, "second item", || {
@@ -269,7 +269,7 @@ fn an_event_ends_the_item_about_missing_ones() {
     });
     let _ = agent.run(&["event", "prompt"]).ok();
     assert_eq!(world.pending(), [] as [Value; 0]);
-    assert_eq!(world.session("one")["state"], "working");
+    assert_eq!(world.soldier("one")["state"], "working");
 }
 
 /// The id of the agent is the name of no profile.
@@ -299,7 +299,7 @@ fn the_end_of_a_silent_agent_ends_its_item() {
     let _ = world.wait_for_item("stuck", Some("one"));
     agent.kill();
     wait_for_no_item(&world);
-    assert_eq!(world.session("one")["state"], "ended");
+    assert_eq!(world.soldier("one")["state"], "ended");
 }
 
 // VERIFIES agents:missing-events-are-found
@@ -308,8 +308,8 @@ fn the_end_of_another_program_ends_no_item() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
     let shop = world.project("shop");
-    // It is older than the agent, and holds the variable of the same session.
-    let socket = world.runtime_dir().join("sessions/one/sock");
+    // It is older than the agent, and holds the variable of the same soldier.
+    let socket = world.runtime_dir().join("soldiers/one/sock");
     let mut other = std::process::Command::new("sleep")
         .arg("600")
         .env("AGENTS_ARMY_SOCKET", socket)
@@ -404,9 +404,9 @@ fn a_new_number_is_above_each_item_that_waits() {
         world.open("one", "worker", &shop.dir),
         world.open("two", "worker", &shop.dir),
     );
-    let fails = |agent: &Agent, session: &str, id: &str| {
+    let fails = |agent: &Agent, soldier: &str, id: &str| {
         let _ = agent.run(&["event", "a failure"]).ok();
-        assert_eq!(world.wait_for_item("stuck", Some(session))["id"], id);
+        assert_eq!(world.wait_for_item("stuck", Some(soldier))["id"], id);
     };
     let state = world.state_dir();
     let lower = |number: u8| {
@@ -421,7 +421,7 @@ fn a_new_number_is_above_each_item_that_waits() {
     two.start_turn("Go on.");
     two.wait_for_the_user(Wait::Menu);
     assert_eq!(world.wait_for_item("stuck", Some("two"))["id"], "w2");
-    // And only the record of the session knows the second one.
+    // And only the record of the soldier knows the second one.
     lower(2);
     let three = world.open("three", "worker", &shop.dir);
     fails(&three, "three", "w3");
@@ -443,7 +443,7 @@ fn an_item_waits_for_a_lost_number() {
     agent.start_turn("Go on.");
     agent.wait_for_the_user(Wait::Menu);
     wait_for("the prompt", || {
-        (world.session("one")["state"] == "stuck").then_some(())
+        (world.soldier("one")["state"] == "stuck").then_some(())
     });
     let of_the_letter = || {
         let shown = world.user(&["doctor", "service", "--json"]).json();
@@ -464,7 +464,7 @@ fn an_item_waits_for_a_lost_number() {
     assert_eq!(world.wait_for_item("stuck", Some("one"))["id"], "w9");
 }
 
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn an_agent_by_hand_leaves_no_file_of_an_item() {
     let world = World::new();
@@ -482,12 +482,12 @@ fn an_agent_by_hand_leaves_no_file_of_an_item() {
 
 // VERIFIES agents:missing-events-are-found
 #[test]
-fn an_older_conversation_tells_nothing_about_a_new_session() {
+fn an_older_conversation_tells_nothing_about_a_new_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
     world.long_turns_from_the_start("robin");
-    // An earlier session had the same name, and its first turn is over.
+    // An earlier soldier had the same name, and its first turn is over.
     let scratch = world.state_dir().join("scratch/one");
     let old = format!(
         "{{\"role\": \"user\", \"text\": \"Your folder is `{}`.\"}}\n\
@@ -530,7 +530,7 @@ fn a_failure_of_the_user_without_a_terminal_is_one_item() {
         title.starts_with("failure: agents-army focus two: "),
         "{title}"
     );
-    assert!(title.contains("no session has the name `two`"), "{title}");
+    assert!(title.contains("no soldier has the name `two`"), "{title}");
     assert!(first["id"].as_str().unwrap().starts_with('w'));
     assert_eq!(first["last"], first["since"]);
     let _ = alone(&["focus", "two"]).refused();
@@ -604,7 +604,7 @@ fn a_damaged_list_of_failures_loses_none() {
     world.service.stop();
     let whole = std::fs::read(&file).unwrap();
     let _ = agent.run(&["event", "tool"]).ok();
-    std::fs::write(&own, "of the session\n").unwrap();
+    std::fs::write(&own, "of the soldier\n").unwrap();
     std::fs::write(&file, "[{").unwrap();
     for _ in 0..2 {
         world.start_service();
@@ -628,23 +628,23 @@ fn a_damaged_list_of_failures_loses_none() {
         assert!(shown.iter().any(|title| title.contains("focus robin:")));
         let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         let all = kept["waiting"].as_array().unwrap();
-        let of_the_session = all.iter().find(|one| one["count"] != 1).unwrap();
+        let of_the_soldier = all.iter().find(|one| one["count"] != 1).unwrap();
         // The first one, two that waited in a file, and one in a damaged list.
-        assert_eq!(of_the_session["count"], 4, "{kept}");
+        assert_eq!(of_the_soldier["count"], 4, "{kept}");
         assert!(!own.exists());
         world.service.stop();
     }
 }
 
-/// The list holds the items, and not what the program knows of a session.
-// VERIFIES sessions:list-shows-the-real-state
+/// The list holds the items, and not what the program knows of a soldier.
+// VERIFIES soldiers:list-shows-the-real-state
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
 fn a_damaged_list_of_failures_hides_no_missing_event() {
     let world = World::new();
     let shop = world.project("shop");
     let [one, two] = ["one", "two"].map(|name| world.open(name, "worker", &shop.dir));
-    let states = || ["one", "two"].map(|name| world.session(name)["state"].clone());
+    let states = || ["one", "two"].map(|name| world.soldier(name)["state"].clone());
     let own = world.state_dir().join("scratch/two/failures.log");
     let log = world.state_dir().join("log/service.log");
     let list = world.state_dir().join("failures.json");
@@ -654,7 +654,7 @@ fn a_damaged_list_of_failures_hides_no_missing_event() {
     fs::write(&list, "[{").unwrap();
     let ends = |agent: &Agent| agent.run(&["event", "turn_ended"]).ok();
     let _ = ends(&one);
-    // A sandbox can close the log to its session.
+    // A sandbox can close the log to its soldier.
     let mode = |mode| fs::set_permissions(&log, fs::Permissions::from_mode(mode));
     mode(0o400).unwrap();
     let _ = ends(&two);
@@ -682,7 +682,7 @@ fn a_failure_counts_once(is_damaged: bool, change: impl FnOnce(&Path, &[u8])) {
     let world = World::new();
     let shop = world.project("shop");
     let [one, two] = ["one", "two"].map(|name| world.open(name, "worker", &shop.dir));
-    let states = || ["one", "two"].map(|name| world.session(name)["state"].clone());
+    let states = || ["one", "two"].map(|name| world.soldier(name)["state"].clone());
     let list = world.state_dir().join("failures.json");
     let _ = one.run(&["event", "first"]).ok();
     one.start_turn("Go on.");
@@ -695,7 +695,7 @@ fn a_failure_counts_once(is_damaged: bool, change: impl FnOnce(&Path, &[u8])) {
     let _ = one.run(&["event", "turn_ended"]).ok();
     // This line tells no time, so the file tells it.
     let own = world.state_dir().join("scratch/two/failures.log");
-    fs::write(&own, "of the session\n").unwrap();
+    fs::write(&own, "of the soldier\n").unwrap();
     let before = SystemTime::now() - Duration::from_secs(60);
     let file = File::options().append(true).open(&own).unwrap();
     file.set_modified(before).unwrap();
@@ -723,13 +723,13 @@ fn a_failure_counts_once(is_damaged: bool, change: impl FnOnce(&Path, &[u8])) {
     assert_eq!(states(), ["unknown", "working"]);
 }
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_once_with_the_same_list() {
     a_failure_counts_once(false, |_, _| {});
 }
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_once_after_the_list_moves_away() {
     a_failure_counts_once(false, |list, _| {
@@ -737,7 +737,7 @@ fn a_failure_counts_once_after_the_list_moves_away() {
     });
 }
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_once_after_a_damaged_list_moves_away() {
     a_failure_counts_once(true, |list, _| {
@@ -745,14 +745,14 @@ fn a_failure_counts_once_after_a_damaged_list_moves_away() {
     });
 }
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_once_after_the_repair_of_the_list() {
     a_failure_counts_once(true, |list, whole| fs::write(list, whole).unwrap());
 }
 
 /// Each line stays in its place, so each start reads it again.
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_once_while_the_list_is_damaged() {
     a_failure_counts_once(true, |_, _| {});
@@ -767,7 +767,7 @@ fn a_file_of_a_later_time_gives_its_failure_the_present_one() {
     let _one = world.open("one", "worker", &shop.dir);
     world.service.stop();
     let own = world.state_dir().join("scratch/one/failures.log");
-    fs::write(&own, "of the session\n").unwrap();
+    fs::write(&own, "of the soldier\n").unwrap();
     let later = SystemTime::now() + Duration::from_hours(240);
     let file = File::options().append(true).open(&own).unwrap();
     file.set_modified(later).unwrap();
@@ -784,18 +784,18 @@ fn a_file_of_a_later_time_gives_its_failure_the_present_one() {
 }
 
 /// The clock was ahead at an earlier failure, and it is right again.
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_failure_counts_after_one_of_a_later_time() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "worker", &shop.dir);
-    let state = || world.session("one")["state"].clone();
+    let state = || world.soldier("one")["state"].clone();
     one.start_turn("Go on.");
     world.service.stop();
-    let mut sessions = fs::read_dir(world.state_dir().join("sessions")).unwrap();
-    let record = sessions.next().unwrap().unwrap().path();
-    let record = record.join("session.json");
+    let mut soldiers = fs::read_dir(world.state_dir().join("soldiers")).unwrap();
+    let record = soldiers.next().unwrap().unwrap().path();
+    let record = record.join("soldier.json");
     let mut kept: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
     assert_eq!(kept["last_missed"], Value::Null);
     kept["last_missed"] = "2999-01-01T00:00:00Z".into();
@@ -814,7 +814,7 @@ fn a_failure_counts_after_one_of_a_later_time() {
 }
 
 /// The time of the login shell does not count for each question.
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn a_slow_login_shell_does_not_keep_an_item() {
     let world = World::new();
@@ -850,7 +850,7 @@ fn a_slow_login_shell_does_not_keep_an_item() {
 }
 
 /// Another prompt can open while the agent answers, and the answer is about the first one.
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn a_late_answer_does_not_end_the_next_prompt() {
     let world = World::new();
@@ -893,7 +893,7 @@ fn a_late_answer_does_not_end_the_next_prompt() {
 }
 
 /// The environment of the login shell serves each question until one fails.
-// VERIFIES agents:stuck-session-is-noticed
+// VERIFIES agents:stuck-soldier-is-noticed
 #[test]
 fn the_login_shell_starts_again_only_after_a_failed_question() {
     let world = World::new();

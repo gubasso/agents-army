@@ -1,7 +1,7 @@
-# kitty, through its remote control. Each window that the program opens is a kitty of
+# kitty, through its remote control. Each session that the program opens is a kitty of
 # its own, with a socket in the folder `$XDG_RUNTIME_DIR/kitty/`.
 #
-# The program also finds the windows of your own kitty when it listens there. Make the
+# The program also finds the sessions of your own kitty when it listens there. Make the
 # folder before kitty starts, and write these two lines into kitty.conf:
 #
 #   allow_remote_control socket-only

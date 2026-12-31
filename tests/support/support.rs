@@ -7,9 +7,9 @@
 //! the same tests run against another program through `AGENTS_ARMY_BIN`.
 //!
 //! ```ignore
-//! // VERIFIES sessions:scratch-belongs-to-the-session
+//! // VERIFIES soldiers:scratch-belongs-to-the-soldier
 //! #[test]
-//! fn scratch_belongs_to_the_session() {
+//! fn scratch_belongs_to_the_soldier() {
 //!     let world = World::new();
 //!     let shop = world.project("shop");
 //!     let worker = world.open("worker-shop", "worker", &shop.dir);
@@ -50,7 +50,7 @@
 //! # Each mechanic with one example
 //!
 //! A command of the user, with and without a terminal. With no terminal, a
-//! session opens in a tab of `lark`:
+//! soldier opens in a tab of `lark`:
 //!
 //! ```ignore
 //! let _ = world.user_in(&shop.dir, &["open"]).ok().says("captain-shop");
@@ -89,8 +89,8 @@
 //! assert_eq!(world.snapshot("~"), before);
 //! ```
 //!
-//! A session that the user opens, and one that a session opens. Both calls end
-//! when the session is idle:
+//! A soldier that the user opens, and one that a soldier opens. Both calls end
+//! when the soldier is idle:
 //!
 //! ```ignore
 //! let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -120,7 +120,7 @@
 //! The summary of a shortened context has this author too, and the profile names
 //! the field that marks it in `conversation.skip`.
 //!
-//! After a restart, a session has another process, so take its agent again with
+//! After a restart, a soldier has another process, so take its agent again with
 //! [`World::agent`]. `context`, `messages`, and `rules` show what an agent knows,
 //! and `argv`, `env`, and `dir` how it started. `kill`, `end`, and `compact` do
 //! what their names say.
@@ -151,11 +151,11 @@
 //! ```ignore
 //! let tab = world.in_lark(&shop.dir, &["claude"]);
 //! let agent = world.agent_on(tab.main());
-//! let name = world.unknown_session(&shop.dir);
+//! let name = world.unknown_soldier(&shop.dir);
 //! let other = world.agent_on(&world.in_terminal(&["claude"]));
 //! ```
 //!
-//! The windows, the tabs, and the desktops. The program uses `roost` only with
+//! The sessions, the tabs, and the desktops. The program uses `roost` only with
 //! `places.desktop = "roost"`. Its desktops are `1` to `9`, and the user starts in
 //! a browser on `1`:
 //!
@@ -199,12 +199,12 @@
 //! ```
 //!
 //! [`World::editor`] never gives an editor that got no file, such as the one in
-//! the first tab of a window. [`World::empty_editor`] gives that one.
+//! the first tab of a session. [`World::empty_editor`] gives that one.
 //!
 //! What the program shows:
 //!
 //! ```ignore
-//! world.wait_for_session("worker-login", "state", "idle");
+//! world.wait_for_soldier("worker-login", "state", "idle");
 //! let item = world.wait_for_item("decision", Some("worker-login"));
 //! ```
 //!

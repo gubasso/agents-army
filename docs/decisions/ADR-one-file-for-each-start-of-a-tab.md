@@ -2,13 +2,13 @@
 
 ## Context and Problem Statement
 
-The request to a terminal held the arguments of the agent. With kitty, a private file carried the start of a tab, and the command that takes it deleted each file that its path named. A session can call this command.
+The request to a terminal held the arguments of the agent. With kitty, a private file carried the start of a tab, and the command that takes it deleted each file that its path named. A soldier can call this command.
 
 ## Considered Options
 
-- the service writes one file for the tab of a session, with each terminal, and the command in the tab takes only a prepared file — chosen.
+- the service writes one file for the tab of a soldier, with each terminal, and the command in the tab takes only a prepared file — chosen.
 - keep the file for kitty only — rejected: each other terminal still gets the arguments.
-- let the tab ask the service — rejected: a first tab belongs to no session.
+- let the tab ask the service — rejected: a first tab belongs to no soldier.
 - lock the file while a tab reads it — rejected: the removal of a name works for one caller, so it already picks the winner.
 
 ## Decision Outcome
@@ -17,7 +17,7 @@ Chosen option: one file for each start — the tab runs `agents-army adapter sta
 
 The agent also gets each variable of the tab that the file does not name, because a terminal adds what describes it. kitty starts a program with its own environment, so its adapter adds `--in-kitty`. Then only the names of the earlier decision come from the tab.
 
-Enforced by `service:session-has-a-fixed-list`, `service:state-is-private`, and `sessions:environment-is-clean`.
+Enforced by `service:soldier-has-a-fixed-list`, `service:state-is-private`, and `soldiers:environment-is-clean`.
 
 ## Consequences
 

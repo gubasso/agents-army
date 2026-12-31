@@ -13,13 +13,13 @@
 
 ## Purpose
 
-What a session needs when its agent runs inside a tool that limits what it can reach. The command of an agent can start any such tool, by `SPEC-agents.md`, and the program builds none and prefers none. The service that a session talks to belongs to `SPEC-service.md`. The needs and the commands are in [the interface contract](./SPEC-sandbox/interface-contract.md).
+What a soldier needs when its agent runs inside a tool that limits what it can reach. The command of an agent can start any such tool, by `SPEC-agents.md`, and the program builds none and prefers none. The service that a soldier talks to belongs to `SPEC-service.md`. The needs and the commands are in [the interface contract](./SPEC-sandbox/interface-contract.md).
 
 ## Requirements
 
 ### `sandbox:commands-work-the-same-inside` — The commands are the same inside and outside
 
-While a session runs inside a sandbox, the program MUST give each command of a session the same result as outside one, when the sandbox opens the needs of that command.
+While a soldier runs inside a sandbox, the program MUST give each command of a soldier the same result as outside one, when the sandbox opens the needs of that command.
 
 A file or a worktree that the sandbox closes stays closed for the command, by `service:file-is-read-as-the-caller` and `handoff:state-is-recorded`.
 
@@ -45,9 +45,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::commands_work_th
 
 ### `sandbox:needs-are-few-and-printed` — The program states what a sandbox must open
 
-When a caller asks for the needs, the program MUST print each folder, socket, and variable that a session needs, with its reason and whether it needs writing.
+When a caller asks for the needs, the program MUST print each folder, socket, and variable that a soldier needs, with its reason and whether it needs writing.
 
-A session needs the folder of its own socket, its own scratch folder, and the program itself. A session that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. A session whose agent gets a plugin of the program also needs the folder of that plugin, for reading only, so that no session can change it. The same holds for the folder with the files of the rules, where the agent takes its rules from a file. The commands of the program need no `uv`, no network, and no other part of the state. What the agent itself needs, such as the network to its model, belongs to the agent.
+A soldier needs the folder of its own socket, its own scratch folder, and the program itself. A soldier that writes scripts in Python also needs the folder of the script environment, for reading only, which the output marks as `for scripts in Python`. A soldier whose agent gets a plugin of the program also needs the folder of that plugin, for reading only, so that no soldier can change it. The same holds for the folder with the files of the rules, where the agent takes its rules from a file. The commands of the program need no `uv`, no network, and no other part of the state. What the agent itself needs, such as the network to its model, belongs to the agent.
 
 #### Scenario: A user puts an agent into a tool
 
@@ -59,9 +59,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::needs_are_few_an
 
 ### `sandbox:folders-exist-before-the-start` — The folders exist before the agent starts
 
-Before the program starts the command of an agent, it MUST create the folder of the socket and the scratch folder of that session, and set the variables that name them.
+Before the program starts the command of an agent, it MUST create the folder of the socket and the scratch folder of that soldier, and set the variables that name them.
 
-Both folders stay the same folders until the session ends, also when the service ends and starts again. A tool that opened them at the start then shows the new socket too.
+Both folders stay the same folders until the soldier ends, also when the service ends and starts again. A tool that opened them at the start then shows the new socket too.
 
 #### Scenario: A tool that refuses a missing folder
 
@@ -79,25 +79,25 @@ Verify: `cargo nextest run --test acceptance -E 'test(=sandbox::folders_exist_be
 
 ### `sandbox:sandbox-is-checked-from-inside` — A check from the inside names what is closed
 
-When a session runs `agents-army doctor sandbox`, the program MUST try each need, and name each one that does not work.
+When a soldier runs `agents-army doctor sandbox`, the program MUST try each need, and name each one that does not work.
 
-It also names each part of the state and each socket of the program that is open and that no session needs, as a note and no failure. When the state is open for writing and the socket of the user is open too, the program says in one note that it found no limit for this session, and names these two open parts. It does not say that no sandbox exists, because it cannot know that. The check runs for a session when `AGENTS_ARMY_SOCKET` is set, also when that socket does not answer.
+It also names each part of the state and each socket of the program that is open and that no soldier needs, as a note and no failure. When the state is open for writing and the socket of the user is open too, the program says in one note that it found no limit for this soldier, and names these two open parts. It does not say that no sandbox exists, because it cannot know that. The check runs for a soldier when `AGENTS_ARMY_SOCKET` is set, also when that socket does not answer.
 
 #### Scenario: The socket is closed
 
 - GIVEN a sandbox that does not open the folder of the socket
-- WHEN the session inside runs the check
-- THEN the output names the folder, and says that no command of a session works without it
+- WHEN the soldier inside runs the check
+- THEN the output names the folder, and says that no command of a soldier works without it
 
 #### Scenario: The sandbox opens too much
 
 - GIVEN a sandbox that opens the needs, and the socket of the user
-- WHEN the session inside runs the check
+- WHEN the soldier inside runs the check
 - THEN a note names that socket, and the check ends with 0
 
 #### Scenario: Nothing is closed
 
-- GIVEN a session that can write the state and reach the socket of the user
+- GIVEN a soldier that can write the state and reach the socket of the user
 - WHEN it runs the check
 - THEN one note says that the check found no limit and names both, and the check ends with 0
 

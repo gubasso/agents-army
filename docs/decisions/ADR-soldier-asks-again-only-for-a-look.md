@@ -1,8 +1,8 @@
-# A session asks again only for a look
+# A soldier asks again only for a look
 
 ## Context and Problem Statement
 
-The command of a session waits up to ten seconds for a service that starts again. The service can also end after it took a request and before its answer arrived. The command then does not know whether the work was done.
+The command of a soldier waits up to ten seconds for a service that starts again. The service can also end after it took a request and before its answer arrived. The command then does not know whether the work was done.
 
 ## Considered Options
 
@@ -12,7 +12,7 @@ The command of a session waits up to ten seconds for a service that starts again
 
 ## Decision Outcome
 
-Chosen option: a second try only where it does no work twice. An agent whose socket is closed while the one of the user is open asks there at once. It outlived its session, because the service opens the socket of the user last. The user gets each error at once.
+Chosen option: a second try only where it does no work twice. An agent whose socket is closed while the one of the user is open asks there at once. It outlived its soldier, because the service opens the socket of the user last. The user gets each error at once.
 
 Enforced by `service:failure-loses-nothing` and `service:missing-service-is-named`.
 

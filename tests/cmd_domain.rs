@@ -32,7 +32,7 @@ fn a_domain_changes_and_goes_away_when_nothing_names_it() {
     let words = ["track", "add", "words", "--summary", "The words."];
     let more = ["--dir", "/tmp", "--domain", "search"];
     let _ = captain.run(&[&words[..], &more].concat()).ok();
-    let before = world.snapshot("~/.local/state/agents-army/sessions");
+    let before = world.snapshot("~/.local/state/agents-army/soldiers");
     for (words, code, text) in [
         (&["domain", "remove", "search"][..], 1, "`words`"),
         (&["domain", "remove", "search1"], 1, "`search`"),
@@ -50,7 +50,7 @@ fn a_domain_changes_and_goes_away_when_nothing_names_it() {
     ] {
         let _ = captain.run(words).ends_with(code).error_says(text);
     }
-    let after = world.snapshot("~/.local/state/agents-army/sessions");
+    let after = world.snapshot("~/.local/state/agents-army/soldiers");
     assert_eq!(after, before);
     let _ = captain.run(&["domain", "edit", "mail"]).ok();
 

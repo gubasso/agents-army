@@ -1,4 +1,4 @@
-//! The start of one kitty process for one window.
+//! The start of one kitty process for one session.
 
 use std::fs::File;
 use std::io::{Read as _, Seek as _};
@@ -22,8 +22,8 @@ use crate::adapters::{files, process};
 const TO_START: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(20);
 
-/// The variables of a session. A tab that the user opens beside it belongs to none.
-const OF_A_SESSION: &str = "AGENTS_ARMY_";
+/// The variables of a soldier. A tab that the user opens beside it belongs to none.
+const OF_A_SOLDIER: &str = "AGENTS_ARMY_";
 
 /// The variables that lead to the desktop and to the sockets.
 const OF_THE_DESKTOP: [&str; 4] = [
@@ -76,7 +76,7 @@ impl Program {
         files::create_folder(&folder).map_err(failed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |time| time.as_millis());
-        // No other window ever has this name, also after its end. The address of a socket
+        // No other session ever has this name, also after its end. The address of a socket
         // has room for about a hundred bytes.
         let name = format!("agents-army-{:x}-{now:x}", std::process::id());
         let socket = folder.join(&name);
@@ -84,7 +84,7 @@ impl Program {
         address.push(&socket);
         let errors = tempfile::tempfile_in(&folder).map_err(failed)?;
         let env = input.env.iter();
-        let env = env.filter(|(name, _)| !name.starts_with(OF_A_SESSION));
+        let env = env.filter(|(name, _)| !name.starts_with(OF_A_SOLDIER));
         let here = OF_THE_DESKTOP.map(|name| Some((name, std::env::var_os(name)?)));
         let child = Command::new(kitty)
             // The startup session of the user has tabs of its own.

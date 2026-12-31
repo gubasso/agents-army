@@ -4,7 +4,7 @@ use super::focus::{self, Target};
 use super::items::{NewVersion, must_have_git};
 use super::messages::{Messages, caller_of, note};
 use super::people::People;
-use super::sessions::{failed, unknown};
+use super::soldiers::{failed, unknown};
 use super::tasks::{self, Drawn, NotDrawn};
 use super::{Caller, Service};
 use crate::adapters::clock;
@@ -18,7 +18,7 @@ use crate::domain::question::{
     Action, AdoptedAgent, Content, NoQuestion, Note, Question, Verb, WantedAction,
 };
 use crate::domain::rank::Rank;
-use crate::domain::session::Session;
+use crate::domain::soldier::Soldier;
 use crate::domain::text::{in_a_shell, visible};
 use crate::protocol::{Answer, Answered, Asked, Exit, Failure, Reply, Sent};
 
@@ -39,17 +39,17 @@ pub async fn ask(
     let people = People::look(service).map_err(|error| failed(NOT_ASKED, &error))?;
     let asker = caller_of(service, &people, caller, pid, NOT_ASKED)?;
     if asker.id == PartyId::User {
-        let why = "only a session asks, because the answer goes to it";
+        let why = "only a soldier asks, because the answer goes to it";
         return Err(Failure::new(
             Exit::Failed,
-            "questions/no-session",
+            "questions/no-soldier",
             NOT_ASKED,
             why,
         ));
     }
     if asker.rank.is_none() {
         let name = &asker.name;
-        let why = format!("`{name}` has no rank, and only a session with a rank asks");
+        let why = format!("`{name}` has no rank, and only a soldier with a rank asks");
         let failure = Failure::new(Exit::Failed, "questions/no-rank", NOT_ASKED, why);
         return Err(failure.next(format!(
             "Ask the user to run `agents-army adopt {name}`, which gives it a rank."
@@ -131,8 +131,8 @@ fn wrong(content: &Content, error: &NoQuestion) -> Failure {
     .next(next)
 }
 
-/// The action with the sessions that its names mean now, and the name of each other
-/// session that has or had the conversation of an adoption.
+/// The action with the soldiers that its names mean now, and the name of each other
+/// soldier that has or had the conversation of an adoption.
 fn action_of(
     service: &Service,
     people: &People,
@@ -142,28 +142,28 @@ fn action_of(
         let found = people.find(name);
         found.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))
     };
-    let session = find(&wanted.session)?;
+    let soldier = find(&wanted.soldier)?;
     let superior = match &wanted.superior {
         Some(name) => match people.find_with_the_user(name) {
             Some(superior) => superior,
             None => find(name)?,
         },
-        // A superior that is gone leaves the session to the user.
+        // A superior that is gone leaves the soldier to the user.
         None => people
-            .direct_superior(&session.id)
+            .direct_superior(&soldier.id)
             .unwrap_or_else(Party::user),
     };
     // Outside the chain, a promotion does the same as an adoption.
-    let is_outside = matches!(session.id, PartyId::ByHand(_));
+    let is_outside = matches!(soldier.id, PartyId::ByHand(_));
     let (agent, others) = match wanted.verb {
-        Verb::Adopt => adopted(service, people, &session, wanted.agent.as_deref())?,
+        Verb::Adopt => adopted(service, people, &soldier, wanted.agent.as_deref())?,
         Verb::Promote if is_outside => {
-            let adopted = adopted(service, people, &session, None);
+            let adopted = adopted(service, people, &soldier, None);
             adopted.map_err(|failure| match failure.code.as_ref() {
                 NO_CHOICE => failure.next(format!(
                     "Ask for an adoption, and give one of these ids: `adopt {} <rank> <superior> \
                      <agent>`.",
-                    session.name
+                    soldier.name
                 )),
                 _ => failure,
             })?
@@ -173,23 +173,23 @@ fn action_of(
     let action = Action {
         agent,
         verb: wanted.verb,
-        session,
+        soldier,
         rank: wanted.rank,
         superior,
     };
     Ok((action, others))
 }
 
-/// The agent that an adoption of this session starts. The program takes one by
+/// The agent that an adoption of this soldier starts. The program takes one by
 /// itself only where no other one is possible.
 fn adopted(
     service: &Service,
     people: &People,
-    session: &Party,
+    soldier: &Party,
     wanted: Option<&str>,
 ) -> Result<(Option<AdoptedAgent>, Vec<Holder>), Failure> {
-    let name = &session.name;
-    let receiver = people.receiver(&session.id);
+    let name = &soldier.name;
+    let receiver = people.receiver(&soldier.id);
     let target = receiver.map(|receiver| receiver.target);
     let target = target.ok_or_else(|| unknown(name, &people.names(), NOT_ASKED))?;
     let configuration = focus::configuration_of(service, target)?;
@@ -200,7 +200,7 @@ fn adopted(
         refused(Exit::Configuration, "agents/mistake", why).next("Run `agents-army doctor config`.")
     })?;
     let (choices, profiles, dir) = match target {
-        Target::Session(own) => {
+        Target::Soldier(own) => {
             let own_one = enabled.iter().filter(|one| one.id == own.agent);
             (own_one.collect(), vec![own.profile.clone()], &own.dir)
         }
@@ -243,26 +243,26 @@ fn adopted(
     Err(failure.next("Give one of these ids as the last word of the action."))
 }
 
-/// Each other session or agent that has or had the conversation of this one.
+/// Each other soldier or agent that has or had the conversation of this one.
 fn others_of(service: &Service, people: &People, target: Target<'_>, profile: &str) -> Vec<Holder> {
     let conversation = match target {
-        Target::Session(own) => own.conversation.clone(),
+        Target::Soldier(own) => own.conversation.clone(),
         Target::ByHand(own) => service.owners_by_hand.present(own.id, profile),
     };
     let Some(conversation) = conversation else {
         return Vec::new();
     };
-    let is_the_target = |one: &Session| matches!(target, Target::Session(own) if own.id == one.id);
-    let had = |one: &&Session| !is_the_target(one) && one.conversations.contains(&conversation);
-    let sessions = people.sessions.iter().filter(had);
-    let sessions = sessions.map(|one| Holder::Named(one.name.to_string()));
+    let is_the_target = |one: &Soldier| matches!(target, Target::Soldier(own) if own.id == one.id);
+    let had = |one: &&Soldier| !is_the_target(one) && one.conversations.contains(&conversation);
+    let soldiers = people.soldiers.iter().filter(had);
+    let soldiers = soldiers.map(|one| Holder::Named(one.name.to_string()));
     let own = match target {
-        Target::Session(_) => None,
+        Target::Soldier(_) => None,
         Target::ByHand(own) => Some(own.id),
     };
     let counts = |one: &Owner| one.had(&conversation);
     let by_hand = service.by_hand.holders(service, own, counts);
-    let mut others: Vec<_> = sessions
+    let mut others: Vec<_> = soldiers
         .chain(by_hand.into_iter().map(|one| one.0))
         .collect();
     // The agents that ended have no names, so one of them stands for each.
@@ -300,8 +300,8 @@ fn keep_with(
     match message {
         Some(message) => service
             .messages
-            .send_with(&service.sessions, message, changes)?,
-        None => service.sessions.commit(&changes)?,
+            .send_with(&service.soldiers, message, changes)?,
+        None => service.soldiers.commit(&changes)?,
     }
     service.questions.set(question.number, question);
     service.items.take(drawn);
@@ -334,7 +334,7 @@ pub async fn answer(
             let why = "only the user answers a question";
             return Err(
                 Failure::new(Exit::Failed, "service/only-the-user", NOT_ANSWERED, why)
-                    .next("Wait for the answer. It comes to the session that asked."),
+                    .next("Wait for the answer. It comes to the soldier that asked."),
             );
         }
         Ok((people, user, find(service, id, NOT_ANSWERED)?))

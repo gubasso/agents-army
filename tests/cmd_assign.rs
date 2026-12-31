@@ -99,7 +99,7 @@ fn an_aide_that_does_not_run_keeps_the_question_for_its_next_start() {
     let _ = captain.run(&["assign", &id, "aide-chief-one"]).ok();
     let _ = first.wait_for_message("Which way?");
     second.end();
-    world.wait_for_session("aide-chief-two", "state", "ended");
+    world.wait_for_soldier("aide-chief-two", "state", "ended");
     let _ = first
         .run(&["assign", &id, "aide-chief-two"])
         .ok()
@@ -150,7 +150,7 @@ fn a_refused_question_for_an_aide_needs_no_number_of_a_message() {
             &captain,
             &open,
             "aide-captain-shop-three",
-            "no session has the name",
+            "no soldier has the name",
         ),
         (&captain, &open, "worker-shop", "is no aide"),
         (&captain, &ended, "aide-captain-shop-two", "answered"),

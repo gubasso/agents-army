@@ -25,8 +25,8 @@ pub enum Role {
     Systemctl,
     SystemdRun,
     Terminal,
-    /// The program behind one window, where each window has a program of its own.
-    Window,
+    /// The program behind one session, where each session has a program of its own.
+    Session,
 }
 
 /// How a program was started.

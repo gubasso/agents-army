@@ -36,7 +36,7 @@ fn task_status(owner: &Agent, id: &str) -> String {
     task["task"]["status"].as_str().unwrap().to_owned()
 }
 
-/// The folder of the socket and the scratch folder of a session.
+/// The folder of the socket and the scratch folder of a soldier.
 fn folders_of(agent: &Agent) -> (PathBuf, PathBuf) {
     let socket = PathBuf::from(agent.env("AGENTS_ARMY_SOCKET").unwrap());
     let scratch = PathBuf::from(agent.env("AGENTS_ARMY_SCRATCH").unwrap());
@@ -50,7 +50,7 @@ fn commands_work_the_same_inside() {
     world.install_command_that_ends("tell", 0);
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    // Only the two folders of the session and the program are open.
+    // Only the two folders of the soldier and the program are open.
     let close = format!("--close={}", world.path("~/.config/agents-army").display());
     world.install_cage(&["--no-network", &close]);
 
@@ -81,7 +81,7 @@ fn commands_work_the_same_inside() {
     assert_eq!(results[0], results[1]);
 }
 
-/// The results of commands of a session, without what belongs to this session:
+/// The results of commands of a soldier, without what belongs to this soldier:
 /// its name, its ids, and its times.
 #[track_caller]
 fn each_command(worker: &Agent, task: &str) -> Vec<String> {
@@ -112,16 +112,16 @@ fn each_command(worker: &Agent, task: &str) -> Vec<String> {
         }
         let values: Vec<String> = fields.iter().map(|one| value[*one].to_string()).collect();
         let values = values.join(" ").replace(task, "<task>");
-        // The two sessions differ in the command of their agent.
+        // The two soldiers differ in the command of their agent.
         values.replace("\"caged\"", "\"claude\"")
     };
-    let of_a_session = ["name", "rank", "superior", "task", "agent", "dir"];
+    let of_a_soldier = ["name", "rank", "superior", "task", "agent", "dir"];
     let own = worker.run(&["whoami", "--json"]).ok().json();
-    results.push(shown(&own["session"], &of_a_session));
+    results.push(shown(&own["soldier"], &of_a_soldier));
     let list = worker.run(&["list", "--json"]).ok().json();
-    let mut sessions = list["sessions"].as_array().unwrap().iter();
-    let entry = sessions.find(|session| session["name"] == own["session"]["name"]);
-    results.push(shown(entry.unwrap(), &of_a_session));
+    let mut soldiers = list["soldiers"].as_array().unwrap().iter();
+    let entry = soldiers.find(|soldier| soldier["name"] == own["soldier"]["name"]);
+    results.push(shown(entry.unwrap(), &of_a_soldier));
     let own = worker.run(&["script", "show", task, "--json"]).ok().json();
     results.push(shown(&own, &["slug", "state", "exit_code", "reason"]));
     let handoffs = worker.run(&["handoff", "list", "--json"]).ok().json();
@@ -228,7 +228,7 @@ fn needs_are_few_and_printed() {
     }
 }
 
-/// A session reads its plugin in the state of the program, and changes nothing.
+/// A soldier reads its plugin in the state of the program, and changes nothing.
 #[track_caller]
 fn is_a_folder_to_read(world: &World, need: &Value) {
     let path = Path::new(need["value"].as_str().unwrap());
@@ -326,7 +326,7 @@ fn folders_exist_before_the_start() {
     let other = world.open("worker-other", "worker", &shop.dir);
     assert_ne!(fits(&other), first);
 
-    // The scratch folder of a retired session is gone, and comes back.
+    // The scratch folder of a retired soldier is gone, and comes back.
     let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
     let _ = world.user(&["resume", "worker-shop"]).ok();
     let _ = fits(&world.agent("worker-shop"));
@@ -412,7 +412,7 @@ fn sandbox_is_checked_from_inside() {
     assert!(output.stdout.contains(&socket_dir), "{output}");
     assert!(said(&output) && !said(&good), "{output}");
 
-    // Each other need that is closed, or that the session cannot write.
+    // Each other need that is closed, or that the soldier cannot write.
     let names = |output: &Output, name: &str| {
         let mut lines = output.stdout.lines();
         let new = lines.any(|line| line.contains(name) && !good.stdout.contains(line));
@@ -423,7 +423,7 @@ fn sandbox_is_checked_from_inside() {
     let options = [&without(&[&own])[..], &[&read_only]].concat();
     names(&check(&options, &[]).refused(), &scratch);
     names(&check(&without(&[&environment]), &[]).ok(), &python);
-    // This variable is no need, so a session without it lacks nothing.
+    // This variable is no need, so a soldier without it lacks nothing.
     let words = ["env", "-u", "AGENTS_ARMY_SCRATCH"];
     let _ = check(&right, &words).ok();
 
@@ -448,7 +448,7 @@ fn sandbox_is_checked_from_inside() {
     assert!(holds(&open[0], &state), "{free}");
     assert!(checks.iter().all(|check| check["result"] != "failed"));
 
-    // Outside a session, nothing can be tried from the inside.
+    // Outside a soldier, nothing can be tried from the inside.
     let outside = world.user(&["doctor", "sandbox", "--json"]).ok().json();
     let checks = outside["checks"].as_array().unwrap();
     let skipped = checks.iter().any(|check| check["result"] == "skipped");
@@ -527,7 +527,7 @@ fn waits_unseen(world: &World) -> (Agent, Agent, i32) {
     let captain = world.agent("captain-shop");
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let _ = captain.wait_until_idle();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     // The command of the last turn takes the place of each earlier one.
     let wait = wait_for("one command that waits", || {
         let ended = world.caged_waits().len();
@@ -583,10 +583,10 @@ fn a_hidden_command_ends_with_its_agent() {
     let earlier = Pid::from_raw(wait).unwrap();
     kill_process(earlier, Signal::STOP).unwrap();
     world.start_service();
-    world.wait_for_session("captain-shop", "state", "ended");
+    world.wait_for_soldier("captain-shop", "state", "ended");
     let _ = world.user(&["resume", "captain-shop"]).ok();
     let next = world.agent("captain-shop");
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let of_the_next = || {
         let mut all = waits();
         all.retain(|pid| *pid != wait);

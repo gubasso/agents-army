@@ -20,7 +20,7 @@ The same holds for the id of an entry. The list shows it where exactly one entry
 
 This replaces the choice of `ADR-list-orders-the-profiles-of-a-process`, and the last step of `ADR-command-line-names-a-running-agent`, where one of several profiles wins.
 
-Enforced by `agents:profile-adds-an-agent` and `sessions:list-shows-the-real-state`.
+Enforced by `agents:profile-adds-an-agent` and `soldiers:list-shows-the-real-state`.
 
 ## Consequences
 

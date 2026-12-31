@@ -11,7 +11,7 @@ use crate::adapters::state::{Change, StateError};
 use crate::config::{nearest, place};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::question::WaitingTask;
-use crate::domain::session::SessionId;
+use crate::domain::soldier::SoldierId;
 use crate::domain::task::change::{Changed, NoChange, TaskChange, TaskFields};
 use crate::domain::task::history::{History, StatusChange};
 use crate::domain::task::problem::List;
@@ -23,7 +23,7 @@ use crate::protocol::{Answer, Exit, Failure, FileProblem, Reply};
 use crate::service::messages::caller_of;
 use crate::service::people::People;
 use crate::service::records;
-use crate::service::sessions::failed;
+use crate::service::soldiers::failed;
 use crate::service::{Caller, Service};
 
 const NOT_CHANGED: &str = "The task file was not changed.";
@@ -59,7 +59,7 @@ pub struct Drawn {
     pub gone: Vec<FileProblem>,
 }
 
-/// Change the file of the caller, or for the user the one of the session that they
+/// Change the file of the caller, or for the user the one of the soldier that they
 /// name.
 pub fn change(
     service: &Service,
@@ -93,7 +93,7 @@ pub fn change(
             let change = service.questions.change(question.number, question);
             changes.extend(change.map_err(not_kept)?);
         }
-        let done = service.sessions.commit(&changes);
+        let done = service.soldiers.commit(&changes);
         if done.is_ok() {
             for question in settled {
                 service.questions.set(question.number, question);
@@ -160,7 +160,7 @@ pub fn wait_for(
     };
     let writer = Writer {
         is_question: true,
-        owner: (asker.id != PartyId::Session(owner.id.clone())).then(|| owner.name.as_str()),
+        owner: (asker.id != PartyId::Soldier(owner.id.clone())).then(|| owner.name.as_str()),
         ..Writer::of(asker)
     };
     let drawn = draw_up(service, &owner.id, wanted, writer)?;
@@ -178,7 +178,7 @@ struct Writer<'a> {
     name: &'a str,
     /// Whether a question makes the task wait. The user can always answer one.
     is_question: bool,
-    /// The owner, where the writer is a session that cannot change the file itself.
+    /// The owner, where the writer is a soldier that cannot change the file itself.
     owner: Option<&'a str>,
 }
 
@@ -195,7 +195,7 @@ impl<'a> Writer<'a> {
 /// Bring a change into the file of an owner.
 fn draw_up(
     service: &Service,
-    owner: &SessionId,
+    owner: &SoldierId,
     wanted: impl FnOnce(&TaskFile) -> TaskChange,
     writer: Writer<'_>,
 ) -> Result<Drawn, NotDrawn> {
@@ -288,7 +288,7 @@ fn after(
             from: new.from,
             to: new.to,
             outcome: new.outcome,
-            session: None,
+            soldier: None,
             reason: None,
         };
         history.add(&new.task, change);

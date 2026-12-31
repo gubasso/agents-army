@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-The first tab of a window shows the editor of the user. When the editor ends, a shell takes its place. A terminal profile starts one command for each part of a tab, and closes the part when that command ends.
+The first tab of a session shows the editor of the user. When the editor ends, a shell takes its place. A terminal profile starts one command for each part of a tab, and closes the part when that command ends.
 
 ## Considered Options
 

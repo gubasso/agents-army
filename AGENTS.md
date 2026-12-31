@@ -1,6 +1,6 @@
 # agents-army
 
-`agents-army` is a command-line program in Rust that lets one person lead many sessions of coding agents on one Linux computer. The sessions stand in a chain of ranks, share their work through task files, and bring each decision to one dashboard.
+`agents-army` is a command-line program in Rust that lets one person lead many coding agents on one Linux computer. Each one that it lists is a soldier. The soldiers stand in a chain of ranks, share their work through task files, and bring each decision to one dashboard.
 
 ## Commands
 

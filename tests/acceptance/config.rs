@@ -239,7 +239,7 @@ fn user_file_replaces_a_shipped_one() {
     let world = World::new();
     let shop = world.project("shop");
     // The program ships `codex`, and only the profile of the user has a
-    // `--name=` that tells the session.
+    // `--name=` that tells the soldier.
     world.install_agent(&AgentProfile::new("codex"));
     world.configure("[agents]\ndefault = \"codex\"\n");
     let own = "# My own words for SCRIPT_NAME.\nversion: 1\nreason: \"Push.\"\n\
@@ -253,7 +253,7 @@ fn user_file_replaces_a_shipped_one() {
 
     let worker = world.open("worker-shop", "worker", &shop.dir);
     assert_eq!(worker.program(), "codex");
-    assert_eq!(worker.session(), Some("worker-shop"));
+    assert_eq!(worker.soldier(), Some("worker-shop"));
     let _ = worker.run(&["script", "template", "push-it"]).ok();
     let written = fs::read_to_string(worker.dir().join("push-it.yaml")).unwrap();
     assert_eq!(written, own.replace("SCRIPT_NAME", "push-it"));
@@ -344,7 +344,7 @@ fn mistake_is_found_before_the_start() {
     let shop = world.project("shop");
     let worker = world.open("worker-shop", "worker", &shop.dir);
     worker.send_script("start-the-shop", &["serve"]);
-    let sessions = world.session_names();
+    let soldiers = world.soldier_names();
     let options = world
         .user(&["config", "options", "run.jobs", "--json"])
         .ok()
@@ -358,7 +358,7 @@ fn mistake_is_found_before_the_start() {
             names_the_line(&output, &file, line);
         }
         assert_eq!(world.command_starts("serve").len(), 0);
-        assert_eq!(world.session_names(), sessions);
+        assert_eq!(world.soldier_names(), soldiers);
     };
 
     // The line is far down, so that its number stands for nothing else.
@@ -415,7 +415,7 @@ fn mistake_is_found_before_the_start() {
         "open", "worker", "--new", "--name", "late", "--agent", "robin",
     ];
     let _ = world.user_in(&shop.dir, &robin).ends_with(78);
-    assert_eq!(world.session_names(), sessions);
+    assert_eq!(world.soldier_names(), soldiers);
     let _ = world
         .user(&["doctor", "config"])
         .ends_with(78)
@@ -427,7 +427,7 @@ fn mistake_is_found_before_the_start() {
         assert_eq!(problem["stops"], file, "{doctor}");
     }
     let _ = world.open("other", "worker", &shop.dir);
-    each_profile_of_a_session_counts(&world, &shop.dir);
+    each_profile_of_a_soldier_counts(&world, &shop.dir);
     each_entry_of_the_agents_is_right();
     listing_refuses_each_mistake();
     missing_agent_stops_only_its_own_openings();
@@ -468,7 +468,7 @@ fn each_entry_of_the_agents_is_right() {
         assert_eq!(doctor.code, 78, "{wrong}: {doctor}");
         let _ = doctor.says("config.toml");
         let _ = world.user_in(&shop.dir, &open).ends_with(78);
-        assert_eq!(world.session_names(), Vec::<String>::new());
+        assert_eq!(world.soldier_names(), Vec::<String>::new());
     }
 }
 
@@ -551,16 +551,16 @@ fn missing_agent_stops_only_its_own_openings() {
     world.configure(&format!("{above}[ranks.worker]\nagent = \"nowhere\"\n"));
     let key = "ranks.worker.agent";
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let before = world.session_names();
+    let before = world.soldier_names();
     let new = ["open", "worker", "--new", "--name", "late"];
     stops(&world, world.user_in(&shop.dir, &new), 38, key);
     let folder = blog.dir.display().to_string();
     let words = ["open", "worker", &folder, "--brief", "-"];
     stops(&world, captain.run_with_stdin(&words, BRIEF), 38, key);
-    // A session that fits changes nothing about the key of the call.
+    // A soldier that fits changes nothing about the key of the call.
     let fitting = ["open", "worker"];
     stops(&world, world.user_in(&shop.dir, &fitting), 38, key);
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
     assert_eq!(world.agents().len(), 2);
 
     // These calls do not take their agent from that key.
@@ -573,19 +573,19 @@ fn missing_agent_stops_only_its_own_openings() {
     let command = world.command(&["open", "captain", "--brief", "-"]);
     let output = command.dir(&shop.dir).stdin(BRIEF).run().ends_with(1);
     let _ = output.error_says("captain-shop");
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
     let words = [&new[..], &option].concat();
     let _ = world.user_in(&shop.dir, &words).ok();
-    assert_eq!(world.session("late")["agent"], "claude");
+    assert_eq!(world.soldier("late")["agent"], "claude");
 
     let section = "[projects.\"~/Projects/shop\"]";
     world.configure(&format!("{above}{section}\nagent = \"nowhere\"\n"));
-    let before = world.session_names();
+    let before = world.soldier_names();
     let new = ["open", "worker", "--new", "--name", "later"];
     stops(&world, world.user_in(&shop.dir, &new), 38, "agent");
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
     let _ = world.user_in(&blog.dir, &new).ok();
-    assert_eq!(world.session("later")["agent"], "claude");
+    assert_eq!(world.soldier("later")["agent"], "claude");
 }
 
 /// No rank gets another agent in the place of the default.
@@ -601,7 +601,7 @@ fn missing_default_agent_has_no_stand_in() {
     ));
     let captain = world.open("captain-shop", "captain", &shop.dir);
     assert_eq!(captain.program(), "robin");
-    let before = world.session_names();
+    let before = world.soldier_names();
     for words in [
         &["open", "colonel", "--scope", "news"][..],
         &["open", "aide", "--scope", "news"],
@@ -614,7 +614,7 @@ fn missing_default_agent_has_no_stand_in() {
             38,
             "agents.default",
         );
-        assert_eq!(world.session_names(), before, "after {words:?}");
+        assert_eq!(world.soldier_names(), before, "after {words:?}");
         assert_eq!(world.agents().len(), 2, "after {words:?}");
     }
 }
@@ -652,7 +652,7 @@ fn missing_place_stops_each_opening_in_a_tab() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     for (key, here) in [("terminal", &["--here"][..]), ("desktop", &[])] {
-        let before = world.session_names();
+        let before = world.soldier_names();
         let late = format!("late-{key}");
         let new = ["open", "worker", "--new", "--name", &late];
         world.configure(&format!(
@@ -670,22 +670,22 @@ fn missing_place_stops_each_opening_in_a_tab() {
         stops(&world, world.user_in(&shop.dir, &new), 38, &name);
         let words = [&new[..], &["--brief", "-"]].concat();
         stops(&world, captain.run_with_stdin(&words, BRIEF), 38, &name);
-        assert_eq!(world.session_names(), before, "with {name}");
+        assert_eq!(world.soldier_names(), before, "with {name}");
         assert_eq!(world.agents().len(), 1, "with {name}");
         let terminal = in_a_terminal(here);
         let agent = world.agent_on(&terminal);
-        world.wait_for_session(&late, "state", "idle");
+        world.wait_for_soldier(&late, "state", "idle");
         agent.end();
         terminal.wait_for_the_end();
     }
 }
 
 /// A mistake in the profile of an agent, a terminal, or a desktop stops each
-/// session that uses it.
+/// soldier that uses it.
 #[track_caller]
-fn each_profile_of_a_session_counts(world: &World, dir: &Path) {
+fn each_profile_of_a_soldier_counts(world: &World, dir: &Path) {
     world.install_agent(&AgentProfile::new("robin"));
-    let sessions = world.session_names();
+    let soldiers = world.soldier_names();
     let open = |name: &str| {
         let words = ["open", "worker", "--new", "--tab", "--name", name];
         world.user_in(dir, &words)
@@ -712,7 +712,7 @@ fn each_profile_of_a_session_counts(world: &World, dir: &Path) {
         world.configure(use_it);
         world.write(&profile, mistake);
         let _ = open("late").ends_with(78);
-        assert_eq!(world.session_names(), sessions, "with `{profile}`");
+        assert_eq!(world.soldier_names(), soldiers, "with `{profile}`");
         world.write(&profile, &right);
     }
     let _ = open("later").ok();
@@ -801,7 +801,7 @@ fn option_of<'a>(key: &'a str, options: &[String]) -> (String, Option<&'a str>) 
         ("inbox.keys.", "<action>"),
         ("places.projects.", "\"<path>\""),
         ("places.ranks.", "<rank>"),
-        ("places.sessions.", "<session>"),
+        ("places.soldiers.", "<soldier>"),
         ("scripts.checks.", "\"<id>\""),
     ] {
         if let Some(part) = key.strip_prefix(start) {
@@ -939,7 +939,7 @@ fn list_shows_the_values_in_use() {
     let above = "[run]\njobs = 6\n".to_owned() + &"\n".repeat(8);
     world.configure(&format!(
         "{above}[projects.\"{}\"]\nagent = \"codex\"\n\
-         [places.sessions]\nwren = \"2\"\n[places.projects]\n\"~/Projects/*\" = \"3\"\n\
+         [places.soldiers]\nwren = \"2\"\n[places.projects]\n\"~/Projects/*\" = \"3\"\n\
          [scripts.checks]\n\"secret/literal\" = \"error\"\n",
         shop.dir.display()
     ));
@@ -1172,7 +1172,7 @@ fn options_show_what_exists() {
         "inbox.keys.<action>",
         "places.projects.\"<path>\"",
         "places.ranks.<rank>",
-        "places.sessions.<session>",
+        "places.soldiers.<soldier>",
         "ranks.<rank>.agent",
         "ranks.<rank>.quiet",
         "scripts.checks.\"<id>\"",
@@ -1310,7 +1310,7 @@ fn secret_is_no_value() {
             .ends_with(78)
             .never_says(&token);
     }
-    assert!(world.session_names().is_empty());
+    assert!(world.soldier_names().is_empty());
 }
 
 /// A folder that nobody can write, until the end of the test. A folder of the

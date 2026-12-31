@@ -152,7 +152,7 @@ fn an_answer_comes_from_stdin() {
 
 /// Neither the user nor an agent with no rank can ask.
 #[track_caller]
-fn only_a_ranked_session_asks(world: &World, dir: &Path) {
+fn only_a_ranked_soldier_asks(world: &World, dir: &Path) {
     let words = ["ask", "Which one?", "--context", "Two doors.", "--open"];
     let no_question = || {
         let items = world.pending();
@@ -165,7 +165,7 @@ fn only_a_ranked_session_asks(world: &World, dir: &Path) {
     no_question();
     let agent = world.agent_on(world.in_lark(dir, &["claude"]).main());
     let _ = agent.wait_until_idle();
-    let _ = world.unknown_session(dir);
+    let _ = world.unknown_soldier(dir);
     let _ = agent.run(&words).refused().error_says("agents-army adopt");
     no_question();
     agent.kill();
@@ -202,7 +202,7 @@ fn question_carries_its_context() {
     );
     let two_lines = ["--option", "the left one\nor the right one"];
     refused(&[&["Which one?"], &context, &left, &two_lines], "line");
-    only_a_ranked_session_asks(&world, &shop.dir);
+    only_a_ranked_soldier_asks(&world, &shop.dir);
 
     let words = [
         &["ask", "Which one?"][..],
@@ -230,9 +230,9 @@ fn question_carries_its_context() {
     inbox.shows("The shop needs a name.").shows("It sells tea.");
 }
 
-// VERIFIES questions:session-corrects-its-question
+// VERIFIES questions:soldier-corrects-its-question
 #[test]
-fn session_corrects_its_question() {
+fn soldier_corrects_its_question() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -291,7 +291,7 @@ fn session_corrects_its_question() {
     let _ = captain.wait_for_message("the way for five coins");
 }
 
-/// Add a task to the file of a session.
+/// Add a task to the file of a soldier.
 #[track_caller]
 fn add_task(owner: &Agent, id: &str) {
     let words = [
@@ -386,7 +386,7 @@ fn waiting_task_is_blocked() {
     });
 }
 
-/// The program writes the question and its options, and the words of the session
+/// The program writes the question and its options, and the words of the soldier
 /// are the reason.
 #[track_caller]
 fn only_a_reason_stands_beside_the_action(world: &World, general: &Agent) {
@@ -417,7 +417,7 @@ fn only_a_reason_stands_beside_the_action(world: &World, general: &Agent) {
 fn an_adoption_names_its_agent(world: &World, general: &Agent, unknown: &str, dir: &Path) {
     world.enable_agent("claude-safe", &["env", "claude"], "claude");
     let agents = world.agents();
-    let by_hand = agents.iter().find(|agent| agent.session().is_none());
+    let by_hand = agents.iter().find(|agent| agent.soldier().is_none());
     let by_hand = by_hand.unwrap();
     by_hand.start_turn("Hello.");
     by_hand.end_turn();
@@ -491,7 +491,7 @@ fn authorization_names_one_action() {
     let _ = by_hand.wait_until_idle();
     by_hand.start_turn("Hello.");
     by_hand.end_turn();
-    let unknown = world.unknown_session(&shop.dir);
+    let unknown = world.unknown_soldier(&shop.dir);
     let _ = authorize(
         &format!("adopt {unknown} worker captain-blog"),
         &["adopt", &unknown, "worker", "captain-blog"],
@@ -509,9 +509,9 @@ fn authorization_names_one_action() {
     let _ = general.run(&restart).failed();
     world.program_works("claude");
     let _ = general.run(&["resume", "captain-shop"]).ok();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let _ = general.run(&restart).ok();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let again = world.agent("captain-shop");
     let _ = general.run(&restart).refused();
     assert!(again.runs());
@@ -536,7 +536,7 @@ fn asker_closes_its_question() {
     let _ = captain.run(&close).ok();
     assert!(item(&world, &question).is_none());
 
-    // Nobody answered this one, so the session takes it back.
+    // Nobody answered this one, so the soldier takes it back.
     let second = captain.ask("Which bird?");
     let words = ["close", &second, "--result", "The heron left."];
     let _ = captain.run(&words).ok();
@@ -577,7 +577,7 @@ fn a_superior_or_the_user_closes_an_answered_question() {
             |words: &[&str]| caller.map_or_else(|| world.user(words), |agent| agent.run(words));
         let question = worker.ask(title);
         let close = ["close", &question, "--result", reason];
-        // Only the session that asked can take it back.
+        // Only the soldier that asked can take it back.
         let open = item(&world, &question).unwrap();
         let _ = run(&close).refused();
         assert_eq!(item(&world, &question).unwrap(), open, "{reason}");
@@ -618,7 +618,7 @@ fn helper_takes_a_question() {
 
     let first = worker.ask("Which way to the shop?");
     let words = ["assign", &first, "aide-captain-shop-login"];
-    // The user and each session give it, and only to an aide.
+    // The user and each soldier give it, and only to an aide.
     for other in ["worker-shop", "lieutenant-shop", "captain-shop", "general"] {
         let _ = world.user(&["assign", &first, other]).refused();
     }
@@ -651,7 +651,7 @@ fn helper_takes_a_question() {
     let _ = captain.run(&words).ok();
     whole_item(&other, "Which way to the shop?");
     other.kill();
-    world.wait_for_session("aide-captain-shop-cart", "state", "ended");
+    world.wait_for_soldier("aide-captain-shop-cart", "state", "ended");
     let words = ["assign", &second, "aide-captain-shop-cart"];
     let output = captain.run(&words).says("aide-captain-shop-cart");
     let text = output.text().to_lowercase();
@@ -704,9 +704,9 @@ fn menus_only_where_the_user_works() {
     let of_the_user = world.open("captain-blog", "captain", &blog.dir);
     let direct = world.open("worker-blog", "worker", &blog.dir);
     for agent in [&general, &aide, &colonel, &of_the_user, &direct] {
-        assert_eq!(agent.open_menu(), None, "{:?}", agent.session());
+        assert_eq!(agent.open_menu(), None, "{:?}", agent.soldier());
         assert_eq!(agent.doing(), Doing::WaitingForTheUser);
-        let name = agent.session().unwrap();
+        let name = agent.soldier().unwrap();
         let item = world.wait_for_item("stuck", Some(name));
         assert_eq!(item["title"], format!("menu: {name}"));
     }

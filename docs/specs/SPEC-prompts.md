@@ -187,10 +187,10 @@ Verify: `cargo nextest run --test acceptance -E 'test(=prompts::prompt_waits_for
 
 When the user answers a prompt, the program MUST add one line with the question and the answer to the record of the script.
 
-#### Scenario: A session reads what the user chose
+#### Scenario: A soldier reads what the user chose
 
 - GIVEN a script that offered `staging` and `production`
-- WHEN its session reads the record
+- WHEN its soldier reads the record
 - THEN it finds the question and the answer `staging`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=prompts::answers_are_recorded)'`

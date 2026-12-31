@@ -14,7 +14,7 @@ An agent waits while it runs `agents-army event`, and it writes its report to st
 
 Chosen option: keep the first 16 MiB, and read the rest — the agent can always write its whole text.
 
-Enforced by `agents:event-counts-for-its-own-session`.
+Enforced by `agents:event-counts-for-its-own-soldier`.
 
 ## Consequences
 

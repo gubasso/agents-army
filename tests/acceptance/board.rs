@@ -285,7 +285,7 @@ fn an_ended_script_keeps_its_output() {
     inbox.close();
     done("push-it").shows("the heron flies").shows("47").close();
 
-    // Its session cleans the script up.
+    // Its soldier cleans the script up.
     let _ = worker.run(&["script", "done", "push-it"]).ok();
     done("push-it").shows("the heron flies").close();
 }

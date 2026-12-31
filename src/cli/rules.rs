@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use super::sessions::rank;
+use super::soldiers::rank;
 use crate::domain::rank::Rank;
 
 #[derive(Debug, Subcommand)]

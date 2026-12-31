@@ -13,8 +13,8 @@ pub struct Item {
     pub id: String,
     pub kind: ItemKind,
     pub r#box: ItemBox,
-    /// The session that waits, or `None` where the program itself asks.
-    pub session: Option<String>,
+    /// The soldier that waits, or `None` where the program itself asks.
+    pub soldier: Option<String>,
     /// One line that says what the item is.
     pub title: String,
     /// What the user has to know at first sight.
@@ -46,26 +46,26 @@ impl ItemKind {
 #[serde(rename_all = "lowercase")]
 pub enum ItemBox {
     Inbox,
-    /// The user answered, and the session works on it.
+    /// The user answered, and the soldier works on it.
     Sent,
 }
 
 impl Item {
-    /// The item of a session that waits, or `None` before it has a number.
-    pub fn stuck(session: &str, agent: &str, wait: &Wait) -> Option<Self> {
+    /// The item of a soldier that waits, or `None` before it has a number.
+    pub fn stuck(soldier: &str, agent: &str, wait: &Wait) -> Option<Self> {
         let number = wait.number?;
         let text = match wait.kind {
             // The agent takes new settings only at a start.
             WaitKind::Events => format!(
-                "agents-army agent settings {agent}, and then agents-army restart {session}"
+                "agents-army agent settings {agent}, and then agents-army restart {soldier}"
             ),
-            _ => session.to_owned(),
+            _ => soldier.to_owned(),
         };
         Some(Self {
             id: format!("w{number}"),
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
-            session: Some(session.to_owned()),
+            soldier: Some(soldier.to_owned()),
             title: visible(&format!("{}: {text}", wait.kind.name())),
             mark: None,
             since: wait.since.clone(),
@@ -73,9 +73,9 @@ impl Item {
         })
     }
 
-    /// The item of one or more failures, or `None` before it has a number. `session` is the
+    /// The item of one or more failures, or `None` before it has a number. `soldier` is the
     /// present name.
-    pub fn failure(session: Option<String>, failed: &Failed) -> Option<Self> {
+    pub fn failure(soldier: Option<String>, failed: &Failed) -> Option<Self> {
         let number = failed.number?;
         let OneFailure { command, error, .. } = &failed.first;
         let command = if command.is_empty() {
@@ -87,7 +87,7 @@ impl Item {
             id: format!("w{number}"),
             kind: ItemKind::Stuck,
             r#box: ItemBox::Inbox,
-            session,
+            soldier,
             title: visible(&format!("failure: {command}{error}")),
             mark: None,
             since: failed.first.at.clone(),
@@ -105,7 +105,7 @@ impl Item {
             } else {
                 ItemBox::Inbox
             },
-            session: Some(asker.to_owned()),
+            soldier: Some(asker.to_owned()),
             title: visible(&question.content.question),
             mark: None,
             since: question.at.clone(),

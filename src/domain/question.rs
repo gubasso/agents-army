@@ -8,7 +8,7 @@ use super::enabled::is_id;
 use super::own_conversation::Holder;
 use super::party::{Party, PartyId};
 use super::rank::Rank;
-use super::session::SessionId;
+use super::soldier::SoldierId;
 use super::text::{in_a_shell, lines_of, marked, visible};
 
 /// The two options of an authorization.
@@ -144,7 +144,7 @@ impl Verb {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedAction {
     pub verb: Verb,
-    pub session: String,
+    pub soldier: String,
     pub rank: Option<Rank>,
     /// The new superior, or `None` where the action keeps the present one.
     pub superior: Option<String>,
@@ -155,9 +155,9 @@ pub struct WantedAction {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoAction {
     #[error(
-        "it takes `retire <session>`, `restart <session>`, \
-         `adopt <session> <rank> <superior> [<agent>]`, `promote <session> <rank> <superior>`, or \
-         `move <session> <superior>`"
+        "it takes `retire <soldier>`, `restart <soldier>`, \
+         `adopt <soldier> <rank> <superior> [<agent>]`, `promote <soldier> <rank> <superior>`, or \
+         `move <soldier> <superior>`"
     )]
     Form,
     #[error("`{0}` is no id of an agent, which has 1 to 64 characters of `a-z`, `0-9`, and `-`")]
@@ -177,18 +177,18 @@ impl WantedAction {
         if let Some(id) = agent.filter(|id| !is_id(id)) {
             return Err(NoAction::Agent(visible(id)));
         }
-        let (session, rank, superior) = match (verb, words) {
-            (Verb::Retire | Verb::Restart, [session]) => (session, None, None),
-            (Verb::Adopt | Verb::Promote, [session, rank, superior]) => {
+        let (soldier, rank, superior) = match (verb, words) {
+            (Verb::Retire | Verb::Restart, [soldier]) => (soldier, None, None),
+            (Verb::Adopt | Verb::Promote, [soldier, rank, superior]) => {
                 let rank = Rank::parse(rank).ok_or(NoAction::Form)?;
-                (session, Some(rank), Some(superior))
+                (soldier, Some(rank), Some(superior))
             }
-            (Verb::Move, [session, superior]) => (session, None, Some(superior)),
+            (Verb::Move, [soldier, superior]) => (soldier, None, Some(superior)),
             _ => return Err(NoAction::Form),
         };
         Ok(Self {
             verb,
-            session: (*session).to_owned(),
+            soldier: (*soldier).to_owned(),
             rank,
             superior: superior.map(|name| (*name).to_owned()),
             agent: agent.map(|id| (*id).to_owned()),
@@ -209,7 +209,7 @@ pub struct AdoptedAgent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Action {
     pub verb: Verb,
-    pub session: Party,
+    pub soldier: Party,
     pub rank: Option<Rank>,
     /// The new superior, or the present one where the action keeps it.
     pub superior: Party,
@@ -221,7 +221,7 @@ impl Action {
     /// The question about this action. `others` holds each other one that has or had
     /// the conversation of an adoption, and `reason` holds the texts of the asker.
     pub fn content(&self, asker: &Party, others: &[Holder], reason: &[&str]) -> Content {
-        let (verb, session) = (self.verb.name(), &self.session.name);
+        let (verb, soldier) = (self.verb.name(), &self.soldier.name);
         let superior = &self.superior.name;
         let rank = self.rank.map_or_default(Rank::name);
         let agent = self.agent.as_ref().map_or_else(String::new, |agent| {
@@ -242,7 +242,7 @@ impl Action {
         };
         let mut context = format!(
             "`{}` asks for an authorization. A yes permits this action one time: {verb} \
-             `{session}`{how}.",
+             `{soldier}`{how}.",
             asker.name
         );
         if let Some(agent) = &self.agent {
@@ -258,7 +258,7 @@ impl Action {
             let _ = write!(context, "\n\n{text}");
         }
         Content {
-            question: format!("Can `{}` {verb} `{session}`{how}?", asker.name),
+            question: format!("Can `{}` {verb} `{soldier}`{how}?", asker.name),
             context,
             options: YES_OR_NO.map(str::to_owned).to_vec(),
             recommended: None,
@@ -297,7 +297,7 @@ pub struct Helper {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingTask {
     /// Whose task file it is in.
-    pub owner: SessionId,
+    pub owner: SoldierId,
     pub id: String,
     /// Whether the owner still has to hear that the task is ready.
     pub is_owed: bool,
@@ -460,11 +460,11 @@ fn under_a_heading(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::session::SessionId;
+    use crate::domain::soldier::SoldierId;
 
     fn party(name: &str) -> Party {
         Party {
-            id: PartyId::Session(SessionId(name.to_owned())),
+            id: PartyId::Soldier(SoldierId(name.to_owned())),
             name: name.to_owned(),
             rank: Some(Rank::Captain),
         }
@@ -611,7 +611,7 @@ mod tests {
         let parse = |text: &str| {
             let action = WantedAction::parse(text).ok()?;
             let agent = action.agent;
-            let own = (action.verb, action.session, action.rank, action.superior);
+            let own = (action.verb, action.soldier, action.rank, action.superior);
             Some((own, agent))
         };
         let shop = || "captain-shop".to_owned();
@@ -661,7 +661,7 @@ mod tests {
         let content = |verb, rank| {
             let action = Action {
                 verb,
-                session: party("captain-shop"),
+                soldier: party("captain-shop"),
                 rank,
                 superior: party("colonel-move"),
                 agent: (verb == Verb::Adopt).then(|| AdoptedAgent {
@@ -712,7 +712,7 @@ mod tests {
         for (verb, how) in [(Verb::Adopt, "as"), (Verb::Promote, "to")] {
             let action = Action {
                 verb,
-                session: party("agent-shop"),
+                soldier: party("agent-shop"),
                 rank: Some(Rank::Worker),
                 superior: party("general"),
                 agent: Some(AdoptedAgent {

@@ -1,17 +1,17 @@
-//! `focus`: the place of a session, and its way to the front.
+//! `focus`: the place of a soldier, and its way to the front.
 
 use super::by_hand::ByHand;
 use super::messages::caller_of;
 use super::people::People;
 use super::places::{self, Named, failed, possibly_worked};
-use super::sessions::{failed as not_read, unknown};
+use super::soldiers::{failed as not_read, unknown};
 use super::{Caller, Service};
 use crate::adapters::processes;
-use crate::adapters::terminal::{self, Place, Tab, Windows};
+use crate::adapters::terminal::{self, Place, Sessions, Tab};
 use crate::config::profile::{desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Context, Problem};
 use crate::domain::party::PartyId;
-use crate::domain::session::Session;
+use crate::domain::soldier::Soldier;
 use crate::protocol::{Answer, Exit, Failure, Reply, ShownPlace};
 
 const NOT_SHOWN: &str = "Nothing came to the front.";
@@ -22,18 +22,18 @@ pub const POSSIBLY_SHOWN: &str = "The tab is possibly in front.";
 /// What the tab of the program that the caller looks for holds.
 #[derive(Clone, Copy, Debug)]
 pub enum Target<'a> {
-    Session(&'a Session),
+    Soldier(&'a Soldier),
     ByHand(&'a ByHand),
 }
 
-/// The tab of a session as it is now.
+/// The tab of a soldier as it is now.
 pub struct Found {
     pub terminal: Named<Terminal>,
     pub place: Place,
     desktop_window: Option<String>,
 }
 
-/// Bring the tab to the front for the user. A session reads only its place.
+/// Bring the tab to the front for the user. A soldier reads only its place.
 pub async fn focus(service: &Service, caller: &Caller, pid: Option<u32>, name: &str) -> Answer {
     // The mistakes show also with a failure.
     let general = Configuration::load(&service.folders, &Context::General);
@@ -59,16 +59,16 @@ async fn place_of(
 ) -> Result<ShownPlace, Failure> {
     let people = People::look(service).map_err(|error| not_read(NOT_SHOWN, &error))?;
     let is_the_user = caller_of(service, &people, caller, pid, NOT_SHOWN)?.id == PartyId::User;
-    let People { sessions, by_hand } = &people;
-    let session = sessions.iter().find(|one| one.name.as_str() == name);
-    let session = session.map(Target::Session);
-    let target = session.or_else(|| {
+    let People { soldiers, by_hand } = &people;
+    let soldier = soldiers.iter().find(|one| one.name.as_str() == name);
+    let soldier = soldier.map(Target::Soldier);
+    let target = soldier.or_else(|| {
         let mut all = by_hand.iter();
         all.find(|one| one.name.as_str() == name)
             .map(Target::ByHand)
     });
     let Some(target) = target else {
-        let names = sessions.iter().map(|one| &one.name);
+        let names = soldiers.iter().map(|one| &one.name);
         let names = names.chain(by_hand.iter().map(|one| &one.name));
         let names: Vec<String> = names.map(ToString::to_string).collect();
         return Err(unknown(name, &names, NOT_SHOWN));
@@ -77,7 +77,7 @@ async fn place_of(
     places::must_exist(&service.folders, &configuration, NOT_SHOWN)?;
     let found = find(service, target, &configuration).await?;
     let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN);
-    // A session reads only the place, and this part of it can be unknown.
+    // A soldier reads only the place, and this part of it can be unknown.
     let desktop = if is_the_user {
         let desktop = desktop?;
         bring_to_the_front(desktop.as_ref(), &found).await?;
@@ -89,7 +89,7 @@ async fn place_of(
     Ok(ShownPlace {
         name: name.to_owned(),
         terminal: found.terminal.name,
-        window: found.place.window,
+        session: found.place.session,
         tab: found.place.tab,
         desktop,
         in_front: is_the_user,
@@ -115,20 +115,20 @@ async fn desktop_of(desktop: Option<&Named<Desktop>>, found: &Found) -> Option<S
     placed.find(|one| one.window == *window)?.desktop
 }
 
-/// Bring the tab of a session to the front for the user, also where a key names a
+/// Bring the tab of a soldier to the front for the user, also where a key names a
 /// missing profile.
-pub async fn show(service: &Service, session: &Session) -> Result<(), Failure> {
-    let target = Target::Session(session);
+pub async fn show(service: &Service, soldier: &Soldier) -> Result<(), Failure> {
+    let target = Target::Soldier(soldier);
     let configuration = configuration_of(service, target)?;
     let found = find(service, target, &configuration).await?;
     let desktop = places::desktop(&service.folders, &configuration, NOT_SHOWN)?;
     bring_to_the_front(desktop.as_ref(), &found).await
 }
 
-/// The configuration of the project of a session.
+/// The configuration of the project of a soldier.
 pub fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configuration, Failure> {
     let project = match target {
-        Target::Session(session) => session.project.as_deref(),
+        Target::Soldier(soldier) => soldier.project.as_deref(),
         Target::ByHand(agent) => agent.project.as_deref(),
     };
     // The values of a project that is gone count no more.
@@ -139,21 +139,21 @@ pub fn configuration_of(service: &Service, target: Target<'_>) -> Result<Configu
     Configuration::load(&service.folders, &context).map_err(|error| {
         Failure::new(
             Exit::Failed,
-            "sessions/no-folder",
+            "soldiers/no-folder",
             NOT_SHOWN,
             error.to_string(),
         )
     })
 }
 
-/// Look for the tab where the session runs now.
+/// Look for the tab where the soldier runs now.
 pub async fn find(
     service: &Service,
     target: Target<'_>,
     configuration: &Configuration,
 ) -> Result<Found, Failure> {
     let (name, kept) = match target {
-        Target::Session(session) => (&session.name, session.tab.as_ref()),
+        Target::Soldier(soldier) => (&soldier.name, soldier.tab.as_ref()),
         Target::ByHand(agent) => (&agent.name, None),
     };
     // A later change of the configuration moves no tab.
@@ -165,25 +165,26 @@ pub async fn find(
     let none = || {
         let why = format!("no tab of a known terminal holds `{name}`");
         Failure::new(Exit::Failed, "places/no-tab", NOT_SHOWN, why)
-            .next("Go to the terminal where the session runs.")
+            .next("Go to the terminal where the soldier runs.")
     };
     let terminal = terminal.ok_or_else(none)?;
-    let windows = places::windows(&terminal).await;
-    let windows = windows.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
-    let (place, desktop_window) = if let Some(windows) = &windows {
+    let sessions = places::sessions(&terminal).await;
+    let sessions =
+        sessions.map_err(|error| failed("terminal", &terminal.name, &error, NOT_SHOWN))?;
+    let (place, desktop_window) = if let Some(sessions) = &sessions {
         let silent = || {
             let terminal = &terminal.name;
             let why = format!("a part of `{terminal}` gave no answer, so `{name}` can be there");
             Failure::new(Exit::Failed, "places/no-answer", NOT_SHOWN, why)
                 .next("Look for a window that hangs, and try it again.")
         };
-        let found = in_the_windows(target, windows);
-        found.ok_or_else(|| if windows.complete { none() } else { silent() })?
+        let found = in_the_sessions(target, sessions);
+        found.ok_or_else(|| if sessions.complete { none() } else { silent() })?
     } else {
         // This terminal cannot list its tabs.
         let tab = kept.ok_or_else(none)?;
         let place = Place {
-            window: tab.window.clone(),
+            session: tab.session.clone(),
             tab: tab.id.clone(),
         };
         (place, None)
@@ -195,30 +196,30 @@ pub async fn find(
     })
 }
 
-fn in_the_windows(target: Target<'_>, windows: &Windows) -> Option<(Place, Option<String>)> {
+fn in_the_sessions(target: Target<'_>, sessions: &Sessions) -> Option<(Place, Option<String>)> {
     let holds = |tab: &Tab| match target {
-        Target::Session(session) => holds_the_session(tab, session),
+        Target::Soldier(soldier) => holds_the_soldier(tab, soldier),
         Target::ByHand(agent) => tab.processes.iter().any(|one| one.pid == agent.id.pid),
     };
-    windows.windows.iter().find_map(|window| {
-        let tab = window.tabs.iter().find(|tab| holds(tab))?;
+    sessions.sessions.iter().find_map(|session| {
+        let tab = session.tabs.iter().find(|tab| holds(tab))?;
         let place = Place {
-            window: window.window.clone(),
+            session: session.session.clone(),
             tab: tab.tab.clone(),
         };
-        Some((place, window.desktop_window.clone()))
+        Some((place, session.desktop_window.clone()))
     })
 }
 
-/// Whether a session runs in a tab: one that opened for it, or one where the user
+/// Whether a soldier runs in a tab: one that opened for it, or one where the user
 /// started it.
-pub fn holds_the_session(tab: &Tab, session: &Session) -> bool {
-    if let Some(name) = &tab.session {
-        return name == session.name.as_str();
+pub fn holds_the_soldier(tab: &Tab, soldier: &Soldier) -> bool {
+    if let Some(name) = &tab.soldier {
+        return name == soldier.name.as_str();
     }
-    // The process of an ended session can be another program now.
-    session.is_live()
-        && [session.process, session.first]
+    // The process of an ended soldier can be another program now.
+    soldier.is_live()
+        && [soldier.process, soldier.first]
             .iter()
             .flatten()
             .any(|own| {
@@ -236,8 +237,8 @@ async fn bring_to_the_front(
         let why = format!("the profile `{}` has no action `focus`", terminal.name);
         return Err(
             Failure::new(Exit::Failed, "places/terminal", NOT_SHOWN, why).next(format!(
-                "Go to the tab `{}` in the window `{}`.",
-                found.place.tab, found.place.window
+                "Go to the tab `{}` in the session `{}`.",
+                found.place.tab, found.place.session
             )),
         );
     };

@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-Two files can change the same rule for different projects. The program must name a conflict before a session starts, and a pattern such as `~/work/*` can fit projects that do not exist yet.
+Two files can change the same rule for different projects. The program must name a conflict before a soldier starts, and a pattern such as `~/work/*` can fit projects that do not exist yet.
 
 ## Considered Options
 

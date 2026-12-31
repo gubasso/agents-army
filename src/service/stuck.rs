@@ -1,4 +1,4 @@
-//! The sessions that wait for the user, and what no event tells about them.
+//! The soldiers that wait for the user, and what no event tells about them.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -17,36 +17,36 @@ use crate::domain::conversation::{Form, Progress, progress};
 use crate::domain::path_pattern::Below;
 use crate::domain::process::ProcessId;
 use crate::domain::run::Turn;
-use crate::domain::session::{Session, SessionId};
+use crate::domain::soldier::{Soldier, SoldierId};
 use crate::domain::wait::{Wait, WaitKind};
 
-/// How often the service looks whether the agent of a waiting session ended.
+/// How often the service looks whether the agent of a waiting soldier ended.
 const LOOK_AT_THE_ENDS: Duration = Duration::from_millis(500);
 
-/// How often it looks at the conversation of a session that sent no event.
+/// How often it looks at the conversation of a soldier that sent no event.
 const LOOK_AT_THE_SILENT: Duration = Duration::from_secs(2);
 
 /// How long an answer stays as it is before its turn counts as over.
 const QUIET: Duration = Duration::from_secs(20);
 
 /// The most bytes before the end of the first message. It stands at the start of a
-/// file, and most files belong to another session.
+/// file, and most files belong to another soldier.
 const FIRST_MESSAGE: u64 = 1024 * 1024;
 
 /// The most bytes that the first turn of a conversation can have.
 const FIRST_TURN: u64 = 16 * 1024 * 1024;
 
-/// Mark each session whose agent is gone. Such an agent can end with no last event.
+/// Mark each soldier whose agent is gone. Such an agent can end with no last event.
 pub async fn watch_the_ends(service: Rc<Service>) {
-    // Each session with no agent at the last look.
-    let mut alone: BTreeSet<SessionId> = BTreeSet::new();
+    // Each soldier with no agent at the last look.
+    let mut alone: BTreeSet<SoldierId> = BTreeSet::new();
     loop {
         sleep(LOOK_AT_THE_ENDS).await;
-        let is_open = |session: &&Session| session.is_live() && !session.is_given_up;
-        for session in all(&service).iter().filter(is_open) {
-            let agent = session.wait.as_ref().and_then(|wait| wait.process);
-            let agent = agent.or(session.process);
-            let Some(process) = agent.or(session.first) else {
+        let is_open = |soldier: &&Soldier| soldier.is_live() && !soldier.is_given_up;
+        for soldier in all(&service).iter().filter(is_open) {
+            let agent = soldier.wait.as_ref().and_then(|wait| wait.process);
+            let agent = agent.or(soldier.process);
+            let Some(process) = agent.or(soldier.first) else {
                 continue;
             };
             if processes::runs(process) {
@@ -54,9 +54,9 @@ pub async fn watch_the_ends(service: Rc<Service>) {
             }
             // Nobody saw the agent, so it can go on after the command that started it.
             let other = if agent.is_none() {
-                let socket = service.sessions.socket_of(session);
+                let socket = service.soldiers.socket_of(soldier);
                 let own = Profiles::load(&service).agents_of(&Processes::look(), &socket);
-                match without_its_command(&own, &session.id, &mut alone) {
+                match without_its_command(&own, &soldier.id, &mut alone) {
                     Rest::LookAgain => continue,
                     Rest::GoesOn(other) => Some(other),
                     Rest::IsGone => None,
@@ -64,9 +64,9 @@ pub async fn watch_the_ends(service: Rc<Service>) {
             } else {
                 None
             };
-            change(&service, &session.id, |now| {
-                // A new agent of the session can report during the look.
-                if now.process != session.process || now.first != session.first {
+            change(&service, &soldier.id, |now| {
+                // A new agent of the soldier can report during the look.
+                if now.process != soldier.process || now.first != soldier.first {
                     return;
                 }
                 if other.is_some() {
@@ -81,7 +81,7 @@ pub async fn watch_the_ends(service: Rc<Service>) {
     }
 }
 
-/// What stays of a session whose command ended before anybody saw its agent.
+/// What stays of a soldier whose command ended before anybody saw its agent.
 #[derive(Debug, PartialEq, Eq)]
 enum Rest {
     LookAgain,
@@ -92,7 +92,7 @@ enum Rest {
 
 /// Only two looks with no gap tell that no agent runs. An agent has no name for a moment
 /// while it starts another program.
-fn without_its_command(own: &OwnAgents, id: &SessionId, alone: &mut BTreeSet<SessionId>) -> Rest {
+fn without_its_command(own: &OwnAgents, id: &SoldierId, alone: &mut BTreeSet<SoldierId>) -> Rest {
     if let Some(oldest) = own.all.first() {
         alone.remove(id);
         return Rest::GoesOn(*oldest);
@@ -104,12 +104,12 @@ fn without_its_command(own: &OwnAgents, id: &SessionId, alone: &mut BTreeSet<Ses
     Rest::IsGone
 }
 
-/// Find each session whose first turn is over with no event.
+/// Find each soldier whose first turn is over with no event.
 pub async fn watch_the_silent(service: Rc<Service>) {
     loop {
         sleep(LOOK_AT_THE_SILENT).await;
-        for session in all(&service).iter().filter(|session| is_silent(session)) {
-            let Some(search) = Search::of(&service, session) else {
+        for soldier in all(&service).iter().filter(|soldier| is_silent(soldier)) {
+            let Some(search) = Search::of(&service, soldier) else {
                 continue;
             };
             // A long conversation holds no other caller.
@@ -117,14 +117,14 @@ pub async fn watch_the_silent(service: Rc<Service>) {
             if !is_over.unwrap_or(false) {
                 continue;
             }
-            let socket = service.sessions.socket_of(session);
+            let socket = service.soldiers.socket_of(soldier);
             let process = Profiles::load(&service).oldest_of(&socket);
-            change(&service, &session.id, |session| {
+            change(&service, &soldier.id, |soldier| {
                 // An event can arrive during the search.
-                if is_silent(session) {
+                if is_silent(soldier) {
                     // This turn is over, and no event tells the next one.
-                    session.run.turn = Turn::Over;
-                    session.wait = Some(Wait {
+                    soldier.run.turn = Turn::Over;
+                    soldier.wait = Some(Wait {
                         number: None,
                         kind: WaitKind::Events,
                         since: clock::now(),
@@ -137,23 +137,23 @@ pub async fn watch_the_silent(service: Rc<Service>) {
     }
 }
 
-fn is_silent(session: &Session) -> bool {
-    let is_open = session.is_live() && !session.is_given_up;
-    !session.run.has_events && is_open && session.wait.is_none()
+fn is_silent(soldier: &Soldier) -> bool {
+    let is_open = soldier.is_live() && !soldier.is_given_up;
+    !soldier.run.has_events && is_open && soldier.wait.is_none()
 }
 
-fn all(service: &Service) -> Vec<Session> {
+fn all(service: &Service) -> Vec<Soldier> {
     // The next command of a caller tells an error of the state.
-    service.sessions.all().unwrap_or_default()
+    service.soldiers.all().unwrap_or_default()
 }
 
-fn change(service: &Service, id: &SessionId, change: impl FnOnce(&mut Session)) {
-    if let Err(failure) = service.sessions.change(id, change) {
+fn change(service: &Service, id: &SoldierId, change: impl FnOnce(&mut Soldier)) {
+    if let Err(failure) = service.soldiers.change(id, change) {
         tracing::error!("{}", failure.why);
     }
 }
 
-/// The search for the conversation of one session. The first message names the
+/// The search for the conversation of one soldier. The first message names the
 /// scratch folder, so no other conversation has it.
 struct Search {
     files: Below,
@@ -167,18 +167,18 @@ struct Search {
 
 impl Search {
     /// The search, or `None` where the agent reports no event or tells no file.
-    fn of(service: &Service, session: &Session) -> Option<Self> {
-        let loaded = profile::load::<Agent>(&service.folders, &session.profile)?;
+    fn of(service: &Service, soldier: &Soldier) -> Option<Self> {
+        let loaded = profile::load::<Agent>(&service.folders, &soldier.profile)?;
         let profile = loaded.content.ok().filter(Agent::has_events)?;
         let home = service.folders.home.display().to_string();
-        let scratch = service.folders.scratch(session.name.as_str());
+        let scratch = service.folders.scratch(soldier.name.as_str());
         Some(Self {
             quiet_is_enough: profile.is_over_when_quiet(),
             files: Below::of(profile.conversation_files()?, "*", &home)?,
             form: profile.conversation_form(),
             // Without the marks, the folder of `one` stands in the one of `one-more`.
             mark: format!("`{}`", scratch.display()),
-            since: UNIX_EPOCH + Duration::from_millis(session.id.time()),
+            since: UNIX_EPOCH + Duration::from_millis(soldier.id.time()),
         })
     }
 
@@ -213,7 +213,7 @@ mod tests {
 
     use super::*;
     use crate::domain::run::Run;
-    use crate::domain::session::State;
+    use crate::domain::soldier::State;
 
     // VERIFIES agents:missing-events-are-found
     #[test]
@@ -246,7 +246,7 @@ mod tests {
         written(60);
         assert!(search("/scratch/one", 90, true));
         assert!(!search("/scratch/o", 90, true));
-        // The file belongs to an earlier session with the same name.
+        // The file belongs to an earlier soldier with the same name.
         assert!(!search("/scratch/one", 30, true));
         // The agent can still work, and tells only the end of a turn.
         assert!(!search("/scratch/one", 90, false));
@@ -254,10 +254,10 @@ mod tests {
         assert!(!search("/scratch/one", 90, true));
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn only_two_whole_looks_tell_the_end_of_an_agent_that_nobody_saw() {
-        let id = SessionId("1".to_owned());
+        let id = SoldierId("1".to_owned());
         let agent = ProcessId { pid: 7, started: 9 };
         let mut alone = BTreeSet::new();
         let mut look = |all: &[ProcessId], has_a_gap| {
@@ -277,8 +277,8 @@ mod tests {
 
     // VERIFIES agents:missing-events-are-found
     #[test]
-    fn only_a_session_with_no_event_is_silent() {
-        let session = |state: State, has_events: bool| -> Session {
+    fn only_a_soldier_with_no_event_is_silent() {
+        let soldier = |state: State, has_events: bool| -> Soldier {
             let mut run = Run::in_the_state(state);
             run.has_events = has_events;
             serde_json::from_value(serde_json::json!({
@@ -290,12 +290,12 @@ mod tests {
             }))
             .unwrap()
         };
-        assert!(is_silent(&session(State::Starting, false)));
-        assert!(is_silent(&session(State::Unknown, false)));
+        assert!(is_silent(&soldier(State::Starting, false)));
+        assert!(is_silent(&soldier(State::Unknown, false)));
         // An agent that reports no turn stays unknown.
-        assert!(!is_silent(&session(State::Unknown, true)));
-        assert!(!is_silent(&session(State::Ended, false)));
-        let mut known = session(State::Working, false);
+        assert!(!is_silent(&soldier(State::Unknown, true)));
+        assert!(!is_silent(&soldier(State::Ended, false)));
+        let mut known = soldier(State::Working, false);
         known.wait = Some(Wait {
             number: Some(1),
             kind: WaitKind::Events,

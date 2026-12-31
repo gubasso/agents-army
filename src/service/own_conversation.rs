@@ -1,4 +1,4 @@
-//! The conversation that an event names: whether it is the own one of its session, and what
+//! The conversation that an event names: whether it is the own one of its soldier, and what
 //! the user can do where it is not.
 
 use std::future::poll_fn;
@@ -20,18 +20,18 @@ use crate::domain::own_conversation::{self as domain, Holder, Made, NotOwn};
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::path_pattern::Below;
 use crate::domain::process::ProcessId;
-use crate::domain::session::Session;
+use crate::domain::soldier::Soldier;
 use crate::domain::text::in_a_shell;
 
 /// How long the looks for the place of one agent take at most.
 const LIMIT: Duration = Duration::from_secs(10);
 
-/// Look whether a conversation is the own one of a session. `start` is the process of the
+/// Look whether a conversation is the own one of a soldier. `start` is the process of the
 /// agent, and `files` comes from its profile.
 pub fn check(
     service: &Service,
-    sessions: &[Session],
-    session: &Session,
+    soldiers: &[Soldier],
+    soldier: &Soldier,
     start: Option<ProcessId>,
     files: Option<&str>,
     id: &str,
@@ -42,7 +42,7 @@ pub fn check(
             return Made::Unknown;
         };
         let start = start.map_or_else(
-            || UNIX_EPOCH + Duration::from_millis(session.id.time()),
+            || UNIX_EPOCH + Duration::from_millis(soldier.id.time()),
             processes::start_of,
         );
         match files::birth(&place) {
@@ -54,7 +54,7 @@ pub fn check(
     };
     let by_hand = || {
         // An agent can have ended since the last look.
-        let _ = service.by_hand.look(service, sessions);
+        let _ = service.by_hand.look(service, soldiers);
         let counts = |one: &Owner| one.had(id);
         let all = service.by_hand.holders(service, None, counts);
         let all = all.into_iter().map(|(agent, own)| {
@@ -65,33 +65,33 @@ pub fn check(
         let (agent, is_in_it) = all.min_by_key(|(_, is_in_it)| !is_in_it)?;
         Some(NotOwn::OfAnAgent { agent, is_in_it })
     };
-    domain::check(session, sessions, id, by_hand, made)
+    domain::check(soldier, soldiers, id, by_hand, made)
 }
 
-/// The line for the user about an event of the session `name` with another conversation.
+/// The line for the user about an event of the soldier `name` with another conversation.
 pub async fn line(
     service: &Service,
-    sessions: &[Session],
+    soldiers: &[Soldier],
     name: &str,
     id: &str,
     why: &NotOwn,
 ) -> String {
-    let agent = sessions.iter().find(|one| one.name.as_str() == name);
-    let agent = agent.map_or("", |session| &session.agent);
+    let agent = soldiers.iter().find(|one| one.name.as_str() == name);
+    let agent = agent.map_or("", |soldier| &soldier.agent);
     let end = Instant::now() + LIMIT;
-    let (why, next) = explain(service, sessions, agent, id, why, end).await;
+    let (why, next) = explain(service, soldiers, agent, id, why, end).await;
     format!(
         "`{name}` keeps its own conversation, because `{id}` {why}. To go on with that one, \
          {next}."
     )
 }
 
-/// A note for each session whose agent is in a conversation that is not the own one of the
-/// session. The files and the other agents count as they are now.
+/// A note for each soldier whose agent is in a conversation that is not the own one of the
+/// soldier. The files and the other agents count as they are now.
 pub async fn notes(service: &Service) -> Result<Vec<HostCheck>, StateError> {
-    let sessions = service.sessions.all()?;
+    let soldiers = service.soldiers.all()?;
     // Each look has its own limit, and the user waits only for the longest one.
-    let notes = sessions.iter().map(|one| note(service, &sessions, one));
+    let notes = soldiers.iter().map(|one| note(service, &soldiers, one));
     let notes = at_the_same_time(notes).await;
     Ok(notes.into_iter().flatten().collect())
 }
@@ -119,28 +119,28 @@ async fn at_the_same_time<T>(work: impl Iterator<Item = impl Future<Output = T>>
     all.into_iter().filter_map(|(_, result)| result).collect()
 }
 
-async fn note(service: &Service, sessions: &[Session], session: &Session) -> Option<HostCheck> {
-    let stray = session.stray.as_ref()?;
+async fn note(service: &Service, soldiers: &[Soldier], soldier: &Soldier) -> Option<HostCheck> {
+    let stray = soldier.stray.as_ref()?;
     let runs = stray.process.is_none_or(processes::runs);
-    if !session.is_live() || session.is_given_up || !runs {
+    if !soldier.is_live() || soldier.is_given_up || !runs {
         return None;
     }
     let id = &stray.conversation;
-    let loaded = profile::load::<Agent>(&service.folders, &session.profile);
+    let loaded = profile::load::<Agent>(&service.folders, &soldier.profile);
     let profile = loaded.and_then(|loaded| loaded.content.ok());
     let files = profile.as_ref().and_then(Agent::conversation_files);
-    let why = check(service, sessions, session, stray.process, files, id).err()?;
+    let why = check(service, soldiers, soldier, stray.process, files, id).err()?;
     let had = who_had_it(&why);
     let end = Instant::now() + LIMIT;
-    let (why, next) = explain(service, sessions, &session.agent, id, &why, end).await;
+    let (why, next) = explain(service, soldiers, &soldier.agent, id, &why, end).await;
     let why = had.unwrap_or(why);
     Some(HostCheck {
         name: HostCheckName::Conversation,
         result: Look::default().result_of(Finding::Fact),
         text: format!(
-            "the agent of `{}` is in the conversation `{id}`, which {why}. The session keeps its \
+            "the agent of `{}` is in the conversation `{id}`, which {why}. The soldier keeps its \
              own one",
-            session.name
+            soldier.name
         ),
         next: Some(format!("To go on with that conversation, {next}.")),
         waits_for_the_configuration: false,
@@ -165,7 +165,7 @@ fn who_had_it(why: &NotOwn) -> Option<String> {
 /// Why a conversation is not the own one, and how the user goes on with it.
 async fn explain(
     service: &Service,
-    sessions: &[Session],
+    soldiers: &[Soldier],
     agent: &str,
     id: &str,
     why: &NotOwn,
@@ -194,7 +194,7 @@ async fn explain(
             agent: Holder::Named(name),
             is_in_it: true,
         } => {
-            let all = service.by_hand.look(service, sessions);
+            let all = service.by_hand.look(service, soldiers);
             let Some(other) = all.iter().find(|one| one.name.as_str() == name) else {
                 return (format!("belongs to {}", Holder::Ended), adopt());
             };
@@ -205,9 +205,9 @@ async fn explain(
                 let desktop = timeout_at(end, desktop).await.ok().flatten();
                 let desktop = desktop.map(|name| format!(" on the desktop `{name}`"));
                 let why = format!(
-                    "belongs to `{name}` in the tab `{}` of the window `{}` in `{}`{}",
+                    "belongs to `{name}` in the tab `{}` of the session `{}` in `{}`{}",
                     found.place.tab,
-                    found.place.window,
+                    found.place.session,
                     found.terminal.name,
                     desktop.unwrap_or_default()
                 );
@@ -219,7 +219,7 @@ async fn explain(
                 "go to the terminal of this process".to_owned(),
             )
         }
-        // It goes on with another one, so no window shows this one.
+        // It goes on with another one, so no session shows this one.
         NotOwn::OfAnAgent {
             agent: Holder::Named(_),
             ..

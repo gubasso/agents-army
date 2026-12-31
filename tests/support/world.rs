@@ -63,8 +63,8 @@ const HOST_TOOLS: [&str; 31] = [
     "sleep", "sort", "tail", "test", "touch", "tr", "true", "uname",
 ];
 
-/// The file that tells `lark` to start a program for each window.
-const WINDOWS_ARE_PROGRAMS: &str = "windows-are-programs";
+/// The file that tells `lark` to start a program for each session.
+const SESSIONS_ARE_PROGRAMS: &str = "sessions-are-programs";
 
 /// Each path below a folder, with its mode and its content.
 pub type Snapshot = BTreeMap<PathBuf, (u32, Vec<u8>)>;
@@ -277,16 +277,16 @@ impl World {
         self.install("lark", Role::Terminal);
         let terminal = self.terminal.clone();
         let registry = Arc::downgrade(&self.registry);
-        let programs = self.root.path().join(WINDOWS_ARE_PROGRAMS);
+        let programs = self.root.path().join(SESSIONS_ARE_PROGRAMS);
         self.registry.answer_with("lark", move |hello, stdin| {
             let action = hello.argv.get(1).map_or("", String::as_str);
             let input: Value = serde_json::from_str(stdin).unwrap_or_default();
-            let new = action == "open" && input["window"].is_null() && programs.exists();
+            let new = action == "open" && input["session"].is_null() && programs.exists();
             // The action started it, and gave it the number of its own process.
             let own = hello.pid.to_string();
             let program = new.then(|| {
                 look_until(SOON, || {
-                    let mut all = registry.upgrade()?.all(Role::Window).into_iter();
+                    let mut all = registry.upgrade()?.all(Role::Session).into_iter();
                     all.find(|fake| fake.hello.argv.get(2) == Some(&own))
                 })
             });
@@ -675,7 +675,7 @@ impl World {
 
     /// Install the sandbox `cage`, and enable the agent `caged`: `claude` inside
     /// it. It closes the state, the data, the sockets, and the keys of the user,
-    /// except the two folders of the session. More options are `--no-network`
+    /// except the two folders of the soldier. More options are `--no-network`
     /// and `--open=<path>`.
     #[track_caller]
     pub fn install_cage(&self, options: &[&str]) {
@@ -799,22 +799,22 @@ impl World {
         all
     }
 
-    /// From now on, each new window of `lark` is a program of its own. The action
+    /// From now on, each new session of `lark` is a program of its own. The action
     /// `open` starts it in the background, as a terminal that did not run.
     #[track_caller]
-    pub fn each_window_is_a_program(&self) {
-        let file = self.root.path().join(WINDOWS_ARE_PROGRAMS);
+    pub fn each_session_is_a_program(&self) {
+        let file = self.root.path().join(SESSIONS_ARE_PROGRAMS);
         fs::write(file, "").unwrap_or_else(|error| panic!("lark: {error}"));
     }
 
-    /// The next new window of `lark` belongs to a program that this session started,
-    /// so each program in its tabs runs below the agent of the session.
+    /// The next new session of `lark` belongs to a program that this soldier started,
+    /// so each program in its tabs runs below the agent of the soldier.
     #[track_caller]
-    pub fn the_next_window_starts_in(&self, agent: &Agent) {
+    pub fn the_next_session_starts_in(&self, agent: &Agent) {
         let word = format!("of-{}", agent.pid());
-        let _ = agent.start_program(&["lark", "window", &word]);
-        let program = wait_for("program of the window", || {
-            let mut all = self.registry.all(Role::Window).into_iter();
+        let _ = agent.start_program(&["lark", "session", &word]);
+        let program = wait_for("program of the session", || {
+            let mut all = self.registry.all(Role::Session).into_iter();
             all.find(|fake| fake.hello.argv.get(2) == Some(&word))
         });
         self.terminal.set_next_program(program);
@@ -947,8 +947,8 @@ impl World {
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
     }
 
-    /// The service crashes while it opens the next session, and starts again.
-    /// Before that, the agent of the session runs, or no tab opens at all.
+    /// The service crashes while it opens the next soldier, and starts again.
+    /// Before that, the agent of the soldier runs, or no tab opens at all.
     pub fn service_crashes_in_the_next_opening(&self, agent_runs: bool) {
         let service = self.service.clone();
         let registry = Arc::downgrade(&self.registry);
@@ -971,19 +971,19 @@ impl World {
         });
     }
 
-    /// The next opening gets its tab, and then the window of a session gives no
-    /// answer, until [`World::each_window_answers`].
-    pub fn a_window_falls_silent_in_the_next_opening(&self, session: &str) {
+    /// The next opening gets its tab, and then the session of a soldier gives no
+    /// answer, until [`World::each_session_answers`].
+    pub fn a_session_falls_silent_in_the_next_opening(&self, soldier: &str) {
         let terminal = self.terminal.clone();
-        let session = session.to_owned();
+        let soldier = soldier.to_owned();
         self.terminal
             .interrupt_the_next_open(TabOfAnOpening::OpensBefore, move |_| {
-                terminal.set_silent(Some(&session));
+                terminal.set_silent(Some(&soldier));
             });
     }
 
-    /// The silent window answers again.
-    pub fn each_window_answers(&self) {
+    /// The silent session answers again.
+    pub fn each_session_answers(&self) {
         self.terminal.set_silent(None);
     }
 
@@ -1006,7 +1006,7 @@ impl World {
         HeldOpening { is_here, go_on }
     }
 
-    /// The user starts a program in a new window of `lark`, by hand.
+    /// The user starts a program in a new session of `lark`, by hand.
     #[track_caller]
     #[must_use]
     pub fn in_lark(&self, dir: &Path, argv: &[&str]) -> Tab {
@@ -1016,11 +1016,11 @@ impl World {
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
     }
 
-    /// The user starts a program in a new tab directly after the one of a session.
+    /// The user starts a program in a new tab directly after the one of a soldier.
     #[track_caller]
     #[must_use]
-    pub fn in_a_tab_after(&self, session: &str, argv: &[&str]) -> Tab {
-        self.in_a_tab_behind(&self.terminal.tab_of(session), argv)
+    pub fn in_a_tab_after(&self, soldier: &str, argv: &[&str]) -> Tab {
+        self.in_a_tab_behind(&self.terminal.tab_of(soldier), argv)
     }
 
     /// The user starts a program in a new tab directly after this one.
@@ -1033,12 +1033,12 @@ impl World {
             .unwrap_or_else(|error| panic!("`{}`: {error}", argv.join(" ")))
     }
 
-    /// The user opens the editor `quill` in the tab of a session, beside its agent,
+    /// The user opens the editor `quill` in the tab of a soldier, beside its agent,
     /// and types a text that no file holds.
     #[track_caller]
     #[must_use]
-    pub fn unsaved_text_beside(&self, session: &str, text: &str) -> Pty {
-        self.unsaved_text_in(&self.terminal.tab_of(session), text)
+    pub fn unsaved_text_beside(&self, soldier: &str, text: &str) -> Pty {
+        self.unsaved_text_in(&self.terminal.tab_of(soldier), text)
     }
 
     /// The same in this tab.
@@ -1082,15 +1082,15 @@ impl World {
         }
     }
 
-    /// The user opens a session in a tab with no brief. The command starts in
-    /// `dir`, and the result is the idle agent of the session.
+    /// The user opens a soldier in a tab with no brief. The command starts in
+    /// `dir`, and the result is the idle agent of the soldier.
     #[track_caller]
     pub fn open(&self, name: &str, rank: &str, dir: &Path) -> Agent {
         let _ = self.user_in(dir, &opening(name, rank)).ok();
         self.idle_agent(name)
     }
 
-    /// A session opens another one under itself, with the text of [`BRIEF`].
+    /// A soldier opens another one under itself, with the text of [`BRIEF`].
     #[track_caller]
     pub fn open_under(&self, superior: &Agent, name: &str, rank: &str, dir: &Path) -> Agent {
         let dir = dir.to_string_lossy();
@@ -1103,16 +1103,16 @@ impl World {
         self.idle_agent(name)
     }
 
-    /// Wait until the agent of a new session ended its first turn, and the list
+    /// Wait until the agent of a new soldier ended its first turn, and the list
     /// shows it as idle. Each of the two has to come, so a program that shows a
-    /// new session as idle too early fails only the tests of that rule.
+    /// new soldier as idle too early fails only the tests of that rule.
     #[track_caller]
-    fn idle_agent(&self, session: &str) -> Agent {
-        let agent = self.agent(session);
-        wait_for(&format!("end of the first turn of `{session}`"), || {
+    fn idle_agent(&self, soldier: &str) -> Agent {
+        let agent = self.agent(soldier);
+        wait_for(&format!("end of the first turn of `{soldier}`"), || {
             (agent.turns() > 0).then_some(())
         });
-        self.wait_for_session(session, "state", "idle");
+        self.wait_for_soldier(soldier, "state", "idle");
         agent
     }
 
@@ -1153,14 +1153,14 @@ impl World {
             .collect()
     }
 
-    /// Wait for the agent of a session. After a restart, it is the new one.
+    /// Wait for the agent of a soldier. After a restart, it is the new one.
     #[track_caller]
     #[must_use]
-    pub fn agent(&self, session: &str) -> Agent {
+    pub fn agent(&self, soldier: &str) -> Agent {
         let look = || {
             self.agents()
                 .into_iter()
-                .rfind(|agent| agent.session() == Some(session))
+                .rfind(|agent| agent.soldier() == Some(soldier))
         };
         look_until(SOON, look).unwrap_or_else(|| {
             let argv: Vec<String> = self
@@ -1168,7 +1168,7 @@ impl World {
                 .iter()
                 .map(|agent| agent.argv().join(" "))
                 .collect();
-            panic!("no agent runs for `{session}`. These run: {argv:#?}")
+            panic!("no agent runs for `{soldier}`. These run: {argv:#?}")
         })
     }
 
@@ -1229,7 +1229,7 @@ impl World {
     }
 
     /// Wait until the editor `quill` is open with no file, as in the first tab of
-    /// a window. This is the newest one.
+    /// a session. This is the newest one.
     #[track_caller]
     #[must_use]
     pub fn empty_editor(&self) -> Editor {
@@ -1243,7 +1243,7 @@ impl World {
     /// message to an agent or asks for its version.
     #[must_use]
     pub fn cage_starts(&self) -> Vec<Vec<String>> {
-        let is_no_session = |argv: &[String]| {
+        let is_no_soldier = |argv: &[String]| {
             let command = argv.iter().skip_while(|word| *word != "--");
             let first = command.map(String::as_str).nth(2);
             matches!(first, Some("queue" | "--version"))
@@ -1252,7 +1252,7 @@ impl World {
             .all(Role::Cage)
             .into_iter()
             .map(|fake| fake.hello.argv.clone())
-            .filter(|argv| !is_no_session(argv))
+            .filter(|argv| !is_no_soldier(argv))
             .collect()
     }
 
@@ -1287,14 +1287,14 @@ impl World {
 
     // --- What the program says -----------------------------------------------
 
-    /// The list of the sessions, by `agents-army list --json`.
+    /// The list of the soldiers, by `agents-army list --json`.
     #[track_caller]
     #[must_use]
-    pub fn sessions(&self) -> Vec<Value> {
+    pub fn soldiers(&self) -> Vec<Value> {
         let list = self.user(&["list", "--json"]).ok().json();
-        list["sessions"]
+        list["soldiers"]
             .as_array()
-            .unwrap_or_else(|| panic!("no list `sessions` in {list}"))
+            .unwrap_or_else(|| panic!("no list `soldiers` in {list}"))
             .clone()
     }
 
@@ -1302,43 +1302,43 @@ impl World {
     /// by hand, and give the name that the program shows for it.
     #[track_caller]
     #[must_use]
-    pub fn unknown_session(&self, dir: &Path) -> String {
-        wait_for("session with no rank in this folder", || {
-            let sessions = self.sessions();
-            let found = sessions.iter().find(|session| {
-                session["rank"].is_null() && session["dir"] == *dir.to_string_lossy()
+    pub fn unknown_soldier(&self, dir: &Path) -> String {
+        wait_for("soldier with no rank in this folder", || {
+            let soldiers = self.soldiers();
+            let found = soldiers.iter().find(|soldier| {
+                soldier["rank"].is_null() && soldier["dir"] == *dir.to_string_lossy()
             })?;
             found["name"].as_str().map(str::to_owned)
         })
     }
 
-    /// The names of the sessions, in the order of the list.
+    /// The names of the soldiers, in the order of the list.
     #[track_caller]
     #[must_use]
-    pub fn session_names(&self) -> Vec<String> {
-        self.sessions()
+    pub fn soldier_names(&self) -> Vec<String> {
+        self.soldiers()
             .iter()
-            .filter_map(|session| session["name"].as_str().map(str::to_owned))
+            .filter_map(|soldier| soldier["name"].as_str().map(str::to_owned))
             .collect()
     }
 
-    /// One session of the list.
+    /// One soldier of the list.
     #[track_caller]
     #[must_use]
-    pub fn session(&self, name: &str) -> Value {
-        let sessions = self.sessions();
-        let found = sessions.iter().find(|session| session["name"] == name);
+    pub fn soldier(&self, name: &str) -> Value {
+        let soldiers = self.soldiers();
+        let found = soldiers.iter().find(|soldier| soldier["name"] == name);
         found
             .cloned()
-            .unwrap_or_else(|| panic!("no session `{name}` in the list: {sessions:#?}"))
+            .unwrap_or_else(|| panic!("no soldier `{name}` in the list: {soldiers:#?}"))
     }
 
-    /// Wait until a field of a session has a value, such as `state` and `idle`.
+    /// Wait until a field of a soldier has a value, such as `state` and `idle`.
     #[track_caller]
-    pub fn wait_for_session(&self, name: &str, field: &str, value: &str) {
+    pub fn wait_for_soldier(&self, name: &str, field: &str, value: &str) {
         let mut last = Value::Null;
         let seen = look_until(SOON, || {
-            last = self.session(name);
+            last = self.soldier(name);
             (last[field] == value).then_some(())
         });
         assert!(seen.is_some(), "`{field}` is not `{value}` in {last}");
@@ -1355,15 +1355,15 @@ impl World {
             .clone()
     }
 
-    /// Wait for an item of a kind, and of a session where one is given.
+    /// Wait for an item of a kind, and of a soldier where one is given.
     #[track_caller]
     #[must_use]
-    pub fn wait_for_item(&self, kind: &str, session: Option<&str>) -> Value {
+    pub fn wait_for_item(&self, kind: &str, soldier: Option<&str>) -> Value {
         wait_for(
-            &format!("item of the kind `{kind}` for {session:?}"),
+            &format!("item of the kind `{kind}` for {soldier:?}"),
             || {
                 self.pending().into_iter().find(|item| {
-                    item["kind"] == kind && session.is_none_or(|name| item["session"] == name)
+                    item["kind"] == kind && soldier.is_none_or(|name| item["soldier"] == name)
                 })
             },
         )
@@ -1504,7 +1504,7 @@ impl HeldOpening {
     pub fn wait_until_it_starts(&self) {
         self.is_here
             .recv_timeout(SOON)
-            .unwrap_or_else(|_| panic!("no session opens"));
+            .unwrap_or_else(|_| panic!("no soldier opens"));
     }
 
     pub fn go_on(self) {
@@ -1664,7 +1664,7 @@ impl UserRun {
     }
 }
 
-/// The words that open a session with this name, also beside a fitting one.
+/// The words that open a soldier with this name, also beside a fitting one.
 fn opening<'a>(name: &'a str, rank: &'a str) -> Vec<&'a str> {
     match rank {
         "general" => vec!["open", rank],

@@ -233,11 +233,11 @@ fn the_settings_of_an_entry_are_the_ones_of_its_profile() {
     assert_ne!(shown("codex-session"), of_the_profile);
 }
 
-/// Another entry has the id of the session now, so only the session itself still
+/// Another entry has the id of the soldier now, so only the soldier itself still
 /// knows its profile.
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
+fn a_profile_with_no_entry_is_in_use_as_long_as_a_soldier_has_it() {
     let world = World::new();
     let shop = world.project("shop");
     world.install_disabled_agent(&AgentProfile::new("robin"));
@@ -254,15 +254,15 @@ fn a_profile_with_no_entry_is_in_use_as_long_as_a_session_has_it() {
     };
     let has_a_note = || {
         let doctor = world.user(&["doctor", "agents"]);
-        doctor.stdout.contains("robin: no key and no session")
+        doctor.stdout.contains("robin: no key and no soldier")
     };
     world.enable_agent("mine", &["claude"], "claude");
     assert!(is_in_use("mine") && is_in_use("robin") && !is_in_use("pi"));
     assert!(!has_a_note());
     worker.end();
     worker.wait_for_the_end();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     assert!(!is_in_use("mine") && !is_in_use("robin"));
-    // The session is there after its end too, and it can start again.
+    // The soldier is there after its end too, and it can start again.
     assert!(!has_a_note());
 }

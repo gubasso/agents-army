@@ -17,7 +17,7 @@ Exit codes:
         /// The new id, in lowercase words with dashes.
         #[arg(value_parser = id)]
         id: String,
-        /// What belongs to the domain. Other sessions can see it while the command
+        /// What belongs to the domain. Other soldiers can see it while the command
         /// runs.
         #[arg(
             long,
@@ -39,7 +39,7 @@ Exit codes:
         /// The id of the domain.
         #[arg(value_parser = id)]
         id: String,
-        /// What belongs to the domain. Other sessions can see it while the command
+        /// What belongs to the domain. Other soldiers can see it while the command
         /// runs.
         #[arg(
             long,

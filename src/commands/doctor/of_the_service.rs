@@ -32,8 +32,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Looker {
     Service,
     User(Failure),
-    /// The sandbox of a session can hide what is there.
-    Session(Failure),
+    /// The sandbox of a soldier can hide what is there.
+    Soldier(Failure),
 }
 
 pub fn run(as_json: bool) -> Result<Exit, Failure> {
@@ -73,7 +73,7 @@ fn host(health: &Result<Health, Failure>) -> Result<(Host, Looker), Failure> {
     let failed = |why| Failure::new(Exit::Failed, "service/runtime", NOT_CHECKED, why);
     let host = service::look_at_the_host().map_err(failed)?;
     let looker = if client::own_socket().is_some() {
-        Looker::Session(failure)
+        Looker::Soldier(failure)
     } else {
         Looker::User(failure)
     };
@@ -135,17 +135,17 @@ fn of_the_unit(unit: &Unit, looker: &Looker) -> Check {
             "Set `HOME`.".to_owned(),
         ),
     };
-    if let Looker::Session(failure) = looker {
+    if let Looker::Soldier(failure) = looker {
         return not_seen("unit", &text, failure);
     }
     check("unit", CheckResult::Failed, text, Some(next))
 }
 
-/// The check of something that a session did not find in its own look. Its sandbox can
+/// The check of something that a soldier did not find in its own look. Its sandbox can
 /// hide it.
 fn not_seen(name: &'static str, found: &str, failure: &Failure) -> Check {
     let text = format!(
-        "only the service can tell this for a session, and {}. In this session, {found}",
+        "only the service can tell this for a soldier, and {}. In this soldier, {found}",
         failure.why
     );
     check(name, CheckResult::Skipped, text, next_of(failure))
@@ -167,12 +167,12 @@ fn of_the_sockets(health: &Result<Health, Failure>) -> Vec<Check> {
             )]
         }
         Ok(health) if health.closed.is_empty() => {
-            let text = "the service answers, and the socket of each session is open";
+            let text = "the service answers, and the socket of each soldier is open";
             vec![check("sockets", CheckResult::Ok, text.to_owned(), None)]
         }
         Ok(health) => {
-            let closed = health.closed.iter().map(|session| {
-                let text = format!("the socket of `{session}` is not open, so it has no commands");
+            let closed = health.closed.iter().map(|soldier| {
+                let text = format!("the socket of `{soldier}` is not open, so it has no commands");
                 let next = "Restart the service, which opens each socket.".to_owned();
                 check("sockets", CheckResult::Failed, text, Some(next))
             });
@@ -207,7 +207,7 @@ fn next_of(failure: &Failure) -> Option<String> {
 }
 
 /// The files that nobody can read. The service looks, because the limits of a
-/// session can close the state. Without the service, the command of the user looks.
+/// soldier can close the state. Without the service, the command of the user looks.
 fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure> {
     let look = || match health {
         Ok(_) => files_of_the_service(),
@@ -217,7 +217,7 @@ fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure>
         Ok(found) => found,
         Err(failure) if client::own_socket().is_some() => {
             let text = format!(
-                "only the service can read each file of the state for a session: {}",
+                "only the service can read each file of the state for a soldier: {}",
                 failure.why
             );
             let next = next_of(&failure);
@@ -344,7 +344,7 @@ fn of_the_desktop(desktop: &Desktop, looker: &Looker, wants: &Result<bool, Strin
             let text = "a service of the desktop shows notifications";
             (CheckResult::Ok, text.to_owned(), None)
         }
-        (Desktop::Silent(_), Looker::Session(failure)) => {
+        (Desktop::Silent(_), Looker::Soldier(failure)) => {
             return not_seen("notifications", silent, failure);
         }
         (Desktop::Silent(_), _) if *wants == Ok(false) => {
@@ -379,7 +379,7 @@ fn of_the_desktop(desktop: &Desktop, looker: &Looker, wants: &Result<bool, Strin
             );
             (CheckResult::Note, text, None)
         }
-        (Desktop::NoBus(why), Looker::User(failure) | Looker::Session(failure)) => {
+        (Desktop::NoBus(why), Looker::User(failure) | Looker::Soldier(failure)) => {
             let text = format!(
                 "nobody saw whether a notification shows, because {}, and this command cannot \
                  reach the session bus: {why}",

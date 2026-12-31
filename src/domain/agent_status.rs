@@ -81,7 +81,7 @@ mod tests {
         }
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[test]
     fn only_a_clear_answer_counts() {
         let of = |output: &str| is_waiting(output, &form(), "a");
@@ -109,7 +109,7 @@ mod tests {
         }
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[test]
     fn no_entry_of_the_conversation_can_wait() {
         let of = |states: &[&str]| {
@@ -125,7 +125,7 @@ mod tests {
         assert_eq!(of(&["\"busy\"", "null"]), None);
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     // VERIFIES agents:profile-adds-an-agent
     #[test]
     fn an_entry_counts_only_while_its_process_runs() {

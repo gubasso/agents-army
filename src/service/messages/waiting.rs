@@ -14,17 +14,17 @@ use crate::domain::message::BETWEEN;
 use crate::domain::party::PartyId;
 use crate::domain::process::ProcessId;
 use crate::domain::run::Turn;
-use crate::domain::session::{Session, SessionId, State};
+use crate::domain::soldier::{Soldier, SoldierId, State};
 use crate::protocol::{Answer, Receipt, Reply, decode, encode};
 use crate::service::event::{FromInside, who_calls};
 use crate::service::people::People;
-use crate::service::sessions::Sessions;
+use crate::service::soldiers::Soldiers;
 use crate::service::{Caller, Service};
 
 /// How long the command can take to get a text and to print it.
 const TO_PRINT: Duration = Duration::from_secs(10);
 
-/// What a look at the session gives.
+/// What a look at the soldier gives.
 enum Look {
     /// The command ends, and prints nothing.
     Nothing,
@@ -32,10 +32,10 @@ enum Look {
     Later,
 }
 
-/// One `message wait` of a session.
+/// One `message wait` of a soldier.
 struct Waiting<'a> {
     service: &'a Service,
-    id: &'a SessionId,
+    id: &'a SoldierId,
     party: PartyId,
     number: u64,
     start: Start,
@@ -43,15 +43,15 @@ struct Waiting<'a> {
 
 /// The agent that the command belongs to.
 struct Start {
-    /// The process of the session at the start, and the agent that runs the command.
+    /// The process of the soldier at the start, and the agent that runs the command.
     processes: [Option<ProcessId>; 2],
-    /// Whether the session had ended at each look until now. A new process can start
+    /// Whether the soldier had ended at each look until now. A new process can start
     /// the command before its own first event.
     was_ended: bool,
 }
 
 impl Start {
-    /// Whether the session ended, or goes on in another process.
+    /// Whether the soldier ended, or goes on in another process.
     fn is_over(&mut self, state: State, process: Option<ProcessId>) -> bool {
         self.was_ended &= state == State::Ended;
         let has_ended = state == State::Ended && !self.was_ended;
@@ -60,7 +60,7 @@ impl Start {
 }
 
 /// Whether a command with no agent above it started for an earlier agent than the present
-/// one of its session, or for this one before it ended. A command can stay after its agent
+/// one of its soldier, or for this one before it ended. A command can stay after its agent
 /// while no service runs.
 const fn outlived_its_agent(command: ProcessId, present: ProcessId, has_ended: bool) -> bool {
     has_ended || command.started < present.started
@@ -74,7 +74,7 @@ pub async fn wait(
     pid: Option<u32>,
     mut stream: BufReader<UnixStream>,
 ) {
-    let mut changes = service.sessions.changes();
+    let mut changes = service.soldiers.changes();
     let Some(mut waiting) = Waiting::start(service, caller, pid) else {
         let _ = answer(&mut stream, Reply::Nothing).await;
         return;
@@ -113,33 +113,33 @@ async fn answer(stream: &mut BufReader<UnixStream>, reply: Reply) -> std::io::Re
 }
 
 impl<'a> Waiting<'a> {
-    /// Become the newest one of the session, or nothing where the caller is not its
+    /// Become the newest one of the soldier, or nothing where the caller is not its
     /// agent.
     fn start(service: &'a Service, caller: &'a Caller, pid: Option<u32>) -> Option<Self> {
-        let Caller::Session(id) = caller else {
+        let Caller::Soldier(id) = caller else {
             return None;
         };
-        let session = service.sessions.one(id).ok()??;
-        let FromInside::ItsAgent(agent) = who_calls(service, &session, pid) else {
+        let soldier = service.soldiers.one(id).ok()??;
+        let FromInside::ItsAgent(agent) = who_calls(service, &soldier, pid) else {
             return None;
         };
         if agent.is_none()
-            && let (Some(process), Some(command)) = (session.process, pid.and_then(processes::read))
+            && let (Some(process), Some(command)) = (soldier.process, pid.and_then(processes::read))
             && outlived_its_agent(command.id(), process, !processes::runs(process))
             && processes::above(command.pid).cut.is_none()
         {
             return None;
         }
-        let party = PartyId::Session(id.clone());
-        let number = service.messages.start_a_wait(&service.sessions, &party);
+        let party = PartyId::Soldier(id.clone());
+        let number = service.messages.start_a_wait(&service.soldiers, &party);
         Some(Self {
             service,
             id,
             party,
             number,
             start: Start {
-                processes: [session.process, agent],
-                was_ended: session.state() == State::Ended,
+                processes: [soldier.process, agent],
+                was_ended: soldier.state() == State::Ended,
             },
         })
     }
@@ -159,24 +159,24 @@ impl<'a> Waiting<'a> {
         if !self.is_the_newest() {
             return Look::Nothing;
         }
-        let session = match self.service.sessions.one(self.id) {
-            Ok(Some(session)) => session,
+        let soldier = match self.service.soldiers.one(self.id) {
+            Ok(Some(soldier)) => soldier,
             Ok(None) => return Look::Nothing,
             Err(error) => {
-                tracing::error!("a waiting command cannot see its session: {error}");
+                tracing::error!("a waiting command cannot see its soldier: {error}");
                 return Look::Later;
             }
         };
-        if self.start.is_over(session.state(), session.process) {
+        if self.start.is_over(soldier.state(), soldier.process) {
             return Look::Nothing;
         }
-        self.text(&session).unwrap_or(Look::Later)
+        self.text(&soldier).unwrap_or(Look::Later)
     }
 
     /// Each waiting text, where no turn runs. From here on, one runs.
-    fn text(&self, session: &Session) -> Option<Look> {
+    fn text(&self, soldier: &Soldier) -> Option<Look> {
         let messages = &self.service.messages;
-        if !matches!(session.state(), State::Idle | State::Unknown)
+        if !matches!(soldier.state(), State::Idle | State::Unknown)
             || messages.busy.borrow().contains(&self.party)
         {
             return None;
@@ -190,9 +190,9 @@ impl<'a> Waiting<'a> {
             .ok()?;
         // The agent takes no more from this output than from the answer to an event. The
         // rest waits for the next one.
-        let profile = profile::load::<Agent>(&self.service.folders, &session.profile);
+        let profile = profile::load::<Agent>(&self.service.folders, &soldier.profile);
         let profile = profile.and_then(|loaded| loaded.content.ok());
-        // Without a way, the session reads each message itself.
+        // Without a way, the soldier reads each message itself.
         if profile.as_ref().is_some_and(|own| own.way(true).is_none()) {
             return None;
         }
@@ -201,7 +201,7 @@ impl<'a> Waiting<'a> {
             .map(|longest| longest.saturating_sub(1));
         let size = (0, longest);
         let texts = texts_up_to(self.service, &people, &self.party, &mut numbers, size);
-        let handed = messages.start(&self.service.sessions, &numbers)?;
+        let handed = messages.start(&self.service.soldiers, &numbers)?;
         set_the_turn(self.service, self.id, true);
         Some(Look::Text(texts.join(BETWEEN) + "\n", handed))
     }
@@ -221,7 +221,7 @@ impl<'a> Waiting<'a> {
             set_the_turn(self.service, self.id, false);
         }
         messages.busy.borrow_mut().remove(&self.party);
-        messages.end(&self.service.sessions, handed, end);
+        messages.end(&self.service.soldiers, handed, end);
     }
 }
 
@@ -238,35 +238,35 @@ async fn receipt(stream: &mut BufReader<UnixStream>, limit: Instant) -> End {
 
 /// Say that a turn starts with a text of the program, or that it did not start. An
 /// agent that does not tell its turns stays as it is.
-pub fn set_the_turn(service: &Service, id: &SessionId, runs: bool) {
+pub fn set_the_turn(service: &Service, id: &SoldierId, runs: bool) {
     let (from, to) = if runs {
         (State::Idle, Turn::Runs)
     } else {
         (State::Working, Turn::Over)
     };
-    let done = service.sessions.change(id, |session| {
-        if session.state() == from {
-            session.run.turn = to;
+    let done = service.soldiers.change(id, |soldier| {
+        if soldier.state() == from {
+            soldier.run.turn = to;
         }
     });
     if let Err(failure) = done {
-        tracing::error!("the state of a session was not kept: {}", failure.why);
+        tracing::error!("the state of a soldier was not kept: {}", failure.why);
     }
 }
 
 impl Messages {
-    fn start_a_wait(&self, sessions: &Sessions, party: &PartyId) -> u64 {
+    fn start_a_wait(&self, soldiers: &Soldiers, party: &PartyId) -> u64 {
         let number = self.last_wait.get() + 1;
         self.last_wait.set(number);
         self.waits.borrow_mut().insert(party.clone(), number);
-        sessions.tell_a_change();
+        soldiers.tell_a_change();
         number
     }
 
     /// End the `message wait` of an agent whose turn starts.
-    pub fn end_the_wait(&self, sessions: &Sessions, party: &PartyId) {
+    pub fn end_the_wait(&self, soldiers: &Soldiers, party: &PartyId) {
         if self.waits.borrow_mut().remove(party).is_some() {
-            sessions.tell_a_change();
+            soldiers.tell_a_change();
         }
     }
 
@@ -283,9 +283,9 @@ mod tests {
         ProcessId { pid, started: 7 }
     }
 
-    // VERIFIES messages:idle-session-wakes-up
+    // VERIFIES messages:idle-soldier-wakes-up
     #[test]
-    fn a_command_ends_when_the_session_gets_a_new_process() {
+    fn a_command_ends_when_the_soldier_gets_a_new_process() {
         let mut start = Start {
             processes: [1, 2].map(|pid| Some(process(pid))),
             was_ended: false,
@@ -308,7 +308,7 @@ mod tests {
         }
     }
 
-    // VERIFIES messages:idle-session-wakes-up
+    // VERIFIES messages:idle-soldier-wakes-up
     #[test]
     fn a_command_can_start_before_the_first_event_of_its_agent() {
         let mut start = Start {

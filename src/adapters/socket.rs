@@ -289,9 +289,9 @@ pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     listen_at(socket)
 }
 
-/// The same in the folder of a session. The session can write there, so each step starts
+/// The same in the folder of a soldier. The soldier can write there, so each step starts
 /// at the open folder, and none follows a link.
-pub fn listen_for_a_session(socket: &Path) -> io::Result<UnixListener> {
+pub fn listen_for_a_soldier(socket: &Path) -> io::Result<UnixListener> {
     let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
@@ -361,19 +361,19 @@ mod tests {
         let socket = home.path().join("one/sock");
         fs::create_dir(home.path().join("one")).unwrap();
         symlink(&other, &socket).unwrap();
-        let _listener = listen_for_a_session(&socket).unwrap();
+        let _listener = listen_for_a_soldier(&socket).unwrap();
         assert_eq!(mode_of(&socket) & 0o777, 0o600);
         assert!(connect_now(&socket).is_ok());
         assert_eq!(mode_of(&other) & 0o777, 0o640);
         assert_eq!(fs::read(&other).unwrap(), b"one");
 
-        // A session can put a link in place of its folder too.
+        // A soldier can put a link in place of its folder too.
         let folder = home.path().join("two");
         fs::create_dir(&folder).unwrap();
         fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
         let link = home.path().join("link");
         symlink(&folder, &link).unwrap();
-        assert!(listen_for_a_session(&link.join("sock")).is_err());
+        assert!(listen_for_a_soldier(&link.join("sock")).is_err());
         assert_eq!(mode_of(&folder) & 0o777, 0o755);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     }
@@ -388,14 +388,14 @@ mod tests {
         let socket = home.path().join("one/sock");
         std::fs::create_dir(home.path().join("one")).unwrap();
         std::os::unix::fs::symlink(&place, &socket).unwrap();
-        let own = listen_for_a_session(&socket).unwrap();
+        let own = listen_for_a_soldier(&socket).unwrap();
         let call = other.accept().map(drop).unwrap_err();
         assert_eq!(call.kind(), io::ErrorKind::WouldBlock);
         let _caller = connect_now(&socket).unwrap();
         let _ = own.accept().await.unwrap();
         assert!(place.exists());
-        // A listener of the session itself still counts.
-        let error = listen_for_a_session(&socket).unwrap_err();
+        // A listener of the soldier itself still counts.
+        let error = listen_for_a_soldier(&socket).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     }
 
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     }
 
-    // VERIFIES service:session-has-a-fixed-list
+    // VERIFIES service:soldier-has-a-fixed-list
     #[tokio::test(start_paused = true)]
     async fn a_request_has_a_size_and_a_time() {
         let folder = tempfile::tempdir().unwrap();
@@ -451,7 +451,7 @@ mod tests {
         Waiting::new(folder, |file| file.write_all(text)).unwrap()
     }
 
-    // VERIFIES service:session-has-a-fixed-list
+    // VERIFIES service:soldier-has-a-fixed-list
     #[tokio::test(start_paused = true)]
     async fn a_slow_caller_gets_its_whole_answer() {
         let folder = tempfile::tempdir().unwrap();
@@ -479,7 +479,7 @@ mod tests {
         assert!(taken == text, "{} of {}", taken.len(), text.len());
     }
 
-    // VERIFIES service:session-has-a-fixed-list
+    // VERIFIES service:soldier-has-a-fixed-list
     #[tokio::test(start_paused = true)]
     async fn a_caller_that_takes_nothing_ends_its_answer() {
         let folder = tempfile::tempdir().unwrap();
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(start.elapsed().as_secs(), 30);
     }
 
-    // VERIFIES service:session-has-a-fixed-list
+    // VERIFIES service:soldier-has-a-fixed-list
     #[test]
     fn a_long_answer_waits_outside_the_memory() {
         let folder = tempfile::tempdir().unwrap();

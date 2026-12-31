@@ -27,7 +27,7 @@ macro_rules! shipped {
     };
 }
 
-/// The name and the file of each shipped rule, in the order for a session.
+/// The name and the file of each shipped rule, in the order for a soldier.
 const FILES: [(&str, &str); 63] = shipped![
     "rank-is-in-the-first-message",
     "user-order-is-final",

@@ -1,4 +1,4 @@
-//! The programs in the first tab of a new window.
+//! The programs in the first tab of a new session.
 
 use crate::adapters::environment::Variables;
 use crate::adapters::process::find_program;

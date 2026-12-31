@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-A session gets its name from a folder or a scope, and a name holds only `a-z`, `0-9`, and dashes. The text can hold letters with accents, such as `ç`, letters with no plain form in Unicode, such as `ø`, and letters of another script. For some of them, more than one transcription is usual.
+A soldier gets its name from a folder or a scope, and a name holds only `a-z`, `0-9`, and dashes. The text can hold letters with accents, such as `ç`, letters with no plain form in Unicode, such as `ø`, and letters of another script. For some of them, more than one transcription is usual.
 
 ## Considered Options
 
@@ -17,13 +17,13 @@ Chosen option: `deunicode` — one published table gives the same name for the s
 
 The program asks it only for letters, because it also has words for symbols, such as `EUR` for `€`. Of its answer, only letters and digits stay, so the quote in `ob'ekt` goes with no dash. A character with an empty answer, such as an accent that stands after its letter, gives nothing.
 
-Enforced by `sessions:session-has-its-own-name`.
+Enforced by `soldiers:soldier-has-its-own-name`.
 
 ## Consequences
 
 - Good: a user of each script recognizes the name of a folder.
 - Bad: Han characters get their Mandarin reading, which a reader of Japanese does not expect. `--name` gives another name.
-- Bad: a later version of the table can give another name to a new session. A session that exists keeps its own.
+- Bad: a later version of the table can give another name to a new soldier. A soldier that exists keeps its own.
 
 ## Status
 

@@ -1,4 +1,4 @@
-//! The command `rules` of the real binary, and the rules of a new session.
+//! The command `rules` of the real binary, and the rules of a new soldier.
 
 #![allow(clippy::unwrap_used)]
 
@@ -107,7 +107,7 @@ fn a_mistake_in_a_rule_file_starts_nothing() {
         .ends_with(78)
         .error_says(&place)
         .error_says("~/");
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     for command in [&["config", "list"][..], &["config", "get", "run.jobs"]] {
         let _ = world
             .user(command)
@@ -115,7 +115,7 @@ fn a_mistake_in_a_rule_file_starts_nothing() {
             .error_says("agents-army doctor config");
     }
     let _ = world.user(&["doctor", "config"]).ends_with(78).says(&place);
-    // A session that fits does not hide the mistake.
+    // A soldier that fits does not hide the mistake.
     let fitting = world.user_in(&shop.dir, &["open", "captain"]);
     let _ = fitting.ends_with(78).error_says(&place);
     // The other commands work on.
@@ -123,7 +123,7 @@ fn a_mistake_in_a_rule_file_starts_nothing() {
     let _ = world.user(&["focus", "captain-shop"]).ok();
 }
 
-// VERIFIES agents:session-gets-the-rules-of-its-rank
+// VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
 fn a_text_that_no_argument_can_hold_opens_nothing() {
     let world = World::new();
@@ -134,7 +134,7 @@ fn a_text_that_no_argument_can_hold_opens_nothing() {
         .user_in(&shop.dir, &["open", "worker"])
         .refused()
         .error_says("the text of the rules");
-    assert_eq!(world.session_names(), [] as [&str; 0]);
+    assert_eq!(world.soldier_names(), [] as [&str; 0]);
 }
 
 // VERIFIES agents:agents-stay-quiet
@@ -170,7 +170,7 @@ fn only_a_general_that_runs_shows_with_a_mistake_in_a_rule_file() {
     let place = format!("{}:2", world.path(MINE).display());
     world.write(MINE, mistake);
     let _ = world.user(&[]).ends_with(78).error_says(&place);
-    assert_eq!(world.session_names(), [] as [&str; 0]);
+    assert_eq!(world.soldier_names(), [] as [&str; 0]);
 
     world.write(MINE, "");
     let _ = world.open("general", "general", &world.path("~"));
@@ -178,7 +178,7 @@ fn only_a_general_that_runs_shows_with_a_mistake_in_a_rule_file() {
     world.desktop.focus_the_browser();
     let shown = world.user(&[]).ok().says("general");
     let _ = shown.error_says("warning: ").error_says(&place);
-    let front = world.terminal.front().unwrap().session;
+    let front = world.terminal.front().unwrap().soldier;
     assert_eq!(front.as_deref(), Some("general"));
     let _ = world.user(&["open", "general"]).ends_with(78);
     assert_eq!(world.agents().len(), 1);

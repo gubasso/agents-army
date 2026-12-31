@@ -14,7 +14,7 @@ use tokio::time::sleep;
 
 use super::Service;
 use super::records::Records;
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use crate::adapters::history::{History, Version, git};
 use crate::adapters::state::{Change, StateError};
 use crate::protocol::{Exit, Failure};
@@ -50,9 +50,9 @@ pub struct Drawn {
 }
 
 impl Items {
-    pub fn load(sessions: &Sessions) -> Result<Self, StateError> {
+    pub fn load(soldiers: &Soldiers) -> Result<Self, StateError> {
         Ok(Self {
-            versions: Records::load(sessions, "item-versions")?,
+            versions: Records::load(soldiers, "item-versions")?,
             wake: Notify::new(),
         })
     }
@@ -112,7 +112,7 @@ pub async fn keep_the_history(service: Rc<Service>) {
         };
         let kept = history.keep(&new).await.map_err(|error| error.to_string());
         let removed = kept.and_then(|()| {
-            let removed = versions.remove(&service.sessions, number);
+            let removed = versions.remove(&service.soldiers, number);
             removed.map_err(|error| error.to_string())
         });
         if let Err(why) = removed {

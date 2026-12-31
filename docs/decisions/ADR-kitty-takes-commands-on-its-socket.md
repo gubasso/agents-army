@@ -18,7 +18,7 @@ The facts come from the documentation of kitty 0.51.1, read on 2026-12-28: `rc_p
 
 A trial with version 0.51.1 showed three facts that the pages do not state. `keep_focus` keeps the active tab only in the window with the focus. `move_tab_forward` ignores `match_window`. A new tab stands only next to the active one. So the adapter shows the tab at the place with `goto_tab`, opens the new tab before it, and shows the former tab again.
 
-A new window goes to the kitty process around the adapter, which `KITTY_PID` names, or else to the oldest one.
+A new session goes to the kitty process around the adapter, which `KITTY_PID` names, or else to the oldest one.
 
 Enforced by `places:profile-adds-a-terminal`.
 

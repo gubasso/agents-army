@@ -75,7 +75,7 @@ async fn act_here(
     run(action, program, start, input, limit, ends).await
 }
 
-/// The action `open` of a terminal. Its command can start a new terminal, and each window goes
+/// The action `open` of a terminal. Its command can start a new terminal, and each session goes
 /// on after a slow action and after the end of the service. So only the command itself ends
 /// early. It has a scope of its own in the systemd of the user. Where no `systemd-run` is,
 /// the unit of the service keeps what it started.

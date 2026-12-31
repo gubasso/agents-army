@@ -8,7 +8,7 @@ The program starts coding agents of several vendors, and each one has its own se
 
 - `The least that the program needs` — chosen.
 - `Full recipes that also protect files and logins` — rejected: they are long, they replace choices of the user, and they promise a protection that each new version of an agent can break.
-- `No word on the settings of an agent` — rejected: with the default sandbox of Codex, no command of a session reaches the service, and the user would have to find the cause alone.
+- `No word on the settings of an agent` — rejected: with the default sandbox of Codex, no command of a soldier reaches the service, and the user would have to find the cause alone.
 
 ## Decision Outcome
 

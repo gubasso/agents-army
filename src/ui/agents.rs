@@ -24,7 +24,7 @@ struct Entry<'a> {
     cannot: &'a [String],
 }
 
-/// A profile that no entry has. No session can use it.
+/// A profile that no entry has. No soldier can use it.
 #[derive(Serialize)]
 struct Unused<'a> {
     name: &'a str,

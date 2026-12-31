@@ -12,11 +12,11 @@ The user can start an agent outside the program. The list must show it as long a
 
 ## Decision Outcome
 
-Chosen option: read `/proc` at each look — the answer is always what runs now. A process belongs to a session when its environment holds `AGENTS_ARMY_SOCKET`, or when an agent stands above it. An id of a process can come back, so the id and the start time name one together. An agent gets a name such as `agent-shop`, and keeps it until its process ends or the service restarts.
+Chosen option: read `/proc` at each look — the answer is always what runs now. A process belongs to a soldier when its environment holds `AGENTS_ARMY_SOCKET`, or when an agent stands above it. An id of a process can come back, so the id and the start time name one together. An agent gets a name such as `agent-shop`, and keeps it until its process ends or the service restarts.
 
 An event on the socket of the user counts for the agent above the process that sent it. The kernel gives the id of that process with the connection. Each profile reads the conversation with its own field, because the profile of the agent can depend on that conversation.
 
-Enforced by `chain:unknown-session-stands-under-user`.
+Enforced by `chain:unknown-soldier-stands-under-user`.
 
 ## Consequences
 

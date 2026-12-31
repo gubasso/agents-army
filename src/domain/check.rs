@@ -113,7 +113,7 @@ pub enum Finding {
     Fact,
     /// The look saw a problem.
     Wrong,
-    /// Something is not there, or does not open or run. The limits of a session can
+    /// Something is not there, or does not open or run. The limits of a soldier can
     /// be the cause.
     Absent,
     /// Nobody can tell.
@@ -127,7 +127,7 @@ pub enum Finding {
 /// Who looks, and for which agent, where the look is for one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
-    /// The look of a command inside a session.
+    /// The look of a command inside a soldier.
     pub is_inside: bool,
     /// Only a default value names the agent.
     pub is_by_default: bool,

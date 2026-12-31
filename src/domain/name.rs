@@ -1,4 +1,4 @@
-//! The name of a session.
+//! The name of a soldier.
 
 use std::fmt;
 
@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::rank::Rank;
 
-/// The name that stands for the user where a session can stand.
+/// The name that stands for the user where a soldier can stand.
 pub const USER: &str = "user";
 
-/// The words that `message` takes itself. No session has one as its name.
+/// The words that `message` takes itself. No soldier has one as its name.
 const RESERVED: [&str; 5] = [USER, "agents-army", "list", "show", "wait"];
 
 const LONGEST: usize = 64;
@@ -20,7 +20,7 @@ const LONGEST_PART: usize = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct SessionName(String);
+pub struct SoldierName(String);
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoName {
@@ -35,7 +35,7 @@ pub enum NoName {
     Empty,
     #[error("the name `{0}` has more than 64 characters")]
     TooLong(String),
-    #[error("`{0}` is no name of a session")]
+    #[error("`{0}` is no name of a soldier")]
     Reserved(String),
     #[error("only the general has the name `general`")]
     OfTheGeneral,
@@ -43,7 +43,7 @@ pub enum NoName {
     NoCaptain { captain: String },
 }
 
-impl SessionName {
+impl SoldierName {
     pub fn parse(text: &str) -> Result<Self, NoName> {
         let right = small_and_plain(text, LONGEST);
         let is_reserved = |name: &str| {
@@ -60,7 +60,7 @@ impl SessionName {
         Ok(Self(right))
     }
 
-    /// Whether a session of this rank can have the name. `captain` is the
+    /// Whether a soldier of this rank can have the name. `captain` is the
     /// superior of an aide, where that is a captain.
     pub fn fits(&self, rank: Rank, captain: Option<&Self>) -> Result<(), NoName> {
         if self.0 == Rank::General.name() && rank != Rank::General {
@@ -83,13 +83,13 @@ impl SessionName {
     }
 }
 
-impl fmt::Display for SessionName {
+impl fmt::Display for SoldierName {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(&self.0)
     }
 }
 
-impl TryFrom<String> for SessionName {
+impl TryFrom<String> for SoldierName {
     type Error = NoName;
 
     fn try_from(text: String) -> Result<Self, NoName> {
@@ -97,19 +97,19 @@ impl TryFrom<String> for SessionName {
     }
 }
 
-impl From<SessionName> for String {
-    fn from(name: SessionName) -> Self {
+impl From<SoldierName> for String {
+    fn from(name: SoldierName) -> Self {
         name.0
     }
 }
 
-/// The name that a session gets from its rank and the folder or the scope `after`.
+/// The name that a soldier gets from its rank and the folder or the scope `after`.
 /// `captain` is the superior of an aide, where that is a captain.
 pub fn of_the_rank(
     rank: Rank,
-    captain: Option<&SessionName>,
+    captain: Option<&SoldierName>,
     after: Option<&str>,
-) -> Result<SessionName, NoName> {
+) -> Result<SoldierName, NoName> {
     let mut name = rank.name().to_owned();
     if let Some(captain) = captain.filter(|_| rank == Rank::Aide) {
         name = format!("{name}-{captain}");
@@ -126,9 +126,9 @@ pub fn of_the_rank(
 
 /// The name, with a number after it where it is in use.
 pub fn not_in_use(
-    name: &SessionName,
+    name: &SoldierName,
     is_in_use: impl Fn(&str) -> bool,
-) -> Result<SessionName, NoName> {
+) -> Result<SoldierName, NoName> {
     let mut next = name.clone();
     let mut number: u64 = 1;
     while is_in_use(next.as_str()) {
@@ -138,11 +138,11 @@ pub fn not_in_use(
     Ok(next)
 }
 
-const fn not_too_long(name: String) -> Result<SessionName, NoName> {
+const fn not_too_long(name: String) -> Result<SoldierName, NoName> {
     if name.len() > LONGEST {
         Err(NoName::TooLong(name))
     } else {
-        Ok(SessionName(name))
+        Ok(SoldierName(name))
     }
 }
 
@@ -150,7 +150,7 @@ const fn not_too_long(name: String) -> Result<SessionName, NoName> {
 pub fn of_an_agent_started_by_hand(
     folder: Option<&str>,
     is_in_use: impl Fn(&str) -> bool,
-) -> SessionName {
+) -> SoldierName {
     let part = folder.map_or_default(|folder| small_and_plain(folder, LONGEST_PART));
     let name = if part.is_empty() {
         "agent".to_owned()
@@ -162,7 +162,7 @@ pub fn of_an_agent_started_by_hand(
     while is_in_use(&next) {
         next = names.next().unwrap_or_default();
     }
-    SessionName(next)
+    SoldierName(next)
 }
 
 /// The text in small and plain Latin letters and digits, with one dash for all that
@@ -204,15 +204,15 @@ mod tests {
 
     use super::*;
 
-    fn name(text: &str) -> SessionName {
-        SessionName::parse(text).unwrap()
+    fn name(text: &str) -> SoldierName {
+        SoldierName::parse(text).unwrap()
     }
 
-    // VERIFIES sessions:session-has-its-own-name
+    // VERIFIES soldiers:soldier-has-its-own-name
     #[test]
     fn a_name_has_the_form_of_the_contract() {
         for text in ["a", "7", "1-shop", "worker-shop", &"a".repeat(64)] {
-            assert_eq!(SessionName::parse(text).unwrap().as_str(), text);
+            assert_eq!(SoldierName::parse(text).unwrap().as_str(), text);
         }
         let long = "a".repeat(65);
         for (text, right) in [
@@ -224,13 +224,13 @@ mod tests {
             ("é", "e"),
             (&long, &long[..64]),
         ] {
-            let error = SessionName::parse(text).unwrap_err();
+            let error = SoldierName::parse(text).unwrap_err();
             assert_eq!(error, NoName::Form(Some(right.to_owned())), "{text}");
             assert!(error.to_string().contains(&format!("`{right}`")));
         }
         // The right form is no name either.
         for text in ["", "--", "?!", "User", "Worker"] {
-            assert_eq!(SessionName::parse(text), Err(NoName::Form(None)), "{text}");
+            assert_eq!(SoldierName::parse(text), Err(NoName::Form(None)), "{text}");
         }
         for text in [
             "user",
@@ -245,16 +245,16 @@ mod tests {
             "worker",
         ] {
             let reserved = NoName::Reserved(text.to_owned());
-            assert_eq!(SessionName::parse(text), Err(reserved));
+            assert_eq!(SoldierName::parse(text), Err(reserved));
         }
     }
 
     #[test]
-    fn a_record_holds_only_a_name_that_a_session_can_have() {
-        let name: SessionName = serde_json::from_value("worker-1".into()).unwrap();
+    fn a_record_holds_only_a_name_that_a_soldier_can_have() {
+        let name: SoldierName = serde_json::from_value("worker-1".into()).unwrap();
         assert_eq!(name.as_str(), "worker-1");
         for text in ["", "a/b", "A", "a--1", "a-", "worker"] {
-            assert!(serde_json::from_value::<SessionName>(text.into()).is_err());
+            assert!(serde_json::from_value::<SoldierName>(text.into()).is_err());
         }
     }
 
@@ -274,9 +274,9 @@ mod tests {
         assert_eq!(name("helper").fits(Rank::Worker, Some(&captain)), Ok(()));
     }
 
-    // VERIFIES sessions:session-has-its-own-name
+    // VERIFIES soldiers:soldier-has-its-own-name
     #[test]
-    fn a_name_comes_from_the_rank_and_what_the_session_is_for() {
+    fn a_name_comes_from_the_rank_and_what_the_soldier_is_for() {
         let of = |rank, captain: Option<&str>, after| {
             let captain = captain.map(name);
             of_the_rank(rank, captain.as_ref(), after).map(|name| name.to_string())
@@ -306,7 +306,7 @@ mod tests {
         assert_eq!(of(Rank::Aide, Some(&captain), Some("ab")), too_long);
     }
 
-    // VERIFIES sessions:session-has-its-own-name
+    // VERIFIES soldiers:soldier-has-its-own-name
     #[test]
     fn each_letter_becomes_small_and_plain() {
         for (text, plain) in [
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(small_and_plain(&"a".repeat(41), LONGEST_PART).len(), 40);
     }
 
-    // VERIFIES sessions:session-has-its-own-name
+    // VERIFIES soldiers:soldier-has-its-own-name
     #[test]
     fn a_number_follows_a_name_in_use() {
         let next = |own: &str, used: &[&str]| not_in_use(&name(own), |name| used.contains(&name));
@@ -353,12 +353,12 @@ mod tests {
     }
 
     proptest! {
-        // VERIFIES sessions:session-has-its-own-name
+        // VERIFIES soldiers:soldier-has-its-own-name
         #[test]
         fn each_given_text_leads_to_a_name(after in "\\PC*|[ -~]*") {
             match of_the_rank(Rank::Worker, None, Some(&after)) {
                 Ok(name) => {
-                    prop_assert_eq!(SessionName::parse(name.as_str()), Ok(name.clone()));
+                    prop_assert_eq!(SoldierName::parse(name.as_str()), Ok(name.clone()));
                     prop_assert!(name.as_str().len() <= "worker-".len() + LONGEST_PART);
                 }
                 Err(error) => {

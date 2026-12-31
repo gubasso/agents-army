@@ -17,7 +17,7 @@ pub enum Word {
     Rank,
     Action,
     Path,
-    Session,
+    Soldier,
     Check,
 }
 
@@ -27,7 +27,7 @@ impl Word {
             "<rank>" => Some(Self::Rank),
             "<action>" => Some(Self::Action),
             "<path>" => Some(Self::Path),
-            "<session>" => Some(Self::Session),
+            "<soldier>" => Some(Self::Soldier),
             "<id>" => Some(Self::Check),
             _ => None,
         }
@@ -40,7 +40,7 @@ impl Word {
             Self::Rank => "<rank>",
             Self::Action => "<action>",
             Self::Path => "\"<path>\"",
-            Self::Session => "<session>",
+            Self::Soldier => "<soldier>",
             Self::Check => "\"<id>\"",
         }
     }
@@ -50,7 +50,7 @@ impl Word {
         match self {
             Self::Rank => Some(Rank::ALL.map(Rank::name).into()),
             Self::Action => Some(keyboard::action_names().collect()),
-            Self::Path | Self::Session | Self::Check => None,
+            Self::Path | Self::Soldier | Self::Check => None,
         }
     }
 

@@ -47,7 +47,7 @@ start = ["{rules}", "{message}"]
 process = ["agent"]
 "#;
 
-/// The tab of the session is the only one in its window.
+/// The tab of the soldier is the only one in its session.
 const CONFIGURATION: &str = r#"
 [[agents.list]]
 id = "silent"
@@ -83,7 +83,7 @@ struct Unit {
     file: PathBuf,
     /// The home and the sockets of the program, and the list of its children.
     folder: TempDir,
-    /// Whether the test asked for a window, which can come late.
+    /// Whether the test asked for a session, which can come late.
     opens: Cell<bool>,
 }
 
@@ -95,8 +95,8 @@ enum End {
     Kill,
 }
 
-/// The window of the program, and the agent in it.
-struct Window {
+/// The session of the program, and the agent in it.
+struct Session {
     ids: [Value; 2],
     agent: OwnedFd,
     pid: Pid,
@@ -253,7 +253,7 @@ impl Unit {
         terminals_in(&self.at("run/kitty"), |_| true)
     }
 
-    /// The ids of the window and the tab, for each tab of the terminals of the test.
+    /// The ids of the session and the tab, for each tab of the terminals of the test.
     #[track_caller]
     fn tabs(&self) -> Vec<[Value; 2]> {
         let mut command = self.program(SOON);
@@ -266,17 +266,17 @@ impl Unit {
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
         let all: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let windows = all["windows"].as_array().unwrap().iter();
-        let tabs = windows.flat_map(|window| {
-            let tabs = window["tabs"].as_array().unwrap().iter();
-            tabs.map(|tab| [window["window"].clone(), tab["tab"].clone()])
+        let sessions = all["sessions"].as_array().unwrap().iter();
+        let tabs = sessions.flat_map(|session| {
+            let tabs = session["tabs"].as_array().unwrap().iter();
+            tabs.map(|tab| [session["session"].clone(), tab["tab"].clone()])
         });
         tabs.collect()
     }
 
-    /// Let the service open a session in the first window of a terminal.
+    /// Let the service open a soldier in the first session of a terminal.
     #[track_caller]
-    fn open_the_first_window(&self) -> Window {
+    fn open_the_first_session(&self) -> Session {
         let agent = self.at("home/agent");
         let folder = self.folder.path().to_str().unwrap();
         fs::write(&agent, AGENT.replace("FOLDER", folder)).unwrap();
@@ -312,20 +312,20 @@ impl Unit {
         let mut tabs = self.tabs();
         assert_eq!(tabs.len(), 1);
         let ids = tabs.remove(0);
-        Window { ids, agent, pid }
+        Session { ids, agent, pid }
     }
 
-    /// The same window is there, and the agent in it still holds its text.
+    /// The same session is there, and the agent in it still holds its text.
     #[track_caller]
-    fn still_shows(&self, window: &Window) {
-        assert_eq!(self.tabs(), std::slice::from_ref(&window.ids));
-        let sent = pidfd_send_signal(&window.agent, Signal::USR1);
+    fn still_shows(&self, session: &Session) {
+        assert_eq!(self.tabs(), std::slice::from_ref(&session.ids));
+        let sent = pidfd_send_signal(&session.agent, Signal::USR1);
         assert!(sent.is_ok(), "the agent ended");
         let text = wait_for("the agent lost its text", SOON, || {
             let text = fs::read_to_string(self.at("saved")).ok()?;
             text.ends_with('\n').then_some(text)
         });
-        assert_eq!(text, format!("not saved by {}\n", window.pid));
+        assert_eq!(text, format!("not saved by {}\n", session.pid));
     }
 }
 
@@ -336,7 +336,7 @@ impl Drop for Unit {
         for child in self.children() {
             kill(child, &folder);
         }
-        // An opening goes on after the end of the service, so its window can come late.
+        // An opening goes on after the end of the service, so its session can come late.
         let start = Instant::now();
         while self.opens.get() && self.terminals().is_empty() && start.elapsed() < SOON {
             thread::sleep(Duration::from_millis(50));
@@ -374,12 +374,12 @@ fn a_killed_service_starts_again() {
     assert!(!unit.answers());
 }
 
-/// The window is the first one of its terminal, so the service starts the terminal too.
+/// The session is the first one of its terminal, so the service starts the terminal too.
 #[track_caller]
-fn the_first_window_stays(end: End, change: impl FnOnce(&str) -> String) {
+fn the_first_session_stays(end: End, change: impl FnOnce(&str) -> String) {
     let unit = Unit::install(|_, text| change(&text));
     let pid = unit.wait_for_another(None, SOON);
-    let window = unit.open_the_first_window();
+    let session = unit.open_the_first_session();
     match end {
         End::Stop => {
             must(&["stop", &unit.name]);
@@ -391,10 +391,10 @@ fn the_first_window_stays(end: End, change: impl FnOnce(&str) -> String) {
     if !matches!(end, End::Stop) {
         let _ = unit.wait_for_another(Some(pid), RESTART);
     }
-    unit.still_shows(&window);
+    unit.still_shows(&session);
 }
 
-/// The scope of the window alone keeps it, without the help of the unit.
+/// The scope of the session alone keeps it, without the help of the unit.
 fn without_the_kill_mode(text: &str) -> String {
     let line = "KillMode=process\n";
     assert!(text.contains(line), "{text}");
@@ -403,36 +403,36 @@ fn without_the_kill_mode(text: &str) -> String {
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_stop_keeps_the_first_window() {
-    the_first_window_stays(End::Stop, str::to_owned);
+fn a_stop_keeps_the_first_session() {
+    the_first_session_stays(End::Stop, str::to_owned);
 }
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_stop_keeps_the_first_window_without_the_kill_mode() {
-    the_first_window_stays(End::Stop, without_the_kill_mode);
+fn a_stop_keeps_the_first_session_without_the_kill_mode() {
+    the_first_session_stays(End::Stop, without_the_kill_mode);
 }
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_restart_keeps_the_first_window() {
-    the_first_window_stays(End::Restart, str::to_owned);
+fn a_restart_keeps_the_first_session() {
+    the_first_session_stays(End::Restart, str::to_owned);
 }
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_restart_keeps_the_first_window_without_the_kill_mode() {
-    the_first_window_stays(End::Restart, without_the_kill_mode);
+fn a_restart_keeps_the_first_session_without_the_kill_mode() {
+    the_first_session_stays(End::Restart, without_the_kill_mode);
 }
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_kill_keeps_the_first_window() {
-    the_first_window_stays(End::Kill, str::to_owned);
+fn a_kill_keeps_the_first_session() {
+    the_first_session_stays(End::Kill, str::to_owned);
 }
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_kill_keeps_the_first_window_without_the_kill_mode() {
-    the_first_window_stays(End::Kill, without_the_kill_mode);
+fn a_kill_keeps_the_first_session_without_the_kill_mode() {
+    the_first_session_stays(End::Kill, without_the_kill_mode);
 }

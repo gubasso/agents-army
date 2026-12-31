@@ -41,7 +41,7 @@ impl List {
         };
         if values.is_empty() {
             let fix = "add an entry with an `id` and a `command`";
-            list.add(line, "has no entry, so no session can open", fix);
+            list.add(line, "has no entry, so no soldier can open", fix);
         }
         for (place, value) in places.iter().zip(values) {
             let line = line_at(bytes, place.span().start);

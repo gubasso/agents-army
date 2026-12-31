@@ -6,7 +6,7 @@ pub mod config;
 pub mod items;
 pub mod messages;
 pub mod rules;
-pub mod sessions;
+pub mod soldiers;
 mod table;
 pub mod tasks;
 

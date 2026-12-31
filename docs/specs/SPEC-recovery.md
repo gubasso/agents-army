@@ -5,7 +5,7 @@
 - [Purpose](#purpose)
 - [Requirements](#requirements)
   - [`recovery:restart-is-detected` — The program notices a restart of the host](#recoveryrestart-is-detected--the-program-notices-a-restart-of-the-host)
-  - [`recovery:user-starts-the-recovery` — Sessions come back when the user says so](#recoveryuser-starts-the-recovery--sessions-come-back-when-the-user-says-so)
+  - [`recovery:user-starts-the-recovery` — Soldiers come back when the user says so](#recoveryuser-starts-the-recovery--soldiers-come-back-when-the-user-says-so)
   - [`recovery:superior-comes-first` — A superior comes back before its subordinates](#recoverysuperior-comes-first--a-superior-comes-back-before-its-subordinates)
   - [`recovery:owner-continues-from-the-handoff` — The owner continues from its handoff](#recoveryowner-continues-from-the-handoff--the-owner-continues-from-its-handoff)
   - [`recovery:superior-learns-only-its-part` — A superior learns only who comes back below it](#recoverysuperior-learns-only-its-part--a-superior-learns-only-who-comes-back-below-it)
@@ -34,15 +34,15 @@ A handoff waits until the host restarts. The marks of a task that waits for the 
 
 Verify: `cargo nextest run --test acceptance -E 'test(=recovery::restart_is_detected)'`
 
-### `recovery:user-starts-the-recovery` — Sessions come back when the user says so
+### `recovery:user-starts-the-recovery` — Soldiers come back when the user says so
 
 When the user starts the recovery with one key or command, the program MUST bring back the owner of each ready handoff, and each of its superiors that does not run.
 
-An archived session comes back too, after a prune or a retirement, when it owns a ready handoff or is a superior of such an owner. The recovery brings back no other session. Without the go of the user, no session starts after a restart.
+An archived soldier comes back too, after a prune or a retirement, when it owns a ready handoff or is a superior of such an owner. The recovery brings back no other soldier. Without the go of the user, no soldier starts after a restart.
 
-#### Scenario: One of five sessions has a handoff
+#### Scenario: One of five soldiers has a handoff
 
-- GIVEN five sessions ran before the restart, and only a worker of `captain-shop` owns a handoff
+- GIVEN five soldiers ran before the restart, and only a worker of `captain-shop` owns a handoff
 - WHEN the user starts the recovery
 - THEN the general, `captain-shop`, and that worker run, and the other two do not
 
@@ -50,9 +50,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::user_starts_the
 
 ### `recovery:superior-comes-first` — A superior comes back before its subordinates
 
-While the recovery runs, the program MUST start each session only after its superior runs.
+While the recovery runs, the program MUST start each soldier only after its superior runs.
 
-If a superior does not come back, the program skips the sessions below it, names each one, and goes on with the others.
+If a superior does not come back, the program skips the soldiers below it, names each one, and goes on with the others.
 
 #### Scenario: A captain cannot start
 
@@ -90,7 +90,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::owner_continues
 
 ### `recovery:superior-learns-only-its-part` — A superior learns only who comes back below it
 
-When the recovery brings back sessions below a superior with no handoff of its own, the program MUST tell that superior their names, also when it ran already, and no story.
+When the recovery brings back soldiers below a superior with no handoff of its own, the program MUST tell that superior their names, also when it ran already, and no story.
 
 #### Scenario: The general comes back for one worker
 
@@ -116,9 +116,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=recovery::running_owner_g
 
 ### `recovery:unplanned-restart-is-offered` — Work without a handoff is offered too
 
-When the host restarted and a session with a task in `doing` or `review` no longer runs, the program MUST offer that session in the tab for work after a reboot, with its task and the last time it worked.
+When the host restarted and a soldier with a task in `doing` or `review` no longer runs, the program MUST offer that soldier in the tab for work after a reboot, with its task and the last time it worked.
 
-It comes back with its earlier conversation, and learns that the host restarted and what changed. Where the task file has a problem, the program takes the last status of each task from the history of the status changes. If it cannot read the history either, it offers each session that worked on a task of that file, no longer runs, and is not archived.
+It comes back with its earlier conversation, and learns that the host restarted and what changed. Where the task file has a problem, the program takes the last status of each task from the history of the status changes. If it cannot read the history either, it offers each soldier that worked on a task of that file, no longer runs, and is not archived.
 
 #### Scenario: A power failure
 

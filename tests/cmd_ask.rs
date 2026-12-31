@@ -73,7 +73,7 @@ fn a_question_is_an_item_with_a_file() {
     let item = &items[0];
     assert_eq!(item["id"], *id);
     assert_eq!(item["kind"], "decision");
-    assert_eq!(item["session"], "one");
+    assert_eq!(item["soldier"], "one");
     assert_eq!(item["box"], "inbox");
     assert!(
         item["title"].as_str().unwrap().contains("Which door?"),
@@ -441,7 +441,7 @@ fn a_question_with_a_missing_part_asks_nobody() {
     }
     let words = [&["ask", "Which door?", "--context", "-"][..], &open].concat();
     let _ = one.run_with_stdin(&words, "").ends_with(2).says("context");
-    // The answer goes to a session, so the user asks nobody.
+    // The answer goes to a soldier, so the user asks nobody.
     let words = [&["ask", "Which door?"][..], &CONTEXT, &options].concat();
     let _ = world.user(&words).refused();
     assert_eq!(world.pending(), [] as [Value; 0]);
@@ -455,7 +455,7 @@ fn an_agent_without_its_rank_asks_nothing() {
     let words = [&["ask", "Which way?", "--open"][..], &CONTEXT].concat();
     let _ = world.user_in(&shop.dir, &words).refused();
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let _ = agent
         .run(&words)
         .refused()
@@ -511,7 +511,7 @@ fn an_authorization_names_the_action_and_the_reason() {
         "move general",
         "adopt general king user",
     ] {
-        let _ = authorize(&[wrong]).ends_with(2).says("retire <session>");
+        let _ = authorize(&[wrong]).ends_with(2).says("retire <soldier>");
     }
     for wrong in [&["--open"][..], &["--recommend", "1"], &["--option", "a"]] {
         let words = [&["retire general"], wrong].concat();
@@ -523,7 +523,7 @@ fn an_authorization_names_the_action_and_the_reason() {
     let _ = authorize(&["move captain-shop genera"])
         .refused()
         .says("general");
-    // No session can have such a name.
+    // No soldier can have such a name.
     for wrong in ["retire A_b", "move captain-shop A_b", "restart ../x"] {
         let _ = authorize(&[wrong]).ends_with(2).error_says("`a-z`");
     }
@@ -541,7 +541,7 @@ fn an_authorized_adoption_names_its_agent() {
     // Before its first turn, two profiles fit the agent.
     agent.start_turn("Hello.");
     agent.end_turn();
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let adopt = |more: &str| {
         let action = format!("adopt {name} worker general{more}");
         general.run(&["ask", "--authorize", &action])
@@ -592,7 +592,7 @@ fn an_authorization_names_who_had_the_conversation() {
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     captain.start_turn("Hello.");
     captain.end_turn();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     // The user goes on with this conversation in a second terminal.
     let old = captain.conversation();
     let resume = format!("--resume={old}");
@@ -601,7 +601,7 @@ fn an_authorization_names_who_had_the_conversation() {
     by_hand.wait_until_idle();
     by_hand.start_turn("Hello.");
     by_hand.end_turn();
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let authorize = |verb: &str| {
         let action = format!("{verb} {name} worker general");
         general.run(&["ask", "--authorize", &action])
@@ -618,7 +618,7 @@ fn an_authorization_names_who_had_the_conversation() {
         assert!(title.contains(end), "{title}");
     }
     let _ = captain.run_with_stdin(&["event", "started"], "{\"session_id\": \"new-1\"}");
-    assert_eq!(world.session("captain-shop")["conversation"], "new-1");
+    assert_eq!(world.soldier("captain-shop")["conversation"], "new-1");
     // It had the conversation before.
     let had = title(&authorize("promote").ok());
     assert!(had.contains(end), "{had}");
@@ -629,8 +629,8 @@ fn an_authorization_names_who_had_the_conversation() {
     third.start_turn("Hello.");
     third.end_turn();
     let both = title(&authorize("promote").ok());
-    let sessions = world.sessions();
-    let other = sessions
+    let soldiers = world.soldiers();
+    let other = soldiers
         .iter()
         .find(|one| one["rank"].is_null() && one["name"] != *name && one["conversation"] == *old);
     let other = other.unwrap()["name"].as_str().unwrap();
@@ -643,7 +643,7 @@ fn an_authorization_names_who_had_the_conversation() {
     assert!(earlier.contains(&format!("`{other}`")), "{earlier}");
     third.end();
     wait_for("end of the third one", || {
-        (!world.session_names().iter().any(|one| one == other)).then_some(())
+        (!world.soldier_names().iter().any(|one| one == other)).then_some(())
     });
 
     let ended = title(&authorize("promote").ok());
@@ -670,7 +670,7 @@ fn an_adoption_between_two_profiles_needs_the_agent() {
     let heron = AgentProfile::new("heron").without_its_settings();
     world.install_agent(&heron);
     let _agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let adopt = |more: &str| {
         let action = format!("adopt {name} worker general{more}");
         general.run(&["ask", "--authorize", &action])

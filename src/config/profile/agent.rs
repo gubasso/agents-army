@@ -11,7 +11,7 @@ use crate::domain::agent_status::Form as StatusForm;
 use crate::domain::conversation::{Form, field as field_of};
 use crate::domain::gap::{Gap, gaps};
 use crate::domain::run::Sight;
-use crate::domain::session::Event;
+use crate::domain::soldier::Event;
 use crate::domain::template::{Word, fill, fill_json, takes_more};
 use crate::domain::version::Version as Lowest;
 use crate::domain::wait::WaitKind;
@@ -20,7 +20,7 @@ use crate::domain::wait::WaitKind;
 /// the contract.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Agent {
-    /// The arguments that start a session.
+    /// The arguments that start a soldier.
     pub start: Vec<String>,
     resume: Option<Vec<String>>,
     /// The arguments that turn its notifications off.
@@ -72,7 +72,7 @@ pub enum Way {
 /// How a message arrives.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct Message {
-    /// Without it, the session reads each message itself.
+    /// Without it, the soldier reads each message itself.
     way: Option<Way>,
     args: Option<Vec<String>>,
     when_idle: Option<Way>,
@@ -196,7 +196,7 @@ impl Agent {
         }
     }
 
-    /// The way of a message now, or `None` where the session reads each one itself.
+    /// The way of a message now, or `None` where the soldier reads each one itself.
     /// `a_turn_runs` is false also where nobody knows it.
     pub fn way(&self, a_turn_runs: bool) -> Option<Way> {
         match self.message.when_idle {
@@ -274,7 +274,7 @@ impl Agent {
             "resume" => self.resume.is_some(),
             "quiet" => !self.quiet.is_empty(),
             "message.way" => self.message.way.is_some(),
-            // Each other way reaches an idle session, and with no way this is no gap of its
+            // Each other way reaches an idle soldier, and with no way this is no gap of its
             // own.
             "message.when_idle" => {
                 self.message.way != Some(Way::Event) || self.message.when_idle.is_some()
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(agent.process, ["robin"]);
     }
 
-    // VERIFIES sessions:session-has-its-own-name
+    // VERIFIES soldiers:soldier-has-its-own-name
     #[test]
     fn a_shipped_profile_gives_the_name_at_each_start() {
         for (id, text) in Agent::SHIPPED {
@@ -557,7 +557,7 @@ mod tests {
         }
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_profile_says_what_the_program_sees_of_a_turn() {
         let end = "events.turn_ended = \"x\"\n";
@@ -742,7 +742,7 @@ mod tests {
         }
     }
 
-    // VERIFIES agents:stuck-session-is-noticed
+    // VERIFIES agents:stuck-soldier-is-noticed
     #[test]
     fn the_profile_says_what_a_wait_is() {
         let own = agent(&format!(

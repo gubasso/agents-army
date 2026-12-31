@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-An agent can start another agent, for example for a small question. The inner one inherits the variables of the session, so its events reach the socket of the session too. They must change nothing.
+An agent can start another agent, for example for a small question. The inner one inherits the variables of the soldier, so its events reach the socket of the soldier too. They must change nothing.
 
 ## Considered Options
 
@@ -16,9 +16,9 @@ Chosen option: look for agents in the processes above the caller of the event â€
 
 Some agents start themselves as their own child, for example a script that starts a binary. An agent directly below another one counts as the same agent when their programs differ and one profile names both in `process`. A script of an interpreter and a binary with the same name are two programs, and the script is the outer one. An agent of another kind never counts.
 
-An agent in the background loses its parent, so the outer agent is not above it. While the last known agent of the session runs, the event of another agent counts only when that agent is above it. After its end, the next agent takes its place. Before the first event, the oldest agent of the session stands for the last known one.
+An agent in the background loses its parent, so the outer agent is not above it. While the last known agent of the soldier runs, the event of another agent counts only when that agent is above it. After its end, the next agent takes its place. Before the first event, the oldest agent of the soldier stands for the last known one.
 
-Enforced by `agents:event-counts-for-its-own-session`.
+Enforced by `agents:event-counts-for-its-own-soldier`.
 
 ## Consequences
 

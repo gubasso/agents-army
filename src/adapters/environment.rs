@@ -10,7 +10,7 @@ use tokio::process::Command;
 use super::process;
 use crate::domain::text::in_a_shell;
 
-/// The variables of a session, in the order of the alphabet.
+/// The variables of a soldier, in the order of the alphabet.
 pub type Variables = BTreeMap<String, String>;
 
 /// How long the files of the login shell can take.

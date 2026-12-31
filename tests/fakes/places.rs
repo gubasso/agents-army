@@ -27,13 +27,13 @@ fn act(world: &World, program: &str, action: &str, fields: Value) -> Result<Valu
     Ok(serde_json::from_str(&world.read("~/output.json")).unwrap_or_default())
 }
 
-fn open(world: &World, window: Value, position: Value, session: &str, argv: &[&str]) -> Value {
+fn open(world: &World, session: Value, position: Value, soldier: &str, argv: &[&str]) -> Value {
     let env: &BTreeMap<String, String> = world.env();
     let input = json!({
-        "window": window,
-        "position": position,
-        "title": session,
         "session": session,
+        "position": position,
+        "title": soldier,
+        "soldier": soldier,
         "dir": world.path("~/"),
         "commands": [argv],
         "env": env,
@@ -51,17 +51,17 @@ fn a_new_tab_stands_at_its_place_and_keeps_the_focus() {
         "captain",
         &["sleep", "100"],
     );
-    let window = first["window"].clone();
+    let session = first["session"].clone();
     open(
         &world,
-        window.clone(),
+        session.clone(),
         Value::Null,
         "worker-b",
         &["sleep", "100"],
     );
     open(
         &world,
-        window.clone(),
+        session.clone(),
         json!(1),
         "worker-a",
         &["sleep", "100"],
@@ -73,10 +73,10 @@ fn a_new_tab_stands_at_its_place_and_keeps_the_focus() {
     );
     assert_eq!(world.desktop.focus(), BROWSER);
     let list = act(&world, "lark", "list", json!({})).unwrap();
-    let list = &list["windows"][0];
-    assert_eq!(list["window"], window);
+    let list = &list["sessions"][0];
+    assert_eq!(list["session"], session);
     assert_eq!(list["desktop_window"], first["desktop_window"]);
-    assert_eq!(list["tabs"][1]["session"], "worker-a");
+    assert_eq!(list["tabs"][1]["soldier"], "worker-a");
     assert_eq!(
         list["tabs"][1]["processes"][0]["command"],
         json!(["sleep", "100"])
@@ -135,11 +135,11 @@ fn a_tab_keeps_its_title_and_closes_with_its_program() {
 
     act(&world, "lark", "close", tab).unwrap();
     assert!(!agent.runs() || world.agents().is_empty());
-    assert!(world.terminal.windows().is_empty());
+    assert!(world.terminal.sessions().is_empty());
 
     open(&world, Value::Null, Value::Null, "short", &["true"]);
-    wait_for("end of the window", || {
-        world.terminal.windows().is_empty().then_some(())
+    wait_for("end of the session", || {
+        world.terminal.sessions().is_empty().then_some(())
     });
 }
 
@@ -151,8 +151,8 @@ fn a_program_of_the_user_is_found_through_its_process() {
     let agent = world.agent_on(tab.main());
 
     let list = act(&world, "lark", "list", json!({})).unwrap();
-    let tab = &list["windows"][0]["tabs"][0];
-    assert_eq!(tab["session"], Value::Null);
+    let tab = &list["sessions"][0]["tabs"][0];
+    assert_eq!(tab["soldier"], Value::Null);
     let processes = tab["processes"].as_array().unwrap();
     assert!(
         processes

@@ -12,12 +12,12 @@ use crate::stage::{LOOK, Stage, TO_OPEN, wait_for};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-fn open(stage: &Stage, window: Option<&Value>, position: Option<u32>, name: &str) -> Value {
+fn open(stage: &Stage, session: Option<&Value>, position: Option<u32>, name: &str) -> Value {
     let input = json!({
-        "window": window,
+        "session": session,
         "position": position,
         "title": name,
-        "session": name,
+        "soldier": name,
         "dir": stage.folder.path(),
         "commands": [["sleep", "600"]],
         "env": { "PATH": std::env::var("PATH").unwrap() },
@@ -53,7 +53,7 @@ fn wait_for_the_focus(window: &Value) {
 
 /// Give the focus to the window that the test started with.
 fn focus_the_first_window(stage: &Stage) -> Value {
-    let window = stage.windows()[0]["desktop_window"].clone();
+    let window = stage.sessions()[0]["desktop_window"].clone();
     wait_for("the desktop does not show the first window", LIMIT, || {
         let all = stage.act("dwm", "desktops", json!({}));
         let mut all = all["windows"].as_array()?.iter();
@@ -69,22 +69,25 @@ fn focus_the_first_window(stage: &Stage) -> Value {
 #[test]
 fn a_tab_opens_and_its_window_moves_to_another_desktop() {
     let mut stage = Stage::new();
-    stage.open_the_first_window();
+    stage.open_the_first_session();
     let stage = stage;
     let before = focus_the_first_window(&stage);
     let first = open(&stage, None, None, "host-test-1");
     assert_ne!(first["desktop_window"], before);
     wait_for_the_focus(&before);
-    let window = &first["window"];
-    let second = open(&stage, Some(window), Some(0), "host-test-2");
-    assert_eq!(&second["window"], window);
-    // The new tab stands before the first one, which the window still shows.
-    assert_eq!(stage.active_tab(window), first["tab"]);
+    let session = &first["session"];
+    let second = open(&stage, Some(session), Some(0), "host-test-2");
+    assert_eq!(&second["session"], session);
+    // The new tab stands before the first one, which the session still shows.
+    assert_eq!(stage.active_tab(session), first["tab"]);
 
-    let windows = stage.windows();
-    let own = windows.iter().find(|one| &one["window"] == window).unwrap();
+    let sessions = stage.sessions();
+    let own = sessions
+        .iter()
+        .find(|one| &one["session"] == session)
+        .unwrap();
     let tabs = own["tabs"].as_array().unwrap().iter();
-    let tabs: Vec<_> = tabs.map(|tab| (&tab["session"], &tab["tab"])).collect();
+    let tabs: Vec<_> = tabs.map(|tab| (&tab["soldier"], &tab["tab"])).collect();
     let (one, two) = (json!("host-test-1"), json!("host-test-2"));
     assert_eq!(tabs, [(&two, &second["tab"]), (&one, &first["tab"])]);
 
@@ -110,8 +113,13 @@ fn a_tab_opens_and_its_window_moves_to_another_desktop() {
     assert!(shown.is_null());
     wait_for_the_focus(id);
     for tab in [&first, &second] {
-        let input = json!({ "window": window, "tab": tab["tab"] });
+        let input = json!({ "session": session, "tab": tab["tab"] });
         stage.act("kitty", "close", input);
     }
-    assert!(stage.windows().iter().all(|one| &one["window"] != window));
+    assert!(
+        stage
+            .sessions()
+            .iter()
+            .all(|one| &one["session"] != session)
+    );
 }

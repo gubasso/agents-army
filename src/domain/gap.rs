@@ -29,16 +29,16 @@ const GAPS: &[Gap] = &[
     gap(
         "resume",
         "no earlier conversation goes on. A refresh still works, and all other work goes on in a \
-         new session",
+         new soldier",
     ),
     gap("quiet", "its own notifications stay on in each rank"),
     gap(
         "message.way",
-        "each message waits until the session reads it with `agents-army message show`",
+        "each message waits until the soldier reads it with `agents-army message show`",
     ),
     gap(
         "message.when_idle",
-        "a message to an idle session waits for its next event",
+        "a message to an idle soldier waits for its next event",
     ),
     gap(
         "input_line",
@@ -47,27 +47,27 @@ const GAPS: &[Gap] = &[
     ),
     gap(
         "started",
-        "a new session shows as `starting` or `unknown` until another event arrives",
+        "a new soldier shows as `starting` or `unknown` until another event arrives",
     ),
-    gap("prompt", "the state of its sessions shows as `unknown`"),
+    gap("prompt", "the state of its soldiers shows as `unknown`"),
     gap(
         "tool",
         "the program denies no edit and no menu, so the text of the rules is the only guard",
     ),
     gap(
         "needs_user",
-        "a session that waits at a permission prompt or a dialog does not show as `stuck`",
+        "a soldier that waits at a permission prompt or a dialog does not show as `stuck`",
     ),
-    gap("turn_ended", "the state of its sessions shows as `unknown`"),
+    gap("turn_ended", "the state of its soldiers shows as `unknown`"),
     part(
         "interrupted",
         "turn_ended",
-        "where it reports no `turn_ended` after Esc either, its session shows as `working` until \
+        "where it reports no `turn_ended` after Esc either, its soldier shows as `working` until \
          its next event",
     ),
     gap(
         "ended",
-        "a session whose agent ended can keep its last state",
+        "a soldier whose agent ended can keep its last state",
     ),
     gap(
         "compacted",
@@ -80,7 +80,7 @@ const GAPS: &[Gap] = &[
     ),
     gap(
         "conversation.files",
-        "a handoff holds no conversation, and nobody finds out that the events of a session are \
+        "a handoff holds no conversation, and nobody finds out that the events of a soldier are \
          missing",
     ),
     gap(
@@ -142,7 +142,7 @@ const GAPS: &[Gap] = &[
     ),
     gap(
         "status",
-        "an item about a wait stays until the next event of its session",
+        "an item about a wait stays until the next event of its soldier",
     ),
     gap(
         "skills",

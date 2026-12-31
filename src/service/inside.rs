@@ -14,7 +14,7 @@ use crate::protocol::{Exit, Failure};
 enum Sign {
     /// The service itself runs the command.
     Service,
-    /// An agent of a session, or one that the user started by hand.
+    /// An agent of a soldier, or one that the user started by hand.
     Agent,
 }
 
@@ -22,20 +22,20 @@ enum Sign {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Runner {
     User,
-    /// A session, or another agent.
-    Session,
+    /// A soldier, or another agent.
+    Soldier,
     /// A look at a process above the command failed for this cause.
     Nobody(String),
 }
 
 /// Who runs this process: the nearest sign above it says so. With none, `names_a_socket`
-/// counts, which tells whether its own environment names the socket of a session. It
+/// counts, which tells whether its own environment names the socket of a soldier. It
 /// opens no other environment.
 pub fn who_runs_this(names_a_socket: bool) -> Runner {
     let agents = Agents::load();
     let above = processes::above(std::process::id());
     let sign_of = |process: &Process| {
-        // A session can start the service, whose own actions stay the ones of the user.
+        // A soldier can start the service, whose own actions stay the ones of the user.
         if processes::is_the_service(process) {
             return Some(Sign::Service);
         }
@@ -46,14 +46,14 @@ pub fn who_runs_this(names_a_socket: bool) -> Runner {
 
 fn runner(above: Line, sign_of: impl Fn(&Process) -> Option<Sign>, names_a_socket: bool) -> Runner {
     match (above.all.iter().find_map(sign_of), above.cut) {
-        (Some(Sign::Agent), _) => Runner::Session,
-        (None, _) if names_a_socket => Runner::Session,
+        (Some(Sign::Agent), _) => Runner::Soldier,
+        (None, _) if names_a_socket => Runner::Soldier,
         (None, Some(cause)) => Runner::Nobody(cause),
         (Some(Sign::Service), _) | (None, None) => Runner::User,
     }
 }
 
-/// The agent of the session with this socket that runs this process, where it can see one.
+/// The agent of the soldier with this socket that runs this process, where it can see one.
 /// It opens only the environment of a process that is an agent by its command, or by the
 /// records.
 pub fn own_agent(socket: &Path) -> Option<ProcessId> {
@@ -62,7 +62,7 @@ pub fn own_agent(socket: &Path) -> Option<ProcessId> {
     let is_own = |process: &&Process| {
         agents.has(process) && by_hand::leads_to(process, socket).unwrap_or(false)
     };
-    // An agent can run another one inside the session.
+    // An agent can run another one inside the soldier.
     above.all.iter().rfind(is_own).map(Process::id)
 }
 
@@ -107,7 +107,7 @@ impl Agents {
 mod tests {
     use super::*;
 
-    // VERIFIES chain:caller-is-session-or-user
+    // VERIFIES chain:caller-is-soldier-or-user
     #[test]
     fn a_failed_look_with_no_sign_below_it_gives_nobody() {
         let find = |signs: &[Option<Sign>], cut: Option<&str>, names_a_socket| {
@@ -128,18 +128,18 @@ mod tests {
         let nobody = Runner::Nobody("Too many open files".to_owned());
         assert_eq!(find(&[None, None], cut, false), nobody);
         assert_eq!(find(&[], cut, false), nobody);
-        // The socket of a session tells enough.
-        assert_eq!(find(&[None], cut, true), Runner::Session);
+        // The socket of a soldier tells enough.
+        assert_eq!(find(&[None], cut, true), Runner::Soldier);
         // So does a nearer sign.
         for cut in [cut, None] {
             for (sign, who) in [
                 (Sign::Service, Runner::User),
-                (Sign::Agent, Runner::Session),
+                (Sign::Agent, Runner::Soldier),
             ] {
                 assert_eq!(find(&[None, Some(sign)], cut, true), who);
             }
         }
         assert_eq!(find(&[None], None, false), Runner::User);
-        assert_eq!(find(&[None], None, true), Runner::Session);
+        assert_eq!(find(&[None], None, true), Runner::Soldier);
     }
 }

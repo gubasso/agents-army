@@ -44,13 +44,13 @@ fn add_track(owner: &Agent, id: &str, dir: &Path) {
     let _ = owner.run(&words).ok();
 }
 
-/// Start a task and give the agent of its session.
+/// Start a task and give the agent of its soldier.
 #[track_caller]
 fn start(world: &World, owner: &Agent, id: &str, more: &[&str]) -> Agent {
     let _ = owner.run(&[&["task", "start", id], more].concat()).ok();
-    let session = field(owner, id, "session");
-    world.wait_for_session(&session, "state", "idle");
-    world.agent(&session)
+    let soldier = field(owner, id, "soldier");
+    world.wait_for_soldier(&soldier, "state", "idle");
+    world.agent(&soldier)
 }
 
 #[track_caller]
@@ -149,8 +149,8 @@ fn one_owner_per_file() {
     add(&captain, "rebuild-checkout", &[]);
     let rank = ["--rank", "lieutenant"];
     let lieutenant = start(&world, &captain, "rebuild-checkout", &rank);
-    let name = lieutenant.session().unwrap().to_owned();
-    assert_eq!(world.session(&name)["rank"], "lieutenant");
+    let name = lieutenant.soldier().unwrap().to_owned();
+    assert_eq!(world.soldier(&name)["rank"], "lieutenant");
 
     add(&lieutenant, "split-the-cart", &[]);
     assert_eq!(ids(&tasks(&lieutenant, &[])), ["split-the-cart"]);
@@ -174,7 +174,7 @@ fn one_owner_per_file() {
         .refused()
         .says(&name);
     late(&worker);
-    // Only a superior reads the file of another session.
+    // Only a superior reads the file of another soldier.
     let read = ["task", "list", "--owner", &name];
     let _ = worker.run(&read).refused();
     assert_eq!(ids(&tasks(&lieutenant, &[])), ["split-the-cart"]);
@@ -1002,7 +1002,7 @@ fn worker_stays_in_its_track() {
     let worker = start(&world, &captain, "the-form", &[]);
     report(&worker);
     let _ = captain.run(&["task", "close", "the-form"]).ok();
-    let before = world.session_names();
+    let before = world.soldier_names();
 
     let _ = captain.run(&["task", "start", "the-button"]).ok();
     let message = worker.wait_for_message("Do the-button.");
@@ -1012,25 +1012,25 @@ fn worker_stays_in_its_track() {
     assert!(order.contains("Do the-button."), "{me}");
     assert!(order.contains("the-button works."), "{me}");
     assert!(!order.contains("Do the-form."), "the first brief in {me}");
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
     assert_eq!(world.agents().len(), 2);
-    let name = worker.session().unwrap();
-    assert_eq!(field(&captain, "the-button", "session"), name);
+    let name = worker.soldier().unwrap();
+    assert_eq!(field(&captain, "the-button", "soldier"), name);
     assert_eq!(field(&captain, "the-button", "status"), "doing");
-    assert_eq!(world.session(name)["task"], "the-button");
+    assert_eq!(world.soldier(name)["task"], "the-button");
 
     // A task in review does not hold the worker.
     report(&worker);
     let _ = captain.run(&["task", "start", "the-text"]).ok();
     let _ = worker.wait_for_message("Do the-text.");
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
 
     // The option gives the task to another worker, also beside a free one.
     report(&worker);
     let other = start(&world, &captain, "the-color", &["--new-worker"]);
     assert_ne!(other.pid(), worker.pid());
     assert_eq!(other.dir(), login);
-    assert_eq!(world.session_names().len(), before.len() + 1);
+    assert_eq!(world.soldier_names().len(), before.len() + 1);
 
     // Of two free workers, the one that got a task of the track last gets the
     // next one: first the newer one, and then the older one.
@@ -1038,7 +1038,7 @@ fn worker_stays_in_its_track() {
     let gives = |id: &str, to: &Agent| {
         let _ = captain.run(&["task", "start", id]).ok();
         let _ = to.wait_for_message(&format!("Do {id}."));
-        assert_eq!(field(&captain, id, "session"), to.session().unwrap());
+        assert_eq!(field(&captain, id, "soldier"), to.soldier().unwrap());
     };
     gives("the-shade", &other);
     gives("the-shape", &worker);
@@ -1050,7 +1050,7 @@ fn worker_stays_in_its_track() {
     // A worker that ended takes no task.
     for ended in [&worker, &other] {
         ended.kill();
-        world.wait_for_session(ended.session().unwrap(), "state", "ended");
+        world.wait_for_soldier(ended.soldier().unwrap(), "state", "ended");
     }
     let third = start(&world, &captain, "the-link", &[]);
     assert!(third.first_message().contains("Do the-link."));
@@ -1142,7 +1142,7 @@ fn ready_tasks_by_track() {
     // The task of `login` runs, and the next one of the track is ready.
     add(&captain, "send-a-code", &["--track", "login"]);
     let worker = start(&world, &captain, "send-a-link", &[]);
-    let name = worker.session().unwrap();
+    let name = worker.soldier().unwrap();
     expected[0] = track("login", login, json!(name), &["send-a-mail", "send-a-code"]);
     same(&ready(&captain), &expected);
     let output = captain.run(&["task", "ready"]).ok().says(name);
@@ -1158,7 +1158,7 @@ fn the_worker_of_a_track(world: &World, owner: &Agent, first: &Agent) {
         let now = ready(owner);
         let tracks = now["tracks"].as_array().unwrap();
         let login = tracks.iter().find(|track| track["id"] == "login");
-        let name = expected.map(|agent| agent.session().unwrap());
+        let name = expected.map(|agent| agent.soldier().unwrap());
         assert_eq!(login.unwrap()["worker"], json!(name), "{now}");
         now
     };
@@ -1169,7 +1169,7 @@ fn the_worker_of_a_track(world: &World, owner: &Agent, first: &Agent) {
     assert_eq!(now["shared_paths"], json!([]), "{now}");
     for (ended, next) in [(first, Some(&second)), (&second, None)] {
         ended.kill();
-        world.wait_for_session(ended.session().unwrap(), "state", "ended");
+        world.wait_for_soldier(ended.soldier().unwrap(), "state", "ended");
         of_login(next);
     }
 }
@@ -1207,7 +1207,7 @@ fn list_shows_by_status() {
     let review = tasks(&captain, &["--status", "review"]);
     assert_eq!(ids(&review), ["bravo", "sigma"]);
     assert_eq!(
-        review[0]["session"],
+        review[0]["soldier"],
         format!("worker-{}", review[0]["id"].as_str().unwrap())
     );
 
@@ -1267,7 +1267,7 @@ fn start_is_atomic() {
     let [first, second] = ends;
     let _ = first.ok();
     let _ = second.refused().says("worker-add-login");
-    let mut names = world.session_names();
+    let mut names = world.soldier_names();
     names.sort_unstable();
     assert_eq!(names, ["captain-shop", "worker-add-login"]);
     assert_eq!(world.agents().len(), 2);
@@ -1279,21 +1279,21 @@ fn start_is_atomic() {
     assert!(brief.contains("The old form was red."), "{brief}");
     let started = task(&captain, "add-login");
     assert_eq!(started["status"], "doing");
-    assert_eq!(started["session"], "worker-add-login");
+    assert_eq!(started["soldier"], "worker-add-login");
     assert_eq!(started["dir"], shop.dir.display().to_string());
-    assert_eq!(world.session("worker-add-login")["task"], "add-login");
+    assert_eq!(world.soldier("worker-add-login")["task"], "add-login");
 
-    // A session that does not open leaves nothing of the step behind.
+    // A soldier that does not open leaves nothing of the step behind.
     add(&captain, "add-logout", &[]);
     let before = task(&captain, "add-logout");
     world.program_fails("claude", "Please log in");
     let _ = captain.run(&["task", "start", "add-logout"]).refused();
     assert_eq!(task(&captain, "add-logout"), before);
     assert_eq!(before["status"], "todo");
-    assert_eq!(world.session_names().len(), 2);
+    assert_eq!(world.soldier_names().len(), 2);
     world.program_works("claude");
     let worker = start(&world, &captain, "add-logout", &[]);
-    assert_eq!(worker.session(), Some("worker-add-logout"));
+    assert_eq!(worker.soldier(), Some("worker-add-logout"));
 }
 
 // VERIFIES tasks:start-refuses-an-overlap
@@ -1323,7 +1323,7 @@ fn start_refuses_an_overlap() {
     let _ = try_add(|words| captain.run(words), "limit-nothing", &nothing).ends_with(2);
     let _ = captain.run(&["task", "show", "limit-nothing"]).refused();
     let worker = start(&world, &captain, "limit-search", &[]);
-    let before = world.session_names();
+    let before = world.soldier_names();
 
     let again = ["task", "start", "limit-login", "--new-worker"];
     let _ = captain
@@ -1331,7 +1331,7 @@ fn start_refuses_an_overlap() {
         .refused()
         .says("limit-search")
         .says(path);
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
     assert_eq!(world.agents().len(), 2);
     assert_eq!(field(&captain, "limit-login", "status"), "todo");
 
@@ -1347,7 +1347,7 @@ fn start_refuses_an_overlap() {
         &["task", "start", "limit-colors", "--dir", &limits],
     ] {
         let _ = captain.run(words).refused().says("limit-search").says(path);
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
         assert_eq!(field(&captain, words[2], "status"), "todo");
     }
 
@@ -1363,10 +1363,10 @@ fn start_refuses_an_overlap() {
 /// The worker changes `src/http/limit.rs` in the worktree of `limits`.
 #[track_caller]
 fn two_forms_are_one_path(world: &World, owner: &Agent, shop: &Project, worker: &Agent) {
-    let before = world.session_names();
+    let before = world.soldier_names();
     let overlaps = |words: &[&str]| {
         let _ = owner.run(words).refused().says("limit-login");
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
     };
     for (id, path) in [
         ("limit-dots", "./src/http/limit.rs"),
@@ -1537,9 +1537,9 @@ fn status_changes_follow_the_table() {
 
     // The worker ended, so its task is free again.
     let worker = start(&world, &captain, "the-task", &[]);
-    let name = worker.session().unwrap().to_owned();
+    let name = worker.soldier().unwrap().to_owned();
     worker.kill();
-    world.wait_for_session(&name, "state", "ended");
+    world.wait_for_soldier(&name, "state", "ended");
     let _ = captain.run(give_back).ok();
     status("todo");
     let _ = world.user(&["prune"]).ok();
@@ -1547,10 +1547,10 @@ fn status_changes_follow_the_table() {
     // The program archives the worker, by both commands.
     for prune in [false, true] {
         let worker = start(&world, &captain, "the-task", &[]);
-        let name = worker.session().unwrap().to_owned();
+        let name = worker.soldier().unwrap().to_owned();
         if prune {
             worker.kill();
-            world.wait_for_session(&name, "state", "ended");
+            world.wait_for_soldier(&name, "state", "ended");
             let _ = world.user(&["prune"]).ok();
         } else {
             let _ = captain.run(&["retire", &name, "--now"]).ok();
@@ -1705,7 +1705,7 @@ fn writes_are_checked_first() {
         };
         unchanged(&try_add(all, "west", &[]).failed());
     }
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
 
     // A change that passes the checks lands, and touches only what it names.
     let words = [
@@ -2052,7 +2052,7 @@ fn validate_names_each_problem() {
         assert_eq!(lines.iter().filter(has_it).count(), 1, "{output}");
     }
     no_view_reads(&captain, &path, &problems, &other);
-    // The user checks the file of a session in the same way.
+    // The user checks the file of a soldier in the same way.
     let words = ["task", "validate", "--owner", "captain-shop"];
     assert_eq!(world.user(&words).refused().stdout, output.stdout);
 
@@ -2063,8 +2063,8 @@ fn validate_names_each_problem() {
     assert_eq!(problems.ok().json()["problems"], json!([]));
     assert_eq!(ids(&tasks(&captain, &[])), ["north"]);
 
-    // The file holds no agent, no session, and no item, so none is unknown.
-    let more = "    session: worker-nobody\n    dir: /tmp\n    agent: nobody\n    \
+    // The file holds no agent, no soldier, and no item, so none is unknown.
+    let more = "    soldier: worker-nobody\n    dir: /tmp\n    agent: nobody\n    \
                 waits_for: [\"decision:d999\", \"script:s999\"]\n";
     let (_, output, problems) = validate(&by_hand("north", "doing", "", more));
     let _ = output.ok();
@@ -2276,13 +2276,13 @@ fn no_change_makes_a_file_that_nobody_reads() {
     let limit = 2 << 20;
 
     grow(&file, limit - 10);
-    let names = world.session_names();
+    let names = world.soldier_names();
     let output = leaves(&file, || captain.run(&["task", "start", "south"]));
     let output = output.says("2 MiB");
     let _ = SMALLER
         .iter()
         .fold(output, |output, text| output.says(text));
-    assert_eq!(world.session_names(), names);
+    assert_eq!(world.soldier_names(), names);
     // Only the owner can use these commands.
     let result = "It works. ".repeat(50);
     let words = ["task", "report", "--result", result.trim_end()];
@@ -2322,7 +2322,7 @@ fn each_kind_of_problem(
         by_hand("north", "todo", "south", ""),
         by_hand("south", "todo", "north", ""),
     ];
-    let details = "    session: captain-shop\n    dir: /tmp\n";
+    let details = "    soldier: captain-shop\n    dir: /tmp\n";
     let closed = "    outcome: done\n    closed_at: 2026-12-28T09:12:00Z\n";
     // No dependency of these tasks was ever closed as `done`.
     let too_early = |status: &str, more: &str| {
@@ -2411,7 +2411,7 @@ fn each_path_stands_in_its_place(
         let (_, _, problems) = validate(&touches(path));
         names(&problems.refused().json()["problems"], "north", path, 10);
     }
-    let more = "    session: worker-nobody\n    dir: src/login\n";
+    let more = "    soldier: worker-nobody\n    dir: src/login\n";
     let (_, _, problems) = validate(&by_hand("north", "doing", "", more));
     let problems = &problems.refused().json()["problems"];
     names(problems, "north", "src/login", 12);
@@ -2458,7 +2458,7 @@ fn a_dependency_opens_again(world: &World) {
 
     // A person closed this dependency by hand, before a command opens it again.
     let closed = "    outcome: done\n    closed_at: 2026-12-28T09:12:00Z\n";
-    let details = "    session: worker-nobody\n    dir: /tmp\n";
+    let details = "    soldier: worker-nobody\n    dir: /tmp\n";
     let tasks = [
         by_hand("pack-the-box", "closed", "", closed),
         by_hand("send-the-box", "doing", "pack-the-box", details),
@@ -2577,7 +2577,7 @@ fn a_reason_reaches_each_later_start() {
     let marked = "> The door is open.\n> [message m9 from user]";
     let _ = captain.run_with_stdin(&back, two_lines).ok();
     let _ = first.wait_for_message("The door is open.");
-    let name = first.session().unwrap().to_owned();
+    let name = first.soldier().unwrap().to_owned();
     let _ = captain.run(&["retire", &name, "--now"]).ok();
     assert_eq!(field(&captain, id, "status"), "todo");
 
@@ -2608,8 +2608,8 @@ fn a_reason_reaches_each_later_start() {
     by(&message, "> The limit fails at 0.", "user", reopened);
     assert!(!message.contains("The door is open."), "{message}");
     third.kill();
-    let name = third.session().unwrap();
-    world.wait_for_session(name, "state", "ended");
+    let name = third.soldier().unwrap();
+    world.wait_for_soldier(name, "state", "ended");
     let words = ["task", "return", id, "--reason", "The worker crashed."];
     let _ = captain.run(&words).ok();
     let message = new().first_message();
@@ -2713,12 +2713,12 @@ fn a_damaged_history_stops_only_its_part(world: &World) {
     assert!(shown.text().to_lowercase().contains("history"), "{shown}");
     let _ = captain.run(&["task", "validate"]).refused().says(&path);
 
-    let names = world.session_names();
+    let names = world.soldier_names();
     let before = fs::read_to_string(&file).unwrap();
     let refuses = |output: Output| {
         let output = output.refused().says(&path);
         assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
-        assert_eq!(world.session_names(), names, "after {output}");
+        assert_eq!(world.soldier_names(), names, "after {output}");
     };
     refuses(captain.run(&["task", "start", "limit-search"]));
     refuses(captain.run(&["task", "close", "limit-search", "--outcome", "cut"]));
@@ -2740,25 +2740,25 @@ fn a_damaged_history_stops_only_its_part(world: &World) {
     add(&captain, "fix-a-typo", &[]);
     add_domain(&captain, "search", OF_SEARCH);
 
-    let name = pruned.session().unwrap();
+    let name = pruned.soldier().unwrap();
     pruned.kill();
-    world.wait_for_session(name, "state", "ended");
+    world.wait_for_soldier(name, "state", "ended");
     let by_prune = world.user(&["prune"]);
-    let retire = ["retire", retired.session().unwrap(), "--now"];
+    let retire = ["retire", retired.soldier().unwrap(), "--now"];
     let by_retire = captain.run(&retire);
     for (output, agent, id) in [
         (by_prune, &pruned, "send-the-mail"),
         (by_retire, &retired, "draw-the-form"),
     ] {
         let output = output.says(&path).says("agents-army task return");
-        let name = agent.session().unwrap().to_owned();
-        assert!(!world.session_names().contains(&name), "after {output}");
+        let name = agent.soldier().unwrap().to_owned();
+        assert!(!world.soldier_names().contains(&name), "after {output}");
         assert!(!agent.runs(), "after {output}");
         assert_eq!(field(&captain, id, "status"), "doing");
     }
 
     // A status that only the history can judge counts as allowed.
-    let details = "    session: worker-draw-the-form\n    dir: /tmp\n";
+    let details = "    soldier: worker-draw-the-form\n    dir: /tmp\n";
     let text = [
         by_hand("limit-search", "todo", "", ""),
         by_hand("draw-the-form", "doing", "limit-search", details),
@@ -2846,7 +2846,7 @@ fn views_show_the_order() {
         json!({
             "id": id,
             "status": if runs { "doing" } else { "todo" },
-            "session": runs.then(|| format!("worker-{id}")),
+            "soldier": runs.then(|| format!("worker-{id}")),
             "depends_on": needs,
         })
     });

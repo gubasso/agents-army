@@ -49,7 +49,7 @@ pub fn list(listed: &ListedTasks, as_json: bool) -> Result<(), Failure> {
             Cell::colored(task.status.name(), color_of(task.status)),
             Cell::plain(&task.id),
             or_none(task.track.as_deref()),
-            or_none(task.session.as_deref()),
+            or_none(task.soldier.as_deref()),
             Cell::plain(&with_causes(&one.blocked_by)),
             Cell::plain(&task.summary),
         ]

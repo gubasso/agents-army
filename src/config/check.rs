@@ -340,7 +340,7 @@ edits = true
 home = "~/general"
 [places]
 first_tab = []
-sessions.general = "1"
+soldiers.general = "1"
 ranks.worker = "2"
 projects."~/Projects/*" = "3"
 [messages]

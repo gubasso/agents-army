@@ -147,7 +147,7 @@ fn one_place_for_everything() {
     shows_at_once(&inbox, "message", |screen| screen.contains("it works"));
     worker.wait_for_the_user(Wait::Permission);
     let _ = world.wait_for_item("stuck", Some("worker-shop"));
-    shows_at_once(&inbox, "stuck session", |screen| {
+    shows_at_once(&inbox, "stuck soldier", |screen| {
         count_of(screen, "stuck") == Some(1)
     });
 
@@ -156,7 +156,7 @@ fn one_place_for_everything() {
     assert_eq!(pending["schema_version"], 1);
     let items = pending["items"].as_array().unwrap();
     assert_eq!(items.len(), 6, "{pending:#}");
-    for (kind, letter, session, title) in [
+    for (kind, letter, soldier, title) in [
         ("decision", 'd', "captain-shop", "Which door?"),
         ("decision", 'd', "captain-shop", "Which roof?"),
         ("decision", 'd', "worker-shop", "Which lamp?"),
@@ -170,7 +170,7 @@ fn one_place_for_everything() {
             .unwrap_or_else(|| panic!("no `{title}` in {pending:#}"));
         assert_eq!(item["kind"], kind);
         assert_eq!(item["box"], "inbox");
-        assert_eq!(item["session"], session);
+        assert_eq!(item["soldier"], soldier);
         assert_eq!(item.get("mark"), Some(&Value::Null), "{item:#}");
         assert!(is_a_time(&item["since"]), "{item:#}");
         // Only a failure can come again.
@@ -633,7 +633,7 @@ fn boxes_follow_the_state() {
     inbox.close();
     assert_eq!(item(&world, &closed), None);
 
-    // A reply of the session brings an item back.
+    // A reply of the soldier brings an item back.
     let question = captain.ask("What does it cost?");
     dashboard::send_a_message(
         &world,
@@ -877,7 +877,7 @@ fn item_opens_in_the_editor() {
         .replace("## Messages", "I like a round one.\n\n## Messages");
     editor.save(&mine);
     let reply = captain.start(&["reply", &id, "A round one costs more."], "");
-    let socket = world.runtime_dir().join("sessions/captain-shop/sock");
+    let socket = world.runtime_dir().join("soldiers/captain-shop/sock");
     thread::scope(|scope| {
         let reply = scope.spawn(|| reply.wait().ok());
         wait_for("reply at the service", || {
@@ -1192,12 +1192,12 @@ fn message_keeps_the_item_open() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
-fn a_message_reaches_the_session_of_an_item() {
+fn a_message_reaches_the_soldier_of_an_item() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
 
-    // A failure names its session.
+    // A failure names its soldier.
     let _ = captain.run_with_stdin(&["event", "swim"], "{}").ok();
     let failure = world.wait_for_item("stuck", Some("captain-shop"));
     let id = id_of(&failure);
@@ -1211,7 +1211,7 @@ fn a_message_reaches_the_session_of_an_item() {
     });
     inbox.close();
 
-    // A stuck session gets the text after its wait.
+    // A stuck soldier gets the text after its wait.
     captain.wait_for_the_user(Wait::Permission);
     let stuck = world.wait_for_item("stuck", Some("captain-shop"));
     let inbox = open_item(&world, id_of(&stuck), "permission: ");
@@ -1227,16 +1227,16 @@ fn a_message_reaches_the_session_of_an_item() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
-fn a_message_of_an_item_with_no_session_goes_nowhere() {
+fn a_message_of_an_item_with_no_soldier_goes_nowhere() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let messages = captain.messages().len();
-    // The user starts this from a menu, so its failure belongs to no session.
-    let menu = world.command(&["focus", "no-such-session"]);
+    // The user starts this from a menu, so its failure belongs to no soldier.
+    let menu = world.command(&["focus", "no-such-soldier"]);
     let _ = menu.with_no_terminal().run();
     let failure = world.wait_for_item("stuck", None);
-    assert_eq!(failure["session"], Value::Null, "{failure}");
+    assert_eq!(failure["soldier"], Value::Null, "{failure}");
     let inbox = open_item(&world, id_of(&failure), "failure: ");
     let before = inbox.screen();
     changes_with(&inbox, "m");
@@ -1248,18 +1248,18 @@ fn a_message_of_an_item_with_no_session_goes_nowhere() {
     inbox.close();
 }
 
-/// The agent of this session ends, and the session goes to the archive.
+/// The agent of this soldier ends, and the soldier goes to the archive.
 #[track_caller]
 fn goes_away(world: &World, agent: &Agent, name: &str) {
     agent.kill();
-    world.wait_for_session(name, "state", "ended");
+    world.wait_for_soldier(name, "state", "ended");
     let _ = world.user(&["prune"]).ok().says(name);
 }
 
 // VERIFIES inbox:message-keeps-the-item-open
 // VERIFIES inbox:boxes-follow-the-state
 #[test]
-fn an_edit_stays_when_the_session_is_gone() {
+fn an_edit_stays_when_the_soldier_is_gone() {
     let world = World::new();
     let shop = world.project("shop");
     let painter = world.open("worker-painter", "worker", &shop.dir);
@@ -1298,7 +1298,7 @@ fn an_edit_stays_when_the_session_is_gone() {
     inbox.close();
     stays(&door, "Which door?", "Paint it red.");
 
-    // The session goes while the editor is open.
+    // The soldier goes while the editor is open.
     let inbox = open_item(&world, &roof, "Which roof?");
     inbox.keys("m");
     let editor = world.editor();
@@ -1310,7 +1310,7 @@ fn an_edit_stays_when_the_session_is_gone() {
     stays(&roof, "Which roof?", "Mend it first.");
 }
 
-/// Press `m` on the item of a session in the archive. One line beside the list says
+/// Press `m` on the item of a soldier in the archive. One line beside the list says
 /// so, and this gives its text. No editor opens, because the item stays on the
 /// screen.
 #[track_caller]
@@ -1346,7 +1346,7 @@ fn a_message_to_the_archive_waits_for_a_resume() {
     inbox.close();
     goes_away(&world, &painter, "worker-painter");
 
-    // An item with an edit, one with no edit, and the message of the session.
+    // An item with an edit, one with no edit, and the message of the soldier.
     let known = world.pending();
     for (id, text) in [
         (&*door, "Paint it red."),
@@ -1361,7 +1361,7 @@ fn a_message_to_the_archive_waits_for_a_resume() {
     assert_eq!(world.pending(), known);
     assert_eq!(box_of(&world, &door), "drafts");
 
-    // The session is back, and the edit goes with no editor.
+    // The soldier is back, and the edit goes with no editor.
     let _ = world.user(&["resume", "worker-painter"]).ok();
     let painter = world.agent("worker-painter");
     let inbox = open_item(&world, &door, "Which door?");
@@ -1373,7 +1373,7 @@ fn a_message_to_the_archive_waits_for_a_resume() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
-fn a_message_reaches_no_other_session_with_the_name() {
+fn a_message_reaches_no_other_soldier_with_the_name() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -1386,12 +1386,12 @@ fn a_message_reaches_no_other_session_with_the_name() {
 
     let inbox = open_item(&world, &door, "Which door?");
     let line = no_message_to_the_archive(&inbox, "The house has a red wall.");
-    // This command brings back the other session.
+    // This command brings back the other soldier.
     assert!(
         !line.contains("agents-army resume worker-painter"),
         "{line}"
     );
-    never_within(A_MOMENT, "a message to the other session", || {
+    never_within(A_MOMENT, "a message to the other soldier", || {
         (later.messages().len() != messages).then_some(())
     });
     assert_eq!(box_of(&world, &door), "inbox");
@@ -1400,7 +1400,7 @@ fn a_message_reaches_no_other_session_with_the_name() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
-fn a_message_waits_for_a_session_that_ended() {
+fn a_message_waits_for_a_soldier_that_ended() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -1412,13 +1412,13 @@ fn a_message_waits_for_a_session_that_ended() {
     wait_for_the_box(&world, &door, "drafts");
     inbox.close();
     captain.kill();
-    world.wait_for_session("captain-shop", "state", "ended");
+    world.wait_for_soldier("captain-shop", "state", "ended");
 
     let inbox = open_item(&world, &door, "Which door?");
     inbox.shows("Paint it red.");
     let before = inbox.screen();
     inbox.keys("m");
-    inbox.wait_until("line that the session does not run", |screen| {
+    inbox.wait_until("line that the soldier does not run", |screen| {
         new_part(&before, screen).contains("not run")
     });
     wait_for_the_box(&world, &door, "sent");
@@ -1877,9 +1877,9 @@ fn history_is_kept() {
     assert!(times_in(&history) > 1, "{history}");
 }
 
-// VERIFIES inbox:go-to-a-stuck-session
+// VERIFIES inbox:go-to-a-stuck-soldier
 #[test]
-fn go_to_a_stuck_session() {
+fn go_to_a_stuck_soldier() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("claude").way(Way::EventOrCommand));
     let shop = world.project("shop");
@@ -1895,7 +1895,7 @@ fn go_to_a_stuck_session() {
         inbox.keys("\r");
         let front = wait_for("tab of the worker in front", || {
             let front = world.terminal.front()?;
-            (front.session.as_deref() == Some("worker-shop")).then_some(front)
+            (front.soldier.as_deref() == Some("worker-shop")).then_some(front)
         });
         front.main().clone()
     };
@@ -1914,7 +1914,7 @@ fn go_to_a_stuck_session() {
         worker.wait_until_idle();
     }
 
-    // A draft stops the restart, and then the session is stuck.
+    // A draft stops the restart, and then the soldier is stuck.
     let tab = world.terminal.tab_of("worker-shop");
     tab.main().keys("a red heron");
     tab.main().shows("a red heron");
@@ -2243,8 +2243,8 @@ fn a_notification_names_each_item_until_the_user_closes_it() {
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let mut asked = Vec::new();
     let mut ask = |agent: &Agent, question: &str| {
-        let session = agent.session().unwrap().to_owned();
-        asked.push([agent.ask(question), session, question.to_owned()]);
+        let soldier = agent.soldier().unwrap().to_owned();
+        asked.push([agent.ask(question), soldier, question.to_owned()]);
         // One line of the body for each item, and no line for anything else.
         wait_for(&format!("notification with {asked:?}"), || {
             let shown = desktop.shown().pop()?;
@@ -2278,7 +2278,7 @@ fn focus_stays_with_the_user() {
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let steps = "version: 1\nreason: \"The test.\"\nsteps:\n  \
                  - ask: { save: name, text: \"Name the bird.\" }\n  - run: [name, \"{name}\"]\n";
-    // Each of these brings an item or changes a session.
+    // Each of these brings an item or changes a soldier.
     let changes = |round: &str| {
         let slug = format!("name-{round}");
         let words = ["script", "new", &slug, "-"];
@@ -2294,7 +2294,7 @@ fn focus_stays_with_the_user() {
         let name = format!("captain-{round}");
         let _ = world.open(&name, "captain", &blog.dir);
         let _ = world.user(&["restart", &name]).ok();
-        world.wait_for_session(&name, "state", "idle");
+        world.wait_for_soldier(&name, "state", "idle");
     };
 
     world.desktop.focus_the_browser();
@@ -2306,12 +2306,12 @@ fn focus_stays_with_the_user() {
     let browser = world.desktop.desktop_of(BROWSER);
     assert_eq!(browser.as_deref(), Some("1"));
 
-    // The user works in the tab of a session.
+    // The user works in the tab of a soldier.
     let _ = world.user(&["focus", "captain-shop"]).ok();
     let before = world.desktop.focus();
     changes("two");
     never_within(A_MOMENT, "another tab in front", || {
-        let front = world.terminal.front().and_then(|tab| tab.session);
+        let front = world.terminal.front().and_then(|tab| tab.soldier);
         (front.as_deref() != Some("captain-shop")).then_some(front)
     });
     assert_eq!(world.desktop.focus(), before);

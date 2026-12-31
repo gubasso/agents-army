@@ -12,7 +12,7 @@ The program could type a message into the terminal of an agent. It looked at the
 
 ## Decision Outcome
 
-Chosen option: a message goes only in a way of the agent itself. A profile with no `message.way` is valid. Each message to such a session waits until the session reads it with `agents-army message show`. The sender learns that, and `doctor agents` names the gap. The answers of the profile then carry only the reminder and the story.
+Chosen option: a message goes only in a way of the agent itself. A profile with no `message.way` is valid. Each message to such a soldier waits until the soldier reads it with `agents-army message show`. The sender learns that, and `doctor agents` names the gap. The answers of the profile then carry only the reminder and the story.
 
 A terminal profile has no action `type` any more. The action `screen` stays, and a message needs no look at it.
 

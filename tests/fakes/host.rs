@@ -196,7 +196,7 @@ fn a_restart_of_the_host_ends_everything_and_changes_the_start() {
     assert!(is_older(&world, "~/.local/state/agents-army/kept"));
     assert!(!is_older(&world, "~/late"));
     assert!(!agent.runs() && world.agents().is_empty());
-    assert!(world.terminal.windows().is_empty());
+    assert!(world.terminal.sessions().is_empty());
     assert!(!world.runtime_dir().exists());
     assert_eq!(world.read("~/.local/state/agents-army/kept"), "yes");
     let second = boot_id(&world);

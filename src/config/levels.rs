@@ -218,7 +218,7 @@ impl Configuration {
         Some(format!("`{key}` in {}{line}", self.origin))
     }
 
-    /// The rules that a session of this rank gets.
+    /// The rules that a soldier of this rank gets.
     pub fn rules(&self, rank: Rank) -> Vec<Rule> {
         self.rules.of(rank)
     }

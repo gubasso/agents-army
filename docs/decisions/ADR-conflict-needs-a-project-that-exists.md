@@ -13,7 +13,7 @@ Two rule files that change one rule for the same project are a mistake, and a mi
 
 ## Decision Outcome
 
-Chosen option: the project of the command alone, and in `agents-army doctor config` also each project that a path names without a star — only the project with the mistake stops, and the check still finds what it can find with no search. An opening reads the mistakes in the context of its own project, before it looks for a session that fits. Two tables with no `projects` hold for every project, so they always conflict. This replaces `ADR-patterns-that-share-a-path-are-a-conflict`.
+Chosen option: the project of the command alone, and in `agents-army doctor config` also each project that a path names without a star — only the project with the mistake stops, and the check still finds what it can find with no search. An opening reads the mistakes in the context of its own project, before it looks for a soldier that fits. Two tables with no `projects` hold for every project, so they always conflict. This replaces `ADR-patterns-that-share-a-path-are-a-conflict`.
 
 Enforced by `rules:user-changes-any-rule`.
 

@@ -11,15 +11,15 @@ const ROOST: &str = "[places]\ndesktop = \"roost\"\n";
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
-fn the_tab_of_a_session_comes_to_the_front_wherever_it_started() {
+fn the_tab_of_a_soldier_comes_to_the_front_wherever_it_started() {
     let world = World::new();
     world.configure(ROOST);
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    // The user starts one agent by hand, and one session in a terminal.
+    // The user starts one agent by hand, and one soldier in a terminal.
     let by_hand = world.in_lark(&shop.dir, &["claude"]);
     world.agent_on(by_hand.main()).wait_until_idle();
-    let unknown = world.unknown_session(&shop.dir);
+    let unknown = world.unknown_soldier(&shop.dir);
     let words = ["agents-army", "open", "worker", "--new", "--name=here"];
     let here = world.in_lark(&shop.dir, &words);
     world.agent_on(here.main()).wait_until_idle();
@@ -27,7 +27,7 @@ fn the_tab_of_a_session_comes_to_the_front_wherever_it_started() {
     for (name, tab) in [(unknown.as_str(), &by_hand), ("here", &here)] {
         world.desktop.focus_the_browser();
         let place = captain.run(&["focus", name]).ok();
-        let _ = place.says(&tab.window).says(&tab.id);
+        let _ = place.says(&tab.session).says(&tab.id);
         assert_eq!(world.desktop.focus(), BROWSER);
         let _ = world.user(&["focus", name]).ok();
         let front = world.terminal.front().unwrap();
@@ -64,27 +64,27 @@ fn the_desktop_shows_the_window_of_the_tab() {
     assert_eq!(actions[0].1["window"], window);
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn no_agent_on_the_socket_of_the_user_moves_the_focus() {
     let world = World::new();
     world.configure(ROOST);
     let shop = world.project("shop");
     let lost = world.open("lost", "worker", &shop.dir);
-    // The session leaves the records, and its agent runs on.
-    std::fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    // The soldier leaves the records, and its agent runs on.
+    std::fs::remove_dir_all(world.state_dir().join("soldiers")).unwrap();
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
-    let window = world.terminal.tab_of("captain-shop").window;
+    let session = world.terminal.tab_of("captain-shop").session;
     let words = ["env", "-u", "AGENTS_ARMY_SOCKET", "agents-army"];
     let words = [&words[..], &["focus", "captain-shop"]].concat();
     for (who, agent) in [
         ("lost", &lost),
-        ("session", &captain),
+        ("soldier", &captain),
         ("by hand", &by_hand),
     ] {
         world.desktop.focus_the_browser();
-        let _ = agent.run_program(&words).ok().says(&window);
+        let _ = agent.run_program(&words).ok().says(&session);
         assert_eq!(world.desktop.focus(), BROWSER, "for {who}");
     }
     // The user in a terminal is no agent.
@@ -95,11 +95,11 @@ fn no_agent_on_the_socket_of_the_user_moves_the_focus() {
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
-fn only_an_agent_shows_the_tab_of_its_session() {
+fn only_an_agent_shows_the_tab_of_its_soldier() {
     let world = World::new();
     let shop = world.project("shop");
-    // Another program holds the variable of the session, in an earlier tab.
-    let socket = world.runtime_dir().join("sessions/here/sock");
+    // Another program holds the variable of the soldier, in an earlier tab.
+    let socket = world.runtime_dir().join("soldiers/here/sock");
     let socket = format!("AGENTS_ARMY_SOCKET={}", socket.display());
     let _other = world.in_lark(&shop.dir, &["env", &socket, "sleep", "600"]);
     let words = ["agents-army", "open", "worker", "--name=here"];
@@ -111,7 +111,7 @@ fn only_an_agent_shows_the_tab_of_its_session() {
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
-fn a_session_whose_agent_lost_its_variable_has_its_tab() {
+fn a_soldier_whose_agent_lost_its_variable_has_its_tab() {
     let world = World::new();
     world.install_shell_program("bare", "env -u AGENTS_ARMY_SOCKET claude \"$@\"\n");
     world.enable_agent("claude", &["bare"], "claude");
@@ -126,7 +126,7 @@ fn a_session_whose_agent_lost_its_variable_has_its_tab() {
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
-fn a_process_of_an_ended_session_is_no_place_of_it() {
+fn a_process_of_an_ended_soldier_is_no_place_of_it() {
     let world = World::new();
     let shop = world.project("shop");
     let words = ["agents-army", "open", "worker", "--name=here"];
@@ -135,14 +135,14 @@ fn a_process_of_an_ended_session_is_no_place_of_it() {
     agent.wait_until_idle();
     let _ = world.user(&["focus", "here"]).ok();
     let _ = agent.run(&["event", "ended"]).ok();
-    world.wait_for_session("here", "state", "ended");
+    world.wait_for_soldier("here", "state", "ended");
     assert!(agent.runs());
     let _ = world.user(&["focus", "here"]).refused();
 }
 
 // VERIFIES places:focus-command-moves-only-for-the-user
 #[test]
-fn a_session_with_no_tab_has_no_place() {
+fn a_soldier_with_no_tab_has_no_place() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("worker-shop", "worker", &shop.dir);
@@ -155,7 +155,7 @@ fn a_session_with_no_tab_has_no_place() {
         .error_says("outside");
     assert!(terminal.end().is_none());
 
-    // A typing error leads to the session with the nearest name.
+    // A typing error leads to the soldier with the nearest name.
     let _ = world
         .user(&["focus", "worker-shpo"])
         .refused()
@@ -189,7 +189,7 @@ fn only_a_mistake_in_a_profile_in_use_stops_the_way_to_a_tab() {
         let shown = focus().ok().error_says("config.toml");
         let _ = shown.error_says(named);
         let front = world.terminal.front().unwrap();
-        assert_eq!(front.session.as_deref(), Some("one"), "{text}");
+        assert_eq!(front.soldier.as_deref(), Some("one"), "{text}");
     }
 
     let desktop = "~/.config/agents-army/desktops/roost.toml";

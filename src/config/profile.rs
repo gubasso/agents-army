@@ -185,7 +185,7 @@ mod tests {
         no_ability.contains(&path)
             || (has_status && ["status.list", "status.live"].contains(&path))
             || whole.is_some_and(|(_, whole)| is_gap(whole))
-            // Only the way `event` does not reach an idle session.
+            // Only the way `event` does not reach an idle soldier.
             || (path == "message.when_idle" && way != "event")
             // With the way `wait`, the agent starts the command itself, and the command
             // brings the text of the end of a turn too.
@@ -237,7 +237,7 @@ mod tests {
         }
     }
 
-    // VERIFIES messages:idle-session-wakes-up
+    // VERIFIES messages:idle-soldier-wakes-up
     #[test]
     fn the_settings_of_claude_code_start_the_waiting_command() {
         for name in ["claude", "claude-session"] {
@@ -260,7 +260,7 @@ mod tests {
         }
     }
 
-    // VERIFIES messages:idle-session-wakes-up
+    // VERIFIES messages:idle-soldier-wakes-up
     #[test]
     fn each_shipped_agent_wakes_up_or_states_the_gap() {
         for (name, _) in agent::Agent::SHIPPED {
@@ -288,7 +288,7 @@ mod tests {
         }
     }
 
-    // VERIFIES sessions:brief-is-the-first-message
+    // VERIFIES soldiers:brief-is-the-first-message
     #[test]
     fn no_option_of_the_user_takes_the_message() {
         let more = ["--add-dir", "/x"].map(str::to_owned);

@@ -35,26 +35,26 @@ fn write_alone(command: String, error: String) {
         return;
     };
     let own = client::own_socket();
-    let session = own.as_deref().and_then(folders::session_of_a_socket);
+    let soldier = own.as_deref().and_then(folders::soldier_of_a_socket);
     let line = Line {
         at: clock::now(),
         taken: Taken::ByNobody,
-        caller: session.unwrap_or(USER).to_owned(),
+        caller: soldier.unwrap_or(USER).to_owned(),
         command,
         error,
     };
     let (log, text) = (folders.log_file(), line.written());
     if failure_files::append(&log, &text).is_err()
         && is_of_the_settings(&line.command)
-        && let Some(scratch) = scratch(&folders, session)
+        && let Some(scratch) = scratch(&folders, soldier)
     {
         let _ = failure_files::append_in_the_scratch(&scratch, &text);
     }
 }
 
-/// The scratch folder of the session. A sandbox can leave its variable out.
-fn scratch(folders: &Folders, session: Option<&str>) -> Option<PathBuf> {
+/// The scratch folder of the soldier. A sandbox can leave its variable out.
+fn scratch(folders: &Folders, soldier: Option<&str>) -> Option<PathBuf> {
     let named = std::env::var_os("AGENTS_ARMY_SCRATCH").filter(|value| !value.is_empty());
     let named = named.map(PathBuf::from);
-    named.or_else(|| session.map(|session| folders.scratch(session)))
+    named.or_else(|| soldier.map(|soldier| folders.scratch(soldier)))
 }

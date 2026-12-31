@@ -13,7 +13,7 @@ use super::event::{SOCKET, conversation};
 use super::owners_by_hand::OwnersByHand;
 use super::runs_by_hand::RunsByHand;
 use super::seen::Seen;
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use super::waits::{Holder as Place, Numbered};
 use crate::adapters::folders::Folders;
 use crate::adapters::processes::{self, Line, Process, Processes, folder, variable};
@@ -23,7 +23,7 @@ use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context};
 use crate::domain::enabled::Enabled;
 use crate::domain::item::Item;
-use crate::domain::name::{SessionName, of_an_agent_started_by_hand};
+use crate::domain::name::{SoldierName, of_an_agent_started_by_hand};
 use crate::domain::own_conversation::Holder;
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::path_pattern::Below;
@@ -31,7 +31,7 @@ use crate::domain::process::{
     Known, ProcessId, Program, Sender, agents_with, counting, is_inside_another,
 };
 use crate::domain::run::{Run, Sight, States};
-use crate::domain::session::{Event, Session};
+use crate::domain::soldier::{Event, Soldier};
 use crate::domain::wait::Wait;
 
 /// The name of an agent that several profiles fit.
@@ -40,12 +40,12 @@ const UNKNOWN: &str = "unknown";
 /// The field of a profile with the programs of a running agent.
 const PROCESS: &str = "process";
 
-/// An agent that belongs to no session.
+/// An agent that belongs to no soldier.
 #[derive(Clone, Debug)]
 pub struct ByHand {
-    pub name: SessionName,
+    pub name: SoldierName,
     pub id: ProcessId,
-    /// The name of the agent, as the list of the sessions shows it.
+    /// The name of the agent, as the list of the soldiers shows it.
     pub agent: String,
     /// The id of the one entry of `agents.list` with its profile.
     pub entry: Option<String>,
@@ -72,7 +72,7 @@ impl ByHand {
 /// What the program knows about such an agent beside its process.
 #[derive(Clone, Debug)]
 struct Kept {
-    name: SessionName,
+    name: SoldierName,
     run: Run,
     wait: Option<Wait>,
     /// The process of the agent that sent its last event.
@@ -204,7 +204,7 @@ impl Profiles {
         found
     }
 
-    /// The agents among these processes that belong to the session with this socket. The
+    /// The agents among these processes that belong to the soldier with this socket. The
     /// command of a process comes first, so the program opens the environment of no other
     /// process.
     pub fn agents_of(&self, processes: &Processes, socket: &Path) -> OwnAgents {
@@ -223,7 +223,7 @@ impl Profiles {
         found
     }
 
-    /// The oldest running agent of the session with this socket.
+    /// The oldest running agent of the soldier with this socket.
     pub fn oldest_of(&self, socket: &Path) -> Option<ProcessId> {
         let own = self.agents_of(&Processes::look(), socket);
         own.all.first().copied()
@@ -284,7 +284,7 @@ pub struct Senders {
     pub is_cut: bool,
 }
 
-/// The running agents of one session, from the oldest one.
+/// The running agents of one soldier, from the oldest one.
 #[derive(Debug, Default)]
 pub struct OwnAgents {
     pub all: Vec<ProcessId>,
@@ -300,25 +300,25 @@ const fn only(counting: &[String]) -> Option<&String> {
     }
 }
 
-/// Whether a session of the records started an agent: its process is the agent, or one of
+/// Whether a soldier of the records started an agent: its process is the agent, or one of
 /// those above it.
-fn is_of_a_session(process: &Process, above: &[Process], sessions: &[Session]) -> bool {
+fn is_of_a_soldier(process: &Process, above: &[Process], soldiers: &[Soldier]) -> bool {
     let mut line = std::iter::once(process).chain(above);
-    line.any(|one| sessions.iter().any(|own| own.has_the_process(one.id())))
+    line.any(|one| soldiers.iter().any(|own| own.has_the_process(one.id())))
 }
 
 impl AllByHand {
-    pub fn load(sessions: &Sessions) -> Self {
+    pub fn load(soldiers: &Soldiers) -> Self {
         Self {
             all: RefCell::default(),
-            runs: RunsByHand::load(sessions),
+            runs: RunsByHand::load(soldiers),
         }
     }
 
-    /// Look for the agents that run now. `sessions` holds the names in use.
-    pub fn look(&self, service: &Service, sessions: &[Session]) -> Vec<ByHand> {
+    /// Look for the agents that run now. `soldiers` holds the names in use.
+    pub fn look(&self, service: &Service, soldiers: &[Soldier]) -> Vec<ByHand> {
         let processes = Processes::look();
-        self.look_among(&processes, &Profiles::load(service), service, sessions)
+        self.look_among(&processes, &Profiles::load(service), service, soldiers)
     }
 
     fn look_among(
@@ -326,13 +326,13 @@ impl AllByHand {
         processes: &Processes,
         profiles: &Profiles,
         service: &Service,
-        sessions: &[Session],
+        soldiers: &[Soldier],
     ) -> Vec<ByHand> {
         let agents = profiles.agents_among(processes);
-        service.seen.take(&service.sessions, processes, agents);
+        service.seen.take(&service.soldiers, processes, agents);
         let runs = |id| processes.has(id);
-        self.runs.forget(&service.sessions, runs);
-        self.among(processes, profiles, &service.owners_by_hand, sessions)
+        self.runs.forget(&service.soldiers, runs);
+        self.among(processes, profiles, &service.owners_by_hand, soldiers)
     }
 
     fn among(
@@ -340,7 +340,7 @@ impl AllByHand {
         processes: &Processes,
         profiles: &Profiles,
         owners: &OwnersByHand,
-        sessions: &[Session],
+        soldiers: &[Soldier],
     ) -> Vec<ByHand> {
         let mut kept = self.all.borrow_mut();
         kept.retain(|id, _| processes.has(*id));
@@ -355,7 +355,7 @@ impl AllByHand {
                 let is_known =
                     || kept.contains_key(&process.id()) || self.runs.of(process.id()).is_some();
                 (above.cut.is_none() || is_known())
-                    && !is_of_a_session(process, &above.all, sessions)
+                    && !is_of_a_soldier(process, &above.all, soldiers)
                     && !above.all.iter().any(&is_an_agent)
             })
             .collect();
@@ -375,7 +375,7 @@ impl AllByHand {
             // Each worktree has the name of the main checkout.
             let project = checkout.and_then(|own| own.root(&[]));
             let is_in_use = |name: &str| {
-                sessions.iter().any(|one| one.name.as_str() == name)
+                soldiers.iter().any(|one| one.name.as_str() == name)
                     || kept.values().any(|one| one.name.as_str() == name)
             };
             let name = kept.get(&process.id()).map(|one| one.name.clone());
@@ -508,7 +508,7 @@ impl AllByHand {
         {
             kept.wait = None;
             kept.run.end_a_wait();
-            self.runs.keep(&service.sessions, id, kept.run);
+            self.runs.keep(&service.soldiers, id, kept.run);
         }
     }
 
@@ -517,14 +517,14 @@ impl AllByHand {
     pub fn take(
         &self,
         service: &Service,
-        sessions: &[Session],
+        soldiers: &[Soldier],
         caller: u32,
         event: Event,
         report: &Value,
     ) -> Option<ProcessId> {
         let processes = Processes::look();
         let profiles = Profiles::load(service);
-        let found = self.look_among(&processes, &profiles, service, sessions);
+        let found = self.look_among(&processes, &profiles, service, soldiers);
         let above = processes.above(caller);
         let agent = found
             .iter()
@@ -544,7 +544,7 @@ impl AllByHand {
             Some((name.clone(), id))
         });
         let owners = &service.owners_by_hand;
-        owners.take(&service.sessions, agent.id, named.collect());
+        owners.take(&service.soldiers, agent.id, named.collect());
         // The id can tell another agent.
         let process = processes.get(agent.id.pid);
         let now = process.map(|process| profiles.counting(process, owners));
@@ -565,7 +565,7 @@ impl AllByHand {
             own.run.take(event);
         }
         own.run.sight = now.map_or_else(Sight::default, Agent::sight);
-        self.runs.keep(&service.sessions, agent.id, own.run);
+        self.runs.keep(&service.soldiers, agent.id, own.run);
         Some(agent.id)
     }
 }
@@ -581,9 +581,9 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::domain::session::State;
+    use crate::domain::soldier::State;
 
-    // VERIFIES chain:unknown-session-stands-under-user
+    // VERIFIES chain:unknown-soldier-stands-under-user
     #[test]
     fn a_later_process_with_the_same_id_is_another_agent() {
         let root = tempfile::tempdir().unwrap();
@@ -673,7 +673,7 @@ mod tests {
         }
     }
 
-    // VERIFIES agents:event-counts-for-its-own-session
+    // VERIFIES agents:event-counts-for-its-own-soldier
     #[test]
     fn a_failed_look_can_hide_a_sender() {
         let process = Process {
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(look(None, Err(io::Error::other("no memory"))), (0, true));
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn an_agent_stays_after_a_failed_look_with_its_last_event() {
         let running = Running::start();
@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(found[0].id, process.id());
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn an_agent_below_a_failed_look_is_no_new_one_of_the_user() {
         let running = Running::start();
@@ -734,7 +734,7 @@ mod tests {
             let found = all.among(processes, &herons(), &owners, &[]);
             found.len()
         };
-        // Nobody can tell whether the agent of a session stands above it.
+        // Nobody can tell whether the agent of a soldier stands above it.
         assert_eq!(count(&known().with_a_gap(7)), 0);
         assert_eq!(count(&known()), 1);
         // It is known now.

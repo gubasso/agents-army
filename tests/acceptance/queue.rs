@@ -608,7 +608,7 @@ fn needs_run_first() {
     let (shop, worker) = shop(&world);
     let other = world.open("worker-other", "worker", &shop.dir);
     let _ = send(&worker, "push", "wait", &[]).ok();
-    // The need is a script of another session.
+    // The need is a script of another soldier.
     let _ = send(&other, "deploy", "wait", &["worker-shop/push"]).ok();
     let run = start(&world, &["deploy", "push"]);
     let push = wait_for_start(&world, "push");
@@ -736,15 +736,15 @@ fn failed_need_blocks_only_its_chain() {
     let _ = run.wait().refused();
     assert_eq!(state(&world, "docs"), "ok");
     assert!(started(&world, "deploy").is_none());
-    for (session, slug) in [(&other, "deploy"), (&third, "announce")] {
-        let _ = session.wait_for_message(slug);
+    for (soldier, slug) in [(&other, "deploy"), (&third, "announce")] {
+        let _ = soldier.wait_for_message(slug);
         never_within(ONE_SECOND, "second message about the block", || {
-            (messages_with(session, slug) != 1).then_some(())
+            (messages_with(soldier, slug) != 1).then_some(())
         });
     }
 
     // A new version of the need waits, so both wait for the user again. Their
-    // sessions do nothing for that.
+    // soldiers do nothing for that.
     let _ = send(&worker, "push", "tell", &[]).ok();
     waits_for_the_user(&world, &["deploy", "announce"]);
     let _ = world.user(&["run", "push", "--yes"]).ok();
@@ -787,7 +787,7 @@ fn failed_need_blocks_only_its_chain() {
 
 // VERIFIES queue:free-place-takes-the-next
 #[test]
-fn one_start_keeps_the_order_of_the_sessions() {
+fn one_start_keeps_the_order_of_the_soldiers() {
     let world = World::new();
     world.configure("[run]\njobs = 1\n");
     let (shop, worker) = shop(&world);

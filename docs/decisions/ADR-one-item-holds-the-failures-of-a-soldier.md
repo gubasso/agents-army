@@ -1,4 +1,4 @@
-# One item holds the failures of a session
+# One item holds the failures of a soldier
 
 ## Context and Problem Statement
 
@@ -6,13 +6,13 @@ A hook of an agent can fail many times, each time with another text. An item for
 
 ## Considered Options
 
-- one item for each session, with a number, the first failure, and the last one — chosen.
-- one item with each failure in it — rejected: a session can write thousands of lines, and the log holds them already.
+- one item for each soldier, with a number, the first failure, and the last one — chosen.
+- one item with each failure in it — rejected: a soldier can write thousands of lines, and the log holds them already.
 - one item for each error text — rejected: a text with a time or a number in it makes an item each time.
 
 ## Decision Outcome
 
-Chosen option: one item for each session, with a number, the first failure, and the last one — its size stays the same. All agents that are no session share one item, so each of the two failures keeps its caller.
+Chosen option: one item for each soldier, with a number, the first failure, and the last one — its size stays the same. All agents that are no soldier share one item, so each of the two failures keeps its caller.
 
 A command of the user keeps one item for each command with its error text.
 

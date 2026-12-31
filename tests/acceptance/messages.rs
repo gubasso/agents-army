@@ -12,7 +12,7 @@ use crate::support::{
     Agent, AgentProfile, BRIEF, Background, Doing, Output, SOON, WIDE, Wait, Way, World,
     look_until, marked, never_within, processes, signal, wait_for, wait_up_to,
 };
-use crate::{sessions, times};
+use crate::{soldiers, times};
 
 /// The time in which a message that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -37,7 +37,7 @@ fn send(from: &Agent, to: &str, text: &str) -> Output {
     from.run(&["message", to, text]).ok()
 }
 
-/// A session opens a worker with another agent under itself.
+/// A soldier opens a worker with another agent under itself.
 #[track_caller]
 fn open_with(world: &World, superior: &Agent, name: &str, program: &str, dir: &Path) -> Agent {
     let dir = dir.to_string_lossy();
@@ -111,7 +111,7 @@ fn message_arrives_once() {
     // The profile says how it arrives. An agent with no way between two turns
     // gets it with its next event, also from a service that started again.
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let _ = send(&captain, "worker-robin", "order: the third one");
     let _ = send(&captain, "worker-robin", "order: the fourth one");
     world.service.crash();
@@ -131,7 +131,7 @@ fn message_arrives_once() {
     );
 
     // The list shows each message, and reading the list is no arrival.
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let _ = send(&captain, "worker-robin", "order: the last one");
     let entry = |line: &str| {
         let list = robin.run(&["message", "list", "--json"]).ok().json();
@@ -168,7 +168,7 @@ fn message_arrives_once() {
     unread_text_waits_for_the_next_process(&world, &captain);
 }
 
-/// Restart a session, and give its new agent.
+/// Restart a soldier, and give its new agent.
 #[track_caller]
 fn restarted(world: &World, name: &str, old: &Agent) -> Agent {
     let _ = world.user(&["restart", name]).ok();
@@ -198,7 +198,7 @@ fn unread_text_waits_for_the_next_process(world: &World, captain: &Agent) {
     has_a_notice(&first, 0);
     first.wait_until_idle();
     assert_eq!(delivered(line), false);
-    // The next process of the session gets a new notice, with no mark.
+    // The next process of the soldier gets a new notice, with no mark.
     let next = restarted(world, "worker-shop", &first);
     has_a_notice(&next, 1);
     let message = next.wait_for_message("the fifth one");
@@ -213,7 +213,7 @@ fn unread_text_waits_for_the_next_process(world: &World, captain: &Agent) {
     let _ = first.wait_for_message("the sixth one");
     assert_eq!(delivered(line), false);
     first.kill();
-    world.wait_for_session("worker-robin", "state", "ended");
+    world.wait_for_soldier("worker-robin", "state", "ended");
     let _ = world.user(&["resume", "worker-robin"]).ok();
     let next = world.agent("worker-robin");
     next.start_turn("Go on.");
@@ -272,7 +272,7 @@ fn message_never_answers_a_prompt() {
     ] {
         let known = world.queued().len();
         worker.wait_for_the_user(wait);
-        world.wait_for_session("worker-pi", "state", "stuck");
+        world.wait_for_soldier("worker-pi", "state", "stuck");
         let _ = send(&captain, "worker-pi", text);
         never_within(A_MOMENT, "an answer of the program", || {
             let came = world.queued().len() > known || count(&worker, text) > 0;
@@ -282,7 +282,7 @@ fn message_never_answers_a_prompt() {
         let _ = worker.wait_for_message(text);
         worker.wait_until_idle();
         assert_eq!(count(&worker, text), 1);
-        world.wait_for_session("worker-pi", "state", "idle");
+        world.wait_for_soldier("worker-pi", "state", "idle");
     }
 
     // The message starts a turn, and nobody touches the input line.
@@ -298,7 +298,7 @@ fn message_never_answers_a_prompt() {
 
     // No way of this profile carries a message.
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let terminal = world.terminal.tab_of("worker-robin");
     terminal.main().keys("the left door");
     terminal.main().shows("> the left door");
@@ -386,14 +386,14 @@ fn change_of_the_chain_is_told() {
             let _ = general.run(&words).ok();
         },
     );
-    assert_eq!(world.session("captain-shop")["superior"], "colonel-move");
+    assert_eq!(world.soldier("captain-shop")["superior"], "colonel-move");
 
     // The user is the earlier superior, and then the new one.
     let tea = world.project("tea");
     let free = world.open("captain-tea", "captain", &tea.dir);
     let items = world.pending();
     for superior in ["general", "user"] {
-        world.wait_for_session("captain-tea", "state", "idle");
+        world.wait_for_soldier("captain-tea", "state", "idle");
         one_message_each(
             &[&free, &general],
             &["captain-tea", "general", "user"],
@@ -402,15 +402,15 @@ fn change_of_the_chain_is_told() {
                 let _ = world.user(&["move", "captain-tea", superior]).ok();
             },
         );
-        assert_eq!(world.session("captain-tea")["superior"], superior);
+        assert_eq!(world.soldier("captain-tea")["superior"], superior);
         assert_eq!(world.pending(), items);
     }
 
     // Another rank and another name, under the same superior.
     let _ = send(&worker, "captain-shop", "info: the early bird");
     let _ = captain.wait_for_message("the early bird");
-    world.wait_for_session("captain-shop", "state", "idle");
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     let of_the_worker = from_the_program(&worker).len();
     one_message_each(
         &[&captain, &worker],
@@ -434,7 +434,7 @@ fn change_of_the_chain_is_told() {
         "{items:#?}"
     );
 
-    // The old name stands for the session until another one takes it.
+    // The old name stands for the soldier until another one takes it.
     let lieutenant = world.agent("lieutenant-shop");
     let _ = send(&captain, "worker-shop", "order: to the old name");
     let _ = lieutenant.wait_for_message("to the old name");
@@ -452,9 +452,9 @@ fn change_of_the_chain_is_told() {
     assert_eq!(count(&lieutenant, "to the next one"), 0);
 }
 
-// VERIFIES messages:any-session-reaches-any
+// VERIFIES messages:any-soldier-reaches-any
 #[test]
-fn any_session_reaches_any() {
+fn any_soldier_reaches_any() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("pi").way(Way::EventOrCommand));
     let shop = world.project("shop");
@@ -470,7 +470,7 @@ fn any_session_reaches_any() {
     by_hand.wait_until_idle();
     by_hand.start_turn("Hello.");
     by_hand.end_turn();
-    let unknown = world.unknown_session(&wiki.dir);
+    let unknown = world.unknown_soldier(&wiki.dir);
 
     let question = "question: Is the field `total` a text?";
     let _ = send(&worker, "worker-blog", question);
@@ -550,7 +550,7 @@ fn false_heading_is_marked(world: &World, other: &Agent, worker: &Agent) {
     assert_eq!(entry_with(worker, forged)["from"], "user");
 }
 
-/// Each session can read each message, and a session that did not get it sees
+/// Each soldier can read each message, and a soldier that did not get it sees
 /// that the message is not to it. `message` is from the user to `receiver`.
 #[track_caller]
 fn each_reader_sees_whose_it_is(world: &World, message: &str, receiver: &Agent, other: &Agent) {
@@ -617,11 +617,11 @@ fn turn_after_a_wake_counts(world: &World, captain: &Agent, worker: &Agent) {
     captain.long_turns(true);
     let _ = send(worker, "captain-shop", "info: the bell is red");
     let _ = captain.wait_for_message("the bell is red");
-    world.wait_for_session("captain-shop", "state", "working");
+    world.wait_for_soldier("captain-shop", "state", "working");
     let command = captain.start(&["message", "wait"], "");
     let _ = send(worker, "captain-shop", "info: the bell is loud");
     never_within(A_MOMENT, "a text or an end during the turn", || {
-        let state = world.session("captain-shop")["state"].clone();
+        let state = world.soldier("captain-shop")["state"].clone();
         let came = count(captain, "the bell is loud") > 0 || command.ended();
         (state != "working" || came).then_some(state)
     });
@@ -631,21 +631,21 @@ fn turn_after_a_wake_counts(world: &World, captain: &Agent, worker: &Agent) {
         captain.end_turn();
     }
     let _ = captain.wait_until_idle();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     // The answer to the event has the text, or the command that waited.
     let printed = command.wait().ok().stdout.contains("the bell is loud");
     assert_eq!(count(captain, "the bell is loud") + usize::from(printed), 1);
 }
 
-/// Another agent inside the session, and an agent that is no session, get no
-/// text and end no waiting command of the session.
+/// Another agent inside the soldier, and an agent that is no soldier, get no
+/// text and end no waiting command of the soldier.
 #[track_caller]
-fn only_the_agent_of_the_session_waits(world: &World, captain: &Agent, dir: &Path) {
+fn only_the_agent_of_the_soldier_waits(world: &World, captain: &Agent, dir: &Path) {
     let outside = world.agent_on(world.in_lark(dir, &["robin"]).main());
     let _ = outside.wait_until_idle();
     let known: Vec<i32> = world.agents().iter().map(Agent::pid).collect();
     let ended = captain.start_program(&["robin", "--", "A small question."]);
-    let inner = wait_for("agent inside the session", || {
+    let inner = wait_for("agent inside the soldier", || {
         let mut agents = world.agents().into_iter();
         agents.find(|agent| !known.contains(&agent.pid()))
     });
@@ -705,9 +705,9 @@ fn interrupt_the_wait() {
     });
 }
 
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
-fn idle_session_wakes_up() {
+fn idle_soldier_wakes_up() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").way(Way::EventOrWait));
     world.configure("[ranks.captain]\nagent = \"robin\"\n");
@@ -732,7 +732,7 @@ fn idle_session_wakes_up() {
         .run(&["task", "show", "fix-bell", "--json"])
         .ok()
         .json();
-    let name = shown["task"]["session"].as_str().unwrap().to_owned();
+    let name = shown["task"]["soldier"].as_str().unwrap().to_owned();
     let reporter = world.agent(&name);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
 
@@ -747,9 +747,9 @@ fn idle_session_wakes_up() {
     assert!(message.starts_with("[message "), "{message}");
     assert!(message.contains(&name), "{message}");
     terminal.main().shows("> please also");
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
 
-    // Each text of the program wakes the session, also after another one.
+    // Each text of the program wakes the soldier, also after another one.
     let _ = wakes_up(&captain, "the bell is blue", || {
         let _ = send(&worker, "captain-shop", "info: the bell is blue");
     });
@@ -759,7 +759,7 @@ fn idle_session_wakes_up() {
     });
     turn_after_a_wake_counts(&world, &captain, &worker);
 
-    only_the_agent_of_the_session_waits(&world, &captain, &shop.dir);
+    only_the_agent_of_the_soldier_waits(&world, &captain, &shop.dir);
     let _ = wakes_up(&captain, "the bell is small", || {
         let _ = send(&worker, "captain-shop", "info: the bell is small");
     });
@@ -840,7 +840,7 @@ fn sender_is_shown() {
     let first = message.lines().next().unwrap();
     assert!(first.ends_with(" from user]"), "{first}");
     each_reader_sees_whose_it_is(&world, &message, &worker, &captain);
-    // The user is the direct superior of this session.
+    // The user is the direct superior of this soldier.
     let words = ["message", "captain-shop", "order: look at the shelf"];
     let _ = world.user(&words).ok();
     let message = captain.wait_for_message("look at the shelf");
@@ -896,7 +896,7 @@ fn a_heading_names_the_receiver() {
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let sent = "Sent on ";
 
-    // A message to the user, which another session reads.
+    // A message to the user, which another soldier reads.
     let line = "info: the heron sings";
     let _ = send(&worker, "user", line);
     let id = newest(&worker, line);
@@ -1005,7 +1005,7 @@ fn unsure_sender_is_named() {
     let _ = world.command(&words).with_no_terminal().run().ok();
     not_certain(text);
 
-    // A shell that a session left behind still has the variable of the session.
+    // A shell that a soldier left behind still has the variable of the soldier.
     let text = "go on with the cart";
     let line = format!(
         "env -u AGENTS_ARMY_SOCKET agents-army answer {question} 1; echo \"code $?\"; \
@@ -1064,7 +1064,7 @@ fn message_starts_with_its_state() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
-    let idle = || world.wait_for_session("captain-shop", "state", "idle");
+    let idle = || world.wait_for_soldier("captain-shop", "state", "idle");
 
     for word in ["done:", "blocked:", "question:", "info:"] {
         let text = format!("{word} the first word");
@@ -1171,7 +1171,7 @@ fn a_receiver_in_the_archive_is_refused() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let earlier = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     earlier.kill();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     let _ = world.user(&["prune"]).ok().says("worker-shop");
 
     let words = ["message", "worker-shop", "info: the heron works"];
@@ -1180,7 +1180,7 @@ fn a_receiver_in_the_archive_is_refused() {
         let _ = output.error_says("agents-army resume worker-shop");
     }
 
-    // Another session has the name now, so it gets the message.
+    // Another soldier has the name now, so it gets the message.
     let later = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let _ = captain.run(&words).ok();
     let _ = later.wait_for_message("info: the heron works");
@@ -1195,7 +1195,7 @@ fn ended_receiver_is_reported() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     worker.kill();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
 
     let words = ["message", "worker-shop", "order: build the cart"];
     let output = captain.run(&words).says("worker-shop");
@@ -1244,7 +1244,7 @@ fn message_for_the_user_is_an_item() {
         .find(|item| item["title"] == "done: the cart works")
         .expect("the final report in the dashboard");
     assert_eq!(report["kind"], "message");
-    assert_eq!(report["session"], "captain-shop");
+    assert_eq!(report["soldier"], "captain-shop");
     assert_eq!(count(&general, "the cart works"), 0);
 }
 
@@ -1254,7 +1254,7 @@ fn with_a_plugin(world: &World, profile: &AgentProfile) -> (Agent, Agent) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     (captain, worker)
 }
 
@@ -1425,16 +1425,16 @@ fn order_can_cut_a_turn() {
     assert_eq!((worker.doing(), worker.turns()), (Doing::Working, turns));
     assert_eq!(worker.plugin_lines().pop().unwrap()["cut"], false);
 
-    world.wait_for_session("worker-robin", "state", "working");
+    world.wait_for_soldier("worker-robin", "state", "working");
     let _ = cut(&captain, "worker-robin", "order: stop the build").ok();
     let _ = worker.wait_for_message("order: stop the build");
     assert_eq!(
         (worker.doing(), worker.turns()),
         (Doing::Working, turns + 1)
     );
-    world.wait_for_session("worker-robin", "state", "working");
+    world.wait_for_soldier("worker-robin", "state", "working");
 
-    // No session cuts with another word, and none cuts a turn of the user.
+    // No soldier cuts with another word, and none cuts a turn of the user.
     for (from, to, text) in [
         (&captain, "worker-robin", "info: stop the build"),
         (&other, "worker-robin", "info: stop the build"),
@@ -1455,7 +1455,7 @@ fn order_can_cut_a_turn() {
 
     // A prompt of the agent ends no turn.
     worker.wait_for_the_user(Wait::Permission);
-    world.wait_for_session("worker-robin", "state", "stuck");
+    world.wait_for_soldier("worker-robin", "state", "stuck");
     let _ = cut(&captain, "worker-robin", "order: after the prompt").ok();
     never_within(A_MOMENT, "end of the prompt", || {
         (worker.doing() != Doing::WaitingForTheUser).then_some(())
@@ -1467,7 +1467,7 @@ fn order_can_cut_a_turn() {
     // The order goes the usual way, and the output says why.
     other.long_turns(true);
     other.start_turn("Build the cart.");
-    world.wait_for_session("worker-wren", "state", "working");
+    world.wait_for_soldier("worker-wren", "state", "working");
     let turns = other.turns();
     let _ = cut(&captain, "worker-wren", "order: stop here")
         .ok()
@@ -1477,7 +1477,7 @@ fn order_can_cut_a_turn() {
     worker.end_turn();
     worker.stop_plugin();
     worker.start_turn("Go on.");
-    world.wait_for_session("worker-robin", "state", "working");
+    world.wait_for_soldier("worker-robin", "state", "working");
     let turns = worker.turns();
     let said = cut(&captain, "worker-robin", "order: with no plugin").ok();
     assert!(!said.stdout.is_empty(), "{said}");
@@ -1556,13 +1556,13 @@ fn idle_is_told_once() {
     worker.end_turn();
     told(idle, 1);
 
-    // Alone, it gives the other session nothing, and answers at once.
+    // Alone, it gives the other soldier nothing, and answers at once.
     let known = (worker.context().len(), worker.turns());
     let _ = ask(&[]).ok();
     told(idle, 2);
     assert_eq!((worker.context().len(), worker.turns()), known);
     worker.start_turn("Another one.");
-    world.wait_for_session("worker-shop", "state", "working");
+    world.wait_for_soldier("worker-shop", "state", "working");
     let _ = ask(&[]).ok();
     told(idle, 2);
 
@@ -1579,11 +1579,11 @@ fn idle_is_told_once() {
 
     world.install_agent(&AgentProfile::new("robin").way(Way::Event));
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     // The order comes at the end of a turn and starts the one that counts.
     robin.long_turns(true);
     robin.start_turn("Go on.");
-    world.wait_for_session("worker-robin", "state", "working");
+    world.wait_for_soldier("worker-robin", "state", "working");
     let words = ["message", "worker-robin", "--tell-when-idle", "order: next"];
     let _ = captain.run(&words).ok();
     robin.end_turn();
@@ -1614,7 +1614,7 @@ fn idle_is_told_once() {
     }
     assert_eq!(list(), before);
 
-    // Only a session asks for it, and only for another session.
+    // Only a soldier asks for it, and only for another soldier.
     let known = world.pending();
     let words = ["message", "captain-shop", "--tell-when-idle"];
     let _ = world.user(&words).ends_with(2);
@@ -1629,14 +1629,14 @@ fn idle_is_told_once() {
     assert_eq!(count(&captain, "info: rest"), 0);
 }
 
-/// A captain asks, with no message, when a session is idle.
+/// A captain asks, with no message, when a soldier is idle.
 #[track_caller]
 fn asks_for_idle(captain: &Agent, name: &str) {
     let words = ["message", name, "--tell-when-idle"];
     let _ = captain.run(&words).ok();
 }
 
-/// This many messages about a session came, and no more in a moment.
+/// This many messages about a soldier came, and no more in a moment.
 #[track_caller]
 fn hears_of(captain: &Agent, text: &str, times: usize) {
     wait_for(&format!("`{text}` {times} times"), || {
@@ -1693,7 +1693,7 @@ fn a_start_with_no_turn_gives_the_answer() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     worker.end();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     let opening = world.hold_the_next_opening(true);
     let resume = world.command(&["resume", "worker-shop"]).start();
     opening.wait_until_it_starts();
@@ -1711,15 +1711,15 @@ fn an_old_state_answers_by_the_last_event() {
     let world = World::new();
     let [shop, blog, pond] = ["shop", "blog", "pond"].map(|name| world.project(name));
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let [_resting, busy] = [&blog, &pond].map(|project| sessions::by_hand(&world, &project.dir));
+    let [_resting, busy] = [&blog, &pond].map(|project| soldiers::by_hand(&world, &project.dir));
     busy.start_turn("Go on.");
-    world.wait_for_session(&world.unknown_session(&pond.dir), "state", "working");
+    world.wait_for_soldier(&world.unknown_soldier(&pond.dir), "state", "working");
     world.service.stop();
     world.start_service();
 
-    let [resting, working] = [&blog, &pond].map(|project| world.unknown_session(&project.dir));
+    let [resting, working] = [&blog, &pond].map(|project| world.unknown_soldier(&project.dir));
     for name in [&resting, &working] {
-        world.wait_for_session(name, "state", "unknown");
+        world.wait_for_soldier(name, "state", "unknown");
         let words = ["message", name, "--tell-when-idle"];
         let _ = captain.run(&words).ok();
     }
@@ -1761,7 +1761,7 @@ fn an_unknown_state_answers_at_the_next_end() {
     hears_of(&captain, "info: worker-owl is idle", 1);
 }
 
-/// During the start of a command, the captain asks when the session is idle. Then
+/// During the start of a command, the captain asks when the soldier is idle. Then
 /// the agent fails.
 #[track_caller]
 fn asks_in_a_failed_start(world: &World, captain: &Agent, name: &str, words: &[&str]) {
@@ -1785,12 +1785,12 @@ fn tells_of_a_failed_start(world: &World, captain: &Agent, name: &str, words: &[
 }
 
 /// One answer comes. It has the name of the request, and also the name that the
-/// session has now when it is another one.
+/// soldier has now when it is another one.
 #[track_caller]
 fn hears_both_names(world: &World, captain: &Agent, asked: &str, earlier: &str) {
     let one = format!("info: {asked} ended");
     let both = format!("info: {asked}, now {earlier}, ended");
-    let names = world.session_names();
+    let names = world.soldier_names();
     let is_listed = |name: &str| names.iter().any(|listed| listed == name);
     let answers = || {
         // The list can lack an agent with no rank that ended.
@@ -1811,16 +1811,16 @@ fn hears_both_names(world: &World, captain: &Agent, asked: &str, earlier: &str) 
     hears_of(captain, &format!("info: {earlier}"), 0);
 }
 
-/// The session comes back, or another one has its name now. No second answer
+/// The soldier comes back, or another one has its name now. No second answer
 /// comes at the end of its turn.
 #[track_caller]
 fn hears_no_more(world: &World, captain: &Agent, name: &str, words: &[&str]) {
     let _ = world.user(words).ok();
-    world.wait_for_session(name, "state", "idle");
+    world.wait_for_soldier(name, "state", "idle");
     let agent = world.agent(name);
     agent.start_turn("Go on.");
     agent.end_turn();
-    world.wait_for_session(name, "state", "idle");
+    world.wait_for_soldier(name, "state", "idle");
     hears_of(captain, &format!("info: {name}"), 1);
 }
 
@@ -1832,7 +1832,7 @@ fn captain_and_worker(world: &World) -> (Agent, Agent) {
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     worker.start_turn("Look at the door.");
     worker.end_turn();
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     (captain, worker)
 }
 
@@ -1856,7 +1856,7 @@ fn a_failed_opening_is_told_as_an_end() {
         "captain-shop",
     ];
     tells_of_a_failed_start(&world, &captain, "worker-shop", &words);
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     hears_no_more(&world, &captain, "worker-shop", &words);
 }
 
@@ -1866,7 +1866,7 @@ fn a_failed_resume_is_told_as_an_end() {
     let world = World::new();
     let (captain, worker) = captain_and_worker(&world);
     worker.end();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     tells_of_a_failed_start(&world, &captain, "worker-shop", &RESUME);
     hears_no_more(&world, &captain, "worker-shop", &RESUME);
 }
@@ -1903,8 +1903,8 @@ fn a_failed_adoption_is_told_as_an_end() {
     let _ = agent.wait_until_idle();
     agent.start_turn("Look at the door.");
     agent.end_turn();
-    let unknown = world.unknown_session(&blog.dir);
-    world.wait_for_session(&unknown, "state", "idle");
+    let unknown = world.unknown_soldier(&blog.dir);
+    world.wait_for_soldier(&unknown, "state", "idle");
     let words = ["adopt", &unknown, "worker", "--name", "worker-blog"];
     asks_in_a_failed_start(&world, &captain, "worker-blog", &words);
     hears_both_names(&world, &captain, "worker-blog", &unknown);
@@ -1958,9 +1958,9 @@ fn a_refresh_that_waits_gives_the_answer() {
     // The refresh goes on, and its new process gives no second answer.
     tab.main().keys("\x15");
     wait_for("next generation", || {
-        (world.session("worker-shop")["generation"] == 2).then_some(())
+        (world.soldier("worker-shop")["generation"] == 2).then_some(())
     });
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     hears_of(&captain, "info: worker-shop", 1);
 }
 
@@ -1983,7 +1983,7 @@ fn a_missing_report_is_no_failed_start() {
         "robin",
     ];
     let _ = world.user_in(&shop.dir, &words).refused();
-    assert_eq!(world.session("worker-robin")["state"], "starting");
+    assert_eq!(world.soldier("worker-robin")["state"], "starting");
     asks_for_idle(&captain, "worker-robin");
     hears_of(&captain, "info: worker-robin", 0);
     // The agent ends before its report, so now the start failed.
@@ -1991,12 +1991,12 @@ fn a_missing_report_is_no_failed_start() {
     hears_of(&captain, "info: worker-robin ended", 1);
 }
 
-/// The stuck item of a text that waits for this session, with these words.
+/// The stuck item of a text that waits for this soldier, with these words.
 #[track_caller]
-fn waits_for_a_text(world: &World, session: &str, words: &str, ids: &[&str]) {
+fn waits_for_a_text(world: &World, soldier: &str, words: &str, ids: &[&str]) {
     wait_for(&format!("item with `{words}`"), || {
         let mut items = world.pending();
-        items.retain(|item| item["kind"] == "stuck" && item["session"] == session);
+        items.retain(|item| item["kind"] == "stuck" && item["soldier"] == soldier);
         let title = |item: &Value| item["title"].as_str().unwrap().to_owned();
         let one = |id: &&str| {
             items.iter().map(title).any(|title| {
@@ -2014,24 +2014,24 @@ fn no_item_waits(world: &World) {
     });
 }
 
-/// Type a text in the tab of a session, and send it.
+/// Type a text in the tab of a soldier, and send it.
 #[track_caller]
-fn types(world: &World, session: &str, text: &str) {
+fn types(world: &World, soldier: &str, text: &str) {
     let keys = format!("{text}\r");
-    world.terminal.tab_of(session).main().keys(&keys);
+    world.terminal.tab_of(soldier).main().keys(&keys);
 }
 
 /// The user stops the running turn with Esc.
 #[track_caller]
-fn stops_the_turn(world: &World, session: &str, agent: &Agent) {
+fn stops_the_turn(world: &World, soldier: &str, agent: &Agent) {
     agent.start_turn("Look for the cause.");
-    world.wait_for_session(session, "state", "working");
-    world.terminal.tab_of(session).main().keys("\x1b");
+    world.wait_for_soldier(soldier, "state", "working");
+    world.terminal.tab_of(soldier).main().keys("\x1b");
     agent.wait_until_idle();
-    world.wait_for_session(session, "state", "idle");
+    world.wait_for_soldier(soldier, "state", "idle");
 }
 
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
 fn a_stopped_turn_is_no_pause() {
     let world = World::new();
@@ -2049,7 +2049,7 @@ fn a_stopped_turn_is_no_pause() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let wren = open_with(&world, &captain, "worker-wren", "wren", &shop.dir);
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
 
     // The next text starts a turn as always.
     stops_the_turn(&world, "worker-wren", &wren);
@@ -2083,7 +2083,7 @@ fn a_stopped_turn_is_no_pause() {
 
     // A turn that runs is no such case.
     robin.start_turn("Build it.");
-    world.wait_for_session("worker-robin", "state", "working");
+    world.wait_for_soldier("worker-robin", "state", "working");
     let _ = send(&captain, "worker-robin", "order: in the turn").never_says(cause);
     never_within(A_MOMENT, "item", || world.pending().pop());
     robin.end_turn();
@@ -2097,14 +2097,14 @@ fn a_stopped_turn_is_no_pause() {
     let _ = back.wait_for_message("order: the second one");
     no_item_waits(&world);
     let doctor = world.user(&["doctor", "agents"]).stdout;
-    let known = "robin: after Esc, a message waits until the next text that the user types in that session.";
+    let known = "robin: after Esc, a message waits until the next text that the user types to that soldier.";
     assert!(doctor.lines().any(|line| line.contains(known)), "{doctor}");
 }
 
-const TYPE_A_TEXT: &str = "type one text in this session";
+const TYPE_A_TEXT: &str = "type one text to this soldier";
 
 /// The agent refuses each text of its plugin after Esc, and takes one notice.
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
 fn a_notice_that_the_user_stopped_comes_once() {
     let world = World::new();
@@ -2123,7 +2123,7 @@ fn a_notice_that_the_user_stopped_comes_once() {
             let mut notices = worker.notices().into_iter();
             notices.find(|notice| notice.contains(&id))
         });
-        world.wait_for_session("worker-robin", "state", "working");
+        world.wait_for_soldier("worker-robin", "state", "working");
         id
     };
 
@@ -2138,12 +2138,12 @@ fn a_notice_that_the_user_stopped_comes_once() {
         ((worker.plugin_lines().len(), worker.turns()) != known).then_some(())
     });
 
-    // The next message is a new one, and the session reads it.
+    // The next message is a new one, and the soldier reads it.
     let second = notice_of("info: the bell is small");
     let shown = worker.run(&["message", "show", &second]).ok().stdout;
     holds_the_text(&shown, "info: the bell is small");
     worker.end_turn();
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     waits_for_a_text(&world, "worker-robin", TYPE_A_TEXT, &[&first]);
     let items = world.pending();
     assert!(
@@ -2161,7 +2161,7 @@ fn a_notice_that_the_user_stopped_comes_once() {
 }
 
 /// The agent takes no notice either, and tells it to nobody.
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
 fn a_refused_notice_is_an_item() {
     let world = World::new();
@@ -2198,7 +2198,7 @@ fn an_answer_holds_whole_texts_or_a_start() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
 
     // Two of these texts fit together.
     let lines = ["info: the first", "info: the second", "info: the third"];
@@ -2215,7 +2215,7 @@ fn an_answer_holds_whole_texts_or_a_start() {
     assert_eq!(counts(), [1, 1, 1]);
     let longest = texts(&worker).iter().map(String::len).max();
     assert!(longest <= Some(LONGEST), "{longest:?} bytes");
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
 
     // A longer text arrives as its start. A letter of it has two bytes, and the
     // second text has one byte more, so one of the two limits is inside a letter.
@@ -2226,7 +2226,7 @@ fn an_answer_holds_whole_texts_or_a_start() {
         worker.start_turn("Go on.");
         let start = worker.wait_for_message(line);
         worker.end_turn();
-        world.wait_for_session("worker-robin", "state", "idle");
+        world.wait_for_soldier("worker-robin", "state", "idle");
         assert!(start.len() <= LONGEST, "{} bytes", start.len());
         let (first, below) = start.split_once('\n').unwrap();
         let below = below.trim_end();
@@ -2254,7 +2254,7 @@ fn a_new_process_first_waits_for_the_old_notice() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     worker.leaves_notices(true);
     let line = "info: the bell is blue";
     let _ = send(&captain, "worker-robin", line);
@@ -2266,9 +2266,9 @@ fn a_new_process_first_waits_for_the_old_notice() {
     };
     wait_for("first notice", || (notices() == 1).then_some(()));
     worker.wait_until_idle();
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     worker.kill();
-    world.wait_for_session("worker-robin", "state", "ended");
+    world.wait_for_soldier("worker-robin", "state", "ended");
     // The interval runs from the start of the new process, which comes later.
     let before = Instant::now();
     let _ = captain.run(&["resume", "worker-robin"]).ok();
@@ -2305,7 +2305,7 @@ fn only_the_plugin_brings_a_text() {
     assert_eq!(entry_with(&captain, line)["delivered"], true);
 }
 
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
 fn a_terminal_with_no_title_holds_no_text_back() {
     let world = World::new();
@@ -2314,7 +2314,7 @@ fn a_terminal_with_no_title_holds_no_text_back() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     world.before_the_action("lark-list", "exit 3\n");
     let line = "order: with no title";
     let _ = send(&captain, "worker-robin", line);
@@ -2322,7 +2322,7 @@ fn a_terminal_with_no_title_holds_no_text_back() {
     no_item_waits(&world);
 }
 
-// VERIFIES messages:idle-session-wakes-up
+// VERIFIES messages:idle-soldier-wakes-up
 #[test]
 fn another_conversation_gets_no_text() {
     let world = World::new();
@@ -2331,8 +2331,8 @@ fn another_conversation_gets_no_text() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
     let other = open_with(&world, &captain, "worker-other", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
-    world.wait_for_session("worker-other", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-other", "state", "idle");
 
     // A title with the start of the known id, or with no id, holds nothing back.
     let own = worker.conversation();
@@ -2348,7 +2348,7 @@ fn another_conversation_gets_no_text() {
         let _ = send(&captain, "worker-robin", line);
         let _ = worker.wait_for_message(line);
         worker.wait_until_idle();
-        world.wait_for_session("worker-robin", "state", "idle");
+        world.wait_for_soldier("worker-robin", "state", "idle");
         let doctor = world.user(&["doctor", "agents"]).stdout;
         let mut lines = doctor.lines();
         let is_off = lines.any(|line| line.contains("worker-robin") && line.contains("title"));
@@ -2357,7 +2357,7 @@ fn another_conversation_gets_no_text() {
     no_item_waits(&world);
 
     // The user cleared the conversation, and typed nothing.
-    let cause = "type one text in this session";
+    let cause = "type one text to this soldier";
     worker.open_conversation(None);
     let known = (world.queued().len(), worker.turns());
     let line = "order: after the clear";
@@ -2377,9 +2377,9 @@ fn another_conversation_gets_no_text() {
     let _ = worker.wait_for_message(line);
     worker.wait_until_idle();
     no_item_waits(&world);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
 
-    // The user opened the conversation of another session and types there.
+    // The user opened the conversation of another soldier and types there.
     let own = worker.conversation();
     let there = other.conversation();
     worker.open_conversation(Some(&there));
@@ -2388,14 +2388,14 @@ fn another_conversation_gets_no_text() {
     worker.long_turns(true);
     types(&world, "worker-robin", "What is this?");
     worker.wait_until(Doing::Working);
-    let cause = "go back to the conversation of this session with /resume, and type one text";
+    let cause = "go back to the conversation of this soldier with /resume, and type one text";
     let _ = send(&captain, "worker-robin", second);
     let ids = [newest(&captain, first), newest(&captain, second)];
     waits_for_a_text(&world, "worker-robin", cause, &[&ids[0], &ids[1]]);
     worker.end_turn();
     never_within(
         A_MOMENT,
-        "text in the conversation of another session",
+        "text in the conversation of another soldier",
         || {
             let texts = texts(&other).join("\n");
             (texts.contains(first) || texts.contains(second)).then_some(texts)
@@ -2420,7 +2420,7 @@ fn a_step_brings_one_notice() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let known = robin.notices().len();
 
     robin.start_turn("Build it.");
@@ -2434,7 +2434,7 @@ fn a_step_brings_one_notice() {
         (robin.notices().len() != known + 1).then_some(())
     });
 
-    // A message that the session did not read has one notice in the turn, and one
+    // A message that the soldier did not read has one notice in the turn, and one
     // more after its end.
     robin.leaves_notices(true);
     robin.start_turn("Build more.");

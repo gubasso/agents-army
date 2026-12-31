@@ -9,13 +9,13 @@ pub mod messages;
 pub mod pending;
 pub mod rules;
 pub mod service;
-pub mod sessions;
+pub mod soldiers;
 pub mod tasks;
 pub mod tracks;
 
 use clap::{Parser, Subcommand};
 
-/// Lead many sessions of coding agents on one computer.
+/// Lead many coding agents on one computer.
 ///
 /// With no command, it shows the general, or opens one.
 #[derive(Debug, Parser)]
@@ -25,7 +25,7 @@ use clap::{Parser, Subcommand};
     propagate_version = false,
     after_help = "\
 Exit codes:
-  0   the general is in front, or it opened. For a session, the help was shown
+  0   the general is in front, or it opened. For a soldier, the help was shown
   1   the command refused or failed
   2   wrong use
   78  the configuration or a profile holds a mistake"
@@ -37,21 +37,21 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Open a session, or show the one that can take the order.
-    Open(sessions::OpenArgs),
-    /// Become the agent of a session, where its opening still counts. A new tab of a
-    /// session runs it.
+    /// Open a soldier, or show the one that can take the order.
+    Open(soldiers::OpenArgs),
+    /// Become the agent of a soldier, where its opening still counts. A new tab of a
+    /// soldier runs it.
     #[command(hide = true)]
-    Start(sessions::StartArgs),
-    /// Bring the tab of a session to the front. For a session, only print its place.
-    Focus(sessions::FocusArgs),
-    /// Show the sessions.
-    List(sessions::ListArgs),
-    /// Show the session that runs this command.
-    Whoami(sessions::WhoamiArgs),
+    Start(soldiers::StartArgs),
+    /// Bring the tab of a soldier to the front. For a soldier, only print its place.
+    Focus(soldiers::FocusArgs),
+    /// Show the soldiers.
+    List(soldiers::ListArgs),
+    /// Show the soldier that runs this command.
+    Whoami(soldiers::WhoamiArgs),
     /// Show each item that waits for the user.
     Pending(pending::PendingArgs),
-    /// Send a message to a session, or show the messages.
+    /// Send a message to a soldier, or show the messages.
     Message(messages::MessageArgs),
     /// Ask the user a question, or for an authorization.
     Ask(messages::AskArgs),
@@ -90,7 +90,7 @@ Exit codes:
   2  wrong use"
     )]
     Task(tasks::TaskCommand),
-    /// Show the coding agents that a session can use.
+    /// Show the coding agents that a soldier can use.
     #[command(
         subcommand,
         after_help = "\
@@ -116,7 +116,7 @@ Exit codes:
   78  the configuration holds a mistake"
     )]
     Config(config::ConfigCommand),
-    /// Show the rules that tell a session how to work.
+    /// Show the rules that tell a soldier how to work.
     #[command(
         subcommand,
         after_help = "\

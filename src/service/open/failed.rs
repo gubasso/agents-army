@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep};
 use super::forget;
 use crate::adapters::processes::{self, Process, Processes};
 use crate::domain::process::ProcessId;
-use crate::domain::session::{Session, SessionId};
+use crate::domain::soldier::{Soldier, SoldierId};
 use crate::service::Service;
 use crate::service::by_hand::{OwnAgents, Profiles};
 
@@ -20,12 +20,12 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How long a process has for an end of its own.
 const TO_END: Duration = Duration::from_secs(5);
 
-/// How long the caller waits until the session left the list.
+/// How long the caller waits until the soldier left the list.
 const OF_THE_CALLER: Duration = Duration::from_secs(3);
 
-/// The processes of a session that was given up.
+/// The processes of a soldier that was given up.
 struct Ending {
-    /// When this service saw the session for the first time.
+    /// When this service saw the soldier for the first time.
     since: Instant,
     /// Each one that the service saw. One that stands apart after the end of its parent
     /// stays known.
@@ -46,11 +46,11 @@ impl Ending {
         }
     }
 
-    /// Ask each outermost process of the session to end. The result tells whether all
+    /// Ask each outermost process of the soldier to end. The result tells whether all
     /// are gone.
-    fn go_on(&mut self, service: &Service, session: &Session) -> bool {
+    fn go_on(&mut self, service: &Service, soldier: &Soldier) -> bool {
         let processes = Processes::look();
-        let socket = service.sessions.socket_of(session);
+        let socket = service.soldiers.socket_of(soldier);
         // After a restart of the service, an agent can stand apart too.
         let agents = Profiles::load(service).agents_of(&processes, &socket);
         let how = if self.since.elapsed() < TO_END {
@@ -58,10 +58,10 @@ impl Ending {
         } else {
             processes::kill
         };
-        for line in self.end(&processes, &agents, session.first, how) {
-            tracing::warn!("`{}`: {line}", session.name);
+        for line in self.end(&processes, &agents, soldier.first, how) {
+            tracing::warn!("`{}`: {line}", soldier.name);
         }
-        self.is_over(session.first.is_none(), agents.has_a_gap)
+        self.is_over(soldier.first.is_none(), agents.has_a_gap)
     }
 
     /// Add what this look shows, and ask each outermost process to end. The result holds a
@@ -94,7 +94,7 @@ impl Ending {
         lines
     }
 
-    /// Whether nothing of the session runs any more. A process can start another one and
+    /// Whether nothing of the soldier runs any more. A process can start another one and
     /// end during a look, so one empty look is not enough after a start.
     fn is_over(&mut self, never_started: bool, has_a_gap: bool) -> bool {
         let is_empty = self.own.is_empty() && !has_a_gap;
@@ -112,44 +112,44 @@ fn refusal(told: &mut BTreeSet<ProcessId>, id: ProcessId, error: &Error) -> Opti
     told.insert(id).then(line)
 }
 
-/// Give a session up. It stays in the list until its process is gone, so that
+/// Give a soldier up. It stays in the list until its process is gone, so that
 /// nobody takes its name or its work before.
-pub async fn give_up(service: &Service, session: &Session) {
-    let kept = service.sessions.change(&session.id, |session| {
-        session.is_given_up = true;
-        session.wait = None;
+pub async fn give_up(service: &Service, soldier: &Soldier) {
+    let kept = service.soldiers.change(&soldier.id, |soldier| {
+        soldier.is_given_up = true;
+        soldier.wait = None;
     });
     if let Err(failure) = kept {
         tracing::error!("{}", failure.why);
-        let now = service.sessions.one(&session.id).ok().flatten();
-        Ending::start().go_on(service, now.as_ref().unwrap_or(session));
-        forget(service, session);
+        let now = service.soldiers.one(&soldier.id).ok().flatten();
+        Ending::start().go_on(service, now.as_ref().unwrap_or(soldier));
+        forget(service, soldier);
         return;
     }
     let limit = Instant::now() + OF_THE_CALLER;
-    let is_there = || matches!(service.sessions.one(&session.id), Ok(Some(_)));
+    let is_there = || matches!(service.soldiers.one(&soldier.id), Ok(Some(_)));
     while is_there() && Instant::now() < limit {
         sleep(LOOK).await;
     }
 }
 
-/// End the processes of each session that was given up, also after a restart of the
+/// End the processes of each soldier that was given up, also after a restart of the
 /// service.
 pub async fn watch(service: Rc<Service>) {
-    let mut changes = service.sessions.changes();
-    let mut endings: BTreeMap<SessionId, Ending> = BTreeMap::new();
+    let mut changes = service.soldiers.changes();
+    let mut endings: BTreeMap<SoldierId, Ending> = BTreeMap::new();
     loop {
-        let all = service.sessions.all().unwrap_or_default();
-        let given_up: Vec<Session> = all.into_iter().filter(|one| one.is_given_up).collect();
+        let all = service.soldiers.all().unwrap_or_default();
+        let given_up: Vec<Soldier> = all.into_iter().filter(|one| one.is_given_up).collect();
         endings.retain(|id, _| given_up.iter().any(|one| one.id == *id));
-        for session in &given_up {
-            let ending = endings.entry(session.id.clone());
+        for soldier in &given_up {
+            let ending = endings.entry(soldier.id.clone());
             // A tab that starts later finds that its opening is over.
             if ending
                 .or_insert_with(Ending::start)
-                .go_on(&service, session)
+                .go_on(&service, soldier)
             {
-                forget(&service, session);
+                forget(&service, soldier);
             }
         }
         if given_up.is_empty() {
@@ -165,7 +165,7 @@ pub async fn watch(service: Rc<Service>) {
 mod tests {
     use super::*;
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_refused_signal_has_one_line() {
         let mut told = BTreeSet::new();
@@ -183,7 +183,7 @@ mod tests {
         assert!(line(13).is_some());
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_failed_look_ends_no_opening() {
         let id = ProcessId {

@@ -13,7 +13,7 @@
 
 ## Purpose
 
-The guides that an agent reads for a larger job, such as the first setup or the split of a plan into tasks. The rules that every session has at all times belong to `SPEC-rules.md`. The commands and the list of the skills are in [the interface contract](./SPEC-skills/interface-contract.md).
+The guides that an agent reads for a larger job, such as the first setup or the split of a plan into tasks. The rules that every soldier has at all times belong to `SPEC-rules.md`. The commands and the list of the skills are in [the interface contract](./SPEC-skills/interface-contract.md).
 
 ## Requirements
 
@@ -24,7 +24,7 @@ When a caller asks for a skill, the program MUST print its text, with no need of
 #### Scenario: An agent that knows no skills
 
 - GIVEN an agent with no such feature
-- WHEN its session runs `agents-army skill show scripts`
+- WHEN its soldier runs `agents-army skill show scripts`
 - THEN it reads the whole guide
 
 Verify: `cargo nextest run --test acceptance -E 'test(=skills::skill_is_read_by_any_agent)'`
@@ -49,7 +49,7 @@ The program MUST ship each skill of the list in the contract, with every part th
 
 #### Scenario: The guide for scripts
 
-- GIVEN a session that needs a command that only the user can run
+- GIVEN a soldier that needs a command that only the user can run
 - WHEN it reads the skill `scripts`
 - THEN it finds when to write one, both forms, the checks, the tests, and what to do with the result
 

@@ -2,12 +2,12 @@
 
 ## Context and Problem Statement
 
-The service reads the files of a conversation with the access of the user, and a session can write in their folders. A link there can lead the service to a file that is closed for the session.
+The service reads the files of a conversation with the access of the user, and a soldier can write in their folders. A link there can lead the service to a file that is closed for the soldier.
 
 ## Considered Options
 
 - open each folder from the one above it, and follow no link — chosen.
-- resolve the whole path, and compare it with the folder — rejected: the session can put a link there between the comparison and the read.
+- resolve the whole path, and compare it with the folder — rejected: the soldier can put a link there between the comparison and the read.
 - open the path with `openat2` — rejected: a filter for system calls can refuse it, and each `*` needs a list of the folder first.
 
 ## Decision Outcome

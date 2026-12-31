@@ -15,7 +15,7 @@ A message must arrive one time. The program gives it to an agent through a comma
 
 Chosen option: a message waits, moves, and arrives. Three ends leave it in doubt: a crash of the service, a command that reaches its time limit, and an action of the terminal that fails. Then the receiver gets one line that names the message and `agents-army message show <id>`. A command of an agent that ends with an error did not deliver, so the message waits. The program tries it again after one second, and each pause is longer, up to eight seconds. An event can carry it before that.
 
-`agents-army message list` and `agents-army message show` count as the delivery of a message to the session that calls. The answer to an event counts once the command `agents-army event` has the whole answer.
+`agents-army message list` and `agents-army message show` count as the delivery of a message to the soldier that calls. The answer to an event counts once the command `agents-army event` has the whole answer.
 
 Enforced by `messages:message-arrives-once`.
 

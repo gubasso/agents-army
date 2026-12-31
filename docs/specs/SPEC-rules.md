@@ -10,13 +10,13 @@
   - [`rules:rules-show-their-source` — Each rule shows where it comes from](#rulesrules-show-their-source--each-rule-shows-where-it-comes-from)
   - [`rules:text-changes-no-guard` — A changed text changes no refusal](#rulestext-changes-no-guard--a-changed-text-changes-no-refusal)
   - [`rules:named-commands-exist` — A rule names only commands that exist](#rulesnamed-commands-exist--a-rule-names-only-commands-that-exist)
-  - [`rules:running-session-shows-old-rules` — A session with older rules is shown](#rulesrunning-session-shows-old-rules--a-session-with-older-rules-is-shown)
+  - [`rules:running-soldier-shows-old-rules` — A soldier with older rules is shown](#rulesrunning-soldier-shows-old-rules--a-soldier-with-older-rules-is-shown)
 
 <!--TOC-->
 
 ## Purpose
 
-The text that tells each session how to work: the common rules, and the rules of its rank. The program ships a full set, and the user changes any part of it. What a command refuses belongs to the spec of that command, and how an agent gets the text belongs to `SPEC-agents.md`. The commands and the file of a rule are in [the interface contract](./SPEC-rules/interface-contract.md), and the text of each rule is in [the shipped rules](./SPEC-rules/shipped-rules.md).
+The text that tells each soldier how to work: the common rules, and the rules of its rank. The program ships a full set, and the user changes any part of it. What a command refuses belongs to the spec of that command, and how an agent gets the text belongs to `SPEC-agents.md`. The commands and the file of a rule are in [the interface contract](./SPEC-rules/interface-contract.md), and the text of each rule is in [the shipped rules](./SPEC-rules/shipped-rules.md).
 
 ## Requirements
 
@@ -48,13 +48,13 @@ Verify: `cargo nextest run --test acceptance -E 'test(=rules::user_changes_any_r
 
 ### `rules:mistyped-rule-is-an-error` — A change of an unknown rule is an error
 
-If a file turns off or changes a part of a rule that does not exist, then the program MUST name the file, the line, and the most similar rule, and open no session until it is right.
+If a file turns off or changes a part of a rule that does not exist, then the program MUST name the file, the line, and the most similar rule, and open no soldier until it is right.
 
 #### Scenario: One wrong letter
 
 - GIVEN a file that turns `push-goes-to-the-usr` off
 - WHEN a captain opens a worker
-- THEN no session opens, and the error names `push-goes-to-the-user`
+- THEN no soldier opens, and the error names `push-goes-to-the-user`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=rules::mistyped_rule_is_an_error)'`
 
@@ -94,9 +94,9 @@ The program MUST ship no rule that names a command or an option of the program t
 
 Verify: `cargo nextest run --test acceptance -E 'test(=rules::named_commands_exist)'`
 
-### `rules:running-session-shows-old-rules` — A session with older rules is shown
+### `rules:running-soldier-shows-old-rules` — A soldier with older rules is shown
 
-While a session runs with other rules than a new one of its rank would get, the program MUST mark it in the list with `older rules`.
+While a soldier runs with other rules than a new one of its rank would get, the program MUST mark it in the list with `older rules`.
 
 It gets the new rules at its next restart, resume, or refresh.
 
@@ -106,4 +106,4 @@ It gets the new rules at its next restart, resume, or refresh.
 - WHEN the user changes a captain rule and restarts one of them
 - THEN the list marks the other two
 
-Verify: `cargo nextest run --test acceptance -E 'test(=rules::running_session_shows_old_rules)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=rules::running_soldier_shows_old_rules)'`

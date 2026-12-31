@@ -29,11 +29,11 @@ struct Remote {
 
 impl Remote {
     /// Listen on a socket, and answer `ls` with one window. Its one tab has a part for
-    /// each of these processes, and the first part has the name of a session.
-    fn start(socket: &Path, processes: &[u32], session: &str) -> Self {
+    /// each of these processes, and the first part has the name of a soldier.
+    fn start(socket: &Path, processes: &[u32], soldier: &str) -> Self {
         let parts = processes.iter().zip(1..).map(|(pid, id)| {
             let vars = if id == 1 {
-                json!({ "agents_army_session": session })
+                json!({ "agents_army_soldier": soldier })
             } else {
                 json!({})
             };
@@ -91,7 +91,7 @@ impl Remote {
         Self { name, asked }
     }
 
-    fn window(&self) -> String {
+    fn session(&self) -> String {
         format!("{}:7", self.name)
     }
 
@@ -226,13 +226,13 @@ fn an_action_with_no_terminal_and_no_desktop_tells_its_cause() {
 fn the_list_of_a_kitty_that_does_not_run_is_empty() {
     let desk = Desk::new("touch ~/started\n");
     let shown = desk.run("list", &json!({})).ok().json();
-    assert_eq!(shown, json!({ "windows": [] }));
+    assert_eq!(shown, json!({ "sessions": [] }));
     assert!(!desk.world.path("~/started").exists());
 }
 
 // VERIFIES places:profile-adds-a-terminal
 #[test]
-fn the_list_holds_the_windows_of_each_kitty() {
+fn the_list_holds_the_sessions_of_each_kitty() {
     let desk = Desk::new("exit 1\n");
     let folder = desk.sockets();
     fs::create_dir(&folder).unwrap();
@@ -254,14 +254,14 @@ fn the_list_holds_the_windows_of_each_kitty() {
     fs::write(folder.join("no-socket"), "").unwrap();
 
     let shown = desk.run("list", &json!({})).ok().json();
-    let tab = |remote: &Remote, process: &Sleeper, session: &str| {
+    let tab = |remote: &Remote, process: &Sleeper, soldier: &str| {
         json!({
-            "window": remote.window(),
+            "session": remote.session(),
             "desktop_window": "70",
             "tabs": [{
                 "tab": remote.tab(),
                 "title": "tab",
-                "session": session,
+                "soldier": soldier,
                 "processes": [{ "pid": process.pid(), "command": ["sleep", "600"] }],
             }],
         })
@@ -270,12 +270,12 @@ fn the_list_holds_the_windows_of_each_kitty() {
         tab(&old, &processes[0], "one"),
         tab(&new, &processes[1], "two")
     ]);
-    assert_eq!(shown, json!({ "windows": expected }));
+    assert_eq!(shown, json!({ "sessions": expected }));
 
     // This one listens, and says nothing.
     let _silent = UnixListener::bind(folder.join("silent")).unwrap();
     let shown = desk.run("list", &json!({})).ok().json();
-    assert_eq!(shown, json!({ "windows": expected, "complete": false }));
+    assert_eq!(shown, json!({ "sessions": expected, "complete": false }));
 }
 
 /// The service ends the action after ten seconds, and then it knows nothing of the others.
@@ -303,8 +303,8 @@ fn the_list_ends_in_time_beside_a_program_that_hangs() {
     let shown = desk.run("list", &json!({})).ok().json();
     assert!(start.elapsed() < Duration::from_secs(8));
     assert_eq!(shown["complete"], false, "{shown}");
-    assert_eq!(shown["windows"][0]["window"], own.window(), "{shown}");
-    assert_eq!(shown["windows"].as_array().unwrap().len(), 1, "{shown}");
+    assert_eq!(shown["sessions"][0]["session"], own.session(), "{shown}");
+    assert_eq!(shown["sessions"].as_array().unwrap().len(), 1, "{shown}");
 }
 
 /// Nobody knows whether kitty can run there, so no other terminal takes its place.
@@ -332,7 +332,7 @@ fn a_window_system_that_hangs_opens_nothing_elsewhere() {
         .error_says("`kitty` gave no answer")
         .error_says("10 seconds");
     assert_eq!(world.terminal.tabs().len(), 0);
-    assert_eq!(world.session_names(), [] as [&str; 0]);
+    assert_eq!(world.soldier_names(), [] as [&str; 0]);
     assert!(!world.path("~/started").exists());
     wait_for("the end of the look", || looks().is_none().then_some(()));
 
@@ -353,7 +353,7 @@ fn a_close_reaches_one_part_of_the_right_kitty() {
     let other = Remote::start(&folder.join("one"), &pids, "one");
     let own = Remote::start(&folder.join("two"), &pids, "two");
     let close = |pid: Option<u32>| {
-        let input = json!({ "window": own.window(), "tab": own.tab(), "pid": pid });
+        let input = json!({ "session": own.session(), "tab": own.tab(), "pid": pid });
         desk.run("close", &input)
     };
     let _ = close(Some(pids[1])).ok();
@@ -367,8 +367,8 @@ fn a_close_reaches_one_part_of_the_right_kitty() {
     let _ = close(Some(std::process::id())).failed();
     assert_eq!(own.orders().len(), 2);
     assert_eq!(other.orders(), []);
-    // The id of a window leads to no file outside the folder.
-    let outside = json!({ "window": "../one:7", "tab": "../one:3", "pid": null });
+    // The id of a session leads to no file outside the folder.
+    let outside = json!({ "session": "../one:7", "tab": "../one:3", "pid": null });
     let _ = desk.run("close", &outside).failed();
 }
 
@@ -387,7 +387,7 @@ fn a_kitty_that_ends_with_its_last_tab_closed_it() {
             _ if ends => Answer::End,
             _ => Answer::Nothing,
         });
-        let input = json!({ "window": remote.window(), "tab": remote.tab(), "pid": null });
+        let input = json!({ "session": remote.session(), "tab": remote.tab(), "pid": null });
         let output = desk.run("close", &input);
         assert_eq!(remote.orders().len(), 1);
         output
@@ -464,8 +464,8 @@ fn a_new_tab_leaves_the_active_one_in_front() {
             own.lock().unwrap().answer(command, input)
         });
         let input = json!({
-            "window": remote.window(), "position": position, "title": "worker",
-            "session": "one", "dir": dir, "commands": [["lark"]], "env": {},
+            "session": remote.session(), "position": position, "title": "worker",
+            "soldier": "one", "dir": dir, "commands": [["lark"]], "env": {},
         });
         let opened = desk.run("open", &input).ok().json();
         assert_eq!(opened["tab"], format!("{name}:{NEW}"));
@@ -491,8 +491,8 @@ fn a_mistake_in_the_answer_of_kitty_shows_no_value() {
     let remote = Remote::with_list(&folder.join("one"), windows);
 
     let shown = desk.run("list", &json!({})).ok().json();
-    assert_eq!(shown, json!({ "windows": [], "complete": false }));
-    let input = json!({ "window": remote.window(), "tab": remote.tab(), "pid": null });
+    assert_eq!(shown, json!({ "sessions": [], "complete": false }));
+    let input = json!({ "session": remote.session(), "tab": remote.tab(), "pid": null });
     let refused = desk.run("close", &input).failed();
     let refused = refused.error_says("the list of kitty cannot be read");
     let printed = format!("{refused:?}");
@@ -500,7 +500,7 @@ fn a_mistake_in_the_answer_of_kitty_shows_no_value() {
 
     // The input of an opening has the environment of the new program.
     let input = json!({
-        "window": null, "position": null, "title": "worker", "session": "one", "dir": "/",
+        "session": null, "position": null, "title": "worker", "soldier": "one", "dir": "/",
         "commands": [["true"]], "env": "hidden-value",
     });
     let refused = desk.run("open", &input).failed();
@@ -511,13 +511,13 @@ fn a_mistake_in_the_answer_of_kitty_shows_no_value() {
 
 // VERIFIES places:any-terminal-works
 #[test]
-fn a_new_window_is_a_kitty_of_its_own() {
+fn a_new_session_is_a_kitty_of_its_own() {
     let desk =
         Desk::new("printf '%s\\n' \"$@\" > ~/new\nenv > ~/env\nmv ~/new ~/words\nexec sleep 600\n");
     let world = &desk.world;
     let dir = world.path("~").display().to_string();
     let input = json!({
-        "window": null, "position": null, "title": "worker", "session": "one", "dir": dir,
+        "session": null, "position": null, "title": "worker", "soldier": "one", "dir": dir,
         "commands": [["lark"]],
         "env": { "PATH": world.env()["PATH"], "HOME": dir, "AGENTS_ARMY_SOCKET": "/own" },
     });
@@ -540,13 +540,13 @@ fn a_new_window_is_a_kitty_of_its_own() {
     });
     let opened = opened.ok().json();
     let expected = json!({
-        "window": remote.window(), "tab": remote.tab(), "desktop_window": "70",
+        "session": remote.session(), "tab": remote.tab(), "desktop_window": "70",
     });
     assert_eq!(opened, expected);
     let expected = [
         (
             "set-user-vars".to_owned(),
-            json!({ "match": "id:1", "var": ["agents_army_session=one"] }),
+            json!({ "match": "id:1", "var": ["agents_army_soldier=one"] }),
         ),
         (
             "set-tab-title".to_owned(),
@@ -554,7 +554,7 @@ fn a_new_window_is_a_kitty_of_its_own() {
         ),
     ];
     assert_eq!(remote.orders(), expected);
-    // Another tab that the user opens there belongs to no session.
+    // Another tab that the user opens there belongs to no soldier.
     let env = world.read("~/env");
     assert!(!env.contains("AGENTS_ARMY_"), "{env}");
 }
@@ -565,7 +565,7 @@ fn a_kitty_that_does_not_start_tells_its_cause() {
     let desk = Desk::new("printf 'no fonts\\nhere\\033[2J' >&2; exit 3\n");
     let dir = desk.world.path("~").display().to_string();
     let input = json!({
-        "window": null, "position": null, "title": "shop", "session": null, "dir": dir,
+        "session": null, "position": null, "title": "shop", "soldier": null, "dir": dir,
         "commands": [["lark"]], "env": {},
     });
     let refused = desk.run("open", &input).failed();
@@ -585,7 +585,7 @@ fn a_kitty_with_no_complete_window_does_not_stay() {
     let desk = Desk::new("printf '%s\\n' \"$$\" \"$@\" > ~/new\nmv ~/new ~/words\nexec sleep 30\n");
     let world = &desk.world;
     let input = json!({
-        "window": null, "position": null, "title": "worker", "session": "one",
+        "session": null, "position": null, "title": "worker", "soldier": "one",
         "dir": world.path("~").display().to_string(), "commands": [["lark"]],
         "env": { "PATH": world.env()["PATH"], "HOME": world.path("~").display().to_string() },
     });
@@ -660,7 +660,7 @@ fn is_accepted(world: &World) {
     }
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn no_agent_calls_an_action_of_a_terminal_or_a_desktop() {
     for damage in [None, Some("unknown = 1"), Some("= no TOML")] {
@@ -668,17 +668,17 @@ fn no_agent_calls_an_action_of_a_terminal_or_a_desktop() {
         let shop = world.project("shop");
         let input = world.path("~/input");
         mknodat(CWD, &input, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
-        let session = world.open("one", "worker", &shop.dir);
+        let soldier = world.open("one", "worker", &shop.dir);
         let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
         // The service saw both agents before the mistake.
-        assert_eq!(world.sessions().len(), 2);
+        assert_eq!(world.soldiers().len(), 2);
         if let Some(text) = damage {
             damage_the_profile(&world, text);
         }
         let without = ["env", "-u", "AGENTS_ARMY_SOCKET"];
         let each_one = || {
-            is_refused(&session, &[]);
-            is_refused(&session, &without);
+            is_refused(&soldier, &[]);
+            is_refused(&soldier, &without);
             is_refused(&by_hand, &without);
             is_accepted(&world);
         };
@@ -688,7 +688,7 @@ fn no_agent_calls_an_action_of_a_terminal_or_a_desktop() {
     }
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn an_agent_that_the_service_saw_stays_an_agent() {
     let world = World::new();
@@ -701,30 +701,30 @@ fn an_agent_that_the_service_saw_stays_an_agent() {
     world.install_agent_program("heron");
     world.write(file, &of("heron"));
     let agent = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
-    let _ = world.unknown_session(&shop.dir);
+    let _ = world.unknown_soldier(&shop.dir);
     world.write(file, &of("no-such-agent"));
     is_refused(&agent, &["env", "-u", "AGENTS_ARMY_SOCKET"]);
     is_accepted(&world);
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn a_damaged_list_of_the_agents_refuses_nobody() {
     let world = World::new();
     let shop = world.project("shop");
-    let session = world.open("one", "worker", &shop.dir);
+    let soldier = world.open("one", "worker", &shop.dir);
     world.service.stop();
     let file = world.state_dir().join("agents.json");
     for text in ["no JSON", "{\"boot\": 1}", ""] {
         fs::write(&file, text).unwrap();
         is_accepted(&world);
         let words = ["agents-army", "adapter", "dwm", "desktops"];
-        let refused = session.run_program(&words).refused();
+        let refused = soldier.run_program(&words).refused();
         let _ = refused.error_says(ONLY_THE_USER);
     }
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn the_service_calls_each_action() {
     let world = World::new();
@@ -790,7 +790,7 @@ fn in_a_tab_of_kitty<W: Borrow<World>>(
         tabs.answer(command, input)
     });
     let input = json!({
-        "window": remote.window(), "position": null, "title": "shop", "session": null,
+        "session": remote.session(), "position": null, "title": "shop", "soldier": null,
         "dir": desk.world.borrow().path("~"), "commands": [command], "env": env,
     });
     let _ = desk.run("open", &input).ok();
@@ -812,8 +812,8 @@ fn become_it(world: &World, command: &[String]) -> Output {
     world.command(&words).dir(&world.runtime_dir()).run()
 }
 
-// VERIFIES service:session-has-a-fixed-list
-// VERIFIES sessions:environment-is-clean
+// VERIFIES service:soldier-has-a-fixed-list
+// VERIFIES soldiers:environment-is-clean
 #[test]
 fn a_tab_of_kitty_gets_the_environment_of_its_file() {
     let desk = Desk::new("exit 1\n");
@@ -841,7 +841,7 @@ fn a_tab_of_kitty_gets_the_environment_of_its_file() {
     assert_eq!(world.read("~/ran"), "x\n");
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn only_one_of_two_tabs_gets_a_start() {
     let desk = Desk::new("exit 1\n");
@@ -857,7 +857,7 @@ fn only_one_of_two_tabs_gets_a_start() {
     }
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn a_tab_opens_no_file_that_is_no_start() {
     let desk = Desk::new("exit 1\n");
@@ -911,7 +911,7 @@ fn a_start_waits_for_the_late_tab_of_a_kitty_that_runs() {
     let remote = Remote::with_answers(&folder.join("one"), no_tab_comes(vec![1]));
     let env = json!({ "PATH": world.env()["PATH"], "KEY": HIDDEN });
     let input = json!({
-        "window": remote.window(), "position": null, "title": "shop", "session": null,
+        "session": remote.session(), "position": null, "title": "shop", "soldier": null,
         "dir": world.path("~"), "commands": [["sh", "-c", COUNTS]], "env": env,
     });
     let refused = desk.run("open", &input).failed().error_says("no tab here");
@@ -970,7 +970,7 @@ fn a_start_goes_after_its_longest_wait() {
 
 // VERIFIES service:state-is-private
 #[test]
-fn a_first_tab_keeps_its_start_when_the_session_gets_no_tab() {
+fn a_first_tab_keeps_its_start_when_the_soldier_gets_no_tab() {
     let world = World::new();
     world.install_command("monitor");
     world.configure("[places]\nterminal = \"kitty\"\nfirst_tab = [\"monitor\"]\n");
@@ -1017,12 +1017,12 @@ fn command_of_the_tab(world: &World) -> Vec<String> {
     serde_json::from_value(request["commands"][0].clone()).unwrap()
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn a_late_tab_takes_no_start_of_another_opening() {
     let world = World::new();
     let shop = world.project("shop");
-    // The window exists, so each next tab is the one of a session.
+    // The session exists, so each next tab is the one of a soldier.
     let _ = world.open("first", "worker", &shop.dir);
     let open = |name: &str, tab_opens: bool| {
         let opening = world.hold_the_next_opening(tab_opens);
@@ -1049,7 +1049,7 @@ fn a_late_tab_takes_no_start_of_another_opening() {
     world.agent("two").wait_until_idle();
 }
 
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 // VERIFIES places:any-terminal-works
 #[test]
 fn an_agent_keeps_what_its_terminal_says_about_itself() {
@@ -1058,7 +1058,7 @@ fn an_agent_keeps_what_its_terminal_says_about_itself() {
     let login = world.read("~/.bash_profile");
     let own = "export TERM=of-login COLORTERM=of-login SHOP_KEY=blue NEST_PANE=of-login\n";
     world.write("~/.bash_profile", &format!("{login}{own}"));
-    // The window exists, so each next tab is the one of a session.
+    // The session exists, so each next tab is the one of a soldier.
     let _ = world.open("first", "worker", &shop.dir);
     for in_kitty in [false, true] {
         let name = if in_kitty { "two" } else { "one" };

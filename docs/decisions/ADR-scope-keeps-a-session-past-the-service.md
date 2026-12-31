@@ -1,8 +1,8 @@
-# A scope of systemd keeps a window past the service
+# A scope of systemd keeps a session past the service
 
 ## Context and Problem Statement
 
-A terminal that the service starts belongs to the unit of the service. A stop or a restart of that unit ends each process in it, also a window with unsaved text.
+A terminal that the service starts belongs to the unit of the service. A stop or a restart of that unit ends each process in it, also a session with unsaved text.
 
 ## Considered Options
 

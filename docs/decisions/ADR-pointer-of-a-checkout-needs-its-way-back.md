@@ -8,7 +8,7 @@ A file or a link `.git` can lead to the repository of another project. A folder 
 
 - count a pointer only when the repository names the folder too — chosen.
 - count each pointer, as git does — rejected: one written file selects the agent and the options of another project.
-- refuse a folder with such a pointer — rejected: a worktree that somebody moved then opens no session.
+- refuse a folder with such a pointer — rejected: a worktree that somebody moved then opens no soldier.
 
 ## Decision Outcome
 
@@ -24,7 +24,7 @@ Enforced by `config:highest-level-wins`.
 
 - Good: a pointer alone gives no folder the keys of another project.
 - Bad: a worktree that somebody moved loses the keys of its project until `git worktree repair`.
-- Bad: a session that can write both sides still gets the keys. The specs accept this risk.
+- Bad: a soldier that can write both sides still gets the keys. The specs accept this risk.
 
 ## Status
 

@@ -177,19 +177,19 @@ fn overlapping_projects_conflict(world: &World, dir: &Path) {
         let _ = open(dir, name).ok();
     }
 
-    // Now the project stands there. A session opens in none, and each other
+    // Now the project stands there. A soldier opens in none, and each other
     // project goes on. The doctor looks at a project that a path names.
     let cart = world.project("cart").dir;
     let others = ["beside-one", "beside-two", "beside-three"];
     for (name, (one, other)) in others.into_iter().zip(pairs) {
         change("words", one);
         change("more", other);
-        let before = world.session_names();
+        let before = world.soldier_names();
         let _ = open(&cart, "late")
             .ends_with(78)
             .says("rules/words.toml")
             .says("rules/more.toml");
-        assert_eq!(world.session_names(), before, "{one} and {other}");
+        assert_eq!(world.soldier_names(), before, "{one} and {other}");
         let _ = open(dir, name).ok();
 
         let doctor = world.user_in(dir, &["doctor", "config"]);
@@ -236,7 +236,7 @@ fn mistyped_rule_is_an_error() {
             numbers.any(|number| number == "4" || number == "5"),
             "{output}"
         );
-        assert_eq!(world.session_names(), ["captain-shop"]);
+        assert_eq!(world.soldier_names(), ["captain-shop"]);
         assert_eq!(world.agents().len(), 1);
     }
 
@@ -296,7 +296,7 @@ fn rules_show_their_source() {
     by_name.insert("merge-in-order".into(), old);
     assert_eq!(sources(&world.user(&json)), by_name);
 
-    // The project of the folder, the one of the option, and a session.
+    // The project of the folder, the one of the option, and a soldier.
     by_name.insert("drink-water".into(), of_shop);
     assert_eq!(sources(&world.user_in(&shop.dir, &json)), by_name);
     let folder = shop.dir.display().to_string();
@@ -342,7 +342,7 @@ fn text_changes_no_guard() {
     let _ = first.run(&["retire", "worker-two"]).refused();
     let _ = first.run(&["retire", "worker-two", "--now"]).refused();
     assert!(second.runs());
-    assert_eq!(world.session("worker-two")["state"], "idle");
+    assert_eq!(world.soldier("worker-two")["state"], "idle");
     first.send_script("push-it", &["push"]);
     let _ = first.run(&["run", "--yes"]).refused();
     assert!(world.command_starts("push").is_empty());
@@ -406,9 +406,9 @@ const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Finding
     ## Orders that bind\n\nNone\n\n## Running work\n\nNone\n\n\
     ## Next steps\n\n1. The button.\n\n## Words of the user\n\nNone\n";
 
-// VERIFIES rules:running-session-shows-old-rules
+// VERIFIES rules:running-soldier-shows-old-rules
 #[test]
-fn running_session_shows_old_rules() {
+fn running_soldier_shows_old_rules() {
     let world = World::new();
     let captains = ["shop", "blog", "wiki"].map(|name| {
         let project = world.project(name);
@@ -418,10 +418,10 @@ fn running_session_shows_old_rules() {
     let _ = world.open("worker-news", "worker", &shop.dir);
     let marks = |older: &[&str]| {
         let list = world.user(&["list"]).ok().stdout;
-        for session in world.sessions() {
-            let name = session["name"].as_str().unwrap();
+        for soldier in world.soldiers() {
+            let name = soldier["name"].as_str().unwrap();
             let marked = older.contains(&name);
-            assert_eq!(session["older_rules"], marked, "{session}");
+            assert_eq!(soldier["older_rules"], marked, "{soldier}");
             let line = list.lines().find(|line| line.contains(name));
             let line = line.unwrap_or_else(|| panic!("no `{name}` in {list}"));
             assert_eq!(line.contains("older rules"), marked, "{list}");
@@ -435,16 +435,16 @@ fn running_session_shows_old_rules() {
     marks(&["captain-shop", "captain-blog", "captain-wiki"]);
     let _ = world.user(&["restart", "captain-shop"]).ok();
     marks(&["captain-blog", "captain-wiki"]);
-    let new = |session: &str| {
-        let agent = world.agent(session);
-        assert!(has(&agent, "Merge the small branches first."), "{session}");
+    let new = |soldier: &str| {
+        let agent = world.agent(soldier);
+        assert!(has(&agent, "Merge the small branches first."), "{soldier}");
     };
     new("captain-shop");
 
     captains[1].kill();
-    world.wait_for_session("captain-blog", "state", "ended");
+    world.wait_for_soldier("captain-blog", "state", "ended");
     let _ = world.user(&["resume", "captain-blog"]).ok();
-    world.wait_for_session("captain-blog", "state", "idle");
+    world.wait_for_soldier("captain-blog", "state", "idle");
     marks(&["captain-wiki"]);
     new("captain-blog");
 
@@ -457,7 +457,7 @@ fn running_session_shows_old_rules() {
     wait_for("next generation", || {
         (world.agent("captain-wiki").pid() != wiki.pid()).then_some(())
     });
-    world.wait_for_session("captain-wiki", "state", "idle");
+    world.wait_for_soldier("captain-wiki", "state", "idle");
     marks(&[]);
     new("captain-wiki");
 }

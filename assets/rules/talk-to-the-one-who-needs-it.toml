@@ -1,2 +1,2 @@
 [talk-to-the-one-who-needs-it]
-text = "Write to another session with `agents-army message <session> -`, and give the text on stdin, because other sessions can see an argument. Write only what the receiver needs for its own work, and start with the state, such as `done:` or `blocked:`."
+text = "Write to another soldier with `agents-army message <soldier> -`, and give the text on stdin, because other soldiers can see an argument. Write only what the receiver needs for its own work, and start with the state, such as `done:` or `blocked:`."

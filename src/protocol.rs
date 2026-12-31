@@ -18,7 +18,7 @@ use crate::domain::message::Status;
 use crate::domain::question::{Content, Decision, WantedAction};
 use crate::domain::rank::Rank;
 use crate::domain::rule::Rule;
-use crate::domain::session::{Event, Instructions, SessionId, State};
+use crate::domain::soldier::{Event, Instructions, SoldierId, State};
 use crate::domain::task::change::TaskChange;
 use crate::domain::task::ready::{Filter, ListedDomain, ListedTask, ReadyTasks};
 
@@ -28,17 +28,17 @@ use crate::domain::task::ready::{Filter, ListedDomain, ListedTask, ReadyTasks};
 pub enum Request {
     /// The configuration in one context.
     Config { context: Context, ask: Ask },
-    /// A session for an order.
+    /// A soldier for an order.
     Open(Order),
-    /// The place of a session, and for the user its tab in front.
+    /// The place of a soldier, and for the user its tab in front.
     Focus { name: String },
-    /// The caller could not become the agent of a session that opened with
+    /// The caller could not become the agent of a soldier that opened with
     /// `--here`.
-    NotStarted { id: SessionId },
-    /// The process of a new tab becomes the agent of this session only where its
+    NotStarted { id: SoldierId },
+    /// The process of a new tab becomes the agent of this soldier only where its
     /// opening still counts.
-    Start { id: SessionId },
-    /// The sessions, or the ones of the project that holds this folder.
+    Start { id: SoldierId },
+    /// The soldiers, or the ones of the project that holds this folder.
     List { live: bool, dir: Option<String> },
     /// The agent profiles.
     Agents,
@@ -46,7 +46,7 @@ pub enum Request {
     Look(HostLook),
     /// The settings that an agent needs.
     Settings { agent: String },
-    /// The session that calls.
+    /// The soldier that calls.
     Me,
     /// The items that wait for the user.
     Pending,
@@ -70,12 +70,12 @@ pub enum Request {
     Answer { id: String, text: String },
     /// An aide gets a question.
     Assign { id: String, aide: String },
-    /// The next text for the agent of the session. The answer comes when it is
+    /// The next text for the agent of the soldier. The answer comes when it is
     /// there, and then the caller says with a [`Receipt`] whether it printed it.
     Wait,
-    /// The agent of the session reports something, in its own words.
+    /// The agent of the soldier reports something, in its own words.
     Event { kind: Event, text: String },
-    /// The task file of the caller, or of the session with this name.
+    /// The task file of the caller, or of the soldier with this name.
     Tasks {
         owner: Option<String>,
         view: TaskView,
@@ -172,7 +172,7 @@ pub enum TaskView {
     Problems,
 }
 
-/// The session that a caller wants.
+/// The soldier that a caller wants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     /// Only the user can leave it out.
@@ -195,7 +195,7 @@ pub struct Order {
     pub is_bare: bool,
 }
 
-/// What a session asks the user for.
+/// What a soldier asks the user for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Asked {
@@ -237,10 +237,10 @@ pub enum Reply {
     Waits,
     Config(Configured),
     Opened(Opened),
-    /// A session gave no command, and gets the help.
+    /// A soldier gave no command, and gets the help.
     Help,
     Place(ShownPlace),
-    Sessions(Vec<Listed>),
+    Soldiers(Vec<Listed>),
     Agents(Vec<ListedAgent>),
     HostChecks(Vec<HostCheck>),
     Rules(ShownRules),
@@ -311,7 +311,7 @@ pub struct FileProblem {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
     pub version: String,
-    /// The names of the sessions whose socket is not open.
+    /// The names of the soldiers whose socket is not open.
     pub closed: Vec<String>,
     /// Whether the user wants notifications, or the mistake that hides it.
     pub notifies: Result<bool, String>,
@@ -384,7 +384,7 @@ pub struct Damaged {
     pub owner: Option<String>,
 }
 
-/// What is on its way to a session.
+/// What is on its way to a soldier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
     /// The id of the message or of the question.
@@ -395,7 +395,7 @@ pub struct Sent {
     pub note: Option<String>,
 }
 
-/// The answer of the user, on its way to the session that asked.
+/// The answer of the user, on its way to the soldier that asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answered {
     pub sent: Sent,
@@ -426,33 +426,33 @@ pub struct ShownMessage {
     pub text: String,
 }
 
-/// The session that takes the order.
+/// The soldier that takes the order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
     pub name: String,
     pub dir: String,
-    /// The folder of the caller, where the session works in another one.
+    /// The folder of the caller, where the soldier works in another one.
     pub instead_of: Option<String>,
     /// Whether it ran before.
     pub was_there: bool,
     pub start: Option<Start>,
     /// The conversation of its agent, where the agent told it already.
     pub conversation: Option<String>,
-    /// The desktop of its window, where one is known.
+    /// The desktop of its session, where one is known.
     pub desktop: Option<String>,
-    /// What the caller has to know about a session that opened.
+    /// What the caller has to know about a soldier that opened.
     pub warnings: Vec<String>,
 }
 
-/// The tab of a session.
+/// The tab of a soldier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownPlace {
     pub name: String,
     /// The name of the terminal profile.
     pub terminal: String,
-    pub window: String,
+    pub session: String,
     pub tab: String,
-    /// The desktop of the window, where one is known.
+    /// The desktop of the session, where one is known.
     pub desktop: Option<String>,
     pub in_front: bool,
     /// The mistakes of the configuration that did not stop the command.
@@ -462,7 +462,7 @@ pub struct ShownPlace {
 /// The program that the caller becomes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Start {
-    pub id: SessionId,
+    pub id: SoldierId,
     /// The program and its arguments.
     pub command: Vec<String>,
     pub env: Variables,
@@ -470,7 +470,7 @@ pub struct Start {
     pub of_the_terminal: Vec<String>,
 }
 
-/// A session of `list`, with its fields in their order.
+/// A soldier of `list`, with its fields in their order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     pub name: String,
@@ -507,10 +507,10 @@ pub struct ListedAgent {
     pub problems: Vec<Problem>,
 }
 
-/// The session that called, with what its agent got last.
+/// The soldier that called, with what its agent got last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
-    pub session: Listed,
+    pub soldier: Listed,
     /// The line with the scope of its first message. An agent with no rank has none.
     pub scope_line: Option<String>,
     /// The line above the order that names its author. An order of the program has none.

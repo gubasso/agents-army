@@ -144,7 +144,7 @@ fn version_of_an_agent_fits(world: &World) {
     assert!(!seen.is_empty(), "no version in {}", doctor.screen());
     assert!(seen.lines().all(|line| line == "no"), "{seen}");
 
-    // Outside a session, the three folders of the command are one new empty
+    // Outside a soldier, the three folders of the command are one new empty
     // folder, where the command runs.
     let _ = with("echo \"$(pwd)|$0|$1|$2|$(ls -A)\" >> ~/folders; echo 1.4.0");
     let seen = world.read("~/folders");
@@ -158,7 +158,7 @@ fn version_of_an_agent_fits(world: &World) {
     world.enable_agent("claude", &["claude"], "claude");
 }
 
-/// An agent is in use when a session has it or a key names it. A problem of any
+/// An agent is in use when a soldier has it or a key names it. A problem of any
 /// other agent is a note with the same next step.
 #[track_caller]
 fn an_agent_in_use_needs_its_settings() {
@@ -207,7 +207,7 @@ fn an_agent_in_use_needs_its_settings() {
         result("failed", next);
     }
 
-    // No key names the agent, and a session has it.
+    // No key names the agent, and a soldier has it.
     world.configure(PLACES);
     world.write(file, &whole);
     let one = world.open("one", "captain", &shop.dir);
@@ -460,7 +460,7 @@ fn category_runs_alone() {
     let _ = world.user(&["doctor", "herons"]).ends_with(2);
 }
 
-/// The test of a sandbox runs with no session, in folders of its own, and leaves
+/// The test of a sandbox runs with no soldier, in folders of its own, and leaves
 /// none of them.
 #[track_caller]
 fn the_test_of_a_sandbox_leaves_nothing() {
@@ -482,24 +482,24 @@ fn the_test_of_a_sandbox_leaves_nothing() {
     };
     // The agent itself makes its folder at its first run.
     let _ = world.user(&["doctor", "agents"]).ok();
-    let before = (files(), world.sessions());
+    let before = (files(), world.soldiers());
     let earlier = world.sandbox_calls("robin").len();
     assert!(earlier > 0, "no test of the sandbox");
     let _ = world.user(&["doctor", "agents"]).ok();
     let calls = world.sandbox_calls("robin");
     assert!(calls.len() > earlier, "no test of the sandbox");
-    assert_eq!((files(), world.sessions()), before);
+    assert_eq!((files(), world.soldiers()), before);
     assert_eq!(world.agents().len(), 1);
     assert!(worker.runs());
 
     for call in calls {
         let [dir, socket] = ["dir", "socket"].map(|one| Path::new(call[one].as_str().unwrap()));
         assert!(dir.starts_with(world.state_dir()), "{call}");
-        // No session can have a name that starts with a dot.
+        // No soldier can have a name that starts with a dot.
         let folder = socket.parent().unwrap();
         assert_eq!(
             folder.parent(),
-            Some(&*world.runtime_dir().join("sessions"))
+            Some(&*world.runtime_dir().join("soldiers"))
         );
         let name = folder.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with('.'), "{call}");
@@ -533,10 +533,10 @@ fn doctor_changes_nothing() {
         assert_eq!(files(world), before);
         output
     };
-    let list = world.sessions();
+    let list = world.soldiers();
     let service = world.service.pid();
     let _ = check_all(&world);
-    assert_eq!(world.sessions(), list);
+    assert_eq!(world.soldiers(), list);
     assert_eq!(world.service.pid(), service);
     assert!(worker.runs());
     assert_eq!(world.agents().len(), 1);

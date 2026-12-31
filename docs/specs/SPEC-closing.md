@@ -4,30 +4,30 @@
 
 - [Purpose](#purpose)
 - [Requirements](#requirements)
-  - [`closing:retirement-waits-for-the-report` — A session retires after its final report](#closingretirement-waits-for-the-report--a-session-retires-after-its-final-report)
+  - [`closing:retirement-waits-for-the-report` — A soldier retires after its final report](#closingretirement-waits-for-the-report--a-soldier-retires-after-its-final-report)
   - [`closing:report-carries-the-work` — The final report says where the work is](#closingreport-carries-the-work--the-final-report-says-where-the-work-is)
   - [`closing:open-work-stops-a-retirement` — Open work stops a retirement](#closingopen-work-stops-a-retirement--open-work-stops-a-retirement)
-  - [`closing:go-before-a-close` — The user agrees before a session that they work with closes](#closinggo-before-a-close--the-user-agrees-before-a-session-that-they-work-with-closes)
+  - [`closing:go-before-a-close` — The user agrees before a soldier that they work with closes](#closinggo-before-a-close--the-user-agrees-before-a-soldier-that-they-work-with-closes)
   - [`closing:unsent-text-stops-a-close` — Text that the user did not send stops a close](#closingunsent-text-stops-a-close--text-that-the-user-did-not-send-stops-a-close)
   - [`closing:close-waits-for-the-turn` — A close waits for the turn](#closingclose-waits-for-the-turn--a-close-waits-for-the-turn)
   - [`closing:restart-keeps-the-place` — A restart keeps the conversation and the place](#closingrestart-keeps-the-place--a-restart-keeps-the-conversation-and-the-place)
   - [`closing:each-close-is-recorded` — Each close leaves one line](#closingeach-close-is-recorded--each-close-leaves-one-line)
-  - [`closing:prune-archives-ended-sessions` — A prune archives the sessions that ended](#closingprune-archives-ended-sessions--a-prune-archives-the-sessions-that-ended)
-  - [`closing:empty-window-is-kept` — An empty window closes only on a choice of the user](#closingempty-window-is-kept--an-empty-window-closes-only-on-a-choice-of-the-user)
+  - [`closing:prune-archives-ended-soldiers` — A prune archives the soldiers that ended](#closingprune-archives-ended-soldiers--a-prune-archives-the-soldiers-that-ended)
+  - [`closing:empty-session-is-kept` — An empty session closes only on a choice of the user](#closingempty-session-is-kept--an-empty-session-closes-only-on-a-choice-of-the-user)
 
 <!--TOC-->
 
 ## Purpose
 
-How a session ends or restarts without a loss: the final report, the work that stops an end, the go of the user, and the text that the user typed and did not send. How a session opens and comes back belongs to `SPEC-sessions.md`. The commands and the reasons of a refusal are in [the interface contract](./SPEC-closing/interface-contract.md).
+How a soldier ends or restarts without a loss: the final report, the work that stops an end, the go of the user, and the text that the user typed and did not send. How a soldier opens and comes back belongs to `SPEC-soldiers.md`. The commands and the reasons of a refusal are in [the interface contract](./SPEC-closing/interface-contract.md). A session is the group of tabs of a project, by `SPEC-places.md`.
 
 ## Requirements
 
-### `closing:retirement-waits-for-the-report` — A session retires after its final report
+### `closing:retirement-waits-for-the-report` — A soldier retires after its final report
 
-When a superior or the user retires a session, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
+When a superior or the user retires a soldier, the program MUST ask it for a final report, wait until the report is sent and the turn ended, and then close it.
 
-One command does all of it. The session sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the session runs on, and the command ends with `closing/no-report`. The report goes to the superior. A session that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the session, the session runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the session. With `--now`, the program then refuses, changes nothing, and names the same two steps. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md`, and ends a turn that goes on after the time of `--wait`.
+One command does all of it. The soldier sends the report with a message to its superior that starts with `done:`. If no report comes in the time of `--wait`, the soldier runs on, and the command ends with `closing/no-report`. The report goes to the superior. A soldier that ended and holds no open work is archived at once, with no report. If the program cannot reach the terminal of the soldier, the soldier runs on after its report. The error names two steps for the user: end the agent there, and run the same command again, which then archives the soldier. With `--now`, the program then refuses, changes nothing, and names the same two steps. The option `--now` skips the report, sets a task in `doing` back to `todo`, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md`, and ends a turn that goes on after the time of `--wait`.
 
 #### Scenario: A worker finished its work
 
@@ -39,9 +39,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::retirement_waits
 
 ### `closing:report-carries-the-work` — The final report says where the work is
 
-When a session sends its final report, the program MUST add each worktree that the session works in, with its branch, its commits since the default branch, and its uncommitted changes.
+When a soldier sends its final report, the program MUST add each worktree that the soldier works in, with its branch, its commits since the default branch, and its uncommitted changes.
 
-The request for the report names the parts of the contract. It says that the scratch folder goes with the session, and that each command that the session still runs in the background ends with it, possibly half done. So it tells the session to wait for such a command first, or to stop it at a safe point, and then to send the report. The program refuses no report for a missing part. The command that sends the report reads the worktrees, as `handoff:state-is-recorded` says. Uncommitted changes stop no retirement, because the superior sees them.
+The request for the report names the parts of the contract. It says that the program deletes the scratch folder when the soldier retires, and that each command that the soldier still runs in the background ends with the soldier, possibly half done. So it tells the soldier to wait for such a command first, or to stop it at a safe point, and then to send the report. The program refuses no report for a missing part. The command that sends the report reads the worktrees, as `handoff:state-is-recorded` says. Uncommitted changes stop no retirement, because the superior sees them.
 
 #### Scenario: A worker forgets a file
 
@@ -53,7 +53,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::report_carries_t
 
 ### `closing:open-work-stops-a-retirement` — Open work stops a retirement
 
-If a session still holds open work, then the program MUST refuse to retire it, and name each piece.
+If a soldier still holds open work, then the program MUST refuse to retire it, and name each piece.
 
 Open work is a live subordinate, a question that is not closed, also when it has its answer, a script that did not end, a task in `review`, a task in `doing` except with `--now`, a task file with open tasks, and an open handoff for a reboot. A task file with a problem, by `tasks:validate-names-each-problem`, counts as one with open tasks, because nobody can tell what it holds.
 
@@ -65,11 +65,11 @@ Open work is a live subordinate, a question that is not closed, also when it has
 
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::open_work_stops_a_retirement)'`
 
-### `closing:go-before-a-close` — The user agrees before a session that they work with closes
+### `closing:go-before-a-close` — The user agrees before a soldier that they work with closes
 
-If a session asks to retire, restart, adopt, or promote a session that the user works with, then the program MUST refuse unless the call names an authorization of the user for that action.
+If a soldier asks to retire, restart, adopt, or promote a soldier that the user works with, then the program MUST refuse unless the call names an authorization of the user for that action.
 
-The user works with the general, each colonel, captain, and aide, each session directly under the user, and each session that the program did not start. A refresh and a call of the user need no authorization. If a call names an id that does not permit its action, such as one with the answer 2, the program refuses the call for each session, also where the action needs no authorization.
+The user works with the general, each colonel, captain, and aide, each soldier directly under the user, and each soldier that the program did not start. A refresh and a call of the user need no authorization. If a call names an id that does not permit its action, such as one with the answer 2, the program refuses the call for each soldier, also where the action needs no authorization.
 
 #### Scenario: The general closes a captain
 
@@ -81,11 +81,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::go_before_a_clos
 
 ### `closing:unsent-text-stops-a-close` — Text that the user did not send stops a close
 
-If the input line of a session holds text that nobody sent, then the program MUST close nothing, show the text in the dashboard, and list the session as stuck.
+If the input line of a soldier holds text that nobody sent, then the program MUST close nothing, show the text in the dashboard, and list the soldier as stuck.
 
-No option closes over it. The error names the session and its item, and says what to do: go to the tab, send or clear the text, and run the command again. It never holds the text, because the caller can be another session, or a script whose output is kept. The interface contract of `SPEC-inbox.md` says where the text can stand. Where the agent cannot show its input line, or the terminal does not give the screen, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
+No option closes over it. The error names the soldier and its item, and says what to do: go to the tab, send or clear the text, and run the command again. It never holds the text, because the caller can be another soldier, or a script whose output is kept. The interface contract of `SPEC-inbox.md` says where the text can stand. Where the agent cannot show its input line, or the terminal does not give the screen, the program asks the user before the close, with one decision of the program itself. Its options are 1, close, and 2, keep. This holds for a retirement, a restart, an adoption, a promotion, and a refresh.
 
-The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the session as usual. If a text of the user, a message, or an answer reaches the session in this time, the program asks it for its story again, as `refresh:stopped-refresh-waits` does after a sent text, before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
+The command waits for the answer up to the time in `--wait`, and an adoption or a promotion waits 10 minutes. A 2 or no answer refuses the close, and the program then withdraws its question. A refresh keeps the old conversation until the answer 1. After a 2, the refresh waits, by `refresh:stopped-refresh-waits`. Until the next restart, each message reaches the soldier as usual. If a text of the user, a message, or an answer reaches the soldier in this time, the program asks it for its story again, as `refresh:stopped-refresh-waits` does after a sent text, before the refresh goes on. The next restart finishes it after the same question. While the question is open, it is the only item for this refresh.
 
 #### Scenario: A half-written message
 
@@ -109,9 +109,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stop
 
 ### `closing:close-waits-for-the-turn` — A close waits for the turn
 
-While a session works, the program MUST wait with a restart or a retirement until its turn ends, up to the time in `--wait`, and then refuse, except for a retirement with `--now`.
+While a soldier works, the program MUST wait with a restart or a retirement until its turn ends, up to the time in `--wait`, and then refuse, except for a retirement with `--now`.
 
-The event `interrupted` ends a turn too. Where the agent sends no event after an interrupt, such as with Esc, the state that it reports shows the end, by `agents:stuck-session-is-noticed`.
+The event `interrupted` ends a turn too. Where the agent sends no event after an interrupt, such as with Esc, the state that it reports shows the end, by `agents:stuck-soldier-is-noticed`.
 
 The program waits for the turn, and not for a command that the agent still runs in the background. Such a command ends with the agent, possibly half done. The help of `agents-army restart` and `agents-army retire` says so. A refresh, an adoption, and a promotion end such a command in the same way.
 
@@ -131,9 +131,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::close_waits_for_
 
 ### `closing:restart-keeps-the-place` — A restart keeps the conversation and the place
 
-When a session restarts, the program MUST continue the same conversation in the same place, with the current rules and configuration.
+When a soldier restarts, the program MUST continue the same conversation in the same place, with the current rules and configuration.
 
-A conversation that never had a turn cannot go on. The restart then starts a new one in the same place, with the first message that did not arrive, and the log keeps the id of the earlier one. This counts for the present conversation and not for the session, so it also holds for a new generation. A conversation never had a turn only when all of these hold:
+A conversation that never had a turn cannot go on. The restart then starts a new one in the same place, with the first message that did not arrive, and the log keeps the id of the earlier one. This counts for the present conversation and not for the soldier, so it also holds for a new generation. A conversation never had a turn only when all of these hold:
 
 - The program started it, and did not adopt or resume it.
 - Its first message did not arrive.
@@ -142,13 +142,13 @@ A conversation that never had a turn cannot go on. The restart then starts a new
 
 When the program cannot see one of them, it continues the conversation. If that fails, the error says that possibly no turn took place. It names `agents-army message show` with the id of the first message, and the command that gives the work again:
 
-| The session                     | The command                                                                |
+| The soldier                     | The command                                                                |
 | ------------------------------- | -------------------------------------------------------------------------- |
 | has a task                      | `agents-army task return <id>`, and then `agents-army task start <id>`     |
 | is another worker or lieutenant | `agents-army open` with a brief                                            |
 | has another rank                | `agents-army open` with `--new`, and with a brief where the caller has one |
 
-Where no event and no start gave the program the id of the conversation, it has nothing to continue. The same holds where the profile has no `resume`. If the program never gave the text of the first message away, and no event showed a turn, the restart starts a new conversation with that message, and the output says that the earlier one does not go on. A notice gives no text away. In each other case, the program refuses the restart before it ends the agent, and the error names the same commands. Two sessions with nothing to continue still start a new conversation, because they go on from a handoff, which is then the first message: one whose refresh waits, and one with a ready handoff for a restart of the host that it did not get yet.
+Where no event and no start gave the program the id of the conversation, it has nothing to continue. The same holds where the profile has no `resume`. If the program never gave the text of the first message away, and no event showed a turn, the restart starts a new conversation with that message, and the output says that the earlier one does not go on. A notice gives no text away. In each other case, the program refuses the restart before it ends the agent, and the error names the same commands. Two soldiers with nothing to continue still start a new conversation, because they go on from a handoff, which is then the first message: one whose refresh waits, and one with a ready handoff for a restart of the host that it did not get yet.
 
 #### Scenario: The user trusts the hook too late
 
@@ -162,7 +162,7 @@ Where no event and no start gave the program the id of the conversation, it has 
 - WHEN the user restarts it
 - THEN the command is refused, the agent runs on, and the error names the commands that give the work again
 
-#### Scenario: A session that never got its brief
+#### Scenario: A soldier that never got its brief
 
 - GIVEN a worker whose plugin did not report, and that never had a turn
 - WHEN the user corrects the cause and restarts the worker
@@ -190,11 +190,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=closing::restart_keeps_th
 
 ### `closing:each-close-is-recorded` — Each close leaves one line
 
-When a session closes, the program MUST record its name, the action, the caller, the reason, the authorization, and the time, and print that line.
+When a soldier closes, the program MUST record its name, the action, the caller, the reason, the authorization, and the time, and print that line.
 
 The line of a refresh stands in the first message of the next generation.
 
-#### Scenario: A session disappeared from the list
+#### Scenario: A soldier disappeared from the list
 
 - GIVEN the general retired `captain-shop` yesterday
 - WHEN the user runs `agents-army list --closed`
@@ -202,25 +202,25 @@ The line of a refresh stands in the first message of the next generation.
 
 Verify: `cargo nextest run --test acceptance -E 'test(=closing::each_close_is_recorded)'`
 
-### `closing:prune-archives-ended-sessions` — A prune archives the sessions that ended
+### `closing:prune-archives-ended-soldiers` — A prune archives the soldiers that ended
 
-When the user or the general runs `agents-army prune`, the program MUST archive each session whose agent no longer runs, and print one line for each.
+When the user or the general runs `agents-army prune`, the program MUST archive each soldier whose agent no longer runs, and print one line for each.
 
-It also prints one line for each session that moves, by `chain:orphan-moves-to-allowed-superior`, with its new superior. With `--dry-run`, it prints the same lines as a preview and changes nothing.
+It also prints one line for each soldier that moves, by `chain:orphan-moves-to-allowed-superior`, with its new superior. With `--dry-run`, it prints the same lines as a preview and changes nothing.
 
-| What the session held                                  | After the prune                                                                                                                                                         |
+| What the soldier held                                  | After the prune                                                                                                                                                         |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a question with its answer, not closed                 | stays in the sent box, and the session finds it there after `agents-army resume`                                                                                        |
+| a question with its answer, not closed                 | stays in the sent box, and the soldier finds it there after `agents-army resume`                                                                                        |
 | a question with no answer                              | stays in the inbox, and its answer waits until `agents-army resume`                                                                                                     |
 | a script that waits, is queued, is held, or is blocked | stays in its state, the user can start one that waits, and its result waits until `agents-army resume`                                                                  |
-| a script that ended                                    | stays until its session cleans it up                                                                                                                                    |
+| a script that ended                                    | stays until its soldier cleans it up                                                                                                                                    |
 | a script that runs                                     | runs on, and its result waits until `agents-army resume`                                                                                                                |
 | a task in `doing`                                      | `todo` again, except with a damaged history, by `tasks:history-keeps-each-change`, or with a task file that cannot change, by the interface contract of `SPEC-tasks.md` |
 | a task in `review`                                     | stays for its owner                                                                                                                                                     |
 | a task file                                            | stays in the archive, where its superior reads it with `--owner`                                                                                                        |
-| a handoff for a restart of the host                    | stays, and the recovery brings the session back, by `recovery:user-starts-the-recovery`                                                                                 |
+| a handoff for a restart of the host                    | stays, and the recovery brings the soldier back, by `recovery:user-starts-the-recovery`                                                                                 |
 
-Every session can run the preview. A prune by another session than the general is refused, and the error names the user, the general, and the preview. An archived session can come back with `agents-army resume`, with its task file.
+Every soldier can run the preview. A prune by another soldier than the general is refused, and the error names the user, the general, and the preview. An archived soldier can come back with `agents-army resume`, with its task file.
 
 #### Scenario: Three terminals closed last week
 
@@ -234,37 +234,37 @@ Every session can run the preview. A prune by another session than the general i
 - WHEN the captain runs `agents-army prune --dry-run`, and then `agents-army prune`
 - THEN the first command names the worker, the second one is refused, and nothing changes
 
-Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_ended_sessions)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::prune_archives_ended_soldiers)'`
 
-### `closing:empty-window-is-kept` — An empty window closes only on a choice of the user
+### `closing:empty-session-is-kept` — An empty session closes only on a choice of the user
 
-When the last session of a project window closes and the window is empty, the program MUST keep the window, and ask the user with one decision of the program itself whether to close it.
+When the last soldier of a session closes and the session is empty, the program MUST keep the session, and ask the user with one decision of the program itself whether to close it.
 
-A window is empty when nothing runs there except an idle shell or the empty editor of the program. Where something else runs, no question comes, and the output of the close names it. The question comes only after the close, never before it. The decision has the options 1, close, and 2, keep. At the answer 1, the program looks at the window again. If something runs there now, it closes nothing and names it. No session opens in the window between this look and the close: an opening that comes then waits, and gets a new window when this one closed. A prune that archives the last session of the window counts as such a close.
+A session is empty when nothing runs there except an idle shell or the empty editor of the program. Where something else runs, no question comes, and the output of the close names it. The question comes only after the close, never before it. The decision has the options 1, close, and 2, keep. The question names the project, and the desktop where a desktop profile is set. At the answer 1, the program looks at the session again. If something runs there now, it closes nothing and names it. No soldier opens in the session between this look and the close: an opening that comes then waits, and gets a new session when this one closed. A prune that archives the last soldier of the session counts as such a close.
 
-The user can also close such a window with a command, by the same check, and no question about it stays open or comes later:
+The user can also close such a session with a command, by the same check, and no question about it stays open or comes later:
 
-- `agents-army retire <session> --window` retires the session and then closes its window.
-- `agents-army window close <session>` closes only the window, also after the session ended or retired.
+- `agents-army retire <soldier> --session` retires the soldier and then closes its session.
+- `agents-army session close <soldier>` closes only the session, also after the soldier ended or retired.
 
-If the window is not empty, it stays, and the output names what runs there. A session can use neither of the two.
+If the session is not empty, it stays, and the output names each soldier and each other program that keeps it open. A soldier can use neither of the two.
 
 #### Scenario: An editor with a file
 
-- GIVEN the question about an empty window, and a file that the user opened in its editor since then
-- WHEN the user answers that the window can close
+- GIVEN the question about an empty session, and a file that the user opened in its editor since then
+- WHEN the user answers that the session can close
 - THEN it stays, and the item names the editor
 
-#### Scenario: A server runs in the window
+#### Scenario: A server runs in the session
 
-- GIVEN a window with one session, and a web server that the user started in the first tab
-- WHEN the session retires
+- GIVEN a session with one soldier, and a web server that the user started in the first tab
+- WHEN the soldier retires
 - THEN no question comes, and the output names the web server
 
 #### Scenario: The user closes both at once
 
-- GIVEN a window with one idle session and an idle shell
-- WHEN the user runs `agents-army retire captain-shop --window`
-- THEN the session retires after its report, the window closes, and no question comes
+- GIVEN a session with one idle soldier and an idle shell
+- WHEN the user runs `agents-army retire captain-shop --session`
+- THEN the soldier retires after its report, the session closes, and no question comes
 
-Verify: `cargo nextest run --test acceptance -E 'test(=closing::empty_window_is_kept)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::empty_session_is_kept)'`

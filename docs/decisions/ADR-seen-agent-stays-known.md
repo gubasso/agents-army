@@ -22,7 +22,7 @@ This replaces the last option of `ADR-broken-profile-still-names-its-programs`, 
 
 A damaged file stays as it is, and the agents then stay in memory only.
 
-Enforced by `agents:profile-adds-an-agent` and `chain:caller-is-session-or-user`.
+Enforced by `agents:profile-adds-an-agent` and `chain:caller-is-soldier-or-user`.
 
 ## Consequences
 

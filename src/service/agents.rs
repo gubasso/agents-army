@@ -6,7 +6,7 @@ use tokio::process::Command;
 
 use super::Service;
 use super::event::SOCKET;
-use super::sessions::failed;
+use super::soldiers::failed;
 use crate::adapters::action::own_file;
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::folders::{self, Folders};
@@ -15,11 +15,11 @@ use crate::config::profile::{self, agent::Agent};
 use crate::config::{Configuration, Context, Key, Problem, nearest};
 use crate::domain::enabled::{Enabled, Surroundings};
 use crate::domain::rank::Rank;
-use crate::domain::session::Session;
+use crate::domain::soldier::Soldier;
 use crate::domain::text::visible;
 use crate::protocol::{Answer, Exit, Failure, ListedAgent, Reply};
 
-/// The agent of a new session: the one that the caller asks for, or else the one of
+/// The agent of a new soldier: the one that the caller asks for, or else the one of
 /// its rank.
 pub fn choose(
     folders: &Folders,
@@ -42,7 +42,7 @@ pub fn choose(
     missing.map_or(Ok(enabled), |problem| Err(wrong(&problem, what)))
 }
 
-/// The entry of `agents.list` with this id. A session that keeps an id finds its
+/// The entry of `agents.list` with this id. A soldier that keeps an id finds its
 /// present command here.
 pub fn with_the_id(
     configuration: &Configuration,
@@ -161,12 +161,12 @@ fn no_profile(folders: &Folders, configuration: &Configuration, enabled: &Enable
 /// has. One with a mistake stays in the list.
 pub fn list(service: &Service) -> Answer {
     let folders = &service.folders;
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed(NOT_SHOWN, &error))?;
+    let soldiers = service.soldiers.all();
+    let soldiers = soldiers.map_err(|error| failed(NOT_SHOWN, &error))?;
     let configuration = general(folders, NOT_SHOWN)?;
     let enabled = configuration.agents().unwrap_or_default();
     let entry = |name: &str, own: Option<&Enabled>, profile: &str| {
-        let mut live = sessions.iter().filter(|session| session.is_live());
+        let mut live = soldiers.iter().filter(|soldier| soldier.is_live());
         let loaded = profile::load::<Agent>(folders, profile);
         let file = loaded.as_ref().and_then(|loaded| loaded.file.clone());
         let (cannot, problems) = match loaded.map(|loaded| loaded.content) {
@@ -175,10 +175,10 @@ pub fn list(service: &Service) -> Answer {
             None => (Vec::new(), Vec::new()),
         };
         ListedAgent {
-            in_use: live.any(|session| match own {
-                Some(_) => session.agent == name,
-                // No entry has it any more, and a session can still run with it.
-                None => session.profile == profile,
+            in_use: live.any(|soldier| match own {
+                Some(_) => soldier.agent == name,
+                // No entry has it any more, and a soldier can still run with it.
+                None => soldier.profile == profile,
             }),
             name: name.to_owned(),
             command: own.map(|own| own.command.clone()),
@@ -252,53 +252,53 @@ pub fn settings(folders: &Folders, name: &str) -> Answer {
     Ok(Reply::Settings(settings))
 }
 
-/// The command of an entry for one process of a session. An agent with no session
+/// The command of an entry for one process of a soldier. An agent with no soldier
 /// has none of the folders that such a command can name.
 pub fn command_of(
     service: &Service,
     enabled: &Enabled,
-    session: Option<&Session>,
+    soldier: Option<&Soldier>,
     what: &str,
 ) -> Result<Vec<String>, Failure> {
-    if session.is_none() && enabled.needs_a_session() {
+    if soldier.is_none() && enabled.needs_a_soldier() {
         let id = &enabled.id;
-        let why = format!("the command of the agent `{id}` names a folder of a session");
-        return Err(Failure::new(Exit::Failed, "agents/no-session", what, why));
+        let why = format!("the command of the agent `{id}` names a folder of a soldier");
+        return Err(Failure::new(Exit::Failed, "agents/no-soldier", what, why));
     }
     let home = service.folders.home.display().to_string();
-    around(service, session, what, |around| {
+    around(service, soldier, what, |around| {
         enabled.words(around, &home)
     })
 }
 
-/// The arguments of the user for one process of a session.
+/// The arguments of the user for one process of a soldier.
 pub fn arguments_of(
     service: &Service,
     enabled: &Enabled,
-    session: &Session,
+    soldier: &Soldier,
     what: &str,
 ) -> Result<Vec<String>, Failure> {
-    around(service, Some(session), what, |around| {
+    around(service, Some(soldier), what, |around| {
         enabled.arguments(around)
     })
 }
 
-/// Fill words with the folders of a session.
+/// Fill words with the folders of a soldier.
 fn around(
     service: &Service,
-    session: Option<&Session>,
+    soldier: Option<&Soldier>,
     what: &str,
     fill: impl FnOnce(&Surroundings<'_>) -> Vec<String>,
 ) -> Result<Vec<String>, Failure> {
     let own = own_file().map_err(|error| {
         let why = format!("the file of this program is not known: {error}");
-        Failure::new(Exit::Failed, "sessions/program", what, why).next("Start the service again.")
+        Failure::new(Exit::Failed, "soldiers/program", what, why).next("Start the service again.")
     })?;
     let text = |path: &Path| path.display().to_string();
-    let socket = session.map(|session| service.sessions.socket_of(session));
-    let scratch = session.map(|session| service.folders.scratch(session.name.as_str()));
+    let socket = soldier.map(|soldier| service.soldiers.socket_of(soldier));
+    let scratch = soldier.map(|soldier| service.folders.scratch(soldier.name.as_str()));
     Ok(fill(&Surroundings {
-        dir: &session.map_or_else(String::new, |session| text(&session.dir)),
+        dir: &soldier.map_or_else(String::new, |soldier| text(&soldier.dir)),
         socket_dir: &socket
             .as_deref()
             .map_or_else(String::new, |own| text(folder_of(own))),
@@ -311,10 +311,10 @@ fn folder_of(socket: &Path) -> &Path {
     socket.parent().unwrap_or(socket)
 }
 
-/// The variables that name the places of a session to each of its processes.
-pub fn places_of(service: &Service, session: &Session) -> [(String, String); 3] {
-    let socket = service.sessions.socket_of(session);
-    let scratch = service.folders.scratch(session.name.as_str());
+/// The variables that name the places of a soldier to each of its processes.
+pub fn places_of(service: &Service, soldier: &Soldier) -> [(String, String); 3] {
+    let socket = service.soldiers.socket_of(soldier);
+    let scratch = service.folders.scratch(soldier.name.as_str());
     [
         (SOCKET, &*socket),
         ("AGENTS_ARMY_SOCKET_DIR", folder_of(&socket)),
@@ -324,20 +324,20 @@ pub fn places_of(service: &Service, session: &Session) -> [(String, String); 3] 
 }
 
 /// The process of a command that asks an agent or tells it something, beside its
-/// session. It works in the folder of the state, because in a project the agent would
+/// soldier. It works in the folder of the state, because in a project the agent would
 /// read the configuration of that project.
-pub fn beside_a_session(
+pub fn beside_a_soldier(
     service: &Service,
     agent: &str,
-    session: Option<&Session>,
+    soldier: Option<&Soldier>,
     command: &[String],
     mut env: Variables,
 ) -> Result<Command, Failure> {
     environment::remove_the_marks_of_a_wrapper(&mut env);
     let program = find_program(agent, &command[0], &env, "The command did not start.")?;
     // With a socket, the process is no agent that the user started by hand.
-    if let Some(session) = session {
-        env.extend(places_of(service, session));
+    if let Some(soldier) = soldier {
+        env.extend(places_of(service, soldier));
     } else {
         let socket = folders::user_socket(&folders::runtime().unwrap_or_default());
         env.insert(SOCKET.to_owned(), socket.display().to_string());

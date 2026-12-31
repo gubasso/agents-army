@@ -20,7 +20,7 @@ The record of a last number is the number and one line feed. A record that is cu
 
 This replaces `ADR-own-file-counts-the-waits`. The place of the record is now `waits/last-number`.
 
-Enforced by `service:damaged-file-stops-only-itself` and `agents:stuck-session-is-noticed`.
+Enforced by `service:damaged-file-stops-only-itself` and `agents:stuck-soldier-is-noticed`.
 
 ## Consequences
 

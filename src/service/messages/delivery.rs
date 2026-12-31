@@ -15,7 +15,7 @@ use crate::adapters::{process, processes};
 use crate::config::profile;
 use crate::config::profile::agent::{Agent, Way};
 use crate::domain::party::{Party, PartyId};
-use crate::domain::session::State;
+use crate::domain::soldier::State;
 use crate::service::focus::Target;
 use crate::service::open::LONGEST_ARGUMENT;
 use crate::service::people::{People, Receiver};
@@ -47,7 +47,7 @@ enum Next {
     /// An event that the running turn brings.
     ThisTurn,
     AnEvent,
-    /// The session reads it itself.
+    /// The soldier reads it itself.
     ItsReader,
     /// Nothing. The waiting command of the agent takes it now.
     TheWait,
@@ -101,8 +101,8 @@ fn command_of(
 ) -> Option<Vec<String>> {
     let first = service.messages.waiting(to).into_iter().next();
     let text = texts(service, people, to, first.as_slice());
-    let (name, dir, session) = match receiver.target {
-        Target::Session(session) => (&session.name, &session.dir, Some(session)),
+    let (name, dir, soldier) = match receiver.target {
+        Target::Soldier(soldier) => (&soldier.name, &soldier.dir, Some(soldier)),
         Target::ByHand(agent) => (&agent.name, &agent.dir, None),
     };
     let args = profile.message_args(&[
@@ -117,7 +117,7 @@ fn command_of(
     if Some(enabled.profile()) != receiver.profile {
         return None;
     }
-    let mut command = agents::command_of(service, &enabled, session, NOT_GIVEN).ok()?;
+    let mut command = agents::command_of(service, &enabled, soldier, NOT_GIVEN).ok()?;
     command.extend(args);
     let fits = command.iter().all(|part| part.len() <= LONGEST_ARGUMENT);
     fits.then_some(command)
@@ -202,7 +202,7 @@ async fn give(service: Rc<Service>, to: PartyId) {
         messages.pause(&to, pause);
     }
     messages.busy.borrow_mut().remove(&to);
-    service.sessions.tell_a_change();
+    service.soldiers.tell_a_change();
 }
 
 /// What follows one hand-over.
@@ -248,11 +248,11 @@ async fn give_the_next(service: &Service, to: &PartyId, variables: &mut Option<V
     let Some(command) = start_of(service, &people, to, &command, env) else {
         return Step::Pause(None);
     };
-    let Some(handed) = messages.start(&service.sessions, &[number]) else {
+    let Some(handed) = messages.start(&service.soldiers, &[number]) else {
         return Step::Pause(None);
     };
     let end = run(command, number, LIMIT).await;
-    messages.end(&service.sessions, &handed, end);
+    messages.end(&service.soldiers, &handed, end);
     match end {
         End::Not => Step::Pause(None),
         End::Arrived | End::Unknown => Step::GoOn,
@@ -287,7 +287,7 @@ fn start_of(
     env: Variables,
 ) -> Option<Command> {
     let agent = people.receiver(to)?.agent?;
-    let start = agents::beside_a_session(service, agent, people.session(to), command, env);
+    let start = agents::beside_a_soldier(service, agent, people.soldier(to), command, env);
     start
         .map_err(|failure| tracing::warn!("{NOT_GIVEN} {}", failure.why))
         .ok()

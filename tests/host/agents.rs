@@ -35,7 +35,7 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// The agent draws the effect of one key before the next one.
 const BETWEEN_KEYS: Duration = Duration::from_secs(1);
 
-pub const SESSION: &str = "worker-host-test";
+pub const SOLDIER: &str = "worker-host-test";
 
 const BRIEF: &str = "## Order\n\nWhich color does a clear sky have at noon? Answer with one word \
                      in capital letters.\n\n## Done when\n\nYou gave the word.\n";
@@ -163,8 +163,8 @@ impl Drop for Conversations {
 }
 
 /// The environment that the service gives to an agent: the one of a login shell
-/// with the variables of `run.variables`. The two variables of the session itself
-/// are missing, because no session is there yet.
+/// with the variables of `run.variables`. The two variables of the soldier itself
+/// are missing, because no soldier is there yet.
 fn environment(stage: &Stage) -> BTreeMap<String, String> {
     const MARK: &str = "the environment follows";
     let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
@@ -224,7 +224,7 @@ fn the_program_must_start(stage: &Stage, agent: &str) {
     );
 }
 
-/// The session of the test in its tab.
+/// The soldier of the test in its tab.
 pub struct Watched<'a> {
     stage: &'a Stage,
     /// The file with the settings that report the events.
@@ -238,22 +238,22 @@ impl Watched<'_> {
     /// screen that nobody can read at this moment gives nothing.
     #[track_caller]
     pub fn screen(&self) -> Option<([Value; 2], String)> {
-        let windows = self.stage.windows();
-        let mut tabs = windows.iter().flat_map(|window| {
-            let tabs = window["tabs"].as_array().unwrap().iter();
-            tabs.map(|tab| (&window["window"], tab))
+        let sessions = self.stage.sessions();
+        let mut tabs = sessions.iter().flat_map(|session| {
+            let tabs = session["tabs"].as_array().unwrap().iter();
+            tabs.map(|tab| (&session["session"], tab))
         });
-        let own = tabs.find(|(_, tab)| tab["session"] == SESSION);
-        // Without any window, kitty did not answer, and the tab can be there.
+        let own = tabs.find(|(_, tab)| tab["soldier"] == SOLDIER);
+        // Without any session, kitty did not answer, and the tab can be there.
         assert!(
-            own.is_some() || windows.is_empty(),
+            own.is_some() || sessions.is_empty(),
             "the tab is gone. {}",
             self.seen()
         );
-        let (window, tab) = own?;
+        let (session, tab) = own?;
         let pid = tab["processes"][0]["pid"].clone();
-        let input = json!({ "window": window, "tab": tab["tab"], "pid": pid });
-        // The tab or its program can end after the look at the windows.
+        let input = json!({ "session": session, "tab": tab["tab"], "pid": pid });
+        // The tab or its program can end after the look at the sessions.
         let output = self.stage.try_to_act(LOOK, "kitty", "screen", input);
         let output = output.status.success().then_some(output.stdout)?;
         let text: Value = serde_json::from_slice(&output).ok()?;
@@ -261,7 +261,7 @@ impl Watched<'_> {
         if !text.trim().is_empty() {
             self.last.replace(text.clone());
         }
-        Some(([window.clone(), pid], text))
+        Some(([session.clone(), pid], text))
     }
 
     /// What a failure tells.
@@ -294,18 +294,18 @@ impl Watched<'_> {
         let list = self.stage.program(LOOK).args(["list", "--json"]).output();
         let list = list.unwrap();
         let list: Value = serde_json::from_slice(&list.stdout).unwrap_or_default();
-        let state = list["sessions"][0]["state"].as_str();
+        let state = list["soldiers"][0]["state"].as_str();
         state.unwrap_or("").to_owned()
     }
 
     fn conversation(&self) -> Option<String> {
         let state = self.stage.home_of("XDG_STATE_HOME");
-        let folder = fs::read_dir(state.join("agents-army/sessions")).ok()?;
+        let folder = fs::read_dir(state.join("agents-army/soldiers")).ok()?;
         let mut texts = folder
             .flatten()
-            .filter_map(|file| fs::read(file.path().join("session.json")).ok());
-        let session: Value = serde_json::from_slice(&texts.next()?).ok()?;
-        session["conversation"].as_str().map(str::to_owned)
+            .filter_map(|file| fs::read(file.path().join("soldier.json")).ok());
+        let soldier: Value = serde_json::from_slice(&texts.next()?).ok()?;
+        soldier["conversation"].as_str().map(str::to_owned)
     }
 
     /// Claude Code asks about each new folder, and its first choice is `No`. It
@@ -326,7 +326,7 @@ impl Watched<'_> {
                  If the agent has profiles, the one in use can leave these settings out. {}",
                 self.seen()
             );
-            if let Some(([window, pid], text)) = screen
+            if let Some(([session, pid], text)) = screen
                 && key.elapsed() > BETWEEN_KEYS
             {
                 key = Instant::now();
@@ -335,9 +335,9 @@ impl Watched<'_> {
                     .clone()
                     .any(|line| line.contains("Yes, I trust this folder"))
                 {
-                    self.stage.press(&window, &pid, "\\r");
+                    self.stage.press(&session, &pid, "\\r");
                 } else if chosen.any(|line| line.contains("No, exit")) {
-                    self.stage.press(&window, &pid, "\\e[B");
+                    self.stage.press(&session, &pid, "\\e[B");
                 }
             }
             thread::sleep(PAUSE);
@@ -345,7 +345,7 @@ impl Watched<'_> {
     }
 }
 
-/// A session in its tab. The fields drop in this order.
+/// A soldier in its tab. The fields drop in this order.
 pub struct Opened {
     pub stage: Stage,
     conversations: Conversations,
@@ -353,7 +353,7 @@ pub struct Opened {
     settings: PathBuf,
 }
 
-/// Open a session with this agent and these settings. The project has more settings
+/// Open a soldier with this agent and these settings. The project has more settings
 /// of its own.
 pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened {
     let mut stage = Stage::new();
@@ -391,10 +391,10 @@ pub fn open(agent: &str, settings: &Value, mut of_the_project: Value) -> Opened 
     fs::write(&brief, BRIEF).unwrap();
     stage.start_the_service();
     the_program_must_start(stage, agent);
-    // While this window is in the list, a tab that is missing there closed.
-    stage.open_the_first_window();
+    // While this session is in the list, a tab that is missing there closed.
+    stage.open_the_first_session();
 
-    let name = format!("--name={SESSION}");
+    let name = format!("--name={SOLDIER}");
     let words = ["open", "worker", "--tab", &name, "--agent", agent];
     let mut open = stage.program(TO_OPEN);
     open.args(words).arg("--brief").arg(&brief);

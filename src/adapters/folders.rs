@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use etcetera::app_strategy::{AppStrategy, AppStrategyArgs, Xdg};
 
-/// The folder in the state with the temporary files of each session.
+/// The folder in the state with the temporary files of each soldier.
 pub const SCRATCH: &str = "scratch";
 
 #[derive(Clone, Debug)]
@@ -47,9 +47,9 @@ impl Folders {
         self.state.join("log/service.log")
     }
 
-    /// The folder for the temporary files of a session.
-    pub fn scratch(&self, session: &str) -> PathBuf {
-        self.state.join(SCRATCH).join(session)
+    /// The folder for the temporary files of a soldier.
+    pub fn scratch(&self, soldier: &str) -> PathBuf {
+        self.state.join(SCRATCH).join(soldier)
     }
 
     /// The folder where the general works, unless the configuration names one.
@@ -75,23 +75,23 @@ pub fn user_socket(runtime: &Path) -> PathBuf {
     runtime.join("user.sock")
 }
 
-/// The folder with one folder for the socket of each session.
-pub fn session_sockets(runtime: &Path) -> PathBuf {
-    runtime.join("sessions")
+/// The folder with one folder for the socket of each soldier.
+pub fn soldier_sockets(runtime: &Path) -> PathBuf {
+    runtime.join("soldiers")
 }
 
-/// The socket of a session below the folder of the sockets.
-pub fn session_socket(runtime: &Path, session: &str) -> PathBuf {
-    session_sockets(runtime).join(session).join("sock")
+/// The socket of a soldier below the folder of the sockets.
+pub fn soldier_socket(runtime: &Path, soldier: &str) -> PathBuf {
+    soldier_sockets(runtime).join(soldier).join("sock")
 }
 
-/// The name of the session that a socket belongs to.
-pub fn session_of_a_socket(socket: &Path) -> Option<&str> {
+/// The name of the soldier that a socket belongs to.
+pub fn soldier_of_a_socket(socket: &Path) -> Option<&str> {
     let is_one = socket.file_name()? == "sock";
     let folder = socket.parent()?;
     let above = folder.parent()?.file_name()?;
     let name = folder.file_name()?.to_str()?;
-    (is_one && above == "sessions").then_some(name)
+    (is_one && above == "soldiers").then_some(name)
 }
 
 #[cfg(test)]
@@ -99,12 +99,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_socket_names_its_session() {
+    fn a_socket_names_its_soldier() {
         let runtime = Path::new("/run/user/1000/agents-army");
-        let own = session_socket(runtime, "worker-shop");
-        assert_eq!(session_of_a_socket(&own), Some("worker-shop"));
+        let own = soldier_socket(runtime, "worker-shop");
+        assert_eq!(soldier_of_a_socket(&own), Some("worker-shop"));
         for other in ["/run/user.sock", "/run/one/sock", "sock", "/"] {
-            assert_eq!(session_of_a_socket(Path::new(other)), None, "{other}");
+            assert_eq!(soldier_of_a_socket(Path::new(other)), None, "{other}");
         }
     }
 }

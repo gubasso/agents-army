@@ -38,7 +38,7 @@ impl Rank {
         Self::ALL.into_iter().find(|rank| rank.name() == text)
     }
 
-    /// The ranks that a session of this rank can stand under.
+    /// The ranks that a soldier of this rank can stand under.
     pub const fn superiors(self) -> &'static [Self] {
         match self {
             Self::General => &[],
@@ -50,7 +50,7 @@ impl Rank {
         }
     }
 
-    /// Whether a session of this rank can stand under one of another rank, or
+    /// Whether a soldier of this rank can stand under one of another rank, or
     /// with `None` directly under the user.
     pub fn stands_under(self, superior: Option<Self>) -> bool {
         superior.map_or(self != Self::Colonel, |rank| {
@@ -58,7 +58,7 @@ impl Rank {
         })
     }
 
-    /// Whether the session of this rank stands for one scope.
+    /// Whether the soldier of this rank stands for one scope.
     pub const fn needs_a_scope(self) -> bool {
         matches!(self, Self::Aide | Self::Colonel)
     }

@@ -97,10 +97,10 @@ pub fn ask(
     }
 }
 
-/// The variable that names the socket of a session.
+/// The variable that names the socket of a soldier.
 pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 
-/// The socket of the session that runs this command, or `None` for the user.
+/// The socket of the soldier that runs this command, or `None` for the user.
 pub fn own_socket() -> Option<PathBuf> {
     let socket = std::env::var_os(SOCKET)?;
     (!socket.is_empty()).then(|| socket.into())
@@ -111,7 +111,7 @@ pub fn runner() -> Runner {
     who_runs_this(own_socket().is_some())
 }
 
-/// The socket of the caller. A session names its own one, so only the user needs
+/// The socket of the caller. A soldier names its own one, so only the user needs
 /// the folder of the sockets.
 pub fn socket_of_the_caller(what: &str) -> Result<PathBuf, Failure> {
     own_socket().map_or_else(
@@ -120,7 +120,7 @@ pub fn socket_of_the_caller(what: &str) -> Result<PathBuf, Failure> {
     )
 }
 
-/// One try on the socket of the caller. An agent can outlive its session, and then its
+/// One try on the socket of the caller. An agent can outlive its soldier, and then its
 /// call goes the way of each other agent.
 fn try_as_the_caller(
     socket: &Path,
@@ -130,7 +130,7 @@ fn try_as_the_caller(
 ) -> Tried {
     let of_the_user = own_socket().and_then(|_| folders::runtime());
     let of_the_user = of_the_user.map(|runtime| folders::user_socket(&runtime));
-    // A service opens the socket of the user last. So a session whose socket is closed
+    // A service opens the socket of the user last. So a soldier whose socket is closed
     // after this look is gone, and not only early.
     let of_a_service = of_the_user.filter(|socket| socket::has_a_listener(socket));
     match (try_once(socket, request, limit, what), of_a_service) {
@@ -256,7 +256,7 @@ pub fn why_no_service(own: &Path) -> String {
     let own = own.display();
     if folders::runtime().is_none() {
         // Without the folder of the sockets, nobody can look for the service.
-        format!("nothing listens on `{own}`: the service does not run, or it knows no such session")
+        format!("nothing listens on `{own}`: the service does not run, or it knows no such soldier")
     } else {
         format!("the service does not run: nothing listens on `{own}`")
     }

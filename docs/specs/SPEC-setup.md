@@ -85,11 +85,11 @@ Verify: `cargo nextest run --test acceptance -E 'test(=setup::second_setup_chang
 
 When the user runs the setup with `--remove`, the program MUST stop and remove its service, and keep the configuration and the state, with a line that names both folders.
 
-If a session or a script runs, the program names it and asks first.
+If a soldier or a script runs, the program names it and asks first.
 
 #### Scenario: The user tries another program
 
-- GIVEN a host with ten retired sessions and no running one
+- GIVEN a host with ten retired soldiers and no running one
 - WHEN the user runs `agents-army setup --remove`
 - THEN the unit is gone, and the two folders are still there
 

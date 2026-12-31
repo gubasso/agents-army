@@ -1,11 +1,11 @@
-//! The terminal where the tabs of the sessions open, and the desktop where their
+//! The terminal where the tabs of the soldiers open, and the desktop where their
 //! windows stand.
 
 use super::config::unknown_profile;
 use crate::adapters::action::ActionError;
 use crate::adapters::desktop::{self, Desktops, Move, Shown};
 use crate::adapters::folders::Folders;
-use crate::adapters::terminal::{self, Windows};
+use crate::adapters::terminal::{self, Sessions};
 use crate::config::profile::{self, Profile, desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Problem};
 use crate::protocol::{Exit, Failure};
@@ -70,7 +70,7 @@ pub async fn set_the_default(
 async fn first_that_runs(folders: &Folders) -> Result<Option<Named<Terminal>>, Silent> {
     for name in profile::names::<Terminal>(folders) {
         let loaded = profile::load::<Terminal>(folders, &name);
-        // A profile with a mistake stops only the sessions that name it.
+        // A profile with a mistake stops only the soldiers that name it.
         let Some(profile) = loaded.and_then(|loaded| loaded.content.ok()) else {
             continue;
         };
@@ -176,8 +176,8 @@ pub fn desktop(
     named(folders, configuration, &DESKTOP, what)
 }
 
-/// The windows of a terminal, or `None` where it cannot list them.
-pub async fn windows(terminal: &Named<Terminal>) -> Result<Option<Windows>, ActionError> {
+/// The sessions of a terminal, or `None` where it cannot list them.
+pub async fn sessions(terminal: &Named<Terminal>) -> Result<Option<Sessions>, ActionError> {
     match &terminal.profile.actions.list {
         Some(list) => terminal::list(list).await.map(Some),
         None => Ok(None),

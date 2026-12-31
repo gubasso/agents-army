@@ -1,9 +1,9 @@
-//! The order of the tabs in a window.
+//! The order of the tabs in a session.
 
 use super::rank::Rank;
-use super::session::Session;
+use super::soldier::Soldier;
 
-/// The place of a rank in a window.
+/// The place of a rank in a session.
 const fn place(rank: Rank) -> u8 {
     match rank {
         Rank::General => 0,
@@ -15,24 +15,24 @@ const fn place(rank: Rank) -> u8 {
     }
 }
 
-/// The place of the tab of a new session, counted from 0, or `None` for the end.
-/// `tabs` holds the session of each tab, or `None` for a tab of the user.
-pub fn position(tabs: &[Option<&Session>], rank: Rank) -> Option<usize> {
-    let is_later = |session: &Session| place(session.rank) > place(rank);
+/// The place of the tab of a new soldier, counted from 0, or `None` for the end.
+/// `tabs` holds the soldier of each tab, or `None` for a tab of the user.
+pub fn position(tabs: &[Option<&Soldier>], rank: Rank) -> Option<usize> {
+    let is_later = |soldier: &Soldier| place(soldier.rank) > place(rank);
     tabs.iter().position(|tab| tab.is_some_and(is_later))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::name::SessionName;
+    use super::super::name::SoldierName;
     use super::super::run::Run;
-    use super::super::session::{Instructions, SessionId, State, Superior};
+    use super::super::soldier::{Instructions, SoldierId, State, Superior};
     use super::*;
 
-    fn session(id: &str, rank: Rank) -> Session {
-        Session {
-            id: SessionId(id.to_owned()),
-            name: SessionName::parse(id).unwrap(),
+    fn soldier(id: &str, rank: Rank) -> Soldier {
+        Soldier {
+            id: SoldierId(id.to_owned()),
+            name: SoldierName::parse(id).unwrap(),
             rank,
             superior: Superior::User,
             agent: "robin".to_owned(),
@@ -58,9 +58,9 @@ mod tests {
 
     // VERIFIES places:tabs-follow-the-ranks
     #[test]
-    fn each_session_opens_at_the_place_of_its_rank() {
+    fn each_soldier_opens_at_the_place_of_its_rank() {
         // A tab of the user is first.
-        let mut tabs: Vec<Option<Session>> = vec![None];
+        let mut tabs: Vec<Option<Soldier>> = vec![None];
         for (id, rank) in [
             ("w1", Rank::Worker),
             ("l1", Rank::Lieutenant),
@@ -76,10 +76,10 @@ mod tests {
         ] {
             let shown: Vec<_> = tabs.iter().map(Option::as_ref).collect();
             let place = position(&shown, rank).unwrap_or(tabs.len());
-            tabs.insert(place, Some(session(id, rank)));
+            tabs.insert(place, Some(soldier(id, rank)));
         }
         let ids = tabs.iter().map(|tab| {
-            let id = tab.as_ref().map(|session| session.id.0.as_str());
+            let id = tab.as_ref().map(|soldier| soldier.id.0.as_str());
             id.unwrap_or("-")
         });
         let expected = "- g1 o1 o2 a1 a2 c1 c2 l1 l2 w1 w2";
@@ -89,8 +89,8 @@ mod tests {
     // VERIFIES places:tabs-follow-the-ranks
     #[test]
     fn a_tab_of_the_user_keeps_its_place() {
-        let captain = session("c1", Rank::Captain);
-        let worker = session("w1", Rank::Worker);
+        let captain = soldier("c1", Rank::Captain);
+        let worker = soldier("w1", Rank::Worker);
         let tabs = [None, Some(&captain), None, Some(&worker), None];
         assert_eq!(position(&tabs, Rank::Aide), Some(1));
         assert_eq!(position(&tabs, Rank::Captain), Some(3));

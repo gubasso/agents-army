@@ -11,15 +11,15 @@ mod support;
 use serde_json::{Value, json};
 use support::{BRIEF, Pty, WIDE, World};
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
-fn a_session_sees_its_own_entry() {
+fn a_soldier_sees_its_own_entry() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     let me = worker.run(&["whoami", "--json"]).ok().json();
-    assert_eq!(me["session"], world.session("worker-login"));
+    assert_eq!(me["soldier"], world.soldier("worker-login"));
     let text = worker.run(&["whoami"]).ok().stdout;
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
@@ -31,22 +31,22 @@ fn a_session_sees_its_own_entry() {
         ]
     );
     assert!(lines.contains(&format!("folder\t{}", shop.dir.display()).as_str()));
-    // The user is no session.
+    // The user is no soldier.
     let _ = world
         .user(&["whoami"])
         .refused()
         .error_says("agents-army list");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_agent_on_the_socket_of_the_user_sees_its_own_entry() {
     let world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");
     let lost = world.open("lost", "worker", &blog.dir);
-    // The session leaves the records, and its agent runs on.
-    fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    // The soldier leaves the records, and its agent runs on.
+    fs::remove_dir_all(world.state_dir().join("soldiers")).unwrap();
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
@@ -55,15 +55,15 @@ fn an_agent_on_the_socket_of_the_user_sees_its_own_entry() {
     let json = [&without[..], &["--json"]].concat();
 
     let me = worker.run_program(&json).ok().json();
-    assert_eq!(me["session"], world.session("worker-login"));
+    assert_eq!(me["soldier"], world.soldier("worker-login"));
     assert_eq!(me["order"], BRIEF);
     for (agent, dir) in [(&by_hand, &shop.dir), (&lost, &blog.dir)] {
-        let name = world.unknown_session(dir);
+        let name = world.unknown_soldier(dir);
         let output = agent.run_program(&json).ok();
         assert_eq!(output.stderr, "");
         let me = output.json();
-        assert_eq!(me["session"], world.session(&name));
-        assert_eq!(me["session"]["rank"], Value::Null);
+        assert_eq!(me["soldier"], world.soldier(&name));
+        assert_eq!(me["soldier"]["rank"], Value::Null);
         assert_eq!(me.get("order"), Some(&Value::Null));
         let text = agent.run_program(&without).ok().stdout;
         let start = format!("name\t{name}\nrank\t-\nsuperior\tuser\n");
@@ -76,7 +76,7 @@ fn an_agent_on_the_socket_of_the_user_sees_its_own_entry() {
     // The user in a terminal is no agent.
     let terminal = world.in_terminal(&["agents-army", "whoami"]);
     assert_eq!(terminal.wait_for_the_end(), 1);
-    let _ = terminal.shows("the user is no session");
+    let _ = terminal.shows("the user is no soldier");
 }
 
 /// The user removes the variable in a shell that started with it, and runs the program
@@ -91,9 +91,9 @@ fn in_a_shell_that_had(world: &World, dir: &Path, socket: &str, args: &[&str], c
     terminal
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
-fn the_user_in_a_shell_of_a_session_is_the_user() {
+fn the_user_in_a_shell_of_a_soldier_is_the_user() {
     let world = World::new();
     world.configure("[places]\ndesktop = \"roost\"\n");
     let shop = world.project("shop");
@@ -104,7 +104,7 @@ fn the_user_in_a_shell_of_a_session_is_the_user() {
         if state == "ended" {
             one.end();
         }
-        world.wait_for_session("one", "state", state);
+        world.wait_for_soldier("one", "state", state);
         let run = |args: &[&str], code| in_a_shell_that_had(&world, &shop.dir, socket, args, code);
 
         world.desktop.focus_the_browser();
@@ -114,20 +114,20 @@ fn the_user_in_a_shell_of_a_session_is_the_user() {
 
         let name = format!("low-{state}");
         let _ = run(&["open", "worker", "--new", "--tab", "--name", &name], 0);
-        assert_eq!(world.session(&name)["superior"], "user", "{state}");
+        assert_eq!(world.soldier(&name)["superior"], "user", "{state}");
 
         let id = two.ask("Which way?");
         let _ = run(&["answer", &id, "1"], 0);
         let answer = format!("[answer to {id} from the user]");
         let _ = two.wait_for_message(&answer);
 
-        let _ = run(&["whoami"], 1).shows("the user is no session");
+        let _ = run(&["whoami"], 1).shows("the user is no soldier");
     }
 }
 
-// VERIFIES agents:session-gets-the-rules-of-its-rank
+// VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
-fn a_session_sees_the_rules_that_its_agent_got() {
+fn a_soldier_sees_the_rules_that_its_agent_got() {
     let world = World::new();
     let shop = world.project("shop");
     let file = "~/.config/agents-army/rules/mine.toml";
@@ -158,12 +158,12 @@ fn a_session_sees_the_rules_that_its_agent_got() {
         assert_eq!(rules.stdout, before);
         assert_eq!(rules.stderr, "");
     }
-    // The configuration of a new session has a mistake, and this one goes on.
+    // The configuration of a new soldier has a mistake, and this one goes on.
     world.configure("[run\n");
     let _ = worker.run(&["whoami", "--rules"]).ok().says("drink-water");
 }
 
-// VERIFIES agents:session-gets-the-rules-of-its-rank
+// VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
 fn a_kept_rule_has_its_source() {
     let world = World::new();
@@ -173,7 +173,7 @@ fn a_kept_rule_has_its_source() {
     let worker = world.open("one", "worker", &shop.dir);
     world.write(file, "");
     let me = worker.run(&["whoami", "--rules", "--json"]).ok().json();
-    assert_eq!(me["session"]["name"], "one");
+    assert_eq!(me["soldier"]["name"], "one");
     assert_eq!(me["order"], Value::Null);
     let rules = me["rules"].as_array().unwrap();
     let own = |name: &str| rules.iter().find(|rule| rule["name"] == name).unwrap();
@@ -188,9 +188,9 @@ fn a_kept_rule_has_its_source() {
     assert_eq!(me.get("rules"), None);
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
-fn a_session_sees_the_order_of_its_brief() {
+fn a_soldier_sees_the_order_of_its_brief() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);

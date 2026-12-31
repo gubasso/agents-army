@@ -256,7 +256,7 @@ impl Reader {
             depends_on: self.references(of, "depends_on"),
             touches: self.paths(of, &id),
             waits_for: self.waits_for(of),
-            session: self.optional(of, "session"),
+            soldier: self.optional(of, "soldier"),
             dir: self.optional(of, "dir"),
             note: self.optional(of, "note"),
             outcome: outcome.unwrap_or_default(),
@@ -283,7 +283,7 @@ impl Reader {
     fn of_the_status(&mut self, fields: &Fields, task: &Task) {
         let needed: &[&'static str] = match (task.status, task.outcome) {
             (Status::Todo, _) => &[],
-            (Status::Doing | Status::Review, _) => &["session", "dir"],
+            (Status::Doing | Status::Review, _) => &["soldier", "dir"],
             (Status::Closed, Some(Outcome::Reshaped)) => &["outcome", "closed_at", "successor"],
             (Status::Closed, _) => &["outcome", "closed_at"],
         };
@@ -291,7 +291,7 @@ impl Reader {
             // A value that cannot be read has its own problem.
             let place = fields.place(field);
             let is_empty = match *field {
-                "session" => task.session.as_deref() == Some(""),
+                "soldier" => task.soldier.as_deref() == Some(""),
                 "dir" => task.dir.as_deref() == Some(""),
                 _ => false,
             };
@@ -580,7 +580,7 @@ mod tests {
         )
     }
 
-    const RUNS: &str = "    session: robin\n    dir: ~/shop\n";
+    const RUNS: &str = "    soldier: robin\n    dir: ~/shop\n";
     const DONE: &str = "    outcome: done\n    closed_at: 2026-12-28T09:12:00Z\n";
     const CUT: &str = "    outcome: cut\n    closed_at: 2026-12-28T09:12:00Z\n";
 
@@ -634,7 +634,7 @@ tasks:
     depends_on: []
     touches: [src/http/limit.rs]
     waits_for: [\"decision:d12\", script:s7, reboot]
-    session: worker-limit
+    soldier: worker-limit
     dir: ~/Projects/shop@limits
     note: \"Slowly.\"
     outcome: reshaped
@@ -673,7 +673,7 @@ tasks:
                     Entry::Script("s7".to_owned()),
                     Entry::Reboot,
                 ],
-                session: text("worker-limit"),
+                soldier: text("worker-limit"),
                 dir: text("~/Projects/shop@limits"),
                 note: text("Slowly."),
                 outcome: Some(Outcome::Reshaped),
@@ -787,8 +787,8 @@ tasks:
     #[test]
     fn a_status_needs_its_fields() {
         for (status, more, missing) in [
-            ("doing", "", &["`session`", "`dir`"][..]),
-            ("review", "    session: robin\n", &["`dir`"]),
+            ("doing", "", &["`soldier`", "`dir`"][..]),
+            ("review", "    soldier: robin\n", &["`dir`"]),
             ("closed", "", &["`outcome`", "`closed_at`"]),
             (
                 "closed",
@@ -799,7 +799,7 @@ tasks:
             let expected: Vec<_> = missing.iter().map(|word| (4, *word)).collect();
             has(&tasks(&[task("north", status, "", more)]), &[], &expected);
         }
-        let empty = "    session: \"\"\n    dir: /a\n";
+        let empty = "    soldier: \"\"\n    dir: /a\n";
         has(
             &tasks(&[task("north", "doing", "", empty)]),
             &[],

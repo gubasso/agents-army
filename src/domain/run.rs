@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::session::{Event, State};
+use super::soldier::{Event, State};
 
 /// What the program knows about the present process of an agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,9 +180,9 @@ mod tests {
         }
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
-    fn a_session_starts_until_its_start_succeeded() {
+    fn a_soldier_starts_until_its_start_succeeded() {
         for sight in [FULL, Sight::default()] {
             for gets_a_text in [true, false] {
                 let run = Run::start(sight, gets_a_text);
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(run.states(false).by_event, State::Ended);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn the_first_text_begins_a_turn_with_no_event() {
         let mut run = started(FULL, true);
@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(started(FULL, false).states(false).by_event, State::Idle);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_turn_whose_end_nobody_sees_is_unknown() {
         for gets_a_text in [true, false] {
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(run.states(false).by_event, State::Working);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_process_of_another_start_is_unknown_until_an_event_tells_it() {
         let after = |event: Event| {
@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(after(Event::Prompt), State::Working);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn an_old_state_is_unknown_only_on_the_screen() {
         let old = |state: State| {
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(run.states(false).shown, State::Working);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn each_event_says_what_the_agent_does_now() {
         use Event::{Compacted, Ended, Interrupted, NeedsUser, Prompt, Started, Tool, TurnEnded};

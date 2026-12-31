@@ -68,7 +68,7 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
     } else if let Some(answer) = client::ask(&socket, &request, None, NOT_KEPT) {
         answer?
     } else {
-        // An agent that is no session works without the program.
+        // An agent that is no soldier works without the program.
         let why = client::why_no_service(&socket);
         ui::warn(&[format!("{NOT_KEPT} {why}.")]);
         return Ok(Exit::Done);

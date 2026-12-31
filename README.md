@@ -1,13 +1,13 @@
 # agents-army
 
-`agents-army` lets one person lead many sessions of coding agents on one computer. The sessions stand in a chain of ranks, share their work through task files, and bring each decision to one dashboard.
+`agents-army` lets one person lead many coding agents on one computer. Each one that it lists is a soldier. The soldiers stand in a chain of ranks, share their work through task files, and bring each decision to one dashboard.
 
 The program is in development, and it has no release yet.
 
 ## Goals
 
 - One person leads the work of many projects at the same time, and finds everything that waits for them in one place.
-- Each session gets only what its own work needs, with all the context that this work needs.
+- Each soldier gets only what its own work needs, with all the context that this work needs.
 - Independent work runs in parallel, and dependent work waits for the right result.
 - Work survives a full context, a closed terminal, and a restart of the host with no loss.
 - The user alone decides, gives access, and runs what no agent can run.
@@ -18,7 +18,7 @@ The program is in development, and it has no release yet.
 
 - It is no coding agent, and calls no language model itself.
 - It is no sandbox. The command of an agent can start the one that the user wants.
-- It creates no worktree, commit, branch, or merge in a project. The sessions do this with the tools of the project.
+- It creates no worktree, commit, branch, or merge in a project. The soldiers do this with the tools of the project.
 - It is no shared service: it serves one user on one Linux host with systemd.
 - It sends no usage data.
 
@@ -36,12 +36,12 @@ The program is `target/debug/agents-army`. Its background service answers the co
 target/debug/agents-army service run
 ```
 
-In another terminal, open a session in a folder of a git repository. The session runs in this terminal, and `--tab` puts it into a tab of its own:
+In another terminal, open a soldier in a folder of a git repository. The soldier runs in this terminal, and `--tab` puts it into a tab of its own:
 
 ```bash
 target/debug/agents-army open worker      # a worker in this checkout
-target/debug/agents-army list             # each session with its rank, its superior, and its state
-target/debug/agents-army focus worker-shop # the tab of this session in front
+target/debug/agents-army list             # each soldier with its rank, its superior, and its state
+target/debug/agents-army focus worker-shop # the tab of this soldier in front
 target/debug/agents-army agent list       # each coding agent with its command and its profile
 ```
 
@@ -50,31 +50,31 @@ An agent reports its state only with the settings of its profile. Each profile i
 ```bash
 target/debug/agents-army agent settings claude # the text to add, and its file
 target/debug/agents-army doctor agents         # each agent in use: its program, version, settings, and gaps
-target/debug/agents-army pending               # each question and each session that waits for you, with the oldest one first
+target/debug/agents-army pending               # each question and each soldier that waits for you, with the oldest one first
 ```
 
 A command of the program can also fail in a hook, where nobody sees its error. `pending` then shows this failure, and `log/service.log` in the state folder keeps it.
 
-With no command, `target/debug/agents-army` shows the general, or opens one. All sessions of a project share one window. The first tab of a new window holds the programs in `places.first_tab`, by default the editor that `EDITOR` names in your login shell, and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each session its desktop.
+With no command, `target/debug/agents-army` shows the general, or opens one. All soldiers of a project share one session. The first tab of a new session holds the programs in `places.first_tab`, by default the editor that `EDITOR` names in your login shell, and a shell. With `places.desktop = "dwm"`, the other keys of `places` give each soldier its desktop.
 
 `list` also shows each agent that you started by hand. It has no rank, and it stands under you.
 
-You and each session can write to any session. A session asks you a question with a context and with options, and only you can answer it:
+You and each soldier can write to any soldier. A soldier asks you a question with a context and with options, and only you can answer it:
 
 ```bash
 target/debug/agents-army message worker-shop "Use the new logo." # the agent gets it now or with its next event
 target/debug/agents-army message list                            # each message that you sent or got
 target/debug/agents-army message show m42                        # one message in full, or the answer to `d12` by its id
-target/debug/agents-army ask "Which login method?" --context "The shop has none." --option "password" --option "magic link" # in a session
+target/debug/agents-army ask "Which login method?" --context "The shop has none." --option "password" --option "magic link" # by a soldier
 target/debug/agents-army answer d12 2                            # the number of an option, or a text for an open question
 target/debug/agents-army assign d12 aide-captain-shop-login      # an aide takes over the question
 ```
 
-In a message, each line that starts with `>` is a text of its sender, and each other line is one of the program. While a command runs, each session of this computer can see its arguments. So give a private text with `-` in the place of the argument, and write it to stdin. The help of each command names the arguments that take `-`.
+In a message, each line that starts with `>` is a text of its sender, and each other line is one of the program. While a command runs, each soldier of this computer can see its arguments. So give a private text with `-` in the place of the argument, and write it to stdin. The help of each command names the arguments that take `-`.
 
 The questions need `git`, which keeps the history of each item in the state folder.
 
-A captain or a lieutenant keeps the work of its scope in a task file, `tasks.yaml` in the state folder. You can edit the file by hand. [The contract of the tasks](./docs/specs/SPEC-tasks/interface-contract.md) states its fields. In a session of its owner, these commands read it, and everybody else names the owner with `--owner`:
+A captain or a lieutenant keeps the work of its scope in a task file, `tasks.yaml` in the state folder. You can edit the file by hand. [The contract of the tasks](./docs/specs/SPEC-tasks/interface-contract.md) states its fields. For its owner, these commands read it, and everybody else names the owner with `--owner`:
 
 ```bash
 target/debug/agents-army task list --owner captain-shop     # each domain, and the tasks by status
@@ -101,7 +101,7 @@ When something does not work, check the service. A damaged file of the state sto
 target/debug/agents-army doctor service # the unit, the sockets, the version, the files, and the notifications
 ```
 
-With no configuration, the only agent is `claude`. The table `agents.list` in `config.toml` names each agent that a session can use, with the command that starts it. The command can start any tool around the agent, such as a container:
+With no configuration, the only agent is `claude`. The table `agents.list` in `config.toml` names each agent that a soldier can use, with the command that starts it. The command can start any tool around the agent, such as a container:
 
 ```toml
 [[agents.list]]
@@ -115,9 +115,9 @@ profile = "codex"
 args = ["--model", "gpt-5"]
 ```
 
-The optional `args` are your arguments for the agent itself, also behind a tool that starts it. The words of `command` and `args` can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the session, the folder of its socket, its scratch folder, and the path of `agents-army`. Each other brace stays as it is.
+The optional `args` are your arguments for the agent itself, also behind a tool that starts it. The words of `command` and `args` can hold `{dir}`, `{socket_dir}`, `{scratch}`, and `{program}`: the folder of the soldier, the folder of its socket, its scratch folder, and the path of `agents-army`. Each other brace stays as it is.
 
-A session then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./docs/specs/SPEC-places/interface-contract.md) state the fields.
+A soldier then opens with `--agent codex-safe`. The profile holds the arguments of the agent, and the form of its events. A file `agents/<name>.toml` in the configuration folder adds a profile, and `terminals/<name>.toml` or `desktops/<name>.toml` adds a terminal or a desktop. Each one replaces a shipped file with the same name. [The contract of the agents](./docs/specs/SPEC-agents/interface-contract.md) and [the contract of the places](./docs/specs/SPEC-places/interface-contract.md) state the fields.
 
 The configuration is `$XDG_CONFIG_HOME/agents-army/config.toml`, and the program works without it. These commands show it:
 
@@ -137,11 +137,11 @@ agent = "codex-safe"
 watch = ["justfile", ".envrc"] # this list alone counts for the project
 ```
 
-Each session gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./docs/specs/SPEC-rules/interface-contract.md) states its form:
+Each soldier gets the rules of its rank as text. The shipped ones are in [`assets/rules/`](./assets/rules/). A file `rules/<name>.toml` in the configuration folder changes a rule, turns it off, or adds one, and [the contract of the rules](./docs/specs/SPEC-rules/interface-contract.md) states its form:
 
 ```bash
 target/debug/agents-army rules show captain # the rules of a rank, each with its source
-target/debug/agents-army whoami             # in a session: its name, rank, superior, scope, and order
+target/debug/agents-army whoami             # by a soldier: its name, rank, superior, scope, and order
 ```
 
 ### With Nix

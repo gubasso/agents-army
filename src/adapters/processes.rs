@@ -536,7 +536,7 @@ mod tests {
         started: 987,
     };
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn only_a_process_that_the_system_lost_or_replaced_ended() {
         for (state, threads, started, runs) in [
@@ -561,7 +561,7 @@ mod tests {
         assert!(!runs_in(proc.path(), OWN));
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_process_runs_where_the_look_at_it_fails() {
         // A text of another form.
@@ -581,7 +581,7 @@ mod tests {
         assert!(Processes::look_in(&none.path().join("none")).has_a_gap());
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_line_says_where_a_failed_look_cut_it() {
         let process = |pid, parent| Process {
@@ -607,7 +607,7 @@ mod tests {
         assert!(circle.cut.is_none());
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_process_with_no_readable_command_runs() {
         let proc = proc_with(&stat("S", 1, 987));
@@ -627,7 +627,7 @@ mod tests {
         has_no_command();
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[tokio::test]
     async fn an_ended_child_runs_no_more_before_its_parent_takes_it() {
         let mut child = std::process::Command::new("sleep")

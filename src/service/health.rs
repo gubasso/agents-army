@@ -12,7 +12,7 @@ use super::messages::WITHOUT_A_NUMBER;
 use super::numbers::Numbers;
 use super::open::{REMEMBERED, Remembered};
 use super::records::counter;
-use super::sessions::{FOLDER as SESSIONS, failed};
+use super::soldiers::{FOLDER as SOLDIERS, failed};
 use super::{Service, failures, owners_by_hand, runs_by_hand, seen, tasks, waits};
 use crate::adapters::folders::{Folders, SCRATCH};
 use crate::adapters::history::History as Versions;
@@ -22,7 +22,7 @@ use crate::domain::id::number_in_the_record;
 use crate::domain::message::Message;
 use crate::domain::owner_by_hand::Owner;
 use crate::domain::question::Question;
-use crate::domain::session::Session;
+use crate::domain::soldier::Soldier;
 use crate::domain::task::history::History;
 use crate::domain::task::read::read;
 use crate::domain::task::restart::Moments;
@@ -30,9 +30,9 @@ use crate::protocol::{Answer, Damaged, Health, Reply, StateFiles, Unknown};
 
 /// What only the running service can tell.
 pub fn tell(service: &Service) -> Answer {
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed("The service was not checked.", &error))?;
-    let closed = sessions.iter().filter(|one| !service.sessions.is_open(one));
+    let soldiers = service.soldiers.all();
+    let soldiers = soldiers.map_err(|error| failed("The service was not checked.", &error))?;
+    let closed = soldiers.iter().filter(|one| !service.soldiers.is_open(one));
     Ok(Reply::Health(Health {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         closed: closed.map(|one| one.name.to_string()).collect(),
@@ -86,7 +86,7 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     for folder in ["messages", "questions", waits::FOLDER] {
         look.last_number(&counter(folder));
     }
-    look.sessions();
+    look.soldiers();
     let _ = look.names(Path::new(SCRATCH));
     look.items().await;
     look.found
@@ -182,21 +182,21 @@ impl Look<'_> {
         }
     }
 
-    fn sessions(&mut self) {
-        for id in self.names(Path::new(SESSIONS)) {
-            let folder = Path::new(SESSIONS).join(id);
+    fn soldiers(&mut self) {
+        for id in self.names(Path::new(SOLDIERS)) {
+            let folder = Path::new(SOLDIERS).join(id);
             if !self.root.join(&folder).is_dir() {
                 let place = self.root.join(&folder);
                 self.report(&place, None);
                 continue;
             }
-            let session = self.value::<Session>(&folder.join("session.json"));
+            let soldier = self.value::<Soldier>(&folder.join("soldier.json"));
             let known = self.found.damaged.len();
             let history = self.value::<History>(&folder.join(tasks::HISTORY));
             let is_right = self.found.damaged.len() == known;
             let _ = self.value::<Moments>(&folder.join(tasks::MOMENTS));
             let history = is_right.then(|| history.unwrap_or_default());
-            let owner = session.map(|session| session.name.to_string());
+            let owner = soldier.map(|soldier| soldier.name.to_string());
             self.tasks(&folder.join(tasks::TASKS), history.as_ref(), owner);
         }
     }

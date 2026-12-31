@@ -32,13 +32,13 @@ pub fn play(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
         }
         Role::Command => command(root, name, argv),
         Role::Editor => editor(root, name, argv),
-        Role::Terminal if argv.get(1).is_some_and(|word| word == "window") => {
-            window(root, name, argv)
+        Role::Terminal if argv.get(1).is_some_and(|word| word == "session") => {
+            session(root, name, argv)
         }
         Role::Desktop | Role::Systemctl | Role::Terminal => call(root, role, name, argv),
         Role::SystemdRun => unit::systemd_run(root, name, argv),
         // The program of a terminal plays it.
-        Role::Window => window(root, name, argv),
+        Role::Session => session(root, name, argv),
         Role::Interpreter => {
             let no_script = || io::Error::other(format!("{name}: no script"));
             let script = fs::read_to_string(argv.get(1).ok_or_else(no_script)?)?;
@@ -56,10 +56,10 @@ pub fn call(root: &Path, role: Role, name: &str, argv: &[String]) -> io::Result<
         io::stdin().read_to_string(&mut stdin)?;
     }
     let opens = role == Role::Terminal && argv.get(1).is_some_and(|word| word == "open");
-    if opens && root.join("windows-are-programs").exists() {
+    if opens && root.join("sessions-are-programs").exists() {
         let input: Value = serde_json::from_str(&stdin)?;
-        if input["window"].is_null() {
-            start_a_window(name)?;
+        if input["session"].is_null() {
+            start_a_session(name)?;
         }
     }
     sender.send(&ToWorld::Call { stdin })?;
@@ -73,11 +73,11 @@ pub fn call(root: &Path, role: Role, name: &str, argv: &[String]) -> io::Result<
     }
 }
 
-/// Start the program of a new window, in the background.
-fn start_a_window(name: &str) -> io::Result<()> {
+/// Start the program of a new session, in the background.
+fn start_a_session(name: &str) -> io::Result<()> {
     Command::new(std::env::current_exe()?)
         .arg0(name)
-        .args(["window", &std::process::id().to_string()])
+        .args(["session", &std::process::id().to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -86,10 +86,10 @@ fn start_a_window(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The program of one window. Each program in its tabs is a child of it, and it
+/// The program of one session. Each program in its tabs is a child of it, and it
 /// ends with the last one.
-fn window(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
-    let (sender, mut receiver, _) = link::connect(root, Role::Window, name, argv)?;
+fn session(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
+    let (sender, mut receiver, _) = link::connect(root, Role::Session, name, argv)?;
     let mut waits = false;
     follow(&sender, &mut receiver, |order| match order {
         Order::Start {
@@ -113,14 +113,14 @@ fn window(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
                     while rustix::process::wait(WaitOptions::empty()).is_ok() {}
                     #[expect(
                         clippy::exit,
-                        reason = "the window ends with its last program, while the main thread still waits for orders"
+                        reason = "the session ends with its last program, while the main thread still waits for orders"
                     )]
                     std::process::exit(0);
                 });
             }
             Ok(json!(child.id()))
         }
-        other => Err(io::Error::other(format!("a window cannot do {other:?}"))),
+        other => Err(io::Error::other(format!("a session cannot do {other:?}"))),
     })
 }
 

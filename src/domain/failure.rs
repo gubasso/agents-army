@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::session::SessionId;
+use super::soldier::SoldierId;
 use super::text::{in_a_shell, visible};
 
 /// The start of each command that the settings of an agent run.
@@ -156,10 +156,10 @@ pub struct Failed {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
-    /// The commands that the settings of the agent of a session run.
-    OfASession(SessionId),
-    /// The same commands of all agents that are no session.
-    OfNoSession,
+    /// The commands that the settings of the agent of a soldier run.
+    OfASoldier(SoldierId),
+    /// The same commands of all agents that are no soldier.
+    OfNoSoldier,
     /// A command of the user with this error.
     Same { command: String, error: String },
 }
@@ -188,7 +188,7 @@ pub struct New {
 /// number yet.
 pub fn add(waiting: &mut Vec<Failed>, mut new: Vec<New>) {
     new.sort_by(|one, other| one.failure.at.cmp(&other.failure.at));
-    // A session can give thousands of lines at one time.
+    // A soldier can give thousands of lines at one time.
     let places = waiting.iter().enumerate();
     let mut places: BTreeMap<Group, usize> = places
         .map(|(place, one)| (one.group.clone(), place))
@@ -232,7 +232,7 @@ impl Failed {
     }
 }
 
-/// The complete lines of a file that a session wrote, and whether something is
+/// The complete lines of a file that a soldier wrote, and whether something is
 /// missing. `start` holds one byte more than `limit` where the file is larger.
 pub fn lines_up_to(start: &[u8], limit: usize) -> (Vec<String>, bool) {
     let is_cut = start.len() > limit;
@@ -349,14 +349,14 @@ mod tests {
         }
     }
 
-    fn of_a_session(id: &str) -> Group {
-        Group::OfASession(SessionId(id.to_owned()))
+    fn of_a_soldier(id: &str) -> Group {
+        Group::OfASoldier(SoldierId(id.to_owned()))
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
     fn each_group_has_one_item_with_its_first_and_its_last_failure() {
-        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let (one, two) = (of_a_soldier("1"), of_a_soldier("2"));
         let same = |error: &str| Group::Same {
             command: "agents-army focus two".to_owned(),
             error: error.to_owned(),
@@ -366,14 +366,14 @@ mod tests {
             new(&one, "2", "a"),
             new(&two, "3", "a"),
             new(&one, "4", "b"),
-            new(&Group::OfNoSession, "5", "c"),
+            new(&Group::OfNoSoldier, "5", "c"),
             new(&same("x"), "5", "x"),
             new(&same("y"), "5", "y"),
         ];
         add(&mut all, first);
         assert_eq!(all.len(), 5);
         let more = vec![
-            new(&Group::OfNoSession, "6", "d"),
+            new(&Group::OfNoSoldier, "6", "d"),
             new(&one, "6", "c"),
             // It is as late as the last one, and came after it.
             new(&one, "6", "d"),
@@ -398,7 +398,7 @@ mod tests {
         let wanted = wanted.map(|(count, ends)| (count, ends.to_owned()));
         assert_eq!(shown, wanted);
         assert!(all.iter().all(|one| !one.misses_some));
-        // The user ended the item of the first session.
+        // The user ended the item of the first soldier.
         all.remove(0);
         add(&mut all, vec![new(&one, "9", "a")]);
         assert_eq!(short(&all[4]), (1, "9 caller-9 a, 9 caller-9 a".to_owned()));
@@ -407,7 +407,7 @@ mod tests {
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
     fn the_earliest_failure_of_a_look_makes_the_first_item() {
-        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let (one, two) = (of_a_soldier("1"), of_a_soldier("2"));
         let mut all = Vec::new();
         add(&mut all, vec![new(&one, "4", "a"), new(&two, "3", "b")]);
         let groups: Vec<_> = all.iter().map(|own| &own.group).collect();
@@ -426,7 +426,7 @@ mod tests {
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
     fn a_gap_adds_no_failure_to_an_item() {
-        let (one, two) = (of_a_session("1"), of_a_session("2"));
+        let (one, two) = (of_a_soldier("1"), of_a_soldier("2"));
         let gap = |group: &Group| New {
             is_a_gap: true,
             ..new(group, "9", "too large")

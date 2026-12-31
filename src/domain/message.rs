@@ -114,7 +114,7 @@ pub enum NoMessage {
     Nul,
     #[error("the first line starts with no word of the table")]
     NoStatus,
-    #[error("only the direct superior of a session and the user give it an order")]
+    #[error("only the direct superior of a soldier and the user give it an order")]
     NoSuperior,
 }
 
@@ -143,9 +143,9 @@ pub fn text_of(text: &str, sender: &PartyId, is_the_superior: bool) -> Result<St
 pub enum Reader<'a> {
     /// The one who got it, and whether the sender is the direct superior now.
     Receiver { is_the_superior: bool },
-    /// The user reads a message to this session.
+    /// The user reads a message to this soldier.
     User { to: &'a str },
-    /// Another session, or one that nobody knows, reads a message to this one.
+    /// Another soldier, or one that nobody knows, reads a message to this one.
     Another { to: &'a str },
 }
 
@@ -303,11 +303,11 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::session::SessionId;
+    use crate::domain::soldier::SoldierId;
 
     fn captain() -> Party {
         Party {
-            id: PartyId::Session(SessionId("1".to_owned())),
+            id: PartyId::Soldier(SoldierId("1".to_owned())),
             name: "captain-shop".to_owned(),
             rank: Some(Rank::Captain),
         }
@@ -326,7 +326,7 @@ mod tests {
         }
     }
 
-    // VERIFIES chain:caller-is-session-or-user
+    // VERIFIES chain:caller-is-soldier-or-user
     #[test]
     fn a_message_of_nobody_says_that_its_sender_is_not_certain() {
         // The user possibly sent it, and they need no word of the table.
@@ -348,7 +348,7 @@ mod tests {
 
     // VERIFIES messages:message-starts-with-its-state
     #[test]
-    fn a_session_starts_with_a_word_of_the_table() {
+    fn a_soldier_starts_with_a_word_of_the_table() {
         let check = |text: &str| text_of(text, &captain().id, true);
         for status in Status::ALL {
             let text = format!("{}: it works", status.name());

@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-The user forgets to install the settings of an agent. Its session then sends no event at all, and the service must find out that the first turn is over.
+The user forgets to install the settings of an agent. Its soldier then sends no event at all, and the service must find out that the first turn is over.
 
 ## Considered Options
 
@@ -14,7 +14,7 @@ The user forgets to install the settings of an agent. Its session then sends no 
 
 Chosen option: read the files of the conversation — the agent writes them with and without its settings.
 
-The first message names the scratch folder of the session, so the program finds the file without an id. Where the profile tells the author of an entry, the next text of the user ends the turn. Otherwise the turn is over when the agent answered and the file stayed as it is for 20 seconds. This second way counts only for an agent that reports the start of a conversation or of a turn.
+The first message names the scratch folder of the soldier, so the program finds the file without an id. Where the profile tells the author of an entry, the next text of the user ends the turn. Otherwise the turn is over when the agent answered and the file stayed as it is for 20 seconds. This second way counts only for an agent that reports the start of a conversation or of a turn.
 
 Enforced by `agents:missing-events-are-found`.
 

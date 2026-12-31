@@ -38,7 +38,7 @@ pub fn accept(agent: &Agent, mark: &str) {
 
 /// The idle agent of the next generation.
 #[track_caller]
-pub fn next_of(world: &World, session: &str, old: &Agent) -> Agent {
+pub fn next_of(world: &World, soldier: &str, old: &Agent) -> Agent {
     let agent = wait_for("next generation", || {
         if old.runs() {
             return None;
@@ -46,31 +46,31 @@ pub fn next_of(world: &World, session: &str, old: &Agent) -> Agent {
         world
             .agents()
             .into_iter()
-            .find(|agent| agent.session() == Some(session) && agent.pid() != old.pid())
+            .find(|agent| agent.soldier() == Some(soldier) && agent.pid() != old.pid())
     });
     let _ = agent.wait_until_idle();
     agent
 }
 
 #[track_caller]
-fn generation(world: &World, session: &str) -> u64 {
-    world.session(session)["generation"].as_u64().unwrap()
+fn generation(world: &World, soldier: &str) -> u64 {
+    world.soldier(soldier)["generation"].as_u64().unwrap()
 }
 
 #[track_caller]
-fn wait_for_generation(world: &World, session: &str, number: u64) {
+fn wait_for_generation(world: &World, soldier: &str, number: u64) {
     wait_for("number of the generation", || {
-        (generation(world, session) == number).then_some(())
+        (generation(world, soldier) == number).then_some(())
     });
 }
 
 /// The same process and the same conversation go on.
 #[track_caller]
-fn goes_on(world: &World, session: &str, agent: &Agent, conversation: &str) {
+fn goes_on(world: &World, soldier: &str, agent: &Agent, conversation: &str) {
     assert!(agent.runs());
-    assert_eq!(world.agent(session).pid(), agent.pid());
+    assert_eq!(world.agent(soldier).pid(), agent.pid());
     assert_eq!(agent.conversation(), conversation);
-    assert_eq!(generation(world, session), 1);
+    assert_eq!(generation(world, soldier), 1);
 }
 
 /// Open a worker whose agent does not tell when it is idle.
@@ -94,15 +94,15 @@ fn knows(agent: &Agent, text: &str) -> bool {
         .any(|entry| entry.text.contains(text))
 }
 
-fn stuck_items(world: &World, session: &str) -> Vec<Value> {
+fn stuck_items(world: &World, soldier: &str) -> Vec<Value> {
     let mut items = world.pending();
-    items.retain(|item| item["kind"] == "stuck" && item["session"] == session);
+    items.retain(|item| item["kind"] == "stuck" && item["soldier"] == soldier);
     items
 }
 
-// VERIFIES refresh:session-or-user-decides
+// VERIFIES refresh:soldier-or-user-decides
 #[test]
-fn session_or_user_decides() {
+fn soldier_or_user_decides() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -111,11 +111,11 @@ fn session_or_user_decides() {
     let other = world.open_under(&captain, "worker-cart", "worker", &shop.dir);
     worker.start_turn("Look for the cause.");
     let (conversation, known) = (worker.conversation(), worker.messages().len());
-    for session in [&captain, &general, &other] {
-        let _ = session.run(&["refresh", "worker-login"]).refused();
+    for soldier in [&captain, &general, &other] {
+        let _ = soldier.run(&["refresh", "worker-login"]).refused();
     }
     goes_on(&world, "worker-login", &worker, &conversation);
-    assert_eq!(world.session("worker-login")["state"], "working");
+    assert_eq!(world.soldier("worker-login")["state"], "working");
     assert_eq!(worker.messages().len(), known);
 
     // A superior proposes it in a message.
@@ -123,7 +123,7 @@ fn session_or_user_decides() {
     let _ = captain.run(&["message", "worker-login", text]).ok();
     let _ = worker.wait_for_message("a refresh fits here.");
 
-    // The user asks, and the session decides on the point.
+    // The user asks, and the soldier decides on the point.
     let _ = world.user(&["refresh", "worker-login"]).ok();
     accept(&worker, "The cause is the cache.");
     worker.end_turn();
@@ -140,7 +140,7 @@ fn session_or_user_decides() {
     assert!(world.pending().is_empty());
 }
 
-// VERIFIES refresh:session-or-user-decides
+// VERIFIES refresh:soldier-or-user-decides
 #[test]
 fn an_accepted_refresh_takes_no_second_request() {
     let world = World::new();
@@ -154,7 +154,7 @@ fn an_accepted_refresh_takes_no_second_request() {
         let _ = world.user(&words).ok();
         let _ = worker.wait_for_message(next);
     }
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     worker.long_turns(true);
     accept(&worker, "The cause is the cache.");
     let known = worker.messages().len();
@@ -165,17 +165,17 @@ fn an_accepted_refresh_takes_no_second_request() {
     worker.long_turns(false);
     worker.end_turn();
     let next = next_of(&world, "worker-login", &worker);
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
 
     // Now the refresh is over, so the user can ask again.
     let _ = ask().ok();
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     next.kill();
-    world.wait_for_session("worker-login", "state", "ended");
+    world.wait_for_soldier("worker-login", "state", "ended");
     let _ = ask().refused().error_says("agents-army resume");
 }
 
-// VERIFIES refresh:session-or-user-decides
+// VERIFIES refresh:soldier-or-user-decides
 #[test]
 fn a_second_request_keeps_the_count_of_the_failures() {
     let world = World::new();
@@ -188,12 +188,12 @@ fn a_second_request_keeps_the_count_of_the_failures() {
         let words = ["refresh", "worker-login", "--next", &next];
         let _ = world.user(&words).ok();
         let _ = worker.wait_for_message(&next);
-        world.wait_for_session("worker-login", "state", "idle");
+        world.wait_for_soldier("worker-login", "state", "idle");
         assert!(stuck_items(&world, "worker-login").is_empty());
         worker.start_turn("Go on in a fresh context.");
         let _ = worker.run(&["refresh"]).refused().says("## Goal");
         worker.end_turn();
-        world.wait_for_session("worker-login", "state", "idle");
+        world.wait_for_soldier("worker-login", "state", "idle");
     }
     let _ = world.wait_for_item("stuck", Some("worker-login"));
 }
@@ -214,15 +214,15 @@ fn work_is_never_cut() {
     });
     assert!(request.contains("refresh"), "{request}");
     goes_on(&world, "worker-login", &worker, &conversation);
-    assert_eq!(world.session("worker-login")["state"], "working");
+    assert_eq!(world.soldier("worker-login")["state"], "working");
 
     // It finds the cause first, in this turn and in one more.
     worker.end_turn();
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     worker.start_turn("Go on.");
-    world.wait_for_session("worker-login", "state", "working");
+    world.wait_for_soldier("worker-login", "state", "working");
     worker.end_turn();
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     never_within(Duration::from_secs(1), "end of the conversation", || {
         (!worker.runs()).then_some(())
     });
@@ -256,7 +256,7 @@ fn request_shows_the_next_scope() {
         let request = worker.wait_for_message(scope);
         assert!(request.contains("refresh"), "{request}");
         assert!(request.contains("## Next steps"), "{request}");
-        world.wait_for_session("worker-login", "state", "idle");
+        world.wait_for_soldier("worker-login", "state", "idle");
     }
     // This request names no other scope.
     ask("The window.");
@@ -266,7 +266,7 @@ fn request_shows_the_next_scope() {
     });
     assert_eq!(with("The door.").len(), 1);
     assert_eq!(with("The window.").len(), 1);
-    assert_eq!(world.session("worker-login")["scope"], Value::Null);
+    assert_eq!(world.soldier("worker-login")["scope"], Value::Null);
 }
 
 // VERIFIES refresh:size-gives-one-notice
@@ -279,16 +279,16 @@ fn size_gives_one_notice() {
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     let count = || [&general, &captain, &worker].map(|agent| agent.messages().len());
-    let turn = |agent: &Agent, session: &str, tokens: u64| {
+    let turn = |agent: &Agent, soldier: &str, tokens: u64| {
         agent.start_turn("Go on.");
         agent.set_context_tokens(tokens);
         agent.end_turn();
-        world.wait_for_session(session, "state", "idle");
+        world.wait_for_soldier(soldier, "state", "idle");
     };
     let of_captain = |tokens| {
         turn(&captain, "captain-shop", tokens);
         wait_for("size in the list", || {
-            (world.session("captain-shop")["context_tokens"] == tokens).then_some(())
+            (world.soldier("captain-shop")["context_tokens"] == tokens).then_some(())
         });
     };
 
@@ -320,7 +320,7 @@ fn size_gives_one_notice() {
         "open", "worker", &dir, "--new", "--name", "silent", "--agent", "robin",
     ];
     let _ = world.user(&words).ok();
-    world.wait_for_session("silent", "state", "idle");
+    world.wait_for_soldier("silent", "state", "idle");
     let silent = world.agent("silent");
     let known = silent.messages().len();
     turn(&silent, "silent", 5000);
@@ -377,14 +377,14 @@ fn refresh_needs_a_passed_handoff() {
     };
     hand_off(&worker, &no_steps);
     let _ = refused(&["## Next steps"]).never_says("## Goal");
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     // These checks count for nothing.
     for _ in 0..3 {
         let _ = worker.run(&["handoff", "check"]).refused();
     }
     write(&two_gaps);
     let _ = refused(&["## Goal", "## Next steps"]);
-    world.wait_for_session("worker-login", "state", "idle");
+    world.wait_for_soldier("worker-login", "state", "idle");
     assert!(stuck_items(&world, "worker-login").is_empty());
 
     // The third failure in a row calls the user.
@@ -407,7 +407,7 @@ fn refresh_needs_a_passed_handoff() {
 /// The program refuses the refresh after a passed handoff, and names the
 /// settings. The same conversation goes on.
 #[track_caller]
-fn refuses_the_refresh(world: &World, session: &str, agent: &Agent) {
+fn refuses_the_refresh(world: &World, soldier: &str, agent: &Agent) {
     let conversation = agent.conversation();
     agent.start_turn("Go on in a fresh context.");
     hand_off(agent, &story("The cause is the cache."));
@@ -420,7 +420,7 @@ fn refuses_the_refresh(world: &World, session: &str, agent: &Agent) {
     never_within(Duration::from_secs(1), "end of the conversation", || {
         (!agent.runs()).then_some(())
     });
-    goes_on(world, session, agent, &conversation);
+    goes_on(world, soldier, agent, &conversation);
 }
 
 // VERIFIES refresh:refresh-needs-the-end-of-a-turn
@@ -431,7 +431,7 @@ fn an_event_of_an_earlier_process_ends_no_turn() {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let earlier = open_silent(&world, &captain, "worker-robin", "robin", &shop.dir);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     std::fs::remove_file(world.path("~/.robin/hooks.json")).unwrap();
     let _ = world.user(&["restart", "worker-robin"]).refused();
     let robin = world.agent("worker-robin");
@@ -495,17 +495,17 @@ fn next_generation_takes_over() {
     fs::write(Path::new(&scratch).join("notes"), "The notes.").unwrap();
     captain.start_turn("The word is heron.");
     captain.end_turn();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
 
     let seat = || {
-        let session = world.session("captain-shop");
+        let soldier = world.soldier("captain-shop");
         let mut items = world.pending();
-        items.retain(|item| item["session"] == "captain-shop");
+        items.retain(|item| item["soldier"] == "captain-shop");
         (
             ["name", "rank", "superior", "agent", "dir", "scope"]
-                .map(|field| session[field].clone()),
+                .map(|field| soldier[field].clone()),
             items,
-            world.terminal.tab_of("captain-shop").window,
+            world.terminal.tab_of("captain-shop").session,
             world.terminal.titles_beside("captain-shop"),
         )
     };
@@ -520,12 +520,12 @@ fn next_generation_takes_over() {
     assert_eq!(generation(&world, "captain-shop"), 1);
     captain.end_turn();
     let next = next_of(&world, "captain-shop", &captain);
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     wait_for_generation(&world, "captain-shop", 2);
     assert_ne!(next.conversation(), captain.conversation());
     assert_eq!(seat(), before);
     for name in workers {
-        assert_eq!(world.session(name)["superior"], "captain-shop");
+        assert_eq!(world.soldier(name)["superior"], "captain-shop");
         assert!(world.agent(name).runs());
     }
     let list = next.run(&["task", "list", "--json"]).ok().json();
@@ -634,7 +634,7 @@ fn superior_sees_the_generation() {
         worker.end_turn();
         worker = next_of(&world, "worker-login", &worker);
         wait_for_generation(&world, "worker-login", number);
-        world.wait_for_session("worker-login", "state", "idle");
+        world.wait_for_soldier("worker-login", "state", "idle");
         never_within(
             Duration::from_secs(1),
             "a message about the refresh",
@@ -664,7 +664,7 @@ fn a_sent_text_makes_the_story_old() {
     captain.end_turn();
     let _ = world.wait_for_item("stuck", Some("captain-shop"));
 
-    // The session answers first, and then it writes the story again.
+    // The soldier answers first, and then it writes the story again.
     captain.long_turns(true);
     tab.main().keys("\r");
     let _ = captain.wait_until(Doing::Working);
@@ -762,7 +762,7 @@ fn a_refresh_waits_for_a_correct_entry() {
     ];
     let _ = world.user(&words).ok();
     let captain = world.agent("captain-shop");
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let conversation = captain.conversation();
     accept(&captain, "The form is ready.");
     set(&[]);
@@ -822,13 +822,13 @@ fn compaction_gives_the_story_back() {
     let _ = captain.run(&["task", "start", "add-login"]).ok();
     let task = captain.run(&["task", "show", "add-login", "--json"]).ok();
     let task = task.json();
-    let name = task["task"]["session"].as_str().unwrap().to_owned();
-    world.wait_for_session(&name, "state", "idle");
+    let name = task["task"]["soldier"].as_str().unwrap().to_owned();
+    world.wait_for_soldier(&name, "state", "idle");
     let first = world.agent(&name);
     accept(&first, "The cause is the cache.");
     first.end_turn();
     let worker = next_of(&world, &name, &first);
-    world.wait_for_session(&name, "state", "idle");
+    world.wait_for_soldier(&name, "state", "idle");
 
     worker.compact();
     worker.start_turn("Go on.");
@@ -837,7 +837,7 @@ fn compaction_gives_the_story_back() {
         .iter()
         .find(|entry| entry.text.contains("The cause is the cache."));
     let text = &text.expect("no story after the compaction").text;
-    // The name of the session holds its rank and its task.
+    // The name of the soldier holds its rank and its task.
     let names_all = |text: &str| {
         let rest = text.replace(&name, "");
         for part in ["worker", "captain-shop", "add-login"] {
@@ -889,7 +889,7 @@ fn words_after_the_handoff_come_back_too() {
     accept(&captain, "The form is ready.");
     captain.end_turn();
     let next = next_of(&world, "captain-shop", &captain);
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     next.start_turn("use the blue design");
     next.end_turn();
     let text = text_after_the_compaction(&next, "The form is ready.");
@@ -907,7 +907,7 @@ fn rules_from_a_hook_are_read_again() {
     accept(&first, "The cause is the cache.");
     first.end_turn();
     let worker = next_of(&world, "worker-robin", &first);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let request = "agents-army whoami --rules";
     let text = text_after_the_compaction(&worker, request);
     let start = text.lines().find(|line| !line.trim().is_empty());
@@ -929,12 +929,12 @@ fn a_missing_part_comes_before_the_request() {
     accept(&first, "The cause is the cache.");
     first.end_turn();
     let worker = next_of(&world, "worker-robin", &first);
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
 
     let long = "Look at each door. ".repeat(3_000);
     worker.start_turn(&long);
     worker.end_turn();
-    world.wait_for_session("worker-robin", "state", "idle");
+    world.wait_for_soldier("worker-robin", "state", "idle");
     let text = text_after_the_compaction(&worker, "agents-army whoami --rules");
     let lines: Vec<&str> = text
         .lines()
@@ -976,7 +976,7 @@ fn earlier_generations_stay() {
         let entries = list["handoffs"].as_array().unwrap().iter();
         let mut entries: Vec<(u64, String)> = entries
             .map(|entry| {
-                assert_eq!(entry["session"], "captain-shop");
+                assert_eq!(entry["soldier"], "captain-shop");
                 assert_eq!(entry["state"], "closed", "{entry}");
                 let id = entry["id"].as_str().unwrap().to_owned();
                 (entry["generation"].as_u64().unwrap(), id)
@@ -998,7 +998,7 @@ fn earlier_generations_stay() {
         let _ = captain.run(&["refresh"]).ok();
         captain.end_turn();
         captain = next_of(&world, "captain-shop", &captain);
-        world.wait_for_session("captain-shop", "state", "idle");
+        world.wait_for_soldier("captain-shop", "state", "idle");
         wait_for_generation(&world, "captain-shop", part);
     }
 

@@ -5,7 +5,7 @@ use serde_json::Error;
 use serde_json::error::Category;
 
 /// The fields of the actions of a terminal and a desktop.
-const FIELDS: [&str; 19] = [
+const FIELDS: [&str; 21] = [
     "command",
     "commands",
     "complete",
@@ -19,6 +19,8 @@ const FIELDS: [&str; 19] = [
     "processes",
     "schema_version",
     "session",
+    "sessions",
+    "soldier",
     "tab",
     "tabs",
     "text",
@@ -70,24 +72,24 @@ fn last_field(text: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::terminal::Windows;
+    use crate::adapters::terminal::Sessions;
 
     // VERIFIES places:any-terminal-works
     #[test]
     fn a_cause_names_the_field_and_quotes_nothing() {
-        let window = |rest: &str| format!("{{\"windows\":[\n{{\"window\":\"w\",{rest}}}]}}");
+        let session = |rest: &str| format!("{{\"sessions\":[\n{{\"session\":\"s\",{rest}}}]}}");
         for (text, cause) in [
             (
-                window("\"desktop_window\":null"),
-                "the field `tabs` is missing at line 2, column 36",
+                session("\"desktop_window\":null"),
+                "the field `tabs` is missing at line 2, column 37",
             ),
             (
-                window("\"desktop_window\":null,\"tabs\":\"a secret\""),
-                "the field `tabs` has a wrong value at line 2, column 53",
+                session("\"desktop_window\":null,\"tabs\":\"a secret\""),
+                "the field `tabs` has a wrong value at line 2, column 54",
             ),
             (
-                "{\"windows\":[],\"complete\" : \"a secret\"}".to_owned(),
-                "the field `complete` has a wrong value at line 1, column 37",
+                "{\"sessions\":[],\"complete\" : \"a secret\"}".to_owned(),
+                "the field `complete` has a wrong value at line 1, column 38",
             ),
             // The name of a field in a value is no field.
             (
@@ -99,7 +101,7 @@ mod tests {
                 "it is no JSON object at line 1, column 1",
             ),
         ] {
-            let error = serde_json::from_str::<Windows>(&text).unwrap_err();
+            let error = serde_json::from_str::<Sessions>(&text).unwrap_err();
             assert_eq!(mistake(text.as_bytes(), &error), cause, "{text}");
         }
     }

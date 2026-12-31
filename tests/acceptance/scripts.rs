@@ -114,10 +114,10 @@ fn wait_for_the_prompt(world: &World, terminal: &Pty, text: &str) {
     });
 }
 
-/// The id of the item of a script of this session.
+/// The id of the item of a script of this soldier.
 #[track_caller]
-fn item_of(world: &World, session: &str) -> String {
-    let item = world.wait_for_item("script", Some(session));
+fn item_of(world: &World, soldier: &str) -> String {
+    let item = world.wait_for_item("script", Some(soldier));
     item["id"].as_str().unwrap().to_owned()
 }
 
@@ -155,7 +155,7 @@ fn runs_exactly_as_checked() {
     let message = worker.wait_for_message("integrity/changed");
     assert!(message.contains("push-login"), "{message}");
 
-    // The session sends another version while the user reads this one.
+    // The soldier sends another version while the user reads this one.
     let _ = send(&worker, "read-first", &[], &steps(&[&["push", "docs"]])).ok();
     let terminal = world.in_terminal(&["agents-army", "run", "read-first"]);
     terminal.shows("[y/N]");
@@ -408,7 +408,7 @@ fn script_is_shown_before_the_start() {
     assert_eq!(copy, fs::read(&count).unwrap());
 
     let list = world.user(&["run", "--list"]).ok().stdout;
-    // `push` is a word of its script too, so the names carry their sessions.
+    // `push` is a word of its script too, so the names carry their soldiers.
     let names = [
         "worker-shop/push",
         "worker-shop/deploy",
@@ -486,9 +486,9 @@ fn a_slug_names_one_script(world: &World, worker: &Agent, other: &Agent) {
     assert_eq!(sent.argv()[1..], ["swan"]);
     assert_eq!(state(world, "worker-login/same"), "ok");
     assert_eq!(state(world, "worker-shop/same"), "waiting");
-    // The slug of a session is its own one.
+    // The slug of a soldier is its own one.
     let own = worker.run(&["script", "show", "same", "--json"]).ok();
-    assert_eq!(own.json()["session"], "worker-shop");
+    assert_eq!(own.json()["soldier"], "worker-shop");
 
     let long = "a".repeat(65);
     for slug in ["Same", "the_same", "the same", "sämtlich", "a.b", "", &long] {
@@ -725,7 +725,7 @@ fn a_long_change_is_cut(world: &World, login: &Path, worker: &Agent) {
     assert!(counts, "no count of the rest in {list}");
 }
 
-/// Send a script with one `deploy` from another folder than the one of the session.
+/// Send a script with one `deploy` from another folder than the one of the soldier.
 #[track_caller]
 fn deploy_from(worker: &Agent, slug: &str, dir: &Path) {
     let file = dir.join("deploy.yaml");
@@ -870,7 +870,7 @@ fn what_a_failed_service_left_behind_ends_first() {
     // No supervisor ends the processes of this service.
     let service = run_it();
     let (_shop, worker) = shop(&world);
-    // The script and a command of the session both run on without a terminal. The
+    // The script and a command of the soldier both run on without a terminal. The
     // path of the file belongs to this test alone.
     let [left, own] = ["left", "own"].map(|name| {
         world.write(&format!("~/{name}"), "");
@@ -893,14 +893,14 @@ fn what_a_failed_service_left_behind_ends_first() {
         (state(&world, "copy-it") != "running").then_some(())
     });
     let still = running_with(&left);
-    let of_the_session = running_with(&own);
+    let of_the_soldier = running_with(&own);
     for process in processes() {
         let last = process.argv.last();
         if last.is_some_and(|last| *last == left || *last == own) {
             signal(process.pid, Signal::KILL);
         }
     }
-    assert_eq!((still, of_the_session), (0, 1));
+    assert_eq!((still, of_the_soldier), (0, 1));
     assert_eq!(state(&world, "copy-it"), "interrupted");
     let _ = worker.wait_for_message("copy-it");
     drop((view, service));
@@ -1074,9 +1074,9 @@ fn time_limit_ends_a_script() {
     let _ = send(&worker, "zero", &zero, &text).ends_with(2);
 }
 
-// VERIFIES scripts:result-reaches-its-session-once
+// VERIFIES scripts:result-reaches-its-soldier-once
 #[test]
-fn result_reaches_its_session_once() {
+fn result_reaches_its_soldier_once() {
     let world = World::new();
     world.install_command("push");
     let (_shop, worker) = shop(&world);
@@ -1121,12 +1121,12 @@ fn result_reaches_its_session_once() {
     let count = whole.stdout.matches(line.trim_end()).count();
     assert_eq!(count, 1000);
 
-    // The session is away at the end of the script.
+    // The soldier is away at the end of the script.
     worker.send_script("push-cart", &["push", "cart"]);
     let view = world.command(&["run", "push-cart", "--yes"]).start();
     let push = world.running_command("push");
     worker.kill();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     push.end(0);
     let _ = view.wait().ok();
     let _ = world.user(&["resume", "worker-shop"]).ok();
@@ -1134,9 +1134,9 @@ fn result_reaches_its_session_once() {
     let message = back.wait_for_message("push-cart");
     assert!(message.contains("ok"), "{message}");
 
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     let _ = world.user(&["restart", "worker-shop"]).ok();
-    world.wait_for_session("worker-shop", "state", "idle");
+    world.wait_for_soldier("worker-shop", "state", "idle");
     let again = world.agent("worker-shop");
     again.start_turn("Go on.");
     again.end_turn();
@@ -1299,7 +1299,7 @@ fn withdrawn_script_is_skipped() {
 
 // VERIFIES scripts:withdrawn-script-is-skipped
 #[test]
-fn a_script_of_another_session_stays() {
+fn a_script_of_another_soldier_stays() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);
     let (shop, worker) = shop(&world);

@@ -35,12 +35,12 @@ pub enum Way {
     Plugin,
     /// Only through the plugin of [`Way::Plugin`]. No event carries a message.
     OnlyPlugin,
-    /// Never by itself. The session reads each message with
+    /// Never by itself. The soldier reads each message with
     /// `agents-army message show`.
     OnlyShow,
 }
 
-/// The arguments that start a session, and the ones that continue it.
+/// The arguments that start a soldier, and the ones that continue it.
 const START: &str = "start = [\"--name={name}\", \"--rules={rules}\", \"--\", \"{message}\"]\n";
 const RESUME: &str =
     "resume = [\"--resume={conversation}\", \"--name={name}\", \"--rules={rules}\"]\n";
@@ -581,7 +581,7 @@ fn printed_id(output: &Output) -> String {
         .to_owned()
 }
 
-/// An agent that a test drives. It belongs to one process, so a session that
+/// An agent that a test drives. It belongs to one process, so a soldier that
 /// restarted has another one.
 #[derive(Clone)]
 pub struct Agent {
@@ -605,9 +605,9 @@ impl Agent {
         &self.fake.hello.argv
     }
 
-    /// The name of the session, from the option `--name` of the profile.
+    /// The name of the soldier, from the option `--name` of the profile.
     #[must_use]
-    pub fn session(&self) -> Option<&str> {
+    pub fn soldier(&self) -> Option<&str> {
         self.argv()
             .iter()
             .take_while(|word| *word != "--")
@@ -789,7 +789,7 @@ impl Agent {
         });
     }
 
-    /// Run `agents-army` in the session, with the environment and in the folder
+    /// Run `agents-army` in the soldier, with the environment and in the folder
     /// of the agent.
     #[track_caller]
     #[must_use]
@@ -827,7 +827,7 @@ impl Agent {
         printed_id(&self.run_with_stdin(&["script", "new", slug, "-"], &steps))
     }
 
-    /// Start `agents-army` in the session, and go on.
+    /// Start `agents-army` in the soldier, and go on.
     #[track_caller]
     #[must_use]
     pub fn start(&self, args: &[&str], stdin: &str) -> Background {
@@ -836,14 +836,14 @@ impl Agent {
         self.start_words(&argv, stdin)
     }
 
-    /// Start another program in the session, and go on.
+    /// Start another program in the soldier, and go on.
     #[track_caller]
     #[must_use]
     pub fn start_program(&self, argv: &[&str]) -> Background {
         self.start_words(argv, "")
     }
 
-    /// Run another program in the session.
+    /// Run another program in the soldier.
     #[track_caller]
     #[must_use]
     pub fn run_program(&self, argv: &[&str]) -> Output {
@@ -1051,7 +1051,7 @@ impl Agent {
     }
 }
 
-/// A command that runs in a session while the test goes on.
+/// A command that runs in a soldier while the test goes on.
 pub struct Background {
     argv: Vec<String>,
     result: mpsc::Receiver<Value>,

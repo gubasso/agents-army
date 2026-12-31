@@ -31,7 +31,7 @@ mod records;
 mod rules;
 mod runs_by_hand;
 mod seen;
-mod sessions;
+mod soldiers;
 mod started;
 mod stuck;
 mod tasks;
@@ -63,7 +63,7 @@ use crate::adapters::{files, log, signals, socket, starts};
 use crate::config::Context;
 use crate::domain::check::{HostCheck, HostLook};
 use crate::domain::question::Question;
-use crate::domain::session::SessionId;
+use crate::domain::soldier::SoldierId;
 use crate::protocol::{
     Answer, Ask, Exit, Failure, Host, Reply, Request, StateFiles, decode, encode, encode_into,
 };
@@ -76,7 +76,7 @@ use open::{OpeningOfTheGeneral, Openings};
 use owners_by_hand::OwnersByHand;
 use records::Records;
 use seen::SeenAgents;
-use sessions::Sessions;
+use soldiers::Soldiers;
 use waits::Waits;
 
 /// How long an answer can take to reach its caller after a stop.
@@ -92,7 +92,7 @@ const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
     User,
-    Session(SessionId),
+    Soldier(SoldierId),
 }
 
 /// A connection, with the caller that its socket belongs to.
@@ -116,7 +116,7 @@ impl From<Reply> for Given {
 /// What each request can use.
 struct Service {
     folders: Folders,
-    sessions: Sessions,
+    soldiers: Soldiers,
     by_hand: AllByHand,
     owners_by_hand: OwnersByHand,
     programs: LastPrograms,
@@ -243,20 +243,20 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     let runtime = &real(runtime);
     let mut folders = folders.clone();
     folders.state = real(&folders.state);
-    let (sender, mut of_sessions) = mpsc::channel(16);
-    let sessions = Sessions::new(state, runtime, sender);
+    let (sender, mut of_soldiers) = mpsc::channel(16);
+    let soldiers = Soldiers::new(state, runtime, sender);
     let not_read = |error: StateError| not_started("service/state", error.to_string());
     let service = Rc::new(Service {
         folders,
-        messages: Messages::load(&sessions).map_err(not_read)?,
-        questions: Records::of_a_letter(&sessions, "questions", 'd').map_err(not_read)?,
-        items: Items::load(&sessions).map_err(not_read)?,
-        waits: Waits::load(&sessions).map_err(not_read)?,
-        failures: Failures::load(&sessions),
-        seen: SeenAgents::load(&sessions),
-        owners_by_hand: OwnersByHand::load(&sessions),
-        by_hand: AllByHand::load(&sessions),
-        sessions,
+        messages: Messages::load(&soldiers).map_err(not_read)?,
+        questions: Records::of_a_letter(&soldiers, "questions", 'd').map_err(not_read)?,
+        items: Items::load(&soldiers).map_err(not_read)?,
+        waits: Waits::load(&soldiers).map_err(not_read)?,
+        failures: Failures::load(&soldiers),
+        seen: SeenAgents::load(&soldiers),
+        owners_by_hand: OwnersByHand::load(&soldiers),
+        by_hand: AllByHand::load(&soldiers),
+        soldiers,
         programs: LastPrograms::default(),
         openings: Openings::default(),
         general: OpeningOfTheGeneral::default(),
@@ -268,8 +268,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     failures::take_the_lines(&service);
     starts::remove_each();
     let patience = Patience::start();
-    service.sessions.listen_for_each(patience);
-    // It comes last, so who reaches it finds the socket of each session too.
+    service.soldiers.listen_for_each(patience);
+    // It comes last, so who reaches it finds the socket of each soldier too.
     let listener = patience.with(|| socket::listen(socket), socket::is_in_use);
     let listener = listener.map_err(no_socket)?;
     spawn_local(stuck::watch_the_ends(service.clone()));
@@ -300,8 +300,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
                     sleep(AFTER_A_FAILURE).await;
                 }
             },
-            Some(connection) = of_sessions.recv() => {
-                let own = answer_a_session(connection, service.clone(), held.clone());
+            Some(connection) = of_soldiers.recv() => {
+                let own = answer_a_soldier(connection, service.clone(), held.clone());
                 callers.spawn_local(own);
             }
             Some(_) = callers.join_next() => {}
@@ -331,7 +331,7 @@ async fn close(service: &Service, listener: UnixListener, socket: &Path, mut cal
     if let Err(error) = files::remove_if_any(socket) {
         tracing::warn!("the socket stays: {error}");
     }
-    service.messages.stop(&service.sessions);
+    service.messages.stop(&service.soldiers);
     let answers = async {
         while callers.join_next().await.is_some() {}
         while service.messages.moves() {
@@ -377,7 +377,7 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
     let sent = send(&service, &mut stream, answer).await;
     // A command prints nothing of an answer that is not whole.
     let end = if sent.is_ok() { End::Arrived } else { End::Not };
-    service.messages.end(&service.sessions, &handed, end);
+    service.messages.end(&service.soldiers, &handed, end);
     if let Err(error) = sent {
         tracing::warn!("an answer did not reach its caller: {error}");
     }
@@ -423,18 +423,18 @@ pub fn too_large(size: Option<usize>) -> Failure {
     Failure::new(Exit::Failed, "service/too-large", UNCHANGED, why).next("Give a shorter text.")
 }
 
-/// Answer the connection of a session within its limit.
-async fn answer_a_session(connection: Connection, service: Rc<Service>, held: Connections) {
-    let Caller::Session(id) = &connection.0 else {
+/// Answer the connection of a soldier within its limit.
+async fn answer_a_soldier(connection: Connection, service: Rc<Service>, held: Connections) {
+    let Caller::Soldier(id) = &connection.0 else {
         return answer(connection, service).await;
     };
     let Some(_held) = held.hold(id) else {
         let why = format!(
-            "this session has {} open connections, and the service takes no other one",
+            "this soldier has {} open connections, and the service takes no other one",
             connections::MOST
         );
         let failure = Failure::new(Exit::Failed, "service/too-many-connections", UNCHANGED, why);
-        let failure = failure.next("Wait until another command of this session ends.");
+        let failure = failure.next("Wait until another command of this soldier ends.");
         let mut stream = BufReader::new(connection.1);
         return refuse(&service, &mut stream, failure).await;
     };
@@ -517,15 +517,15 @@ async fn ask(service: &Service, caller: &Caller, pid: Option<u32>, request: Requ
     }
 }
 
-/// The context of a call. A session tells the root of a linked worktree where its
+/// The context of a call. A soldier tells the root of a linked worktree where its
 /// repository does not.
 fn context_of(service: &Service, caller: &Caller, context: Context) -> Context {
     let root = || {
         let (Context::Folder(folder) | Context::Project(folder)) = &context else {
             return None;
         };
-        let sessions = service.sessions.all().ok()?;
-        let known = list::root_of_the_caller(&sessions, caller)?;
+        let soldiers = service.soldiers.all().ok()?;
+        let known = list::root_of_the_caller(&soldiers, caller)?;
         checkout_of(Path::new(folder)).ok()??.root(&[known])
     };
     root().map_or(context, |root| Context::Root(root.display().to_string()))

@@ -10,48 +10,48 @@ use crate::config::{Configuration, Context};
 use crate::domain::brief::Brief;
 use crate::domain::enabled::{Enabled, is_id};
 use crate::domain::home::Home;
-use crate::domain::name::{NoName, SessionName, USER, not_in_use, of_the_rank};
+use crate::domain::name::{NoName, SoldierName, USER, not_in_use, of_the_rank};
 use crate::domain::party::{Party, PartyId};
 use crate::domain::rank::Rank;
-use crate::domain::session::{Session, Superior, Wanted, captains, fitting, top_of_the_chain};
+use crate::domain::soldier::{Soldier, Superior, Wanted, captains, fitting, top_of_the_chain};
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, GivenBrief, Order};
 use crate::service::Service;
 use crate::service::by_hand::{ByHand, of_the_project};
 use crate::service::config::{home_in, must_be_right, wrong_home};
 use crate::service::people::People;
-use crate::service::sessions::{failed, unknown};
+use crate::service::soldiers::{failed, unknown};
 use crate::service::{agents, places};
 
 /// An order whose form is right.
 pub struct Draft<'a> {
     pub order: &'a Order,
     pub rank: Rank,
-    pub name: Option<SessionName>,
+    pub name: Option<SoldierName>,
     pub brief: Option<Brief>,
-    /// The session that calls, or `None` for the user.
-    pub caller: Option<Session>,
+    /// The soldier that calls, or `None` for the user.
+    pub caller: Option<Soldier>,
 }
 
 pub enum Plan {
-    /// This live session can take the order.
-    Fits(Box<Session>),
+    /// This live soldier can take the order.
+    Fits(Box<Soldier>),
     New(Box<New>),
 }
 
-/// A session that does not exist yet.
+/// A soldier that does not exist yet.
 pub struct New {
-    pub name: SessionName,
+    pub name: SoldierName,
     pub superior: Superior,
     pub superior_name: Option<String>,
     pub home: HomeFolder,
     pub agent: Enabled,
     pub profile: Agent,
     pub configuration: Configuration,
-    /// What the caller has to know about the new session.
+    /// What the caller has to know about the new soldier.
     pub warnings: Vec<String>,
-    /// Every session that exists.
-    pub sessions: Vec<Session>,
+    /// Every soldier that exists.
+    pub soldiers: Vec<Soldier>,
 }
 
 fn wrong_use(code: &str, why: impl Into<String>) -> Failure {
@@ -59,7 +59,7 @@ fn wrong_use(code: &str, why: impl Into<String>) -> Failure {
 }
 
 fn wrong_name(error: &NoName) -> Failure {
-    wrong_use("sessions/name", error.to_string()).next("Give another name with `--name`.")
+    wrong_use("soldiers/name", error.to_string()).next("Give another name with `--name`.")
 }
 
 impl<'a> Draft<'a> {
@@ -74,8 +74,8 @@ impl<'a> Draft<'a> {
         let is_user = caller.id == PartyId::User;
         let rank = order.rank.or_else(|| is_user.then_some(Rank::Captain));
         let rank = rank
-            .ok_or_else(|| wrong_use("sessions/rank", "a session names the rank that it opens"))?;
-        let name = order.name.as_deref().map(SessionName::parse).transpose();
+            .ok_or_else(|| wrong_use("soldiers/rank", "a soldier names the rank that it opens"))?;
+        let name = order.name.as_deref().map(SoldierName::parse).transpose();
         let name = name.map_err(|error| wrong_name(&error))?;
         if let Some(name) = &name {
             name.fits(rank, None).map_err(|error| wrong_name(&error))?;
@@ -91,27 +91,27 @@ impl<'a> Draft<'a> {
         match order.scope.as_deref() {
             None if rank.needs_a_scope() => {
                 let why = format!("the rank `{}` needs a scope", rank.name());
-                return Err(wrong_use("sessions/scope", why).next("Give it with `--scope`."));
+                return Err(wrong_use("soldiers/scope", why).next("Give it with `--scope`."));
             }
             Some(scope) if scope.trim().is_empty() || scope.contains(char::is_control) => {
                 let why = "a scope is one line with a text";
-                return Err(wrong_use("sessions/scope", why));
+                return Err(wrong_use("soldiers/scope", why));
             }
             Some(scope) if of_the_rank(rank, None, Some(scope)) == Err(NoName::Empty) => {
                 // Only the scope of a helper gives a name.
                 if rank.needs_a_scope() {
                     let why = "a scope holds at least one letter or digit, for the name";
-                    return Err(wrong_use("sessions/scope", why));
+                    return Err(wrong_use("soldiers/scope", why));
                 }
             }
             _ => {}
         }
-        let session = people.session(&caller.id).cloned();
-        if session.is_none() && !is_user {
+        let soldier = people.soldier(&caller.id).cloned();
+        if soldier.is_none() && !is_user {
             let own = format!("`{}`, an agent with no rank", caller.name);
-            return Err(not_under(rank, &own).next("Ask the user to open the session."));
+            return Err(not_under(rank, &own).next("Ask the user to open the soldier."));
         }
-        let caller = session;
+        let caller = soldier;
         if caller.is_some() && order.is_here {
             let why = "only the user can use `--here`";
             return Err(refused("service/only-the-user", why).next("Leave `--here` out."));
@@ -129,29 +129,29 @@ impl<'a> Draft<'a> {
                 "the program gives the rank `{}` its folder, so it takes no `<dir>`",
                 rank.name()
             );
-            return Err(wrong_use("sessions/dir", why).next("Leave the folder out."));
+            return Err(wrong_use("soldiers/dir", why).next("Leave the folder out."));
         }
         if caller.is_some() && order.superior.is_some() {
-            let why = "a session opens each session under itself, so only the user can use \
+            let why = "a soldier opens each soldier under itself, so only the user can use \
                        `--superior`";
             return Err(refused("service/only-the-user", why).next("Leave `--superior` out."));
         }
         let brief = match (&order.brief, &caller) {
             (None, None) => None,
             (None, Some(_)) => {
-                let why = "a session gives an order to each session that it opens";
-                let failure = refused("sessions/no-brief", why);
+                let why = "a soldier gives an order to each soldier that it opens";
+                let failure = refused("soldiers/no-brief", why);
                 return Err(failure.next("Give the order with `--brief <file>`, or `--brief -`."));
             }
             (Some(given), _) => {
-                must_be_reachable(service, &people.sessions, given)?;
+                must_be_reachable(service, &people.soldiers, given)?;
                 let brief = if is_user {
                     Brief::of_the_user(&given.text)
                 } else {
                     Brief::parse(&given.text).map(Some)
                 };
                 brief.map_err(|error| {
-                    refused("sessions/brief", error.to_string())
+                    refused("soldiers/brief", error.to_string())
                         .next("Write an order below `## Order`, and its end below `## Done when`.")
                 })?
             }
@@ -178,52 +178,52 @@ fn no_value_is_an_option(order: &Order) -> Result<(), Failure> {
                 "the value of `{option}` starts with `-`: `{}`",
                 visible(value)
             );
-            let failure = wrong_use("sessions/option", why);
+            let failure = wrong_use("soldiers/option", why);
             return Err(failure.next("Give a value that starts with another character."));
         }
     }
     Ok(())
 }
 
-/// A brief comes from stdin, or from the scratch folder of any session.
+/// A brief comes from stdin, or from the scratch folder of any soldier.
 fn must_be_reachable(
     service: &Service,
-    sessions: &[Session],
+    soldiers: &[Soldier],
     given: &GivenBrief,
 ) -> Result<(), Failure> {
     if let Some(file) = &given.file {
-        let is_inside = |session: &Session| {
-            let scratch = service.folders.scratch(session.name.as_str());
+        let is_inside = |soldier: &Soldier| {
+            let scratch = service.folders.scratch(soldier.name.as_str());
             let scratch = std::fs::canonicalize(&scratch).unwrap_or(scratch);
             file.path.starts_with(scratch)
         };
         // A second name of a file can stand outside the folder.
-        if !sessions.iter().any(is_inside) || file.names > 1 {
+        if !soldiers.iter().any(is_inside) || file.names > 1 {
             let path = file.path.display().to_string();
             let why = format!(
-                "`{}` is no file of the scratch folder of a session",
+                "`{}` is no file of the scratch folder of a soldier",
                 visible(&path)
             );
             let next = "Give the brief on stdin, with `--brief -`, or from the scratch folder of \
-                        a session.";
-            return Err(refused("sessions/brief-file", why).next(next));
+                        a soldier.";
+            return Err(refused("soldiers/brief-file", why).next(next));
         }
     }
     Ok(())
 }
 
-/// Decide what to do with the sessions, the files, and the configuration as they
+/// Decide what to do with the soldiers, the files, and the configuration as they
 /// are now. It changes nothing.
 pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     let general = right_configuration(service, &Context::General)?;
-    let sessions = service.sessions.all();
-    let sessions = sessions.map_err(|error| failed(NOT_OPENED, &error))?;
-    let above = superior(draft, &sessions)?;
-    must_be_allowed(draft, above.as_ref(), &sessions)?;
+    let soldiers = service.soldiers.all();
+    let soldiers = soldiers.map_err(|error| failed(NOT_OPENED, &error))?;
+    let above = superior(draft, &soldiers)?;
+    must_be_allowed(draft, above.as_ref(), &soldiers)?;
     let captain = above
         .as_ref()
-        .filter(|session| session.rank == Rank::Captain)
-        .map(|session| &session.name);
+        .filter(|soldier| soldier.rank == Rank::Captain)
+        .map(|soldier| &soldier.name);
     if let Some(name) = &draft.name {
         let fits = name.fits(draft.rank, captain);
         fits.map_err(|error| wrong_name(&error))?;
@@ -233,7 +233,7 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         from: &draft.order.from,
     };
     let home = home::find(
-        Home::of(draft.rank, above.as_ref().map(|session| session.rank)),
+        Home::of(draft.rank, above.as_ref().map(|soldier| soldier.rank)),
         folders,
         (above.as_ref(), draft.caller.as_ref()),
         || home_of_the_general(service, &general),
@@ -245,12 +245,12 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         }
         None => general,
     };
-    let superior = above.as_ref().map_or(Superior::User, |session| {
-        Superior::Session(session.id.clone())
+    let superior = above.as_ref().map_or(Superior::User, |soldier| {
+        Superior::Soldier(soldier.id.clone())
     });
     let of_the_scope = draft.order.scope.as_deref();
     let of_the_scope = of_the_scope.filter(|_| draft.rank.needs_a_scope());
-    // Without a scope, the folder where the session works gives the name.
+    // Without a scope, the folder where the soldier works gives the name.
     let after = of_the_scope.or(home.name_of_the_folder.as_deref());
     let own_name = of_the_rank(draft.rank, captain, after);
     let wanted = Wanted {
@@ -263,45 +263,45 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
         by_the_user: draft.caller.is_none(),
         names_the_superior: draft.order.superior.is_some(),
     };
-    // A mistake in what the order names counts also where a session fits and nothing
+    // A mistake in what the order names counts also where a soldier fits and nothing
     // opens.
     let asked = draft.order.agent.as_deref();
     let folders = &service.folders;
     let agent = agents::choose(folders, &configuration, draft.rank, asked, NOT_OPENED)?;
-    // A session in the terminal of the user needs no other terminal and no desktop.
+    // A soldier in the terminal of the user needs no other terminal and no desktop.
     if !draft.order.is_here {
         places::must_exist(folders, &configuration, NOT_OPENED)?;
     }
     // A second general is never an answer to `--new`.
     if (!draft.order.is_new || draft.rank == Rank::General)
-        && let Some(session) = fitting(&sessions, &wanted)
+        && let Some(soldier) = fitting(&soldiers, &wanted)
     {
-        return Ok(Plan::Fits(Box::new(session.clone())));
+        return Ok(Plan::Fits(Box::new(soldier.clone())));
     }
     if draft.rank == Rank::General && !draft.order.is_new {
-        must_not_wait_for_its_return(service, draft, &sessions, &configuration)?;
+        must_not_wait_for_its_return(service, draft, &soldiers, &configuration)?;
     }
-    let by_hand = service.by_hand.look(service, &sessions);
-    // The look for a session that fits comes first, so none fits here.
+    let by_hand = service.by_hand.look(service, &soldiers);
+    // The look for a soldier that fits comes first, so none fits here.
     if let Some(project) = home.project.as_ref().filter(|_| offers_an_agent(draft)) {
         let enabled = configuration.agents().unwrap_or_default();
         must_not_leave_out(&of_the_project(&by_hand, project), &enabled, draft)?;
     }
     let warnings = match &home.project {
         Some(project) if draft.rank == Rank::Captain => {
-            other_captains(&sessions, project, above.as_ref())?
+            other_captains(&soldiers, project, above.as_ref())?
         }
         _ => Vec::new(),
     };
 
     let is_in_use = |name: &str| {
-        sessions.iter().any(|one| one.name.as_str() == name)
+        soldiers.iter().any(|one| one.name.as_str() == name)
             || by_hand.iter().any(|one| one.name.as_str() == name)
     };
     let name = match &draft.name {
         Some(name) if is_in_use(name.as_str()) => {
-            let why = format!("another session has the name `{name}`");
-            return Err(refused("sessions/name-in-use", why)
+            let why = format!("another soldier has the name `{name}`");
+            return Err(refused("soldiers/name-in-use", why)
                 .next("Give another name with `--name`, or none."));
         }
         Some(name) => name.clone(),
@@ -314,26 +314,26 @@ pub fn plan(service: &Service, draft: &Draft<'_>) -> Result<Plan, Failure> {
     Ok(Plan::New(Box::new(New {
         name,
         superior,
-        superior_name: above.map(|session| session.name.to_string()),
+        superior_name: above.map(|soldier| soldier.name.to_string()),
         home,
         agent,
         profile,
         configuration,
         warnings,
-        sessions,
+        soldiers,
     })))
 }
 
-/// The refusal of a folder or a scope that gives no name to a session.
+/// The refusal of a folder or a scope that gives no name to a soldier.
 fn no_name(error: &NoName, after: Option<&str>) -> Failure {
     let why = match (error, after) {
         (NoName::Empty, Some(folder)) => format!(
-            "the folder `{}` has no letter and no digit for the name of the session",
+            "the folder `{}` has no letter and no digit for the name of the soldier",
             visible(folder)
         ),
         _ => error.to_string(),
     };
-    refused("sessions/no-name", why).next("Give a name with `--name`.")
+    refused("soldiers/no-name", why).next("Give a name with `--name`.")
 }
 
 /// Whether the user hears first about the agents that they started by hand.
@@ -342,7 +342,7 @@ const fn offers_an_agent(draft: &Draft<'_>) -> bool {
     works_on_a_project && draft.caller.is_none() && !draft.order.is_new
 }
 
-/// The user can adopt an agent of the project in place of a new session.
+/// The user can adopt an agent of the project in place of a new soldier.
 fn must_not_leave_out(
     agents: &[&ByHand],
     enabled: &[Enabled],
@@ -388,11 +388,11 @@ fn must_not_leave_out(
         }
     }
     let next = if commands.is_empty() {
-        "Add an entry with this profile to `agents.list`, or open a new session with `--new`."
+        "Add an entry with this profile to `agents.list`, or open a new soldier with `--new`."
     } else {
-        "Adopt one with its command below, or open a new session with `--new`."
+        "Adopt one with its command below, or open a new soldier with `--new`."
     };
-    let mut failure = refused("sessions/by-hand", why).next(next);
+    let mut failure = refused("soldiers/by-hand", why).next(next);
     failure.commands = commands.into();
     Err(failure)
 }
@@ -400,20 +400,20 @@ fn must_not_leave_out(
 /// Warn about each captain of the project in another chain. One in the same chain
 /// is a refusal.
 fn other_captains(
-    sessions: &[Session],
+    soldiers: &[Soldier],
     project: &Path,
-    superior: Option<&Session>,
+    superior: Option<&Soldier>,
 ) -> Result<Vec<String>, Failure> {
-    let captains = captains(sessions, project, superior);
+    let captains = captains(soldiers, project, superior);
     if let Some(first) = captains.in_the_chain {
         let name = &first.name;
-        let chain = words_for_the_chain(sessions, first);
+        let chain = words_for_the_chain(soldiers, first);
         let why = format!("`{name}` is a captain of this project already, {chain}");
         return Err(refused("chain/captain", why).next(format!("Use `{name}`.")));
     }
     let others = captains.in_other_chains.into_iter();
-    let warning = |captain: &Session| {
-        let chain = words_for_the_chain(sessions, captain);
+    let warning = |captain: &Soldier| {
+        let chain = words_for_the_chain(soldiers, captain);
         format!(
             "`{}` is a captain of this project too, {chain}",
             captain.name
@@ -423,8 +423,8 @@ fn other_captains(
 }
 
 /// The chain of a captain, as the end of a sentence.
-fn words_for_the_chain(sessions: &[Session], captain: &Session) -> String {
-    let top = top_of_the_chain(sessions, captain);
+fn words_for_the_chain(soldiers: &[Soldier], captain: &Soldier) -> String {
+    let top = top_of_the_chain(soldiers, captain);
     if top.id == captain.id {
         format!("and leads a chain of its own under the {USER}")
     } else {
@@ -435,25 +435,25 @@ fn words_for_the_chain(sessions: &[Session], captain: &Session) -> String {
 /// Refuse a superior that the table of the ranks does not allow.
 fn must_be_allowed(
     draft: &Draft<'_>,
-    superior: Option<&Session>,
-    sessions: &[Session],
+    superior: Option<&Soldier>,
+    soldiers: &[Soldier],
 ) -> Result<(), Failure> {
     let rank = draft.rank;
-    if rank.stands_under(superior.map(|session| session.rank)) {
+    if rank.stands_under(superior.map(|soldier| soldier.rank)) {
         // A general that ended can come back, and a colonel does not wait for it.
         return match rank {
-            Rank::Colonel => the_general_that_runs(draft, sessions).map(|_| ()),
+            Rank::Colonel => the_general_that_runs(draft, soldiers).map(|_| ()),
             _ => Ok(()),
         };
     }
     let own = superior.map_or_else(
         || format!("the {USER}"),
-        |session| format!("`{}`, a {}", session.name, session.rank.name()),
+        |soldier| format!("`{}`, a {}", soldier.name, soldier.rank.name()),
     );
     let next = if draft.caller.is_some() {
-        "Open a session of another rank, or ask your superior."
+        "Open a soldier of another rank, or ask your superior."
     } else {
-        "Name another session with `--superior`."
+        "Name another soldier with `--superior`."
     };
     Err(not_under(rank, &own).next(next))
 }
@@ -478,11 +478,11 @@ fn not_under(rank: Rank, superior: &str) -> Failure {
 fn must_not_wait_for_its_return(
     service: &Service,
     draft: &Draft<'_>,
-    sessions: &[Session],
+    soldiers: &[Soldier],
     configuration: &Configuration,
 ) -> Result<(), Failure> {
-    let mut newest_first = sessions.iter().rev();
-    let Some(ended) = newest_first.find(|session| session.rank == Rank::General) else {
+    let mut newest_first = soldiers.iter().rev();
+    let Some(ended) = newest_first.find(|soldier| soldier.rank == Rank::General) else {
         return Ok(());
     };
     if draft.order.is_bare {
@@ -495,7 +495,7 @@ fn must_not_wait_for_its_return(
     }
     let name = &ended.name;
     let why = format!("`{name}` ended and did not retire");
-    Err(refused("sessions/general-ended", why).next(format!(
+    Err(refused("soldiers/general-ended", why).next(format!(
         "Bring it back with `agents-army resume {name}`, or open another one with `--new`."
     )))
 }
@@ -504,28 +504,28 @@ fn must_not_wait_for_its_return(
 /// the context of its project.
 fn right_configuration(service: &Service, context: &Context) -> Result<Configuration, Failure> {
     let configuration = Configuration::load(&service.folders, context)
-        .map_err(|error| refused("sessions/no-folder", error.to_string()))?;
+        .map_err(|error| refused("soldiers/no-folder", error.to_string()))?;
     must_be_right(&configuration, NOT_OPENED)?;
     Ok(configuration)
 }
 
-/// The session above the new one, or `None` for the user.
-fn superior(draft: &Draft<'_>, sessions: &[Session]) -> Result<Option<Session>, Failure> {
+/// The soldier above the new one, or `None` for the user.
+fn superior(draft: &Draft<'_>, soldiers: &[Soldier]) -> Result<Option<Soldier>, Failure> {
     if let Some(name) = &draft.order.superior {
-        return named_superior(name, sessions);
+        return named_superior(name, soldiers);
     }
     if draft.caller.is_some() || !draft.rank.needs_a_scope() {
         return Ok(draft.caller.clone());
     }
-    Ok(Some(the_general_that_runs(draft, sessions)?.clone()))
+    Ok(Some(the_general_that_runs(draft, soldiers)?.clone()))
 }
 
 fn the_general_that_runs<'a>(
     draft: &Draft<'_>,
-    sessions: &'a [Session],
-) -> Result<&'a Session, Failure> {
-    let mut live = sessions.iter().filter(|session| session.is_live());
-    let general = live.find(|session| session.rank == Rank::General);
+    soldiers: &'a [Soldier],
+) -> Result<&'a Soldier, Failure> {
+    let mut live = soldiers.iter().filter(|soldier| soldier.is_live());
+    let general = live.find(|soldier| soldier.rank == Rank::General);
     general.ok_or_else(|| {
         let why = format!(
             "the rank `{}` stands under the general, and no general runs",
@@ -537,14 +537,14 @@ fn the_general_that_runs<'a>(
 
 /// The superior that the user names. One that ended counts too, because it can come
 /// back.
-fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, Failure> {
+fn named_superior(name: &str, soldiers: &[Soldier]) -> Result<Option<Soldier>, Failure> {
     if name == USER {
         return Ok(None);
     }
-    // A session that never ran leads nothing, and it leaves the list soon.
-    let there = sessions.iter().filter(|session| !session.is_given_up);
+    // A soldier that never ran leads nothing, and it leaves the list soon.
+    let there = soldiers.iter().filter(|soldier| !soldier.is_given_up);
     // The general can have another name, and an earlier one can be in the list too.
-    let is_general = |one: &&Session| one.rank == Rank::General;
+    let is_general = |one: &&Soldier| one.rank == Rank::General;
     let mut generals = there.clone().rev().filter(is_general);
     let general = generals.clone().find(|one| one.is_live());
     let general = general.or_else(|| generals.next());
@@ -554,8 +554,8 @@ fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, F
         there.clone().find(|one| one.name.as_str() == name)
     };
     let Some(superior) = superior else {
-        let live = there.filter(|session| session.is_live());
-        let names: Vec<String> = live.map(|session| session.name.to_string()).collect();
+        let live = there.filter(|soldier| soldier.is_live());
+        let names: Vec<String> = live.map(|soldier| soldier.name.to_string()).collect();
         return Err(unknown(name, &names, NOT_OPENED));
     };
     Ok(Some(superior.clone()))
@@ -565,11 +565,11 @@ fn named_superior(name: &str, sessions: &[Session]) -> Result<Option<Session>, F
 fn home_of_the_general(service: &Service, general: &Configuration) -> Result<PathBuf, Failure> {
     if let Some(problem) = wrong_home(&service.folders, general) {
         let why = problem.text();
-        let failure = Failure::new(Exit::Configuration, "sessions/no-folder", NOT_OPENED, why);
+        let failure = Failure::new(Exit::Configuration, "soldiers/no-folder", NOT_OPENED, why);
         return Err(failure.next(problem.next));
     }
     let home = home_in(&service.folders, general);
-    // The folder of a session is a real path, as in a project.
+    // The folder of a soldier is a real path, as in a project.
     match std::fs::canonicalize(&home) {
         Ok(home) if home.is_dir() => Ok(home),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && !Path::is_symlink(&home) => {
@@ -581,7 +581,7 @@ fn home_of_the_general(service: &Service, general: &Configuration) -> Result<Pat
                 "`{}`, the default of `general.home`, is no folder",
                 visible(&home)
             );
-            Err(refused("sessions/no-folder", why).next("Give the key another folder."))
+            Err(refused("soldiers/no-folder", why).next("Give the key another folder."))
         }
     }
 }

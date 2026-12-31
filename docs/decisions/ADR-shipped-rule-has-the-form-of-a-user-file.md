@@ -8,7 +8,7 @@ The program ships its rules, and the user changes each one with a file. The ship
 
 - one TOML file for each rule, in the form of the user, built into the program — chosen.
 - the texts as constants in the code — rejected: a change of a text is then a change of code, and nobody can copy one as a start for a file.
-- files beside the program — rejected: a missing or old file leaves a session with no rules.
+- files beside the program — rejected: a missing or old file leaves a soldier with no rules.
 
 ## Decision Outcome
 
@@ -19,7 +19,7 @@ Enforced by `rules:shipped-set-is-complete` and `rules:user-changes-any-rule`.
 ## Consequences
 
 - Good: one reader serves both kinds of files, and a rule of a later version arrives with the program.
-- Bad: a list in the code names each file again, because its order is the order for a session.
+- Bad: a list in the code names each file again, because its order is the order for a soldier.
 
 ## Status
 

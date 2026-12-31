@@ -16,7 +16,7 @@ use super::Service;
 use super::items::{self, Drawn, NewVersion};
 use super::numbers::{Numbers, look_again};
 use super::records::write_number;
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::domain::id::number_of;
@@ -43,8 +43,8 @@ pub struct Waits {
 }
 
 impl Waits {
-    pub fn load(sessions: &Sessions) -> Result<Self, StateError> {
-        let names = sessions.names_in(items::FOLDER)?.into_iter();
+    pub fn load(soldiers: &Soldiers) -> Result<Self, StateError> {
+        let names = soldiers.names_in(items::FOLDER)?.into_iter();
         let numbers = names.filter_map(|name| number_of(LETTER, name.strip_suffix(".md")?));
         let files: BTreeSet<u64> = numbers.collect();
         Ok(Self {
@@ -58,8 +58,8 @@ impl Waits {
 /// Who holds an item. The memory of the service takes its number after the change.
 #[derive(Clone, Copy, Debug)]
 pub enum Holder {
-    /// The state holds the record of a session, and nothing else does.
-    Session,
+    /// The state holds the record of a soldier, and nothing else does.
+    Soldier,
     ByHand,
     Failures,
 }
@@ -97,17 +97,17 @@ fn try_to_number(service: &Service) -> Result<bool, StateError> {
     loop {
         raise_the_last(service)?;
         let number = numbers.last() + 1;
-        let session = service.sessions.number_one(number)?;
+        let soldier = service.soldiers.number_one(number)?;
         let by_hand = || service.by_hand.numbered(number);
         let failure = || service.failures.numbered(number);
-        let Some(next) = session
+        let Some(next) = soldier
             .or_else(by_hand)
             .map_or_else(failure, |one| Ok(Some(one)))?
         else {
             return Ok(true);
         };
         // Most calls find nothing to do, and read no record.
-        if !is_known && !numbers.is_known(&service.sessions) {
+        if !is_known && !numbers.is_known(&service.soldiers) {
             return Ok(false);
         }
         is_known = true;
@@ -137,7 +137,7 @@ fn keep(service: &Service, number: u64, next: Numbered) -> Result<(), StateError
     service.waits.numbers.raise(number);
     service.waits.files.borrow_mut().insert(number);
     match holder {
-        Holder::Session => {}
+        Holder::Soldier => {}
         Holder::ByHand => service.by_hand.take_the_number(number),
         Holder::Failures => service.failures.take_the_number(number),
     }
@@ -159,7 +159,7 @@ fn keep_the_file(
         ..of_the_program(item.id.clone())
     })?;
     changes.extend(drawn.changes.iter().cloned());
-    service.sessions.commit(&changes)?;
+    service.soldiers.commit(&changes)?;
     Ok(drawn)
 }
 
@@ -177,8 +177,8 @@ fn of_the_program(id: String) -> NewVersion {
 fn in_use(service: &Service) -> Result<BTreeSet<u64>, StateError> {
     let mut all: BTreeSet<u64> = service.by_hand.numbers().into_iter().collect();
     all.extend(service.failures.numbers());
-    for session in service.sessions.all()? {
-        all.extend(session.wait.and_then(|wait| wait.number));
+    for soldier in service.soldiers.all()? {
+        all.extend(soldier.wait.and_then(|wait| wait.number));
     }
     Ok(all)
 }
@@ -196,7 +196,7 @@ fn remove_the_ended(service: &Service) -> Result<(), StateError> {
             what: format!("{id}: the end of the item"),
             ..of_the_program(id)
         })?;
-        service.sessions.commit(&drawn.changes)?;
+        service.soldiers.commit(&drawn.changes)?;
         service.waits.files.borrow_mut().remove(&number);
         service.items.take(drawn);
     }

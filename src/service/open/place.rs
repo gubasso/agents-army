@@ -1,4 +1,4 @@
-//! The window, the tab, and the desktop of a new session.
+//! The session, the tab, and the desktop of a new soldier.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -15,22 +15,22 @@ use crate::adapters::desktop::Desktops;
 use crate::adapters::environment::Variables;
 use crate::adapters::starts::{Content, Prepared};
 use crate::adapters::state::StateError;
-use crate::adapters::terminal::{self, Open, Opened, Tab, Window, Windows};
+use crate::adapters::terminal::{self, Open, Opened, Session, Sessions, Tab};
 use crate::config::profile::{desktop::Desktop, terminal::Terminal};
 use crate::config::{Configuration, Key};
-use crate::domain::session::{Session, Superior};
+use crate::domain::soldier::{Soldier, Superior};
 use crate::domain::tabs::position;
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure, Start};
 use crate::service::Service;
-use crate::service::focus::holds_the_session;
+use crate::service::focus::holds_the_soldier;
 use crate::service::places::{self, Named, failed};
 
-/// The file of the state with the windows that opened for a project.
-pub const FILE: &str = "windows.json";
+/// The file of the state with the sessions that opened for a project.
+pub const FILE: &str = "sessions.json";
 
 /// One lock for each project. Two openings at the same time would each make a
-/// window.
+/// session.
 #[derive(Debug, Default)]
 pub struct Openings(RefCell<BTreeMap<Option<PathBuf>, Arc<Mutex<()>>>>);
 
@@ -44,41 +44,41 @@ impl Openings {
     }
 }
 
-/// A window that opened for a project. It stays the one of the project when no
-/// session runs in it.
+/// A session that opened for a project. It stays the one of the project when no
+/// soldier runs in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Remembered {
     /// The name of the terminal profile.
     terminal: String,
-    window: String,
+    session: String,
     desktop_window: Option<String>,
     project: Option<PathBuf>,
 }
 
-/// The programs that place the session, and what they show now.
+/// The programs that place the soldier, and what they show now.
 pub struct Screen {
     terminal: Named<Terminal>,
     /// The action `open` of the terminal.
     open: Vec<String>,
     desktop: Option<Named<Desktop>>,
-    windows: Option<Windows>,
+    sessions: Option<Sessions>,
     /// The cause, where the desktop cannot tell them.
     desktops: Result<Option<Desktops>, ActionError>,
-    /// No other session of the project opens as long as this one lives.
+    /// No other soldier of the project opens as long as this one lives.
     _lock: OwnedMutexGuard<()>,
 }
 
-/// Where the session opens.
+/// Where the soldier opens.
 #[derive(Debug)]
 pub struct Target {
-    /// The window with the place of the tab in it, or `None` for a new one.
-    window: Option<(String, Option<u32>)>,
-    /// The desktop of a new window.
+    /// The session with the place of the tab in it, or `None` for a new one.
+    session: Option<(String, Option<u32>)>,
+    /// The desktop of a new session.
     desktop: Option<String>,
     warnings: Vec<String>,
 }
 
-/// The desktop that a session gets.
+/// The desktop that a soldier gets.
 #[derive(Debug)]
 struct Wanted {
     name: String,
@@ -97,7 +97,7 @@ impl Screen {
         }
         let none = |why: String| {
             refused("places/no-terminal", why).next(
-                "Name a terminal profile in `places.terminal`, or let the user open the session \
+                "Name a terminal profile in `places.terminal`, or let the user open the soldier \
                  with `--here`.",
             )
         };
@@ -111,17 +111,17 @@ impl Screen {
             ))
         })?;
         let lock = service.openings.wait(new.home.project.as_deref()).await;
-        let (windows, desktops) = tokio::join!(
-            places::windows(&terminal),
+        let (sessions, desktops) = tokio::join!(
+            places::sessions(&terminal),
             places::desktops(desktop.as_ref())
         );
         let of_the_terminal = |error| failed("terminal", &terminal.name, &error, NOT_OPENED);
-        let windows = windows.map_err(of_the_terminal)?;
+        let sessions = sessions.map_err(of_the_terminal)?;
         Ok(Self {
             terminal,
             open,
             desktop,
-            windows,
+            sessions,
             desktops,
             _lock: lock,
         })
@@ -134,30 +134,30 @@ impl Screen {
         draft: &Draft<'_>,
         new: &New,
     ) -> Result<Target, Failure> {
-        let windows = self.windows.as_ref().map_or(&[][..], |all| &all.windows);
-        let session_in = |tab: &Tab| new.sessions.iter().find(|one| holds_the_session(tab, one));
-        let sessions: Vec<Vec<Option<&Session>>> = windows
+        let sessions = self.sessions.as_ref().map_or(&[][..], |all| &all.sessions);
+        let soldier_in = |tab: &Tab| new.soldiers.iter().find(|one| holds_the_soldier(tab, one));
+        let soldiers: Vec<Vec<Option<&Soldier>>> = sessions
             .iter()
-            .map(|window| window.tabs.iter().map(session_in).collect())
+            .map(|session| session.tabs.iter().map(soldier_in).collect())
             .collect();
-        let holds_the_superior = |window: &usize| match &new.superior {
+        let holds_the_superior = |session: &usize| match &new.superior {
             Superior::User => false,
-            Superior::Session(id) => {
-                let mut tabs = sessions[*window].iter().flatten();
-                tabs.any(|session| session.id == *id)
+            Superior::Soldier(id) => {
+                let mut tabs = soldiers[*session].iter().flatten();
+                tabs.any(|soldier| soldier.id == *id)
             }
         };
-        let in_window = |window: usize| {
-            let place = position(&sessions[window], draft.rank);
+        let in_session = |session: usize| {
+            let place = position(&soldiers[session], draft.rank);
             let place = place.and_then(|place| u32::try_from(place).ok());
-            Some((windows[window].window.clone(), place))
+            Some((sessions[session].session.clone(), place))
         };
         // A helper takes no desktop of its own.
         if draft.rank.needs_a_scope()
-            && let Some(window) = (0..windows.len()).find(holds_the_superior)
+            && let Some(session) = (0..sessions.len()).find(holds_the_superior)
         {
             return Ok(Target {
-                window: in_window(window),
+                session: in_session(session),
                 desktop: None,
                 warnings: Vec::new(),
             });
@@ -172,7 +172,7 @@ impl Screen {
             match &self.desktops {
                 Ok(Some(all)) if !all.desktops.is_empty() => must_exist(wanted, &all.desktops)?,
                 Err(error) => warnings.push(format!(
-                    "`{}` does not tell where its windows are, so the session gets a new window, \
+                    "`{}` does not tell where its windows are, so the soldier gets a new session, \
                      and nobody checked that the desktop `{}` exists: {error}",
                     desktop.name,
                     visible(&wanted.name)
@@ -187,48 +187,48 @@ impl Screen {
         }
         let project = new.home.project.as_ref();
         let remembered = remembered(service);
-        let is_of_the_project = |window: &usize| {
-            let own = &windows[*window];
+        let is_of_the_project = |session: &usize| {
+            let own = &sessions[*session];
             let is_one =
                 |one: &Remembered| one.project.as_ref() == project && self.is_the_same(one, own);
             remembered.iter().any(is_one)
-                || sessions[*window]
+                || soldiers[*session]
                     .iter()
                     .flatten()
-                    .any(|session| session.project.as_ref() == project)
+                    .any(|soldier| soldier.project.as_ref() == project)
         };
-        let is_there = |window: &usize| {
+        let is_there = |session: &usize| {
             wanted
                 .as_ref()
-                .is_none_or(|wanted| self.is_on(&windows[*window], &wanted.name))
+                .is_none_or(|wanted| self.is_on(&sessions[*session], &wanted.name))
         };
-        let own: Vec<usize> = (0..windows.len())
+        let own: Vec<usize> = (0..sessions.len())
             .filter(is_of_the_project)
             .filter(is_there)
             .collect();
         let beside = own.iter().copied().find(holds_the_superior);
         Ok(Target {
-            window: beside.or_else(|| own.first().copied()).and_then(in_window),
+            session: beside.or_else(|| own.first().copied()).and_then(in_session),
             desktop: wanted.map(|wanted| wanted.name),
             warnings,
         })
     }
 
-    fn is_the_same(&self, remembered: &Remembered, window: &Window) -> bool {
+    fn is_the_same(&self, remembered: &Remembered, session: &Session) -> bool {
         remembered.terminal == self.terminal.name
-            && remembered.window == window.window
-            && remembered.desktop_window == window.desktop_window
+            && remembered.session == session.session
+            && remembered.desktop_window == session.desktop_window
     }
 
-    /// Whether a window stands on a desktop. One that stands on each desktop does,
+    /// Whether a session stands on a desktop. One that stands on each desktop does,
     /// and one that nobody can place counts too. After a failure of the desktop, none does.
-    fn is_on(&self, window: &Window, desktop: &str) -> bool {
+    fn is_on(&self, session: &Session, desktop: &str) -> bool {
         let desktops = match &self.desktops {
             Ok(Some(desktops)) => desktops,
             Ok(None) => return true,
             Err(_) => return false,
         };
-        let Some(id) = &window.desktop_window else {
+        let Some(id) = &session.desktop_window else {
             return true;
         };
         let mut placed = desktops.windows.iter();
@@ -239,62 +239,62 @@ impl Screen {
             })
     }
 
-    /// Open the tab of a session, with a window where it needs one. The result
+    /// Open the tab of a soldier, with a session where it needs one. The result
     /// holds each warning. `env` is the environment of the user.
     pub async fn open(
         &self,
         service: &Service,
         new: &New,
-        session: &Session,
+        soldier: &Soldier,
         start: Start,
         target: &Target,
         env: &Variables,
     ) -> Result<(Opened, Vec<String>), Failure> {
         let mut warnings = target.warnings.clone();
-        let name = session.name.as_str();
+        let name = soldier.name.as_str();
         let mut tab = Open {
-            window: None,
+            session: None,
             position: None,
             title: name.to_owned(),
-            session: Some(name.to_owned()),
-            dir: session.dir.display().to_string(),
+            soldier: Some(name.to_owned()),
+            dir: soldier.dir.display().to_string(),
             commands: vec![start.command],
             env: start.env,
         };
-        if let Some((window, position)) = &target.window {
-            tab.window = Some(window.clone());
+        if let Some((session, position)) = &target.session {
+            tab.session = Some(session.clone());
             tab.position = *position;
             return Ok((self.act(&tab).await?, warnings));
         }
-        // Only the window of a project has a tab of the user.
+        // Only the session of a project has a tab of the user.
         if let Some((project, main)) = &new.home.project_folder {
             let (commands, missing) = first_tab::commands(&new.configuration, env);
             warnings.extend(missing);
             if !commands.is_empty() {
                 let first = Open {
-                    window: None,
+                    session: None,
                     position: None,
                     title: project.clone(),
-                    session: None,
+                    soldier: None,
                     dir: main.display().to_string(),
                     commands,
                     env: env.clone(),
                 };
                 let first = self.act(&first).await?;
-                tab.window = Some(first.window.clone());
-                self.a_window_opened(service, new, target, &first, &mut warnings)
+                tab.session = Some(first.session.clone());
+                self.a_session_opened(service, new, target, &first, &mut warnings)
                     .await;
             }
         }
         let opened = self.act(&tab).await?;
-        if tab.window.is_none() {
-            self.a_window_opened(service, new, target, &opened, &mut warnings)
+        if tab.session.is_none() {
+            self.a_session_opened(service, new, target, &opened, &mut warnings)
                 .await;
         }
         Ok((opened, warnings))
     }
 
-    /// The desktop where the window of a new tab stands now, or a warning where the session
+    /// The desktop where the session of a new tab stands now, or a warning where the soldier
     /// has a desktop. One that failed before the opening has its warning already.
     pub async fn desktop_of(
         &self,
@@ -337,8 +337,8 @@ impl Screen {
         })
     }
 
-    /// Remember a new window, and put it on its desktop.
-    async fn a_window_opened(
+    /// Remember a new session, and put it on its desktop.
+    async fn a_session_opened(
         &self,
         service: &Service,
         new: &New,
@@ -357,7 +357,7 @@ impl Screen {
         let placed = places::place(self.desktop.as_ref(), window, desktop).await;
         if let Err(error) = placed {
             warnings.push(format!(
-                "the window did not move to the desktop `{desktop}`: {error}"
+                "the session did not move to the desktop `{desktop}`: {error}"
             ));
         }
     }
@@ -366,28 +366,28 @@ impl Screen {
         let not_kept = |error: StateError| {
             let file = service.folders.state.join(FILE);
             format!(
-                "nobody remembers the new window, because `{}` cannot be used: {error}",
+                "nobody remembers the new session, because `{}` cannot be used: {error}",
                 visible(&file.display().to_string())
             )
         };
         // A file that nobody can read stays as it is.
-        let all = service.sessions.read::<Vec<Remembered>>(FILE);
+        let all = service.soldiers.read::<Vec<Remembered>>(FILE);
         let mut all = all.map_err(not_kept)?.unwrap_or_default();
-        // Another terminal can be closed now, and its windows with it. Only the
-        // list of the same terminal tells which windows are gone.
-        if let Some(windows) = &self.windows {
+        // Another terminal can be closed now, and its sessions with it. Only the
+        // list of the same terminal tells which sessions are gone.
+        if let Some(sessions) = &self.sessions {
             all.retain(|one| {
                 one.terminal != self.terminal.name
-                    || !windows.closed(|own| self.is_the_same(one, own))
+                    || !sessions.closed(|own| self.is_the_same(one, own))
             });
         }
         all.push(Remembered {
             terminal: self.terminal.name.clone(),
-            window: opened.window.clone(),
+            session: opened.session.clone(),
             desktop_window: opened.desktop_window.clone(),
             project: new.home.project.clone(),
         });
-        service.sessions.write(FILE, &all).map_err(not_kept)
+        service.soldiers.write(FILE, &all).map_err(not_kept)
     }
 
     pub fn terminal(&self) -> &str {
@@ -395,25 +395,25 @@ impl Screen {
     }
 }
 
-/// Write the file with the start of a session, for the tab that opens next. The result
+/// Write the file with the start of a soldier, for the tab that opens next. The result
 /// starts the tab with this file. A tab can start long after its opening failed, so the
 /// program asks there first, and then becomes the agent.
-pub fn prepare(session: &Session, start: Start) -> Result<(Prepared, Start), Failure> {
+pub fn prepare(soldier: &Soldier, start: Start) -> Result<(Prepared, Start), Failure> {
     let failed = |error: std::io::Error| {
         let why = format!("the start of the tab cannot be written: {error}");
-        refused("sessions/no-start", why)
+        refused("soldiers/no-start", why)
             .next("Make sure that this user can write in `XDG_RUNTIME_DIR`.")
     };
     let own = own_file().map_err(|error| {
         let why = format!("the file of this program is not known: {error}");
-        refused("sessions/own-file", why).next("Restart the service.")
+        refused("soldiers/own-file", why).next("Restart the service.")
     })?;
     let own = own.display().to_string();
-    let first = [own.as_str(), "start", &session.id.0, "--"];
+    let first = [own.as_str(), "start", &soldier.id.0, "--"];
     let first = first.map(str::to_owned).into_iter();
     let content = Content {
         command: first.chain(start.command).collect(),
-        dir: session.dir.display().to_string(),
+        dir: soldier.dir.display().to_string(),
         env: start.env,
     };
     let prepared = Prepared::write(&content).map_err(failed)?;
@@ -426,11 +426,11 @@ pub fn prepare(session: &Session, start: Start) -> Result<(Prepared, Start), Fai
     Ok((prepared, start))
 }
 
-/// The windows of each project. After an error, each window counts only through
-/// its sessions.
+/// The sessions of each project. After an error, each session counts only through
+/// its soldiers.
 fn remembered(service: &Service) -> Vec<Remembered> {
     service
-        .sessions
+        .soldiers
         .read(FILE)
         .unwrap_or_else(|error| {
             tracing::warn!("{error}");
@@ -439,7 +439,7 @@ fn remembered(service: &Service) -> Vec<Remembered> {
         .unwrap_or_default()
 }
 
-/// The desktop of the session, by the first place that gives one.
+/// The desktop of the soldier, by the first place that gives one.
 fn wanted(service: &Service, draft: &Draft<'_>, new: &New) -> Option<Wanted> {
     if let Some(name) = &draft.order.desktop {
         return Some(Wanted {
@@ -453,7 +453,7 @@ fn wanted(service: &Service, draft: &Draft<'_>, new: &New) -> Option<Wanted> {
     // The name of a helper gives no desktop.
     let of_the_name = !draft.rank.needs_a_scope();
     let keys = [
-        of_the_name.then(|| Key::of(&["places", "sessions", new.name.as_str()])),
+        of_the_name.then(|| Key::of(&["places", "soldiers", new.name.as_str()])),
         Some(Key::of(&["places", "ranks", draft.rank.name()])),
         project,
         Some(Key::of(&["places", "default"])),

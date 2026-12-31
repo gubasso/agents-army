@@ -13,23 +13,23 @@ The public interface of `SPEC-questions.md`. Each entry serves the rule that its
 | `agents-army ask`         | `--open`                               | none                                                                                   | off       | `questions:question-carries-its-context`   |
 | `agents-army ask`         | `--task`                               | a task id                                                                              | none      | `questions:waiting-task-is-blocked`        |
 | `agents-army ask`         | `--authorize`                          | one of the forms below                                                                 | none      | `questions:authorization-names-one-action` |
-| `agents-army reply <id>`  | `<text>`                               | text, or `-` for stdin                                                                 | required  | `questions:session-corrects-its-question`  |
-| `agents-army reply <id>`  | `--context`, `--option`, `--recommend` | as for `ask`                                                                           | unchanged | `questions:session-corrects-its-question`  |
+| `agents-army reply <id>`  | `<text>`                               | text, or `-` for stdin                                                                 | required  | `questions:soldier-corrects-its-question`  |
+| `agents-army reply <id>`  | `--context`, `--option`, `--recommend` | as for `ask`                                                                           | unchanged | `questions:soldier-corrects-its-question`  |
 | `agents-army answer <id>` | `<answer>`                             | the number of an option, or text for an open question. `-` reads either one from stdin | required  | `questions:only-the-user-answers`          |
 | `agents-army close <id>`  | `--result`                             | text, or `-` for stdin                                                                 | required  | `questions:asker-closes-its-question`      |
 | `agents-army assign <id>` | `<aide>`                               | the name of an aide                                                                    | required  | `questions:helper-takes-a-question`        |
 
 An answer with no text is refused, and the question stays open. With `-`, a line end after the number of an option does not count.
 
-With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption or a promotion also names the rank. The question of an adoption, and that of a promotion of a session outside the chain, also names the id of the agent, and each other session that has or had the conversation. The same action with another agent is another action, so it is refused, and the authorization stays usable.
+With `--authorize`, the program writes the question, the context, and the options. A `<question>` and a `--context` are then optional, and both stand in the context as the reason. An `--option`, a `--recommend`, or an `--open` is a wrong use. The question of an adoption or a promotion also names the rank. The question of an adoption, and that of a promotion of a soldier outside the chain, also names the id of the agent, and each other soldier that has or had the conversation. The same action with another agent is another action, so it is refused, and the authorization stays usable.
 
 | Form of `--authorize`                           | Permits                                                                                    |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `"retire <session>"`                            | one retirement                                                                             |
-| `"restart <session>"`                           | one restart                                                                                |
-| `"adopt <session> <rank> <superior> [<agent>]"` | one adoption. The id of the agent is required where the program does not take it by itself |
-| `"promote <session> <rank> <superior>"`         | one promotion                                                                              |
-| `"move <session> <superior>"`                   | one move                                                                                   |
+| `"retire <soldier>"`                            | one retirement                                                                             |
+| `"restart <soldier>"`                           | one restart                                                                                |
+| `"adopt <soldier> <rank> <superior> [<agent>]"` | one adoption. The id of the agent is required where the program does not take it by itself |
+| `"promote <soldier> <rank> <superior>"`         | one promotion                                                                              |
+| `"move <soldier> <superior>"`                   | one move                                                                                   |
 
 ## Machine output
 

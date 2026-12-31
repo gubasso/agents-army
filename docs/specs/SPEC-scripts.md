@@ -12,43 +12,43 @@
   - [`scripts:each-script-runs-once` — Each script runs once](#scriptseach-script-runs-once--each-script-runs-once)
   - [`scripts:stop-ends-only-one-script` — A stop ends only the script that it names](#scriptsstop-ends-only-one-script--a-stop-ends-only-the-script-that-it-names)
   - [`scripts:time-limit-ends-a-script` — A time limit ends a script](#scriptstime-limit-ends-a-script--a-time-limit-ends-a-script)
-  - [`scripts:result-reaches-its-session-once` — A result reaches its session once](#scriptsresult-reaches-its-session-once--a-result-reaches-its-session-once)
-  - [`scripts:withdrawn-script-is-skipped` — A session replaces or withdraws only what did not start](#scriptswithdrawn-script-is-skipped--a-session-replaces-or-withdraws-only-what-did-not-start)
+  - [`scripts:result-reaches-its-soldier-once` — A result reaches its soldier once](#scriptsresult-reaches-its-soldier-once--a-result-reaches-its-soldier-once)
+  - [`scripts:withdrawn-script-is-skipped` — A soldier replaces or withdraws only what did not start](#scriptswithdrawn-script-is-skipped--a-soldier-replaces-or-withdraws-only-what-did-not-start)
   - [`scripts:done-keeps-a-needed-script` — A clean-up keeps what another script needs](#scriptsdone-keeps-a-needed-script--a-clean-up-keeps-what-another-script-needs)
 
 <!--TOC-->
 
 ## Purpose
 
-The commands that a session sends to the user because only the user can run them: the script on its way from the session to its result. The order and the parallel run belong to `SPEC-queue.md`. How a script is written and checked belongs to `SPEC-script-files.md`, how it asks the user belongs to `SPEC-prompts.md`, and the screen belongs to `SPEC-board.md`. The commands, the states, and the machine output are in [the interface contract](./SPEC-scripts/interface-contract.md).
+The commands that a soldier sends to the user because only the user can run them: the script on its way from the soldier to its result. The order and the parallel run belong to `SPEC-queue.md`. How a script is written and checked belongs to `SPEC-script-files.md`, how it asks the user belongs to `SPEC-prompts.md`, and the screen belongs to `SPEC-board.md`. The commands, the states, and the machine output are in [the interface contract](./SPEC-scripts/interface-contract.md).
 
 ## Requirements
 
 ### `scripts:runs-exactly-as-checked` — A script runs exactly as it was checked
 
-If the file that the session sent, or the copy that the program keeps, differs from the text that passed its checks, or if that file is gone, then the program MUST hold the script, run nothing of it, and tell its session the reason once.
+If the file that the soldier sent, or the copy that the program keeps, differs from the text that passed its checks, or if that file is gone, then the program MUST hold the script, run nothing of it, and tell its soldier the reason once.
 
-The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its session sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
+The checks run again directly before the start. A script that fails one of them is held in the same way. A start counts only for the version that the user saw. If its soldier sent a new version in the meantime, the start does nothing, the new version is still `waiting`, and the program says so to the user. With `agents-army run --yes`, the version that counts is the one that waits when the command starts.
 
 A script from stdin has only the copy.
 
-#### Scenario: A session edits a script after it sent it
+#### Scenario: A soldier edits a script after it sent it
 
 - GIVEN a waiting script that the user sees in the list
-- WHEN its session changes the file and the user starts it
+- WHEN its soldier changes the file and the user starts it
 - THEN the script is held with `integrity/changed`, and none of its commands ran
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::runs_exactly_as_checked)'`
 
 ### `scripts:script-environment-is-stated` — A script runs in the environment of the user
 
-When a script runs, the program MUST give it the environment of a new login shell of the user, with the variables of `run.variables` from the desktop session.
+When a script runs, the program MUST give it the environment of a new login shell of the user, with the variables of `run.variables` from the login session of the user on the desktop.
 
-It gets no variable of a session, and no development environment of its folder. A script that needs one starts its command through the tool of the project.
+It gets no variable of a soldier, and no development environment of its folder. A script that needs one starts its command through the tool of the project.
 
 #### Scenario: A push with a key in the agent
 
-- GIVEN the SSH agent of the desktop session holds the key of the user
+- GIVEN the SSH agent of the login session of the user on the desktop holds the key of the user
 - WHEN a script pushes over SSH
 - THEN the push works with no password
 
@@ -56,25 +56,25 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::script_environme
 
 ### `scripts:only-the-user-starts-a-script` — Only the user starts a script
 
-If a session asks to start a script, then the program MUST refuse and leave the script where it is.
+If a soldier asks to start a script, then the program MUST refuse and leave the script where it is.
 
-#### Scenario: A session in a sandbox asks for a start
+#### Scenario: A soldier in a sandbox asks for a start
 
 - GIVEN a waiting script
-- WHEN its session runs `agents-army run --yes` on its socket
+- WHEN its soldier runs `agents-army run --yes` on its socket
 - THEN the command fails, and the script still waits
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::only_the_user_starts_a_script)'`
 
 ### `scripts:script-is-shown-before-the-start` — The user sees a script before its start
 
-Before the user starts a script, the program MUST show its session, reason, folder, needs, commands or Python code, findings, and kinds of input.
+Before the user starts a script, the program MUST show its soldier, reason, folder, needs, commands or Python code, findings, and kinds of input.
 
 A script stands below the script that it needs. Where a command calls `sudo`, directly or behind another program, the script also shows `sudo?` beside its kinds of input, because it can ask for a password.
 
-#### Scenario: Two chains of two sessions
+#### Scenario: Two chains of two soldiers
 
-- GIVEN `deploy` needs `push`, and another session sent `rotate-token`, which asks for a secret
+- GIVEN `deploy` needs `push`, and another soldier sent `rotate-token`, which asks for a secret
 - WHEN the user opens the list of the scripts
 - THEN `deploy` stands below `push`, and `rotate-token` shows that it asks for one secret
 
@@ -110,19 +110,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::changed_tools_sh
 
 The program MUST run each script at most once, also when two terminals start it together or the program ends during the script.
 
-When the program finds a script whose run ended with no result, it first ends each process that the script left behind, as a stop does. Only then does it record `interrupted` and tell the session. It ends no process of anything else, also when such a process now has the number of an earlier one. It finds these processes by what it recorded before the first command of the script ran, and it opens no environment for this.
+When the program finds a script whose run ended with no result, it first ends each process that the script left behind, as a stop does. Only then does it record `interrupted` and tell the soldier. It ends no process of anything else, also when such a process now has the number of an earlier one. It finds these processes by what it recorded before the first command of the script ran, and it opens no environment for this.
 
 #### Scenario: The host loses its power
 
 - GIVEN a script that runs when the host stops
 - WHEN the service starts again
-- THEN the script is `interrupted`, its session gets that result, and it does not run again by itself
+- THEN the script is `interrupted`, its soldier gets that result, and it does not run again by itself
 
 #### Scenario: The service fails during a deploy
 
 - GIVEN a script whose command `deploy` runs on after the service was ended by force
 - WHEN the service starts again
-- THEN `deploy` is gone before the session gets the result `interrupted`
+- THEN `deploy` is gone before the soldier gets the result `interrupted`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::each_script_runs_once)'`
 
@@ -154,23 +154,23 @@ The time that a script waits for the user counts for no limit. The script ends i
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::time_limit_ends_a_script)'`
 
-### `scripts:result-reaches-its-session-once` — A result reaches its session once
+### `scripts:result-reaches-its-soldier-once` — A result reaches its soldier once
 
-When a script ends, the program MUST send its state, exit code, and record to the session that sent it, once and at once.
+When a script ends, the program MUST send its state, exit code, and record to the soldier that sent it, once and at once.
 
-The record holds the first 64 KiB of the output of each step. The session reads the whole output with a command.
+The record holds the first 64 KiB of the output of each step. The soldier reads the whole output with a command.
 
-#### Scenario: The session was closed for a moment
+#### Scenario: The soldier was closed for a moment
 
-- GIVEN a script whose session restarts while it runs
-- WHEN the script ends before the session is back
-- THEN the session gets the result when it is back, and gets it one time
+- GIVEN a script whose soldier restarts while it runs
+- WHEN the script ends before the soldier is back
+- THEN the soldier gets the result when it is back, and gets it one time
 
-Verify: `cargo nextest run --test acceptance -E 'test(=scripts::result_reaches_its_session_once)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=scripts::result_reaches_its_soldier_once)'`
 
-### `scripts:withdrawn-script-is-skipped` — A session replaces or withdraws only what did not start
+### `scripts:withdrawn-script-is-skipped` — A soldier replaces or withdraws only what did not start
 
-When a session sends a slug again, withdraws it, or cleans it up, the program MUST follow the table, and refuse each case with `no` with the state of the script.
+When a soldier sends a slug again, withdraws it, or cleans it up, the program MUST follow the table, and refuse each case with `no` with the state of the script.
 
 | State                              | `script new` with this slug | `script withdraw` | `script done` |
 | ---------------------------------- | --------------------------- | ----------------- | ------------- |
@@ -180,14 +180,14 @@ When a session sends a slug again, withdraws it, or cleans it up, the program MU
 | `failed`, `interrupted`, `blocked` | replaces it                 | no                | removes it    |
 | `withdrawn`                        | sends a new script          | no                | removes it    |
 
-If a session does one of the three with a script of another session, then the program refuses it with the exit code 1. A script that `script done` removes leaves the queue, with its files. Its item stays in `Done`, by `board:queue-shows-the-order`.
+If a soldier does one of the three with a script of another soldier, then the program refuses it with the exit code 1. A script that `script done` removes leaves the queue, with its files. Its item stays in `Done`, by `board:queue-shows-the-order`.
 
 A withdrawn script never runs. A new version waits for its own start, and keeps the scripts that need it. A start of the earlier version does not count for it.
 
-#### Scenario: A session corrects a script in the queue
+#### Scenario: A soldier corrects a script in the queue
 
 - GIVEN `deploy` in the execution queue behind `push`
-- WHEN its session sends a new version of `deploy`
+- WHEN its soldier sends a new version of `deploy`
 - THEN the old one never runs, and the new one waits for a start
 
 #### Scenario: A worker names the script of another worker
@@ -200,20 +200,20 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::withdrawn_script
 
 ### `scripts:done-keeps-a-needed-script` — A clean-up keeps what another script needs
 
-When a session cleans up a script that ended as `ok` and that another script still needs, the program MUST keep it and name the script that needs it.
+When a soldier cleans up a script that ended as `ok` and that another script still needs, the program MUST keep it and name the script that needs it.
 
 A script needs another one until it ends as `ok`, is withdrawn, or is cleaned up, or until a new version of it no longer names the other one. So a failed or blocked script still needs it. The command then ends with 0, because it refuses nothing: the clean-up works as soon as no script needs this one.
 
 #### Scenario: The need ends first
 
 - GIVEN `push` ended as `ok`, and `deploy` still waits and needs it
-- WHEN the session of `push` runs `agents-army script done push`
+- WHEN the soldier of `push` runs `agents-army script done push`
 - THEN `push` stays, and the output names `deploy`
 
 #### Scenario: The script that needs it failed
 
 - GIVEN `push` ended as `ok`, and `deploy`, which needs it, ended as `failed`
-- WHEN the session runs `agents-army script done push`, and then sends a new version of `deploy` that needs `push`
+- WHEN the soldier runs `agents-army script done push`, and then sends a new version of `deploy` that needs `push`
 - THEN `push` stays, and the new version is accepted
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::done_keeps_a_needed_script)'`

@@ -66,7 +66,7 @@ pub struct ReadyTasks {
 pub struct ReadyTrack {
     pub id: String,
     pub dir: String,
-    /// The running session that gets the next task.
+    /// The running soldier that gets the next task.
     pub worker: Option<String>,
     pub ready: Vec<ReadyTask>,
 }
@@ -184,7 +184,7 @@ impl Tasks<'_> {
         listed.collect()
     }
 
-    /// The ready tasks by track. `is_running` says whether a session runs.
+    /// The ready tasks by track. `is_running` says whether a soldier runs.
     pub fn ready(&self, history: &History, is_running: &dyn Fn(&str) -> bool) -> ReadyTasks {
         let ready = |track: Option<&str>| -> Vec<ReadyTask> {
             let own = self.file.tasks.iter();
@@ -239,7 +239,7 @@ impl Tasks<'_> {
     }
 }
 
-/// The running session that gets the next task of a track: of the ones with no task
+/// The running soldier that gets the next task of a track: of the ones with no task
 /// in `doing`, the one that got a task of the track last. When none is free, it is
 /// the one of all that got one last.
 pub fn worker<'a>(
@@ -248,9 +248,9 @@ pub fn worker<'a>(
     history: &'a History,
     is_running: &dyn Fn(&str) -> bool,
 ) -> Option<&'a str> {
-    let is_free = |session: &str| {
+    let is_free = |soldier: &str| {
         let mut own = file.tasks.iter();
-        !own.any(|task| task.status == Status::Doing && task.session.as_deref() == Some(session))
+        !own.any(|task| task.status == Status::Doing && task.soldier.as_deref() == Some(soldier))
     };
     let own = file.tasks.iter().enumerate();
     let own = own.filter(|(_, task)| task.track.as_deref() == Some(track));
@@ -259,15 +259,15 @@ pub fn worker<'a>(
         let starts = starts.filter(|one| one.to == Status::Doing);
         let last = starts.clone().next_back().map(|one| one.at.as_str());
         let before =
-            starts.filter_map(|one| Some((Some(one.at.as_str()), one.session.as_deref()?)));
-        let now = task.session.as_deref().map(|session| (last, session));
+            starts.filter_map(|one| Some((Some(one.at.as_str()), one.soldier.as_deref()?)));
+        let now = task.soldier.as_deref().map(|soldier| (last, soldier));
         before
             .chain(now)
-            .map(move |(at, session)| (at, place, session))
+            .map(move |(at, soldier)| (at, place, soldier))
     });
-    got.filter(|(_, _, session)| is_running(session))
-        .max_by_key(|(at, place, session)| (is_free(session), *at, *place))
-        .map(|(_, _, session)| session)
+    got.filter(|(_, _, soldier)| is_running(soldier))
+        .max_by_key(|(at, place, soldier)| (is_free(soldier), *at, *place))
+        .map(|(_, _, soldier)| soldier)
 }
 
 #[cfg(test)]
@@ -289,7 +289,7 @@ mod tests {
             depends_on: Vec::new(),
             touches: Vec::new(),
             waits_for: Vec::new(),
-            session: None,
+            soldier: None,
             dir: None,
             note: None,
             outcome: None,
@@ -377,13 +377,13 @@ mod tests {
     // VERIFIES tasks:worker-stays-in-its-track
     #[test]
     fn the_worker_of_a_track_is_the_last_free_one() {
-        let with = |id: &str, status, session: &str| Task {
-            session: Some(session.to_owned()),
+        let with = |id: &str, status, soldier: &str| Task {
+            soldier: Some(soldier.to_owned()),
             ..task(id, status, Some("login"))
         };
-        let start = |at: &str, session: &str| {
+        let start = |at: &str, soldier: &str| {
             format!(
-                r#"[{{"at":"2026-12-28T0{at}:00:00Z","by":"c","from":"todo","to":"doing","session":"{session}"}}]"#
+                r#"[{{"at":"2026-12-28T0{at}:00:00Z","by":"c","from":"todo","to":"doing","soldier":"{soldier}"}}]"#
             )
         };
         let mut file = TaskFile {
@@ -414,7 +414,7 @@ mod tests {
             is("robin")
         );
         assert_eq!(worker(&["wren", "lark", "finch"]), is("wren"));
-        // A closed task names no session, and its history does.
+        // A closed task names no soldier, and its history does.
         assert_eq!(worker(&["lark", "finch"]), is("finch"));
         assert_eq!(worker(&["lark", "crow"]), is("lark"));
         assert_eq!(worker(&["crow"]), None);

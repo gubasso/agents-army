@@ -20,13 +20,13 @@ Chosen option: the background command. Each fact comes from public documentation
 
 The documentation of Claude Code names no first version of `asyncRewake`, so `version.lowest` stays as it is.
 
-Enforced by `messages:idle-session-wakes-up`.
+Enforced by `messages:idle-soldier-wakes-up`.
 
 ## Consequences
 
 - Good: no key reaches the terminal, and the user keeps the unsent text.
 - Bad: after an interrupt or an error of Claude Code, a message waits for the next event.
-- Bad: each idle session has one more process, which sleeps.
+- Bad: each idle soldier has one more process, which sleeps.
 
 ## Status
 

@@ -12,7 +12,7 @@ The program records each change of a status, and the validation needs to know wh
 
 ## Decision Outcome
 
-Chosen option: `task-history.json` in the folder of the owner, with one list for each id of a task. An entry has `at`, `by`, `from`, and `to`. It also has the outcome where `to` is `closed`, and the session where `to` is `doing`. No output shows these two. The session is there because a closed task does not name its worker, and a track gives its next task to the worker that got the last one.
+Chosen option: `task-history.json` in the folder of the owner, with one list for each id of a task. An entry has `at`, `by`, `from`, and `to`. It also has the outcome where `to` is `closed`, and the soldier where `to` is `doing`. No output shows these two. The soldier is there because a closed task does not name its worker, and a track gives its next task to the worker that got the last one.
 
 Enforced by `tasks:history-keeps-each-change`, `tasks:validate-names-each-problem`, and `tasks:worker-stays-in-its-track`.
 

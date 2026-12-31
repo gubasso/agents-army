@@ -15,7 +15,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::records::write_number;
-use super::sessions::Sessions;
+use super::soldiers::Soldiers;
 use super::{Service, items};
 use crate::adapters::files;
 use crate::adapters::history::History;
@@ -86,8 +86,8 @@ impl Numbers {
     }
 
     /// Whether the record tells the last number now. The user can write it too.
-    pub fn is_known(&self, sessions: &Sessions) -> bool {
-        let Ok(Some(number)) = sessions.last_number(self.folder) else {
+    pub fn is_known(&self, soldiers: &Soldiers) -> bool {
+        let Ok(Some(number)) = soldiers.last_number(self.folder) else {
             return false;
         };
         self.raise(number);
@@ -100,7 +100,7 @@ impl Numbers {
     /// Make sure that a new item can get a number. A lost record starts a look, and each
     /// call in this time waits for the same one.
     pub async fn find(&self, service: &Service) -> bool {
-        if self.is_known(&service.sessions) {
+        if self.is_known(&service.soldiers) {
             return true;
         }
         let before = self.ends.get();
@@ -169,7 +169,7 @@ impl Numbers {
             why: error.to_string(),
         })?;
         // The user can have written it in the meantime.
-        if self.is_known(&service.sessions) {
+        if self.is_known(&service.soldiers) {
             return Ok(());
         }
         let record = self.record();
@@ -178,8 +178,8 @@ impl Numbers {
             place: place.clone(),
             why: error,
         };
-        let sessions = &service.sessions;
-        let aside = sessions.keep_aside(&record);
+        let soldiers = &service.soldiers;
+        let aside = soldiers.keep_aside(&record);
         let aside = aside.map_err(|error| closed(error.to_string()))?;
         let last = self.last.get();
         if let Some(aside) = aside {
@@ -191,7 +191,7 @@ impl Numbers {
                 place.display(),
             );
         }
-        let written = sessions.commit(&[write_number(self.folder, last)]);
+        let written = soldiers.commit(&[write_number(self.folder, last)]);
         written.map_err(|error| closed(error.to_string()))
     }
 
@@ -212,7 +212,7 @@ impl Numbers {
             return Some(tell(None));
         }
         let lost = self.lost.borrow().clone()?;
-        (!self.is_known(&service.sessions)).then(|| tell(Some(lost)))
+        (!self.is_known(&service.soldiers)).then(|| tell(Some(lost)))
     }
 }
 

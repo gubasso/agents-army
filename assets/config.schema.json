@@ -7,7 +7,7 @@
       "type": "object",
       "properties": {
         "list": {
-          "description": "Each agent that a session can use, with the command that starts it.",
+          "description": "Each agent that a soldier can use, with the command that starts it.",
           "type": "array",
           "items": {
             "description": "One entry of `agents.list`.",
@@ -57,7 +57,7 @@
           "x-accepted": "one or more tables with `id`, `command`, and the optional `profile` and `args`"
         },
         "default": {
-          "description": "The agent of each session that no other key gives one.",
+          "description": "The agent of each soldier that no other key gives one.",
           "type": [
             "string",
             "null"
@@ -84,7 +84,7 @@
         "type": "object",
         "properties": {
           "agent": {
-            "description": "The agent of the sessions of this rank.",
+            "description": "The agent of the soldiers of this rank.",
             "type": [
               "string",
               "null"
@@ -101,7 +101,7 @@
             "x-default": "true for captain, lieutenant, and worker, else false"
           },
           "edits": {
-            "description": "Whether a session of this rank can edit the files of its project.",
+            "description": "Whether a soldier of this rank can edit the files of its project.",
             "type": [
               "boolean",
               "null"
@@ -160,7 +160,7 @@
       "type": "object",
       "properties": {
         "terminal": {
-          "description": "The terminal where a session opens in a tab.",
+          "description": "The terminal where a soldier opens in a tab.",
           "type": [
             "string",
             "null"
@@ -177,7 +177,7 @@
           "x-accepted": "the name of a profile"
         },
         "first_tab": {
-          "description": "The programs in the first tab of a new window.",
+          "description": "The programs in the first tab of a new session.",
           "type": "array",
           "items": {
             "type": "string"
@@ -189,25 +189,25 @@
           "x-accepted": "editor, shell, or a command. An empty list opens no such tab"
         },
         "default": {
-          "description": "The desktop of each session that no other key gives one.",
+          "description": "The desktop of each soldier that no other key gives one.",
           "type": [
             "string",
             "null"
           ],
           "x-accepted": "the name of a desktop"
         },
-        "sessions": {
-          "description": "The desktop of the session with this name.",
+        "soldiers": {
+          "description": "The desktop of the soldier with this name.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
           "default": {},
-          "x-word": "<session>",
+          "x-word": "<soldier>",
           "x-accepted": "the name of a desktop"
         },
         "ranks": {
-          "description": "The desktop of the sessions of this rank.",
+          "description": "The desktop of the soldiers of this rank.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -217,7 +217,7 @@
           "x-accepted": "the name of a desktop"
         },
         "projects": {
-          "description": "The desktop of the sessions of this project. The path can hold `*`.",
+          "description": "The desktop of the soldiers of this project. The path can hold `*`.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -233,7 +233,7 @@
           "editor",
           "shell"
         ],
-        "sessions": {},
+        "soldiers": {},
         "ranks": {},
         "projects": {}
       }
@@ -259,7 +259,7 @@
       "type": "object",
       "properties": {
         "notice_at": {
-          "description": "The size of the context, in tokens, after which a session gets one notice.",
+          "description": "The size of the context, in tokens, after which a soldier gets one notice.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
@@ -389,7 +389,7 @@
           "x-accepted": "patterns in the syntax of gitignore"
         },
         "variables": {
-          "description": "The variables of the desktop session that each script and session gets.",
+          "description": "The variables of the desktop session that each script and soldier gets.",
           "type": "array",
           "items": {
             "type": "string"
@@ -444,7 +444,7 @@
         "type": "object",
         "properties": {
           "agent": {
-            "description": "The agent of the sessions of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.",
+            "description": "The agent of the soldiers of this project. Only one section counts, so a key that `~/Projects/shop` lacks never comes from the section `*`.",
             "type": [
               "string",
               "null"
@@ -457,7 +457,7 @@
               "type": "object",
               "properties": {
                 "agent": {
-                  "description": "The agent of the sessions of this rank.",
+                  "description": "The agent of the soldiers of this rank.",
                   "type": [
                     "string",
                     "null"
@@ -474,7 +474,7 @@
                   "x-default": "true for captain, lieutenant, and worker, else false"
                 },
                 "edits": {
-                  "description": "Whether a session of this rank can edit the files of its project.",
+                  "description": "Whether a soldier of this rank can edit the files of its project.",
                   "type": [
                     "boolean",
                     "null"

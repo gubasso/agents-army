@@ -1,4 +1,4 @@
-//! The folder where a session of each rank works.
+//! The folder where a soldier of each rank works.
 
 use super::rank::Rank;
 
@@ -8,9 +8,9 @@ pub enum Home {
     OfTheGeneral,
     /// The main checkout of the project.
     MainCheckout,
-    /// The worktree that the session is given, else the main checkout.
+    /// The worktree that the soldier is given, else the main checkout.
     WorktreeOrMain,
-    /// The checkout or worktree that the session is given.
+    /// The checkout or worktree that the soldier is given.
     Given,
 }
 

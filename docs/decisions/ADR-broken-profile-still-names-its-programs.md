@@ -17,7 +17,7 @@ Chosen option: count a readable `process`, and without one the last programs, th
 
 A `process` is readable when the field has a right value, whatever else is wrong in the file, a mistake of the TOML form included. The last programs are those that the running service read. The service reads each profile at its start. The program counts them only to know an agent. Each other use of a broken profile stops with its mistakes, as before.
 
-Enforced by `chain:caller-is-session-or-user`.
+Enforced by `chain:caller-is-soldier-or-user`.
 
 ## Consequences
 

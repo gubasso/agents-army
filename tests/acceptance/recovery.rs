@@ -42,38 +42,38 @@ fn add_task(owner: &Agent, id: &str, waits_for: &[&str]) {
     let _ = owner.run(&words).ok();
 }
 
-/// The item of a session in the tab for work after a reboot.
-fn item(world: &World, session: &str) -> Option<Value> {
+/// The item of a soldier in the tab for work after a reboot.
+fn item(world: &World, soldier: &str) -> Option<Value> {
     let mut items = world.pending().into_iter();
-    items.find(|item| item["kind"] == "reboot" && item["session"] == session)
+    items.find(|item| item["kind"] == "reboot" && item["soldier"] == soldier)
 }
 
-/// Wait until the tab for work after a reboot offers a session.
+/// Wait until the tab for work after a reboot offers a soldier.
 #[track_caller]
-fn offered(world: &World, session: &str) -> Value {
-    wait_for(&format!("offer of {session}"), || {
-        item(world, session).filter(|item| item["box"] == "inbox")
+fn offered(world: &World, soldier: &str) -> Value {
+    wait_for(&format!("offer of {soldier}"), || {
+        item(world, soldier).filter(|item| item["box"] == "inbox")
     })
 }
 
-/// The names of the sessions whose agent runs, in the order of the alphabet.
+/// The names of the soldiers whose agent runs, in the order of the alphabet.
 fn running(world: &World) -> Vec<String> {
     let mut names: Vec<String> = world
         .agents()
         .iter()
-        .filter_map(|agent| agent.session().map(str::to_owned))
+        .filter_map(|agent| agent.soldier().map(str::to_owned))
         .collect();
     names.sort();
     names
 }
 
-/// Wait until exactly these sessions run, and no other one follows.
+/// Wait until exactly these soldiers run, and no other one follows.
 #[track_caller]
 fn only_these_run(world: &World, names: &[&str]) {
     for name in names {
-        world.wait_for_session(name, "state", "idle");
+        world.wait_for_soldier(name, "state", "idle");
     }
-    never_within(A_MOMENT, "another session", || {
+    never_within(A_MOMENT, "another soldier", || {
         let running = running(world);
         (running != names).then_some(running)
     });
@@ -113,7 +113,7 @@ fn restart_is_detected() {
         let words = ["task", "ready", "--json", "--owner", "captain-shop"];
         world.user(&words).ok().json()["no_track"].clone()
     };
-    // One line for each item: the id, the state, the session, and the title.
+    // One line for each item: the id, the state, the soldier, and the title.
     let lists = |world: &World, state: &str| {
         let output = world.user(&["recover", "--list"]).ok();
         let lines: Vec<&str> = output.stdout.lines().collect();
@@ -178,20 +178,20 @@ fn user_starts_the_recovery() {
 
     // Two handoffs are ready, and the user names one owner.
     let _ = world.user(&["resume", "captain-blog"]).ok();
-    world.wait_for_session("captain-blog", "state", "idle");
+    world.wait_for_soldier("captain-blog", "state", "idle");
     let _ = ready(&world.agent("captain-blog"), "reboot");
     world.restart_the_host();
     let _ = world.user(&["recover", "captain-blog"]).ok();
     only_these_run(&world, &["captain-blog", "general"]);
     assert!(item(&world, "worker-shop").is_some());
-    // A session starts no recovery.
+    // A soldier starts no recovery.
     let _ = world.agent("captain-blog").run(&["recover"]).refused();
     only_these_run(&world, &["captain-blog", "general"]);
 }
 
 // VERIFIES recovery:user-starts-the-recovery
 #[test]
-fn archived_sessions_come_back() {
+fn archived_soldiers_come_back() {
     let mut world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -206,7 +206,7 @@ fn archived_sessions_come_back() {
         ("captain-shop", &captain),
     ] {
         agent.kill();
-        world.wait_for_session(name, "state", "ended");
+        world.wait_for_soldier(name, "state", "ended");
         let _ = world.user(&["prune"]).ok().says(name);
     }
 
@@ -215,8 +215,8 @@ fn archived_sessions_come_back() {
     let _ = world.user(&["recover"]).ok();
     only_these_run(&world, &["captain-shop", "general", "worker-shop"]);
     let _ = world.agent("worker-shop").wait_for_message(STORY[0]);
-    let session = world.session("worker-shop");
-    assert_eq!(session["superior"], "captain-shop");
+    let soldier = world.soldier("worker-shop");
+    assert_eq!(soldier["superior"], "captain-shop");
 }
 
 // VERIFIES recovery:superior-comes-first
@@ -246,7 +246,7 @@ fn superior_comes_first() {
 
     // The agents stand in the order of their starts.
     let agents = world.agents();
-    let order: Vec<&str> = agents.iter().filter_map(Agent::session).collect();
+    let order: Vec<&str> = agents.iter().filter_map(Agent::soldier).collect();
     assert_eq!(order, ["general", "captain-blog", "worker-blog"]);
     mistake_stops_only_what_needs_it();
 }
@@ -282,7 +282,7 @@ fn mistake_stops_only_what_needs_it() {
     only_these_run(&world, &[]);
     world.write(RULE, "");
 
-    // The entry of one session is gone.
+    // The entry of one soldier is gone.
     world.configure("");
     world.disable_agent("robin");
     let output = world.user(&["recover"]).ends_with(1);
@@ -294,7 +294,7 @@ fn mistake_stops_only_what_needs_it() {
     only_these_run(&world, &["captain-blog", "captain-shop"]);
 
     world.enable_agent("robin", &["robin"], "robin");
-    // Each session keeps its agent, so this key stops none of them.
+    // Each soldier keeps its agent, so this key stops none of them.
     world.configure("[ranks.worker]\nagent = \"nowhere\"\n");
     let _ = world.user(&["recover"]).ok();
     only_these_run(&world, &["captain-blog", "captain-shop", "worker-shop"]);
@@ -334,7 +334,7 @@ fn owner_continues_from_the_handoff() {
     }
 
     // The program leaves the check to the owner.
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     never_within(A_MOMENT, "a check by the program", || {
         (!world.command_starts("try-the-driver").is_empty()).then_some(())
     });
@@ -359,7 +359,7 @@ fn an_owner_that_refreshes_keeps_its_handoff() {
     let _ = world.user(&["recover"]).ok();
     let owner = world.agent("captain-shop");
     let _ = owner.wait_for_message(STORY[1]);
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
 
     owner.start_turn("Go on in a fresh context.");
     let id = new(&owner, "refresh");
@@ -388,7 +388,7 @@ fn an_owner_with_no_known_conversation_continues() {
     let _ = captain.run_with_stdin(&words, BRIEF).ok();
     let worker = world.agent("worker-robin");
     worker.wait_until_idle();
-    assert_eq!(world.session("worker-robin")["conversation"], Value::Null);
+    assert_eq!(world.soldier("worker-robin")["conversation"], Value::Null);
     let text = story("reboot", &[]);
     let id = new(&worker, "reboot");
     let _ = write_story(&worker, &id, &text).ok();
@@ -426,7 +426,7 @@ fn superior_learns_only_its_part() {
             agent.messages().get(before).cloned()
         });
         assert!(first.contains("worker-shop"), "{first}");
-        world.wait_for_session(name, "state", "idle");
+        world.wait_for_soldier(name, "state", "idle");
         let all = agent.messages().split_off(before).join("\n");
         assert!(!all.contains("captain-blog"), "{all}");
         if name == "general" {
@@ -450,7 +450,7 @@ fn running_owner_gets_a_message() {
 
     world.restart_the_host();
     let _ = world.user(&["resume", "captain-shop"]).ok();
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let owner = world.agent("captain-shop");
     let count = || owner.messages().join("\n").matches(STORY[0]).count();
     // The resume gave it the handoff, so the recovery gives no second one.
@@ -475,7 +475,7 @@ fn a_damaged_task_file_hides_no_work() {
         add_task(&captain, task, &[]);
         let dir = shop.worktree(task).display().to_string();
         let _ = captain.run(&["task", "start", task, "--dir", &dir]).ok();
-        world.wait_for_session(&format!("worker-{task}"), "state", "idle");
+        world.wait_for_soldier(&format!("worker-{task}"), "state", "idle");
     }
     // The history says that this task is done.
     let report = ["task", "report", "--result", "It opens."];
@@ -508,7 +508,7 @@ fn unplanned_restart_is_offered() {
         let dir = shop.worktree(task).display().to_string();
         let _ = captain.run(&["task", "start", task, "--dir", &dir]).ok();
         let name = format!("worker-{task}");
-        world.wait_for_session(&name, "state", "idle");
+        world.wait_for_soldier(&name, "state", "idle");
         conversations.push((name.clone(), world.agent(&name).conversation()));
     }
     // The task of the second worker is in `review`.
@@ -530,7 +530,7 @@ fn unplanned_restart_is_offered() {
             assert!(!ids.contains(&item["id"]), "{item} after {ids:?}");
             ids.push(item["id"].clone());
             let inbox = dashboard::open(&world, &[item["id"].as_str().unwrap()]);
-            // The name of the session holds the name of the task.
+            // The name of the soldier holds the name of the task.
             inbox.wait_until(&format!("task {task}"), |screen| {
                 screen.replace(&format!("worker-{task}"), "").contains(task)
             });
@@ -551,8 +551,8 @@ fn unplanned_restart_is_offered() {
                 ["unplanned", "worker-add-login", "add-login: A door."],
             ]
         );
-        for session in ["captain-shop", "worker-idle"] {
-            assert_eq!(item(&world, session), None);
+        for soldier in ["captain-shop", "worker-idle"] {
+            assert_eq!(item(&world, soldier), None);
         }
 
         if with_the_key {
@@ -563,14 +563,14 @@ fn unplanned_restart_is_offered() {
             only_these_run(&world, &chain);
             dashboard::leave(&inbox);
         } else {
-            // Without the option, only a handoff brings a session back.
+            // Without the option, only a handoff brings a soldier back.
             let _ = world.user(&["recover"]);
             only_these_run(&world, &[]);
             let _ = world.user(&["recover", "--unplanned"]).ok();
             only_these_run(&world, &chain);
         }
         for (name, conversation) in &conversations {
-            world.wait_for_session(name, "state", "idle");
+            world.wait_for_soldier(name, "state", "idle");
             let worker = world.agent(name);
             assert_eq!(&worker.conversation(), conversation);
             let news = wait_for("news of the restart", || {
@@ -580,7 +580,7 @@ fn unplanned_restart_is_offered() {
             });
             worker.start_turn("Go on.");
             worker.end_turn();
-            world.wait_for_session(name, "state", "idle");
+            world.wait_for_soldier(name, "state", "idle");
             // The worker knows the change before its last work already.
             assert!(with_the_key || !news.contains("news-true.rs"), "{news}");
         }

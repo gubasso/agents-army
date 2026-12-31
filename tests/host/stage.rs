@@ -1,4 +1,4 @@
-//! The program with folders of the test, and the windows of the test. Each window is a
+//! The program with folders of the test, and the sessions of the test. Each session is a
 //! kitty of its own, and it ends with the test.
 //!
 //! Each step has a limit of its own, also each program that a test runs. All limits of one
@@ -24,7 +24,7 @@ use crate::real_places::Created;
 
 const SOON: Duration = Duration::from_secs(15);
 
-/// One short program, such as a look at the windows.
+/// One short program, such as a look at the sessions.
 pub const LOOK: Duration = Duration::from_secs(5);
 
 /// The start of a login shell, of kitty, and of the program in it.
@@ -49,7 +49,7 @@ pub struct Stage {
     short: TempDir,
     /// The parents of the folders of the program, by the variable that names them.
     homes: Vec<(&'static str, PathBuf)>,
-    /// `None` until the test opens its first window.
+    /// `None` until the test opens its first session.
     kitty: Option<Child>,
     /// The sockets that were there before the test, which belong to the person.
     before: BTreeSet<String>,
@@ -188,8 +188,8 @@ impl Stage {
         name.starts_with(OWN) && !self.before.contains(name)
     }
 
-    /// Open a window that is there before the ones of the program.
-    pub fn open_the_first_window(&mut self) {
+    /// Open a session that is there before the ones of the program.
+    pub fn open_the_first_session(&mut self) {
         let sockets = self.sockets();
         fs::create_dir_all(&sockets).unwrap();
         let socket = sockets.join(format!("{OWN}host-test-{}", std::process::id()));
@@ -206,7 +206,7 @@ impl Stage {
         }
         self.kitty = Some(command.spawn().expect("kitty starts"));
         wait_for("the kitty of the test opens no window", SOON, || {
-            let own = self.windows();
+            let own = self.sessions();
             own.iter()
                 .any(|one| one["desktop_window"].is_string())
                 .then_some(())
@@ -262,19 +262,19 @@ impl Stage {
         child.wait_with_output().unwrap()
     }
 
-    /// The windows of the test, and no other ones.
-    pub fn windows(&self) -> Vec<Value> {
+    /// The sessions of the test, and no other ones.
+    pub fn sessions(&self) -> Vec<Value> {
         let output = self.try_to_act(LOOK, "kitty", "list", json!({}));
         let all: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-        let is_own = |one: &&Value| self.is_own(socket_of(&one["window"]));
-        let all = all["windows"].as_array().into_iter().flatten();
+        let is_own = |one: &&Value| self.is_own(socket_of(&one["session"]));
+        let all = all["sessions"].as_array().into_iter().flatten();
         all.filter(is_own).cloned().collect()
     }
 
-    /// The id of the tab that a window shows. Only kitty itself tells it.
+    /// The id of the tab that a session shows. Only kitty itself tells it.
     #[track_caller]
-    pub fn active_tab(&self, window: &Value) -> Value {
-        let name = socket_of(window);
+    pub fn active_tab(&self, session: &Value) -> Value {
+        let name = socket_of(session);
         let socket = self.sockets().join(name);
         let to = format!("--to=unix:{}", socket.display());
         let output = within(LOOK, "kitty").args(["@", &to, "ls"]).output();
@@ -282,7 +282,7 @@ impl Stage {
         let all: Option<Value> = serde_json::from_slice(&output.unwrap().stdout).ok();
         let all = all.expect("kitty gives its list");
         let mut own = all.as_array().into_iter().flatten();
-        let own = own.find(|one| *window == format!("{name}:{}", one["id"]));
+        let own = own.find(|one| *session == format!("{name}:{}", one["id"]));
         let tabs = own.and_then(|own| own["tabs"].as_array());
         let mut tabs = tabs.into_iter().flatten();
         let active = tabs.find(|tab| tab["is_active"] == true);
@@ -291,8 +291,8 @@ impl Stage {
 
     /// Press keys in a part of a tab, as `kitty @ send-text` writes them. The tab can
     /// be gone, and the next look at it tells that.
-    pub fn press(&self, window: &Value, pid: &Value, keys: &str) {
-        let socket = self.sockets().join(socket_of(window));
+    pub fn press(&self, session: &Value, pid: &Value, keys: &str) {
+        let socket = self.sockets().join(socket_of(session));
         let _ = within(LOOK, "kitty")
             .arg("@")
             .arg(format!("--to=unix:{}", socket.display()))
@@ -356,9 +356,9 @@ pub fn home() -> PathBuf {
     env::var_os("HOME").expect("`HOME` is set").into()
 }
 
-/// The id of a window is the name of the socket of its kitty and a number.
-fn socket_of(window: &Value) -> &str {
-    let (socket, _) = window.as_str().unwrap().rsplit_once(':').unwrap();
+/// The id of a session is the name of the socket of its kitty and a number.
+fn socket_of(session: &Value) -> &str {
+    let (socket, _) = session.as_str().unwrap().rsplit_once(':').unwrap();
     socket
 }
 
@@ -399,8 +399,8 @@ pub fn program() -> PathBuf {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        let windows = self.windows();
-        let tabs = windows
+        let sessions = self.sessions();
+        let tabs = sessions
             .iter()
             .flat_map(|one| one["tabs"].as_array().unwrap());
         let running = tabs.flat_map(|tab| tab["processes"].as_array().unwrap());
@@ -408,7 +408,7 @@ impl Drop for Stage {
         for child in self.service.iter_mut().chain(&mut self.kitty) {
             stop(child);
         }
-        // The service does not end its windows. The path of a socket is in the command
+        // The service does not end its sessions. The path of a socket is in the command
         // line of its kitty.
         let sockets = self.sockets();
         for terminal in terminals_in(&sockets, |name| self.is_own(name)) {

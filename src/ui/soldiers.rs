@@ -7,11 +7,11 @@ use serde::Serialize;
 use super::table::{Cell, Color, facts, is_for_a_person, table};
 use crate::domain::rank::Rank;
 use crate::domain::rule::{Rule, as_one_text};
-use crate::domain::session::State;
+use crate::domain::soldier::State;
 use crate::domain::text::{lines_of, marked, visible};
 use crate::protocol::{Failure, Listed, Me, Opened, ShownPlace};
 
-/// Tell which session takes the order, and where it works.
+/// Tell which soldier takes the order, and where it works.
 pub fn opened(opened: &Opened) -> Result<(), Failure> {
     let (name, dir) = (&opened.name, visible(&opened.dir));
     if opened.was_there {
@@ -50,7 +50,7 @@ pub fn opened(opened: &Opened) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Tell where the tab of a session is.
+/// Tell where the tab of a soldier is.
 pub fn place(place: &ShownPlace) -> Result<(), Failure> {
     let end = if place.in_front {
         " It is in front now."
@@ -62,58 +62,58 @@ pub fn place(place: &ShownPlace) -> Result<(), Failure> {
         format!(" on the desktop `{}`", visible(name))
     });
     super::text(&format!(
-        "`{}` runs in the tab `{}` of the window `{}` in `{}`{desktop}.{end}\n",
+        "`{}` runs in the tab `{}` of the session `{}` in `{}`{desktop}.{end}\n",
         place.name,
         visible(&place.tab),
-        visible(&place.window),
+        visible(&place.session),
         visible(&place.terminal),
     ))?;
     super::warn(&place.warnings);
     Ok(())
 }
 
-/// Print one line for each session, with its name first.
-pub fn list(sessions: &[Listed], as_json: bool) -> Result<(), Failure> {
+/// Print one line for each soldier, with its name first.
+pub fn list(soldiers: &[Listed], as_json: bool) -> Result<(), Failure> {
     #[derive(Serialize)]
     struct Object<'a> {
-        sessions: &'a [Listed],
+        soldiers: &'a [Listed],
     }
     if as_json {
-        return super::json(&Object { sessions });
+        return super::json(&Object { soldiers });
     }
-    let rows = sessions.iter().map(|session| {
+    let rows = soldiers.iter().map(|soldier| {
         let or_none = |text: Option<&str>| Cell::plain(text.unwrap_or("-"));
         vec![
-            Cell::plain(&session.name),
-            or_none(session.rank.map(Rank::name)),
-            Cell::plain(&session.superior),
-            Cell::plain(&session.chain),
-            Cell::plain(&session.agent),
-            Cell::colored(session.state.name(), color_of(session.state)),
-            or_none(session.task.as_deref()),
-            Cell::plain(&session.dir),
-            or_none(session.scope.as_deref()),
+            Cell::plain(&soldier.name),
+            or_none(soldier.rank.map(Rank::name)),
+            Cell::plain(&soldier.superior),
+            Cell::plain(&soldier.chain),
+            Cell::plain(&soldier.agent),
+            Cell::colored(soldier.state.name(), color_of(soldier.state)),
+            or_none(soldier.task.as_deref()),
+            Cell::plain(&soldier.dir),
+            or_none(soldier.scope.as_deref()),
         ]
     });
     super::text(&table(&rows.collect::<Vec<_>>()))
 }
 
-/// Print the facts of the session that calls and its order. `rules` holds its
+/// Print the facts of the soldier that calls and its order. `rules` holds its
 /// rules, where the caller wants them.
 pub fn me(me: &Me, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Failure> {
-    let session = &me.session;
+    let soldier = &me.soldier;
     if let Some(rules) = rules {
         return super::text(&lines_of(&as_one_text(rules)));
     }
     let rows = [
-        ("name", session.name.as_str()),
-        ("rank", session.rank.map_or("-", Rank::name)),
-        ("superior", &session.superior),
-        ("chain", &session.chain),
-        ("task", session.task.as_deref().unwrap_or("-")),
-        ("folder", &session.dir),
-        ("agent", &session.agent),
-        ("state", session.state.name()),
+        ("name", soldier.name.as_str()),
+        ("rank", soldier.rank.map_or("-", Rank::name)),
+        ("superior", &soldier.superior),
+        ("chain", &soldier.chain),
+        ("task", soldier.task.as_deref().unwrap_or("-")),
+        ("folder", &soldier.dir),
+        ("agent", &soldier.agent),
+        ("state", soldier.state.name()),
     ];
     let row = |(word, value)| vec![Cell::plain(word), Cell::plain(value)];
     let mut text = table(&rows.map(row));
@@ -137,19 +137,19 @@ pub fn me(me: &Me, order: Option<&str>, rules: Option<&[Rule]>) -> Result<(), Fa
 
 /// Print the same as JSON, with the rules beside them.
 pub fn me_as_json(
-    session: &Listed,
+    soldier: &Listed,
     order: Option<&str>,
     rules: Option<&[Rule]>,
 ) -> Result<(), Failure> {
     #[derive(Serialize)]
     struct Object<'a> {
-        session: &'a Listed,
+        soldier: &'a Listed,
         order: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         rules: Option<&'a [Rule]>,
     }
     super::json(&Object {
-        session,
+        soldier,
         order,
         rules,
     })

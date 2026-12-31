@@ -8,20 +8,20 @@ use serde_json::{Value, json};
 
 use super::ewmh::{self, Display};
 use super::processes::Processes;
-use super::terminal::{Closing, Open, Opened, Place, Running, Tab, Window, Windows};
+use super::terminal::{Closing, Open, Opened, Place, Running, Session, Sessions, Tab};
 use program::Program;
 use remote::{Found, Instance, OsWindow, Pane};
 use start::Start;
 
-/// The variable of a pane that keeps the name of a session.
-const SESSION: &str = "agents_army_session";
+/// The variable of a pane that keeps the name of a soldier.
+const SOLDIER: &str = "agents_army_soldier";
 
 type Answer<T> = Result<T, String>;
 
 /// The pane of a tab, by a process that can run in it.
 #[derive(Debug, serde::Deserialize)]
 pub struct Look {
-    window: String,
+    session: String,
     tab: String,
     pid: u32,
 }
@@ -32,27 +32,27 @@ pub struct Screen {
     text: String,
 }
 
-/// The windows of each instance. An instance that does not run yet is no failure, only a
+/// The sessions of each instance. An instance that does not run yet is no failure, only a
 /// host where none can run.
-pub fn list() -> Answer<Windows> {
+pub fn list() -> Answer<Sessions> {
     program::kitty()?;
     let found = remote::all()?;
-    Ok(windows_of(&found, &Processes::look()))
+    Ok(sessions_of(&found, &Processes::look()))
 }
 
-fn windows_of(found: &Found, processes: &Processes) -> Windows {
-    let windows = found
+fn sessions_of(found: &Found, processes: &Processes) -> Sessions {
+    let sessions = found
         .all
         .iter()
-        .flat_map(|(instance, own)| own.iter().map(|one| window(instance, one, processes)));
-    Windows {
-        windows: windows.collect(),
+        .flat_map(|(instance, own)| own.iter().map(|one| session(instance, one, processes)));
+    Sessions {
+        sessions: sessions.collect(),
         // A part of a tab can be missing after a failed look.
         complete: found.is_complete && !processes.has_a_gap(),
     }
 }
 
-fn window(instance: &Instance, own: &OsWindow, processes: &Processes) -> Window {
+fn session(instance: &Instance, own: &OsWindow, processes: &Processes) -> Session {
     let tabs = own.tabs.iter().map(|tab| {
         let running = tab
             .windows
@@ -65,24 +65,24 @@ fn window(instance: &Instance, own: &OsWindow, processes: &Processes) -> Window 
         Tab {
             tab: instance.id_of(tab.id),
             title: tab.title.clone(),
-            session: tab
+            soldier: tab
                 .windows
                 .iter()
-                .find_map(|pane| pane.user_vars.get(SESSION).cloned()),
+                .find_map(|pane| pane.user_vars.get(SOLDIER).cloned()),
             processes: running.collect(),
         }
     });
-    Window {
-        window: instance.id_of(own.id),
+    Session {
+        session: instance.id_of(own.id),
         desktop_window: own.platform_window_id.map(|id| id.to_string()),
         tabs: tabs.collect(),
     }
 }
 
 pub fn open(input: &Open) -> Answer<Opened> {
-    let pane = match &input.window {
-        None => new_window(input)?,
-        Some(window) => new_tab(input, window)?,
+    let pane = match &input.session {
+        None => new_session(input)?,
+        Some(session) => new_tab(input, session)?,
     };
     let windows = pane.0.windows()?;
     let found = windows.iter().find_map(|window| {
@@ -91,7 +91,7 @@ pub fn open(input: &Open) -> Answer<Opened> {
     });
     let (window, tab) = found.ok_or("the new tab closed at once")?;
     Ok(Opened {
-        window: pane.0.id_of(window.id),
+        session: pane.0.id_of(window.id),
         tab: pane.0.id_of(tab.id),
         desktop_window: window.platform_window_id.map(|id| id.to_string()),
     })
@@ -99,7 +99,7 @@ pub fn open(input: &Open) -> Answer<Opened> {
 
 /// Start an instance with one window, and give the focus back where the desktop moved
 /// it.
-fn new_window(input: &Open) -> Answer<(Instance, u64)> {
+fn new_session(input: &Open) -> Answer<(Instance, u64)> {
     let display = Display::connect().ok();
     let before = display.as_ref().and_then(|display| display.active().ok()?);
     let command = input.commands.first().ok_or("`commands` is empty")?;
@@ -108,8 +108,8 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
     let pane = program.first_pane()?;
     let instance = &program.instance.clone();
     let the_pane = |field: &str| format!("{field}:{pane}");
-    if let Some(name) = &input.session {
-        let var = [format!("{SESSION}={name}")];
+    if let Some(name) = &input.soldier {
+        let var = [format!("{SOLDIER}={name}")];
         let var = json!({ "match": the_pane("id"), "var": var });
         instance.call("set-user-vars", var)?;
     }
@@ -131,9 +131,9 @@ fn new_window(input: &Open) -> Answer<(Instance, u64)> {
 
 /// Open a tab at a place. kitty puts a tab only next to the active one, so the
 /// tab at the place is active for a moment.
-fn new_tab(input: &Open, window: &str) -> Answer<(Instance, u64)> {
-    let (instance, _) = remote::of_the_id(window)?;
-    let window = instance.window(window)?;
+fn new_tab(input: &Open, session: &str) -> Answer<(Instance, u64)> {
+    let (instance, _) = remote::of_the_id(session)?;
+    let window = instance.window(session)?;
     let any = window.tabs.first().and_then(|tab| tab.windows.first());
     let any = any.ok_or("the window has no tab")?.id;
     let show = |place: usize| instance.act_on(&format!("goto_tab {}", place + 1), any);
@@ -171,9 +171,9 @@ fn first_pane(instance: &Instance, input: &Open, place: Value) -> Answer<u64> {
     let command = input.commands.first().ok_or("`commands` is empty")?;
     let mut launch = place;
     launch["tab_title"] = json!(input.title);
-    let session = input.session.iter();
-    let session = session.map(|name| format!("{SESSION}={name}"));
-    launch["var"] = session.collect();
+    let soldier = input.soldier.iter();
+    let soldier = soldier.map(|name| format!("{SOLDIER}={name}"));
+    launch["var"] = soldier.collect();
     start_in(instance, input, command, launch, &mut Start::leave)
 }
 
@@ -218,7 +218,7 @@ fn start_in(
 }
 
 pub fn focus(input: &Place) -> Answer<()> {
-    let (instance, tab) = tab(&input.window, &input.tab)?;
+    let (instance, tab) = tab(&input.session, &input.tab)?;
     let pane = tab.windows.iter().find(|pane| pane.is_active);
     let pane = pane
         .or_else(|| tab.windows.first())
@@ -231,13 +231,13 @@ pub fn focus(input: &Place) -> Answer<()> {
 pub fn close(input: &Closing) -> Answer<()> {
     let (instance, command, id) = if let Some(pid) = input.pid {
         let (instance, pane) = pane(&Look {
-            window: input.window.clone(),
+            session: input.session.clone(),
             tab: input.tab.clone(),
             pid,
         })?;
         (instance, "close-window", pane.id)
     } else {
-        let (instance, tab) = tab(&input.window, &input.tab)?;
+        let (instance, tab) = tab(&input.session, &input.tab)?;
         (instance, "close-tab", tab.id)
     };
     let the_one = json!({ "match": format!("id:{id}") });
@@ -254,8 +254,8 @@ pub fn screen(input: &Look) -> Answer<Screen> {
     Ok(Screen { text })
 }
 
-fn tab(window: &str, id: &str) -> Answer<(Instance, remote::Tab)> {
-    let (instance, _) = remote::of_the_id(window)?;
+fn tab(session: &str, id: &str) -> Answer<(Instance, remote::Tab)> {
+    let (instance, _) = remote::of_the_id(session)?;
     // The user can move a tab to another window of the same instance.
     let tabs = instance.windows()?.into_iter().flat_map(|one| one.tabs);
     let tab = tabs.into_iter().find(|tab| instance.id_of(tab.id) == id);
@@ -264,7 +264,7 @@ fn tab(window: &str, id: &str) -> Answer<(Instance, remote::Tab)> {
 }
 
 fn pane(at: &Look) -> Answer<(Instance, Pane)> {
-    let (instance, tab) = tab(&at.window, &at.tab)?;
+    let (instance, tab) = tab(&at.session, &at.tab)?;
     let processes = Processes::look();
     let runs_here = |pane: &Pane| {
         processes
@@ -295,8 +295,8 @@ mod tests {
             is_complete,
         };
         let whole = Processes::default();
-        assert!(windows_of(&found(true), &whole).complete);
-        assert!(!windows_of(&found(false), &whole).complete);
-        assert!(!windows_of(&found(true), &whole.with_a_gap(7)).complete);
+        assert!(sessions_of(&found(true), &whole).complete);
+        assert!(!sessions_of(&found(false), &whole).complete);
+        assert!(!sessions_of(&found(true), &whole.with_a_gap(7)).complete);
     }
 }

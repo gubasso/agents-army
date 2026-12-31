@@ -2,14 +2,14 @@
 
 use super::messages::caller_of;
 use super::people::People;
-use super::sessions::failed;
+use super::soldiers::failed;
 use super::{Caller, Service};
 use crate::domain::failure::Group;
 use crate::domain::item::{Item, ItemBox, in_order};
 use crate::domain::party::PartyId;
 use crate::domain::question::Question;
 use crate::domain::rank::Rank;
-use crate::domain::session::{Session, is_below};
+use crate::domain::soldier::{Soldier, is_below};
 use crate::protocol::{Answer, Reply};
 
 const NOT_SHOWN: &str = "The items were not shown.";
@@ -17,13 +17,13 @@ const NOT_SHOWN: &str = "The items were not shown.";
 /// An item, with who it belongs to.
 struct Waiting {
     item: Item,
-    /// The session of the item, or `None` where the program itself asks.
+    /// The soldier of the item, or `None` where the program itself asks.
     of: Option<PartyId>,
     /// The aides that got it.
     helpers: Vec<PartyId>,
 }
 
-/// The items, the oldest one first: every one for the user, and for a session the ones
+/// The items, the oldest one first: every one for the user, and for a soldier the ones
 /// that its reminder counts.
 pub fn list(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
     let people = People::look(service).map_err(|error| failed(NOT_SHOWN, &error))?;
@@ -32,38 +32,38 @@ pub fn list(service: &Service, caller: &Caller, pid: Option<u32>) -> Answer {
     let items = if reader == PartyId::User {
         all.map(|one| one.item).collect()
     } else {
-        all.filter(|one| counts_for(one, &reader, &people.sessions))
+        all.filter(|one| counts_for(one, &reader, &people.soldiers))
             .map(|one| one.item)
             .collect()
     };
     Ok(Reply::Items(in_order(items)))
 }
 
-/// How many items the reminder of this session or this agent counts.
+/// How many items the reminder of this soldier or this agent counts.
 pub fn count(service: &Service, people: &People, reader: &PartyId) -> usize {
     let all = all(service, people);
     all.iter()
-        .filter(|one| counts_for(one, reader, &people.sessions))
+        .filter(|one| counts_for(one, reader, &people.soldiers))
         .count()
 }
 
 /// Whether the reminder of the reader counts this item. The user did not work on it
-/// yet. The general has every one, and each other session has its own ones, the ones of
-/// the sessions below it, and the questions that it got as an aide.
-fn counts_for(one: &Waiting, reader: &PartyId, sessions: &[Session]) -> bool {
+/// yet. The general has every one, and each other soldier has its own ones, the ones of
+/// the soldiers below it, and the questions that it got as an aide.
+fn counts_for(one: &Waiting, reader: &PartyId, soldiers: &[Soldier]) -> bool {
     let find = |id: &PartyId| {
-        let PartyId::Session(id) = id else {
+        let PartyId::Soldier(id) = id else {
             return None;
         };
-        sessions.iter().find(|session| session.id == *id)
+        soldiers.iter().find(|soldier| soldier.id == *id)
     };
     let above = find(reader);
     let is_the_general = above.is_some_and(|above| above.rank == Rank::General);
     let is_below = || {
-        let session = one.of.as_ref().and_then(find);
-        session.zip(above).is_some_and(|(session, above)| {
-            // The session itself is not below it.
-            is_below(sessions, session, &above.id)
+        let soldier = one.of.as_ref().and_then(find);
+        soldier.zip(above).is_some_and(|(soldier, above)| {
+            // The soldier itself is not below it.
+            is_below(soldiers, soldier, &above.id)
         })
     };
     one.item.r#box == ItemBox::Inbox
@@ -82,14 +82,14 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
             helpers,
         });
     };
-    for one in &people.sessions {
+    for one in &people.soldiers {
         let name = one.name.as_str();
         let stuck = one
             .wait
             .as_ref()
             .and_then(|wait| Item::stuck(name, &one.agent, wait));
         if let Some(item) = stuck {
-            add(item, PartyId::Session(one.id.clone()), Vec::new());
+            add(item, PartyId::Soldier(one.id.clone()), Vec::new());
         }
     }
     for one in &people.by_hand {
@@ -111,12 +111,12 @@ fn all(service: &Service, people: &People) -> Vec<Waiting> {
     }
     for one in service.failures.all() {
         let of = match &one.group {
-            Group::OfASession(id) => Some(PartyId::Session(id.clone())),
-            Group::OfNoSession | Group::Same { .. } => None,
+            Group::OfASoldier(id) => Some(PartyId::Soldier(id.clone())),
+            Group::OfNoSoldier | Group::Same { .. } => None,
         };
         let now = of.as_ref().map(|of| {
-            let session = people.session(of);
-            session.map_or_else(|| one.last.caller.clone(), |one| one.name.to_string())
+            let soldier = people.soldier(of);
+            soldier.map_or_else(|| one.last.caller.clone(), |one| one.name.to_string())
         });
         all.extend(Item::failure(now, &one).map(|item| Waiting {
             item,
@@ -132,12 +132,12 @@ mod tests {
     use super::*;
     use crate::domain::item::ItemKind;
     use crate::domain::run::Run;
-    use crate::domain::session::{SessionId, State};
+    use crate::domain::soldier::{SoldierId, State};
 
-    fn session(id: &str, rank: &str, superior: &str) -> Session {
+    fn soldier(id: &str, rank: &str, superior: &str) -> Soldier {
         let superior = match superior {
             "user" => serde_json::json!("user"),
-            id => serde_json::json!({ "session": id }),
+            id => serde_json::json!({ "soldier": id }),
         };
         serde_json::from_value(serde_json::json!({
             "id": id, "name": format!("s-{id}"), "rank": rank, "superior": superior,
@@ -150,7 +150,7 @@ mod tests {
     }
 
     fn party(id: &str) -> PartyId {
-        PartyId::Session(SessionId(id.to_owned()))
+        PartyId::Soldier(SoldierId(id.to_owned()))
     }
 
     fn item(of: Option<&str>, helpers: &[&str]) -> Waiting {
@@ -159,7 +159,7 @@ mod tests {
                 id: "d1".to_owned(),
                 kind: ItemKind::Decision,
                 r#box: ItemBox::Inbox,
-                session: of.map(str::to_owned),
+                soldier: of.map(str::to_owned),
                 title: String::new(),
                 mark: None,
                 since: String::new(),
@@ -172,18 +172,18 @@ mod tests {
 
     // VERIFIES questions:reminder-is-short
     #[test]
-    fn a_session_counts_what_it_can_work_on() {
-        let sessions = [
-            session("general", "general", "user"),
-            session("captain", "captain", "general"),
-            session("lieutenant", "lieutenant", "captain"),
-            session("worker", "worker", "lieutenant"),
-            session("aide", "aide", "captain"),
-            session("other", "captain", "user"),
+    fn a_soldier_counts_what_it_can_work_on() {
+        let soldiers = [
+            soldier("general", "general", "user"),
+            soldier("captain", "captain", "general"),
+            soldier("lieutenant", "lieutenant", "captain"),
+            soldier("worker", "worker", "lieutenant"),
+            soldier("aide", "aide", "captain"),
+            soldier("other", "captain", "user"),
         ];
         let readers = |one: &Waiting| -> Vec<&str> {
-            let ids = sessions.iter().map(|session| session.id.0.as_str());
-            ids.filter(|id| counts_for(one, &party(id), &sessions))
+            let ids = soldiers.iter().map(|soldier| soldier.id.0.as_str());
+            ids.filter(|id| counts_for(one, &party(id), &soldiers))
                 .collect()
         };
         let of_the_worker = ["general", "captain", "lieutenant", "worker"];
@@ -191,7 +191,7 @@ mod tests {
         let with_an_aide = item(Some("captain"), &["aide", "gone"]);
         assert_eq!(readers(&with_an_aide), ["general", "captain", "aide"]);
         assert_eq!(readers(&item(Some("other"), &[])), ["general", "other"]);
-        // The session is gone, or the program itself reports.
+        // The soldier is gone, or the program itself reports.
         assert_eq!(readers(&item(Some("gone"), &[])), ["general"]);
         assert_eq!(readers(&item(None, &[])), ["general"]);
         let mut answered = item(Some("worker"), &["aide"]);

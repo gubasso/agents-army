@@ -11,7 +11,7 @@ mod messages;
 mod pending;
 mod rules;
 mod service;
-mod sessions;
+mod soldiers;
 mod tasks;
 mod usage;
 mod wait;
@@ -87,12 +87,12 @@ fn too_many_words(count: usize) -> Failure {
 /// The name of the program with no command.
 fn alone() -> Result<Exit, Failure> {
     if client::own_socket().is_none() {
-        return sessions::show_the_general();
+        return soldiers::show_the_general();
     }
     help()
 }
 
-/// A session finds here what it can do.
+/// A soldier finds here what it can do.
 fn help() -> Result<Exit, Failure> {
     ui::text(&Cli::command().render_help().to_string())?;
     Ok(Exit::Done)
@@ -101,9 +101,9 @@ fn help() -> Result<Exit, Failure> {
 /// What a command that only the user can call did not do. It is `None` for each other one.
 /// This is the whole list of these commands that ask no service. The service refuses each
 /// other one itself, because it knows its callers best.
-const fn left_undone_by_a_session(command: &Command) -> Option<&'static str> {
+const fn left_undone_by_a_soldier(command: &Command) -> Option<&'static str> {
     match command {
-        // A new tab can stand in a terminal that a session started.
+        // A new tab can stand in a terminal that a soldier started.
         Command::Adapter(AdapterCommand::Start { .. }) => None,
         Command::Adapter(_) => Some("The action did not run."),
         Command::Service(ServiceCommand::Run) => Some("The service did not start."),
@@ -114,13 +114,13 @@ const fn left_undone_by_a_session(command: &Command) -> Option<&'static str> {
 /// Refuse a command that only the user can call to each other caller, before it touches
 /// anything.
 fn look_at_the_caller(command: &Command) -> Result<(), Failure> {
-    let Some(what) = left_undone_by_a_session(command) else {
+    let Some(what) = left_undone_by_a_soldier(command) else {
         return Ok(());
     };
     match client::runner() {
         Runner::User => Ok(()),
         Runner::Nobody(cause) => Err(run_by_nobody(&cause, what)),
-        Runner::Session => {
+        Runner::Soldier => {
             let why = "only the user can do this";
             Err(Failure::new(
                 Exit::Failed,
@@ -135,11 +135,11 @@ fn look_at_the_caller(command: &Command) -> Result<(), Failure> {
 fn dispatch(command: Command) -> Result<Exit, Failure> {
     look_at_the_caller(&command)?;
     match command {
-        Command::Open(args) => sessions::open(args),
-        Command::Start(args) => sessions::start(args),
-        Command::Focus(args) => sessions::focus(args),
-        Command::List(args) => sessions::list(args),
-        Command::Whoami(args) => sessions::whoami(&args),
+        Command::Open(args) => soldiers::open(args),
+        Command::Start(args) => soldiers::start(args),
+        Command::Focus(args) => soldiers::focus(args),
+        Command::List(args) => soldiers::list(args),
+        Command::Whoami(args) => soldiers::whoami(&args),
         Command::Pending(args) => pending::run(&args),
         Command::Message(args) => messages::message(args),
         Command::Ask(args) => messages::ask(args),

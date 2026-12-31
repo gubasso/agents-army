@@ -2,13 +2,13 @@
 
 ## Context and Problem Statement
 
-The first message of a session starts with a line that holds its number. The command of the agent holds this message or a notice of it, so the number must exist before the command. The record of the message comes later, together with the record of the session.
+The first message of a soldier starts with a line that holds its number. The command of the agent holds this message or a notice of it, so the number must exist before the command. The record of the message comes later, together with the record of the soldier.
 
 ## Considered Options
 
 - read the next number, and make the record with no wait between the two — chosen.
 - write the record of the message first — rejected: an opening that fails then leaves a message to nobody.
-- leave the number out of the first message — rejected: the session cannot name the message for `agents-army message show`.
+- leave the number out of the first message — rejected: the soldier cannot name the message for `agents-army message show`.
 
 ## Decision Outcome
 

@@ -1,5 +1,5 @@
 //! The files with the failures that no service took: the log, and `failures.log` in the
-//! scratch folder of a session. A session can write anything into its own one.
+//! scratch folder of a soldier. A soldier can write anything into its own one.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
@@ -11,7 +11,7 @@ use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, renameat, statat}
 
 use super::files;
 
-/// The file in the scratch folder of a session.
+/// The file in the scratch folder of a soldier.
 pub const NAME: &str = "failures.log";
 
 /// The most bytes of such a file that the service reads.
@@ -22,7 +22,7 @@ pub fn append(file: &Path, line: &str) -> io::Result<()> {
     files::open_to_append(file)?.write_all(line.as_bytes())
 }
 
-/// Add a line to the file of a session. The service reads only the start of a larger
+/// Add a line to the file of a soldier. The service reads only the start of a larger
 /// file, so such a file grows no more.
 pub fn append_in_the_scratch(folder: &Path, line: &str) -> io::Result<()> {
     let mut file = files::open_to_append(&folder.join(NAME))?;
@@ -32,9 +32,9 @@ pub fn append_in_the_scratch(folder: &Path, line: &str) -> io::Result<()> {
     file.write_all(line.as_bytes())
 }
 
-/// Move the file of a session to a new place. The result is false where no plain file
-/// is there. No step follows a link of the session.
-pub fn move_out(scratch: &Path, session: &str, to: &Path) -> io::Result<bool> {
+/// Move the file of a soldier to a new place. The result is false where no plain file
+/// is there. No step follows a link of the soldier.
+pub fn move_out(scratch: &Path, soldier: &str, to: &Path) -> io::Result<bool> {
     let nothing = |error: rustix::io::Errno| {
         let error = io::Error::from(error);
         if files::is_nothing(&error) {
@@ -44,7 +44,7 @@ pub fn move_out(scratch: &Path, session: &str, to: &Path) -> io::Result<bool> {
         }
     };
     let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let folder = match openat(CWD, scratch.join(session), flags, Mode::empty()) {
+    let folder = match openat(CWD, scratch.join(soldier), flags, Mode::empty()) {
         Ok(folder) => folder,
         Err(error) => return nothing(error),
     };
@@ -148,15 +148,15 @@ mod tests {
 
     // VERIFIES program:failure-without-a-screen-is-seen
     #[test]
-    fn only_a_plain_file_leaves_the_folder_of_a_session() {
+    fn only_a_plain_file_leaves_the_folder_of_a_soldier() {
         let root = tempfile::tempdir().unwrap();
         let (scratch, to) = (root.path().join("scratch"), root.path().join("moved"));
         fs::create_dir_all(scratch.join("one")).unwrap();
         let own = scratch.join("one").join(NAME);
         let secret = root.path().join("secret");
         fs::write(&secret, "secret").unwrap();
-        let out = |session: &str| move_out(&scratch, session, &to);
-        let read = |session: &str| read_in_place(&scratch.join(session), NAME);
+        let out = |soldier: &str| move_out(&scratch, soldier, &to);
+        let read = |soldier: &str| read_in_place(&scratch.join(soldier), NAME);
         let reads_nothing = || !matches!(read("one"), Ok(Some(_)));
         assert!(!out("one").unwrap());
         assert!(!out("none").unwrap());
@@ -179,7 +179,7 @@ mod tests {
         assert!(out("one").is_err());
         assert!(reads_nothing());
         fs::remove_file(&own).unwrap();
-        // The folder of the session is a link.
+        // The folder of the soldier is a link.
         symlink(scratch.join("one"), scratch.join("two")).unwrap();
         append_in_the_scratch(&scratch.join("one"), "a\n").unwrap();
         assert!(!out("two").unwrap_or(false));

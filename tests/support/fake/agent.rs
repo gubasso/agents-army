@@ -469,7 +469,7 @@ impl Agent {
     }
 
     /// The agent takes texts of the plugin again. The plugin gives each one that it
-    /// refused, unless the session read it already.
+    /// refused, unless the soldier read it already.
     fn user_typed(&mut self) -> io::Result<()> {
         if !std::mem::take(&mut self.stopped) || self.refused.is_empty() {
             return Ok(());

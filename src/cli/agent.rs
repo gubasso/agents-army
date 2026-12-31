@@ -3,11 +3,11 @@
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Subcommand};
 
-use crate::domain::session::Event;
+use crate::domain::soldier::Event;
 
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
-    /// Show each agent that a session can use, and each profile that no agent has.
+    /// Show each agent that a soldier can use, and each profile that no agent has.
     #[command(after_help = "\
 Exit codes:
   0  the list was shown

@@ -12,7 +12,7 @@ Three hooks of Claude Code report the end of a turn: `Stop`, `StopFailure` after
 
 ## Decision Outcome
 
-Chosen option: no text at `turn_ended`, in both profiles of Claude Code. The event still changes the state of the session. The fact comes from `code.claude.com/docs/en/hooks.md`, read on 2026-12-28 for Claude Code 2.1.358: the output and the exit code of a hook for `StopFailure` and for `Interrupt` are ignored.
+Chosen option: no text at `turn_ended`, in both profiles of Claude Code. The event still changes the state of the soldier. The fact comes from `code.claude.com/docs/en/hooks.md`, read on 2026-12-28 for Claude Code 2.1.358: the output and the exit code of a hook for `StopFailure` and for `Interrupt` are ignored.
 
 The page does not say that the end of a background command wakes the agent after `StopFailure`. The settings therefore start `agents-army message wait` only at `SessionStart` and at `Stop`.
 

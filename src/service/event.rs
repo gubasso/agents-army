@@ -1,10 +1,10 @@
-//! What the agent of a session reports.
+//! What the agent of a soldier reports.
 
 use serde_json::Value;
 
 use super::by_hand::{Profiles, leads_to};
 use super::people::People;
-use super::sessions::failed;
+use super::soldiers::failed;
 use super::{Caller, Given, Service, messages, own_conversation, pending, started, waits};
 use crate::adapters::clock;
 use crate::adapters::json;
@@ -18,11 +18,11 @@ use crate::domain::message::BETWEEN;
 use crate::domain::own_conversation::{NotOwn, Stray};
 use crate::domain::party::PartyId;
 use crate::domain::process::{ProcessId, is_an_orphan, is_inside_another};
-use crate::domain::session::{Event, Session};
+use crate::domain::soldier::{Event, Soldier};
 use crate::domain::wait::{Wait, WaitKind};
 use crate::protocol::{Exit, Failure, Reply};
 
-/// The variable that leads each process of a session to its socket.
+/// The variable that leads each process of a soldier to its socket.
 pub const SOCKET: &str = "AGENTS_ARMY_SOCKET";
 
 /// The most bytes of the id of a conversation. A longer one is no id.
@@ -32,7 +32,7 @@ const LONGEST_ID: usize = 1024;
 const LONGEST_SHOWN: usize = 64;
 
 /// Why the program denies a menu. The agent reads it.
-const HOW_TO_ASK: &str = "The user does not see a menu of this session. Ask them with \
+const HOW_TO_ASK: &str = "The user does not see a menu of this soldier. Ask them with \
     `agents-army ask \"<question>\" --context \"<what they need to know>\" --option \"<one>\" \
     --option \"<other>\"`. The answer comes to you as a message.";
 
@@ -46,7 +46,7 @@ pub async fn take(
     text: &str,
 ) -> Result<Given, Failure> {
     let not_kept = |error| failed("The event was not kept.", &error);
-    let sessions = service.sessions.all().map_err(not_kept)?;
+    let soldiers = service.soldiers.all().map_err(not_kept)?;
     let read = if text.trim().is_empty() {
         Ok(Value::Null)
     } else {
@@ -56,17 +56,17 @@ pub async fn take(
         Ok(report) => (report, None),
         Err(error) => (Value::Null, Some(json::mistake(text.as_bytes(), &error))),
     };
-    let session = match caller {
-        Caller::Session(id) => sessions.iter().find(|session| session.id == *id),
+    let soldier = match caller {
+        Caller::Soldier(id) => soldiers.iter().find(|soldier| soldier.id == *id),
         Caller::User => None,
     };
-    let taken = match (session, pid) {
-        (Some(session), pid) => {
-            take_of_a_session(service, &sessions, session, pid, event, &report)?
+    let taken = match (soldier, pid) {
+        (Some(soldier), pid) => {
+            take_of_a_soldier(service, &soldiers, soldier, pid, event, &report)?
         }
         (None, Some(pid)) => {
             let by_hand = &service.by_hand;
-            let agent = by_hand.take(service, &sessions, pid, event, &report);
+            let agent = by_hand.take(service, &soldiers, pid, event, &report);
             agent.map(|id| Taken {
                 from: PartyId::ByHand(id),
                 denial: None,
@@ -83,7 +83,7 @@ pub async fn take(
     if matches!(event, Event::Prompt | Event::Tool) {
         service
             .messages
-            .end_the_wait(&service.sessions, &taken.from);
+            .end_the_wait(&service.soldiers, &taken.from);
     }
     if let Some(mistake) = mistake {
         return Err(not_read(&mistake));
@@ -92,7 +92,7 @@ pub async fn take(
     let warning = match taken.warning {
         Some(Warning::Line(line)) => Some(line),
         Some(Warning::NotOwn(name, id, why)) => {
-            Some(own_conversation::line(service, &sessions, &name, &id, &why).await)
+            Some(own_conversation::line(service, &soldiers, &name, &id, &why).await)
         }
         None => None,
     };
@@ -133,7 +133,7 @@ struct Taken {
 
 enum Warning {
     Line(String),
-    /// The session with this name keeps its own conversation, and not the one with this id.
+    /// The soldier with this name keeps its own conversation, and not the one with this id.
     NotOwn(String, String, NotOwn),
 }
 
@@ -146,7 +146,7 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
     let Some(profile) = profile else {
         return Reply::Nothing.into();
     };
-    let is_with_the_user = people.session(to).is_none_or(Session::is_with_the_user);
+    let is_with_the_user = people.soldier(to).is_none_or(Soldier::is_with_the_user);
     // The turn of a message of the program is no text of the user.
     let shows_the_reminder = event == Event::Prompt
         && is_with_the_user
@@ -169,7 +169,7 @@ fn texts(service: &Service, people: &People, to: &PartyId, event: Event, report:
     if event == Event::TurnEnded
         && !handed.is_empty()
         && profile.way(false) == Some(Way::Wait)
-        && let PartyId::Session(id) = to
+        && let PartyId::Soldier(id) = to
     {
         // The agent goes on with the text, so a waiting command gives it no other one.
         messages::set_the_turn(service, id, true);
@@ -192,25 +192,25 @@ fn reminder(count: usize) -> Option<String> {
     ))
 }
 
-/// Who calls from inside a session.
+/// Who calls from inside a soldier.
 pub enum FromInside {
-    /// The agent of the session. Its process is `None` where nobody can tell it.
+    /// The agent of the soldier. Its process is `None` where nobody can tell it.
     ItsAgent(Option<ProcessId>),
-    /// An agent that runs inside the one of the session, or a process that goes on after
+    /// An agent that runs inside the one of the soldier, or a process that goes on after
     /// such an agent.
     AnotherAgent,
 }
 
-/// Which agent of a session a process works for.
-pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> FromInside {
-    let socket = service.sessions.socket_of(session);
+/// Which agent of a soldier a process works for.
+pub fn who_calls(service: &Service, soldier: &Soldier, caller: Option<u32>) -> FromInside {
+    let socket = service.soldiers.socket_of(soldier);
     let profiles = Profiles::load(service);
     let above = caller.map_or_default(processes::above);
     let senders = profiles.senders_among(&above, |process| leads_to(process, &socket));
-    // Before the first event, the session has its oldest agent.
-    let known = session.process.or_else(|| profiles.oldest_of(&socket));
+    // Before the first event, the soldier has its oldest agent.
+    let known = soldier.process.or_else(|| profiles.oldest_of(&socket));
     let line = known.map_or_else(Vec::new, processes::line_of);
-    if is_inside_another(&senders.all, session.process, &line) {
+    if is_inside_another(&senders.all, soldier.process, &line) {
         return FromInside::AnotherAgent;
     }
     // After a failed look, the agent can still stand above the caller.
@@ -220,44 +220,44 @@ pub fn who_calls(service: &Service, session: &Session, caller: Option<u32>) -> F
     FromInside::ItsAgent(senders.all.first().map(|sender| sender.id))
 }
 
-/// Take an event of this session, whatever else the text says. `caller` is the
-/// process that reports it. An agent that runs inside the one of the session
+/// Take an event of this soldier, whatever else the text says. `caller` is the
+/// process that reports it. An agent that runs inside the one of the soldier
 /// changes nothing.
-fn take_of_a_session(
+fn take_of_a_soldier(
     service: &Service,
-    sessions: &[Session],
-    session: &Session,
+    soldiers: &[Soldier],
+    soldier: &Soldier,
     caller: Option<u32>,
     event: Event,
     report: &Value,
 ) -> Result<Option<Taken>, Failure> {
-    let id = &session.id;
+    let id = &soldier.id;
     // Its agent has to end, so it does no work that counts.
-    if session.is_given_up {
+    if soldier.is_given_up {
         return Ok(None);
     }
-    let FromInside::ItsAgent(sender) = who_calls(service, session, caller) else {
+    let FromInside::ItsAgent(sender) = who_calls(service, soldier, caller) else {
         return Ok(None);
     };
-    let socket = service.sessions.socket_of(session);
-    let loaded = profile::load::<Agent>(&service.folders, &session.profile);
-    // The session goes on with a profile that got a mistake later.
+    let socket = service.soldiers.socket_of(soldier);
+    let loaded = profile::load::<Agent>(&service.folders, &soldier.profile);
+    // The soldier goes on with a profile that got a mistake later.
     let profile = loaded.and_then(|loaded| loaded.content.ok());
-    let sight = profile.as_ref().map_or(session.run.sight, Agent::sight);
+    let sight = profile.as_ref().map_or(soldier.run.sight, Agent::sight);
     let conversation = profile
         .as_ref()
         .and_then(Agent::conversation_field)
         .and_then(|field| named(report, field));
     let files = profile.as_ref().and_then(Agent::conversation_files);
-    let agent = sender.or(session.process).or(session.first);
+    let agent = sender.or(soldier.process).or(soldier.first);
     let (conversation, stray, warning) = match conversation {
         None => (None, None, None),
         Some(Err(line)) => (None, None, Some(Warning::Line(line))),
         Some(Ok(id)) => {
-            match own_conversation::check(service, sessions, session, agent, files, &id) {
+            match own_conversation::check(service, soldiers, soldier, agent, files, &id) {
                 Ok(()) => (Some(id), None, None),
                 Err(why) => {
-                    let name = session.name.to_string();
+                    let name = soldier.name.to_string();
                     let warning = Warning::NotOwn(name, id.clone(), why);
                     let stray = Stray {
                         conversation: id,
@@ -273,38 +273,38 @@ fn take_of_a_session(
         .and_then(|profile| profile.wait_in(event, report));
     let opens_a_menu = event == Event::Tool && told == Some(WaitKind::Menu);
     let denial = profile
-        .filter(|_| opens_a_menu && !session.shows_its_menus(sessions))
+        .filter(|_| opens_a_menu && !soldier.shows_its_menus(soldiers))
         .and_then(|profile| profile.denial(HOW_TO_ASK));
     // The menu does not open, so nobody waits.
     let told = told.filter(|_| denial.is_none());
-    service.sessions.change(id, |session| {
-        session.run.sight = sight;
-        session.run.take(event);
-        started::mark(session);
-        session.process = sender.or(session.process);
-        session.wait = Wait::after(session.wait.as_ref(), event, told, |kind| Wait {
+    service.soldiers.change(id, |soldier| {
+        soldier.run.sight = sight;
+        soldier.run.take(event);
+        started::mark(soldier);
+        soldier.process = sender.or(soldier.process);
+        soldier.wait = Wait::after(soldier.wait.as_ref(), event, told, |kind| Wait {
             number: None,
             kind,
             since: clock::now(),
-            process: session
+            process: soldier
                 .process
                 .or_else(|| Profiles::load(service).oldest_of(&socket)),
         });
         if let Some(own) = conversation {
-            if !session.conversations.contains(&own) {
-                session.conversations.push(own.clone());
+            if !soldier.conversations.contains(&own) {
+                soldier.conversations.push(own.clone());
             }
-            session.conversation = Some(own);
-            session.stray = None;
+            soldier.conversation = Some(own);
+            soldier.stray = None;
         }
-        session.stray = stray.or_else(|| session.stray.take());
+        soldier.stray = stray.or_else(|| soldier.stray.take());
         if event == Event::Ended {
-            session.stray = None;
+            soldier.stray = None;
         }
     })?;
     service.failures.heard(id);
     Ok(Some(Taken {
-        from: PartyId::Session(id.clone()),
+        from: PartyId::Soldier(id.clone()),
         denial,
         warning,
     }))

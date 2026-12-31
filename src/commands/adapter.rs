@@ -1,5 +1,5 @@
 //! The actions of the shipped terminal and desktop profiles. Each one reads one
-//! JSON object from stdin and prints one. The service calls them, and no session does.
+//! JSON object from stdin and prints one. The service calls them, and no soldier does.
 
 use std::io;
 

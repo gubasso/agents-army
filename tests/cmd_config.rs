@@ -214,7 +214,7 @@ fn without_the_folder_of_the_sockets_each_command_names_it() {
 
 // VERIFIES program:files-follow-the-xdg-folders
 #[test]
-fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
+fn a_command_of_a_soldier_needs_no_folder_of_the_sockets() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "captain", &shop.dir);
@@ -254,8 +254,8 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
         let output = run(words).ok().says(part);
         assert!(!output.stderr.contains("XDG_RUNTIME_DIR"), "{output}");
     }
-    assert_eq!(world.session("one")["state"], "working");
-    // Only the service knows which sessions run.
+    assert_eq!(world.soldier("one")["state"], "working");
+    // Only the service knows which soldiers run.
     let agents = run(&["doctor", "agents"]);
     assert!(!agents.stdout.contains("XDG_RUNTIME_DIR"), "{agents}");
     // The service itself makes the sockets.
@@ -277,8 +277,8 @@ fn a_command_of_a_session_needs_no_folder_of_the_sockets() {
     let _ = run(&["whoami"])
         .ends_with(1)
         .error_says("service/not-running")
-        .error_says("sessions/one/sock")
-        .error_says("the service does not run, or it knows no such session");
+        .error_says("soldiers/one/sock")
+        .error_says("the service does not run, or it knows no such soldier");
 }
 
 // VERIFIES service:missing-service-is-named
@@ -516,7 +516,7 @@ fn the_root_of_a_separate_git_folder_comes_from_the_folder_of_the_call() {
     let list = world.user_in(&store, &["config", "list", "--json"]).ok();
     assert_eq!(list.json()["context"]["project"], Value::Null);
 
-    // A session tells the root of its repository, and of no other one.
+    // A soldier tells the root of its repository, and of no other one.
     let captain = world.open("captain-apart", "captain", &checkout);
     let root_in = |folder: &Path| {
         let line = format!(

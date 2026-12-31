@@ -1,4 +1,4 @@
-//! The records of the sessions in the state, and the socket of each one.
+//! The records of the soldiers in the state, and the socket of each one.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -14,36 +14,36 @@ use tokio::time::sleep;
 use super::records::{counter, write};
 use super::waits::{Holder, Numbered};
 use super::{Caller, Connection};
-use crate::adapters::folders::session_socket;
+use crate::adapters::folders::soldier_socket;
 use crate::adapters::patience::Patience;
 use crate::adapters::state::{Change, State, StateError};
 use crate::adapters::{files, socket};
 use crate::config::nearest;
 use crate::domain::id::number_in_the_record;
 use crate::domain::item::Item;
-use crate::domain::name::{NoName, SessionName};
-use crate::domain::session::{Session, SessionId};
+use crate::domain::name::{NoName, SoldierName};
+use crate::domain::soldier::{Soldier, SoldierId};
 use crate::domain::text::visible;
 use crate::protocol::{Exit, Failure};
 
-/// The folder of the state with one folder for each session.
-pub const FOLDER: &str = "sessions";
+/// The folder of the state with one folder for each soldier.
+pub const FOLDER: &str = "soldiers";
 
 /// The pause after a caller that could not connect.
 const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
 
-/// Every session. No method waits, so each one sees and leaves whole records.
-pub struct Sessions {
+/// Every soldier. No method waits, so each one sees and leaves whole records.
+pub struct Soldiers {
     state: RefCell<State>,
     /// The folder of the sockets.
     runtime: PathBuf,
     sender: mpsc::Sender<Connection>,
-    listeners: RefCell<BTreeMap<SessionId, AbortHandle>>,
+    listeners: RefCell<BTreeMap<SoldierId, AbortHandle>>,
     /// Tells each change to who waits for one.
     changes: watch::Sender<()>,
 }
 
-impl Sessions {
+impl Soldiers {
     pub fn new(state: State, runtime: &Path, sender: mpsc::Sender<Connection>) -> Self {
         Self {
             state: RefCell::new(state),
@@ -54,21 +54,21 @@ impl Sessions {
         }
     }
 
-    /// Every session, from the oldest to the newest. A record that cannot be read
-    /// stops only its own session.
-    pub fn all(&self) -> Result<Vec<Session>, StateError> {
+    /// Every soldier, from the oldest to the newest. A record that cannot be read
+    /// stops only its own soldier.
+    pub fn all(&self) -> Result<Vec<Soldier>, StateError> {
         let mut state = self.state.borrow_mut();
         let mut all = Vec::new();
         for id in state.names_in(Path::new(FOLDER))? {
-            let file = file_of(&SessionId(id));
+            let file = file_of(&SoldierId(id));
             // The names came from a state that works, so an error belongs to the file.
-            let session = state.read(&file).map_err(|error| error.to_string());
-            let session = session.and_then(|text| {
-                let session = text.map(|text| serde_json::from_slice(&text)).transpose();
-                session.map_err(|error| format!("`{}` is damaged: {error}", file.display()))
+            let soldier = state.read(&file).map_err(|error| error.to_string());
+            let soldier = soldier.and_then(|text| {
+                let soldier = text.map(|text| serde_json::from_slice(&text)).transpose();
+                soldier.map_err(|error| format!("`{}` is damaged: {error}", file.display()))
             });
-            match session {
-                Ok(session) => all.extend(session),
+            match soldier {
+                Ok(soldier) => all.extend(soldier),
                 Err(why) => tracing::error!("{why}"),
             }
         }
@@ -91,20 +91,20 @@ impl Sessions {
         number.transpose().map_err(StateError::NoNumber)
     }
 
-    /// Give a number to the first wait of a session that has none.
+    /// Give a number to the first wait of a soldier that has none.
     pub fn number_one(&self, number: u64) -> Result<Option<Numbered>, StateError> {
-        for mut session in self.all()? {
-            let (name, agent) = (session.name.to_string(), session.agent.clone());
-            let wait = session.wait.as_mut();
+        for mut soldier in self.all()? {
+            let (name, agent) = (soldier.name.to_string(), soldier.agent.clone());
+            let wait = soldier.wait.as_mut();
             let item = wait.filter(|one| one.number.is_none()).and_then(|wait| {
                 wait.number = Some(number);
                 Item::stuck(&name, &agent, wait)
             });
             if let Some(item) = item {
-                let changes = vec![Self::change_of(&session)?];
+                let changes = vec![Self::change_of(&soldier)?];
                 return Ok(Some(Numbered {
                     item,
-                    holder: Holder::Session,
+                    holder: Holder::Soldier,
                     changes,
                 }));
             }
@@ -122,9 +122,9 @@ impl Sessions {
         state.read_with_its_time(Path::new(file), limit)
     }
 
-    /// Whether the socket of a session is open.
-    pub fn is_open(&self, session: &Session) -> bool {
-        self.listeners.borrow().contains_key(&session.id)
+    /// Whether the socket of a soldier is open.
+    pub fn is_open(&self, soldier: &Soldier) -> bool {
+        self.listeners.borrow().contains_key(&soldier.id)
     }
 
     pub fn write(&self, file: &str, value: &impl Serialize) -> Result<(), StateError> {
@@ -158,25 +158,25 @@ impl Sessions {
         self.changes.send_replace(());
     }
 
-    /// One session as it is now.
-    pub fn one(&self, id: &SessionId) -> Result<Option<Session>, StateError> {
+    /// One soldier as it is now.
+    pub fn one(&self, id: &SoldierId) -> Result<Option<Soldier>, StateError> {
         self.read(&file_of(id).display().to_string())
     }
 
-    fn save(&self, session: &Session) -> Result<(), StateError> {
-        self.commit(&[Self::change_of(session)?])
+    fn save(&self, soldier: &Soldier) -> Result<(), StateError> {
+        self.commit(&[Self::change_of(soldier)?])
     }
 
-    /// The change that writes the record of a session.
-    pub fn change_of(session: &Session) -> Result<Change, StateError> {
-        write(file_of(&session.id), session)
+    /// The change that writes the record of a soldier.
+    pub fn change_of(soldier: &Soldier) -> Result<Change, StateError> {
+        write(file_of(&soldier.id), soldier)
     }
 
-    /// Change the record as it is now, where the session still exists.
-    pub fn change(&self, id: &SessionId, change: impl FnOnce(&mut Session)) -> Result<(), Failure> {
+    /// Change the record as it is now, where the soldier still exists.
+    pub fn change(&self, id: &SoldierId, change: impl FnOnce(&mut Soldier)) -> Result<(), Failure> {
         let not_kept = |error: StateError| failed("The change was not kept.", &error);
         let mut all = self.all().map_err(not_kept)?.into_iter();
-        let Some(old) = all.find(|session| session.id == *id) else {
+        let Some(old) = all.find(|soldier| soldier.id == *id) else {
             return Ok(());
         };
         let mut new = old.clone();
@@ -187,49 +187,49 @@ impl Sessions {
         self.save(&new).map_err(not_kept)
     }
 
-    /// Forget a session that never ran.
-    pub fn remove(&self, session: &Session) -> Result<(), StateError> {
-        if let Some(listener) = self.listeners.borrow_mut().remove(&session.id) {
+    /// Forget a soldier that never ran.
+    pub fn remove(&self, soldier: &Soldier) -> Result<(), StateError> {
+        if let Some(listener) = self.listeners.borrow_mut().remove(&soldier.id) {
             listener.abort();
         }
-        let socket = self.socket_of(session);
+        let socket = self.socket_of(soldier);
         let folder = socket.parent().unwrap_or(&socket);
         if let Err(error) = files::remove_folder(folder) {
             tracing::warn!("`{}` stays: {error}", folder.display());
         }
-        self.commit(&[Change::Remove(file_of(&session.id))])
+        self.commit(&[Change::Remove(file_of(&soldier.id))])
     }
 
-    /// An id that no session has, greater than each other one.
-    pub fn new_id(sessions: &[Session]) -> SessionId {
+    /// An id that no soldier has, greater than each other one.
+    pub fn new_id(soldiers: &[Soldier]) -> SoldierId {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0));
-        let last = sessions.iter().map(|session| &session.id.0).max();
+        let last = soldiers.iter().map(|soldier| &soldier.id.0).max();
         let last = last.and_then(|last| u64::from_str_radix(last, 16).ok());
         let number = last.map_or(now, |last| now.max(last + 1));
-        SessionId(format!("{number:016x}"))
+        SoldierId(format!("{number:016x}"))
     }
 
-    pub fn socket_of(&self, session: &Session) -> PathBuf {
-        session_socket(&self.runtime, session.name.as_str())
+    pub fn socket_of(&self, soldier: &Soldier) -> PathBuf {
+        soldier_socket(&self.runtime, soldier.name.as_str())
     }
 
-    /// Open the socket of a session. Who connects there is that session.
-    pub fn listen(&self, session: &Session) -> std::io::Result<()> {
-        let listener = socket::listen_for_a_session(&self.socket_of(session))?;
-        let (id, sender) = (session.id.clone(), self.sender.clone());
+    /// Open the socket of a soldier. Who connects there is that soldier.
+    pub fn listen(&self, soldier: &Soldier) -> std::io::Result<()> {
+        let listener = socket::listen_for_a_soldier(&self.socket_of(soldier))?;
+        let (id, sender) = (soldier.id.clone(), self.sender.clone());
         let work = async move {
             loop {
                 match listener.accept().await {
                     Ok((stream, _)) => {
-                        let caller = Caller::Session(id.clone());
+                        let caller = Caller::Soldier(id.clone());
                         if sender.send((caller, stream)).await.is_err() {
                             // The service stops.
                             return;
                         }
                     }
                     Err(error) => {
-                        tracing::warn!("a session did not connect: {error}");
+                        tracing::warn!("a soldier did not connect: {error}");
                         sleep(AFTER_A_FAILURE).await;
                     }
                 }
@@ -238,30 +238,30 @@ impl Sessions {
         let handle = spawn_local(work).abort_handle();
         self.listeners
             .borrow_mut()
-            .insert(session.id.clone(), handle);
+            .insert(soldier.id.clone(), handle);
         Ok(())
     }
 
-    /// Open the socket of each session, after a start of the service.
+    /// Open the socket of each soldier, after a start of the service.
     pub fn listen_for_each(&self, patience: Patience) {
         let all = self.all().unwrap_or_else(|error| {
             tracing::error!("{error}");
             Vec::new()
         });
-        for session in all {
-            if let Err(error) = patience.with(|| self.listen(&session), socket::is_in_use) {
-                tracing::error!("the socket of `{}` does not open: {error}", session.name);
+        for soldier in all {
+            if let Err(error) = patience.with(|| self.listen(&soldier), socket::is_in_use) {
+                tracing::error!("the socket of `{}` does not open: {error}", soldier.name);
             }
         }
     }
 }
 
-fn file_of(id: &SessionId) -> PathBuf {
-    folder_of(id).join("session.json")
+fn file_of(id: &SoldierId) -> PathBuf {
+    folder_of(id).join("soldier.json")
 }
 
-/// The folder of the state with the files of one session.
-pub fn folder_of(id: &SessionId) -> PathBuf {
+/// The folder of the state with the files of one soldier.
+pub fn folder_of(id: &SoldierId) -> PathBuf {
     Path::new(FOLDER).join(&id.0)
 }
 
@@ -271,17 +271,17 @@ pub fn failed(what: &str, error: &StateError) -> Failure {
         .next("Make sure that this user can read and write there, and that the disk has space.")
 }
 
-/// The failure of a name that no session has.
+/// The failure of a name that no soldier has.
 pub fn unknown(name: &str, names: &[String], what: &str) -> Failure {
-    if let Err(error @ NoName::Form(_)) = SessionName::parse(name) {
-        let why = format!("`{}` is no name of a session: {error}", visible(name));
-        return Failure::new(Exit::WrongUse, "sessions/name", what, why)
-            .next("Run `agents-army list`, which shows each session.");
+    if let Err(error @ NoName::Form(_)) = SoldierName::parse(name) {
+        let why = format!("`{}` is no name of a soldier: {error}", visible(name));
+        return Failure::new(Exit::WrongUse, "soldiers/name", what, why)
+            .next("Run `agents-army list`, which shows each soldier.");
     }
-    let why = format!("no session has the name `{}`", visible(name));
-    let failure = Failure::new(Exit::Failed, "sessions/unknown", what, why);
+    let why = format!("no soldier has the name `{}`", visible(name));
+    let failure = Failure::new(Exit::Failed, "soldiers/unknown", what, why);
     failure.next(nearest(names, name).map_or_else(
-        || "Run `agents-army list`, which shows each session.".to_owned(),
-        |near| format!("Use `{near}`, if you mean that session."),
+        || "Run `agents-army list`, which shows each soldier.".to_owned(),
+        |near| format!("Use `{near}`, if you mean that soldier."),
     ))
 }

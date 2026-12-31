@@ -30,11 +30,11 @@ fn pipe(path: &Path) {
     mknodat(CWD, path, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
 }
 
-/// Whether `lark` has a tab of a session.
-fn has_a_tab(world: &World, session: &str) -> bool {
+/// Whether `lark` has a tab of a soldier.
+fn has_a_tab(world: &World, soldier: &str) -> bool {
     let tabs = world.terminal.tabs();
     tabs.iter()
-        .any(|tab| tab.session.as_deref() == Some(session))
+        .any(|tab| tab.soldier.as_deref() == Some(soldier))
 }
 
 /// Each line of a table as its fields.
@@ -45,9 +45,9 @@ fn rows(output: &str) -> Vec<Vec<&str>> {
 
 // --- The name and the brief --------------------------------------------------
 
-// VERIFIES sessions:session-has-its-own-name
+// VERIFIES soldiers:soldier-has-its-own-name
 #[test]
-fn a_name_comes_from_the_folder_where_the_session_works() {
+fn a_name_comes_from_the_folder_where_the_soldier_works() {
     let world = World::new();
     let shop = world.project("shop");
     let login = shop.worktree("login");
@@ -60,9 +60,9 @@ fn a_name_comes_from_the_folder_where_the_session_works() {
         (&plain, "lieutenant", "lieutenant-smorrebrod-o"),
     ] {
         let _ = world.user_in(dir, &["open", rank, "--new"]).ok();
-        assert_eq!(world.session(name)["rank"], rank);
+        assert_eq!(world.soldier(name)["rank"], rank);
     }
-    let before = world.session_names();
+    let before = world.soldier_names();
     let nameless = world.project("___").dir;
     let refusal = world.user_in(&nameless, &["open", "worker"]).refused();
     let _ = refusal.error_says("`___`").error_says("--name");
@@ -73,7 +73,7 @@ fn a_name_comes_from_the_folder_where_the_session_works() {
         let refusal = world.user_in(&shop.dir, &words).ends_with(2);
         let _ = refusal.error_says(right);
     }
-    assert_eq!(world.session_names(), before);
+    assert_eq!(world.soldier_names(), before);
 
     let captain = world.open(&"c".repeat(60), "captain", &nameless);
     let words = ["open", "aide", "--scope=login", "--brief=-"];
@@ -86,7 +86,7 @@ fn marked(text: &str) -> String {
     format!("> {}\n", text.trim_end().replace('\n', "\n> "))
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 // VERIFIES messages:sender-is-shown
 #[test]
 fn the_first_message_names_the_author_of_the_brief() {
@@ -116,9 +116,9 @@ fn the_first_message_names_the_author_of_the_brief() {
     assert_eq!(text.split_once('\n').unwrap().1, format!("{rest}\n"));
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
-fn a_session_without_a_scope_reads_the_one_of_its_place() {
+fn a_soldier_without_a_scope_reads_the_one_of_its_place() {
     let world = World::new();
     let shop = world.project("shop");
     let login = shop.worktree("login");
@@ -162,12 +162,12 @@ fn a_session_without_a_scope_reads_the_one_of_its_place() {
             "{shown}"
         );
         let me = agent.run(&["whoami", "--json"]).ok().json();
-        assert_eq!(me["session"]["scope"].as_str(), scope, "{name}");
-        assert_eq!(world.session(name)["scope"].as_str(), scope);
+        assert_eq!(me["soldier"]["scope"].as_str(), scope, "{name}");
+        assert_eq!(world.soldier(name)["scope"].as_str(), scope);
     }
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
 fn a_text_of_the_user_needs_no_heading() {
     let world = World::new();
@@ -193,18 +193,18 @@ fn a_text_of_the_user_needs_no_heading() {
     assert!(order.is_null(), "{order}");
 }
 
-// --- A session that fits -----------------------------------------------------
+// --- A soldier that fits -----------------------------------------------------
 
-// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
-fn the_user_sees_the_session_that_fits() {
+fn the_user_sees_the_soldier_that_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world
         .user_in(&shop.dir, &["open"])
         .ok()
         .says("captain-shop");
-    world.wait_for_session("captain-shop", "state", "idle");
+    world.wait_for_soldier("captain-shop", "state", "idle");
     let _ = world.open("worker-shop", "worker", &shop.dir);
     assert_eq!(world.agents().len(), 2);
 
@@ -214,7 +214,7 @@ fn the_user_sees_the_session_that_fits() {
         .ok()
         .says("captain-shop");
     let front = world.terminal.front().unwrap();
-    assert_eq!(front.session.as_deref(), Some("captain-shop"));
+    assert_eq!(front.soldier.as_deref(), Some("captain-shop"));
     assert_eq!(world.agents().len(), 2);
 
     // Nobody would get this brief. The tab still comes to the front.
@@ -228,7 +228,7 @@ fn the_user_sees_the_session_that_fits() {
         .refused()
         .error_says("captain-shop");
     let front = world.terminal.front().unwrap();
-    assert_eq!(front.session.as_deref(), Some("captain-shop"));
+    assert_eq!(front.soldier.as_deref(), Some("captain-shop"));
     assert_eq!(world.agents().len(), 2);
 
     let words = ["open", "captain", "--new", "--brief", "-"];
@@ -237,7 +237,7 @@ fn the_user_sees_the_session_that_fits() {
     assert!(second.first_message().contains("Do the work."));
 }
 
-// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
 fn the_name_of_a_scope_finds_its_helper_for_the_user() {
     let world = World::new();
@@ -245,7 +245,7 @@ fn the_name_of_a_scope_finds_its_helper_for_the_user() {
     let general = world.open("general", "general", &shop.dir);
     let words = ["open", "aide", "--superior=user", "--scope=Release plan"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    let before = world.session_names();
+    let before = world.soldier_names();
     // It stands under the user, and the call names no superior.
     for scope in ["release PLAN", "release-plan!"] {
         let words = ["open", "aide", "--scope", scope];
@@ -253,15 +253,15 @@ fn the_name_of_a_scope_finds_its_helper_for_the_user() {
             .user_in(&shop.dir, &words)
             .ok()
             .says("aide-release-plan");
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
     }
-    // For a session, the superior counts.
+    // For a soldier, the superior counts.
     let words = ["open", "aide", "--scope=Release plan", "--brief=-"];
     let _ = general.run_with_stdin(&words, BRIEF).ok();
-    assert_eq!(world.session("aide-release-plan-2")["superior"], "general");
+    assert_eq!(world.soldier("aide-release-plan-2")["superior"], "general");
 }
 
-// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
 fn the_user_learns_that_nobody_got_the_brief() {
     let world = World::new();
@@ -280,12 +280,12 @@ fn the_user_learns_that_nobody_got_the_brief() {
         .error_says("`one`")
         .error_says("nobody got the brief");
     let _ = open(&[]).ok().never_says("brief");
-    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.soldier_names(), ["one"]);
 }
 
-// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
-fn a_session_gets_the_name_of_the_one_that_fits() {
+fn a_soldier_gets_the_name_of_the_one_that_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -296,25 +296,25 @@ fn a_session_gets_the_name_of_the_one_that_fits() {
     let refusal = captain.run_with_stdin(&open, BRIEF).refused();
     assert!(world.terminal.front().is_none());
     let _ = refusal.error_says("worker-one").error_says("--new");
-    assert_eq!(world.session_names().len(), 2);
+    assert_eq!(world.soldier_names().len(), 2);
 
     // A worker in a turn has its order already.
     worker.start_turn("Look at one more thing.");
-    world.wait_for_session("worker-one", "state", "working");
+    world.wait_for_soldier("worker-one", "state", "working");
     let _ = captain.run_with_stdin(&open, BRIEF).ok();
     let _ = world.agent("worker-shop");
 
     // A worker that ended takes no order.
     worker.end_turn();
     worker.end();
-    world.wait_for_session("worker-one", "state", "ended");
+    world.wait_for_soldier("worker-one", "state", "ended");
     world.agent("worker-shop").start_turn("One more.");
-    world.wait_for_session("worker-shop", "state", "working");
+    world.wait_for_soldier("worker-shop", "state", "working");
     let _ = captain.run_with_stdin(&open, BRIEF).ok();
     let _ = world.agent("worker-shop-2");
 }
 
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn a_worker_with_no_event_yet_works_on_its_first_message() {
     let world = World::new();
@@ -328,14 +328,14 @@ fn a_worker_with_no_event_yet_works_on_its_first_message() {
         "open", "worker", &folder, "--agent", "robin", "--brief", "-",
     ];
     let _ = captain.run_with_stdin(&open, BRIEF).ok();
-    assert_eq!(world.session("worker-shop")["state"], "working");
+    assert_eq!(world.soldier("worker-shop")["state"], "working");
     let _ = captain.run_with_stdin(&open, BRIEF).ok();
-    assert_eq!(world.session("worker-shop-2")["state"], "working");
+    assert_eq!(world.soldier("worker-shop-2")["state"], "working");
 }
 
 /// The event that did not arrive changes only what the list shows. The choice of a worker
 /// goes by the last event that arrived.
-// VERIFIES sessions:list-shows-the-real-state
+// VERIFIES soldiers:list-shows-the-real-state
 #[test]
 fn an_opening_goes_by_the_last_event_that_arrived() {
     let world = World::new();
@@ -348,22 +348,22 @@ fn an_opening_goes_by_the_last_event_that_arrived() {
         world.service.stop();
         let _ = worker.run(&["event", event]).ok();
         world.start_service();
-        world.wait_for_session("worker-one", "state", "unknown");
+        world.wait_for_soldier("worker-one", "state", "unknown");
     };
 
     miss("prompt");
     let refusal = captain.run_with_stdin(&open, BRIEF).refused();
     let _ = refusal.error_says("worker-one");
-    assert_eq!(world.session_names().len(), 2);
+    assert_eq!(world.soldier_names().len(), 2);
 
     worker.start_turn("Look at one more thing.");
-    world.wait_for_session("worker-one", "state", "working");
+    world.wait_for_soldier("worker-one", "state", "working");
     miss("turn_ended");
     let _ = captain.run_with_stdin(&open, BRIEF).ok();
     let _ = world.agent("worker-shop");
 }
 
-// VERIFIES sessions:fitting-session-is-reused
+// VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
 fn one_general_runs_also_with_the_option_for_a_new_one() {
     let world = World::new();
@@ -373,31 +373,31 @@ fn one_general_runs_also_with_the_option_for_a_new_one() {
         .user(&["open", "general", "--new"])
         .ok()
         .says("general");
-    assert_eq!(world.session_names(), ["general"]);
-    // The general is above each session, so no session opens one.
+    assert_eq!(world.soldier_names(), ["general"]);
+    // The general is above each soldier, so no soldier opens one.
     let words = ["open", "general", "--new", "--brief", "-"];
     let _ = general.run_with_stdin(&words, BRIEF).refused();
     assert_eq!(world.agents().len(), 1);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn a_general_that_ended_comes_back_before_another_one_opens() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     general.end();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     let refusal = world.user(&["open", "general"]).refused();
     let _ = refusal.error_says("agents-army resume general");
-    assert_eq!(world.session_names(), ["general"]);
+    assert_eq!(world.soldier_names(), ["general"]);
     assert!(world.agents().is_empty());
 
     let _ = world.user(&["open", "general", "--new"]).ok();
-    world.wait_for_session("general-2", "state", "idle");
+    world.wait_for_soldier("general-2", "state", "idle");
     // The one that runs counts now.
     let _ = world.user(&["open", "general"]).ok().says("general-2");
-    assert_eq!(world.session_names(), ["general", "general-2"]);
+    assert_eq!(world.soldier_names(), ["general", "general-2"]);
 }
 
 /// Each one stops an opening, with a text that the error must hold.
@@ -412,7 +412,7 @@ const MISTAKES: [(&str, &str); 6] = [
 
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
-fn a_mistake_stops_open_also_where_a_session_fits() {
+fn a_mistake_stops_open_also_where_a_soldier_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("general", "general", &shop.dir);
@@ -432,7 +432,7 @@ fn a_mistake_stops_open_also_where_a_session_fits() {
     // A key that this order does not use stops nothing.
     world.configure("[ranks.aide]\nagent = \"nest\"\n");
     let _ = world.user_in(&shop.dir, &["open", "captain"]).ok();
-    // The value of a project counts for its sessions only.
+    // The value of a project counts for its soldiers only.
     let project = shop.dir.display();
     world.configure(&format!("[projects.\"{project}\"]\nagent = \"nest\"\n"));
     let _ = world.user_in(&shop.dir, &["open", "captain"]).ends_with(78);
@@ -450,7 +450,7 @@ fn a_mistake_stops_open_also_where_a_session_fits() {
     assert_eq!(world.agents().len(), 3);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
 fn a_general_that_runs_shows_with_a_warning() {
@@ -495,7 +495,7 @@ fn a_general_that_runs_shows_with_a_warning() {
     assert_eq!(world.terminal.front().unwrap().id, here.id);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
 fn a_mistake_opens_no_general_where_none_runs() {
@@ -517,14 +517,14 @@ fn a_mistake_opens_no_general_where_none_runs() {
             world.write(&path, &right);
         }
         world.configure("");
-        assert!(world.session_names().len() < 2, "{case}");
+        assert!(world.soldier_names().len() < 2, "{case}");
     };
     stops("never opened");
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
     let home = world.path("~");
     let general = world.open("general", "general", &home);
     general.end();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     stops("ended");
 
     // A general in the terminal of the user needs no profile of a terminal.
@@ -532,13 +532,13 @@ fn a_mistake_opens_no_general_where_none_runs() {
     world.write("~/.config/agents-army/terminals/lark.toml", "[broken\n");
     world.configure("[places]\nterminal = \"lark\"\n");
     let terminal = world.in_terminal_with(&["agents-army"], &world.path("~"), WIDE, &[]);
-    assert_eq!(world.agent_on(&terminal).session(), Some("general"));
+    assert_eq!(world.agent_on(&terminal).soldier(), Some("general"));
 
     // This agent sends no event.
     let world = World::new();
     world.install_shell_program("claude", "exec sleep 20\n");
     let _ = world.user(&[]).ok();
-    world.wait_for_session("general", "state", "working");
+    world.wait_for_soldier("general", "state", "working");
     world.configure("[places]\ndesktop = \"nest\"\n");
     world.desktop.focus_the_browser();
     // Its opening ended, so it shows as each other one.
@@ -550,7 +550,7 @@ fn a_mistake_opens_no_general_where_none_runs() {
     world.terminal.tab_of("general").close();
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
 fn a_mistake_in_the_agent_of_the_ended_general_shows() {
@@ -560,7 +560,7 @@ fn a_mistake_in_the_agent_of_the_ended_general_shows() {
     let words = ["open", "general", "--agent", "robin"];
     let _ = world.user_in(&home, &words).ok();
     world.agent("general").end();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     // The general comes back with its own agent, and not with the one of the
     // configuration.
     for (agent, code) in [("robin", 78), ("claude", 1)] {
@@ -583,13 +583,13 @@ fn a_mistake_in_the_agent_of_the_ended_general_shows() {
     let terminal = world.in_terminal_with(&["agents-army"], &home, WIDE, &[]);
     assert_eq!(terminal.wait_for_the_end(), 1);
     let _ = terminal.shows("resume general");
-    assert_eq!(world.session_names(), ["general"]);
+    assert_eq!(world.soldier_names(), ["general"]);
 }
 
-// VERIFIES sessions:fitting-session-is-reused
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:fitting-soldier-is-reused
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
-fn a_session_that_nobody_can_show_still_fits() {
+fn a_soldier_that_nobody_can_show_still_fits() {
     let is_reused = |world: &World, shop: &Path, why: &str| {
         world.desktop.focus_the_browser();
         for (rank, name) in [("general", "general"), ("captain", "captain-shop")] {
@@ -635,39 +635,39 @@ fn a_session_that_nobody_can_show_still_fits() {
     let _ = world.user(&[]).refused().error_says("no tab");
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn the_name_of_the_program_alone_leads_to_the_general() {
     let world = World::new();
     let _ = world.user(&[]).ok().says("general");
-    world.wait_for_session("general", "state", "idle");
+    world.wait_for_soldier("general", "state", "idle");
     world.desktop.focus_the_browser();
     let _ = world.user(&[]).ok().says("general");
     let front = world.terminal.front().unwrap();
-    assert_eq!(front.session.as_deref(), Some("general"));
+    assert_eq!(front.soldier.as_deref(), Some("general"));
 
-    // A session gets the help, and nothing moves.
+    // A soldier gets the help, and nothing moves.
     world.desktop.focus_the_browser();
     let general = world.agent("general");
     let _ = general.run(&[]).ok().says("Usage:").says("focus");
     assert_eq!(world.desktop.focus(), BROWSER);
-    assert_eq!(world.session_names(), ["general"]);
+    assert_eq!(world.soldier_names(), ["general"]);
 
     general.end();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     let refusal = world.user(&[]).refused();
     let _ = refusal.error_says("agents-army resume general");
-    assert_eq!(world.session_names(), ["general"]);
+    assert_eq!(world.soldier_names(), ["general"]);
 
     // In a terminal, the general runs there.
     let world = World::new();
     let home = world.path("~");
     let terminal = world.in_terminal_with(&["agents-army"], &home, WIDE, &[]);
     let general = world.agent_on(&terminal);
-    assert_eq!(general.session(), Some("general"));
+    assert_eq!(general.soldier(), Some("general"));
 }
 
-// VERIFIES sessions:unknown-session-is-offered-first
+// VERIFIES soldiers:unknown-soldier-is-offered-first
 #[test]
 fn the_user_adopts_an_agent_before_another_one_opens() {
     let world = World::new();
@@ -680,7 +680,7 @@ fn the_user_adopts_an_agent_before_another_one_opens() {
         agent.start_turn("Hello.");
         agent.end_turn();
     }
-    let names = [&shop.dir, &login].map(|dir| world.unknown_session(dir));
+    let names = [&shop.dir, &login].map(|dir| world.unknown_soldier(dir));
     assert_ne!(names[0], names[1]);
     let refusal = world.user_in(&shop.dir, &["open", "worker"]).refused();
     for name in &names {
@@ -691,19 +691,19 @@ fn the_user_adopts_an_agent_before_another_one_opens() {
     let general = world.open("general", "general", &shop.dir);
     let words = ["open", "aide", "--superior", "user", "--scope", "a b"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    // The order of a session stands above, and another project is not affected.
+    // The order of a soldier stands above, and another project is not affected.
     let words = ["open", "captain", &text(&shop.dir), "--brief=-"];
     let _ = general.run_with_stdin(&words, BRIEF).ok();
     let blog = world.project("blog");
     let _ = world.user_in(&blog.dir, &["open", "worker"]).ok();
-    // A session that fits comes first.
+    // A soldier that fits comes first.
     let words = ["open", "worker", "--new", "--name=mine"];
     let _ = world.user_in(&shop.dir, &words).ok();
     let _ = world
         .user_in(&shop.dir, &["open", "worker"])
         .ok()
         .says("mine");
-    // A helper is no session for the work on a project.
+    // A helper is no soldier for the work on a project.
     let words = ["open", "aide", "--superior=captain-shop", "--scope=x"];
     let _ = world.user_in(&shop.dir, &words).ok();
     // Nobody gets the name of an agent that runs.
@@ -711,7 +711,7 @@ fn the_user_adopts_an_agent_before_another_one_opens() {
     let _ = world.user_in(&shop.dir, &words).refused();
 }
 
-// VERIFIES sessions:unknown-session-is-offered-first
+// VERIFIES soldiers:unknown-soldier-is-offered-first
 #[test]
 fn the_offer_of_an_agent_names_each_entry_that_fits() {
     let world = World::new();
@@ -721,7 +721,7 @@ fn the_offer_of_an_agent_names_each_entry_that_fits() {
     // Before its first turn, two profiles fit the agent.
     agent.start_turn("Hello.");
     agent.end_turn();
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let offers = |refusal: &support::Output| -> Vec<String> {
         let lines = refusal.stderr.lines();
         let lines = lines.filter_map(|line| line.strip_prefix("run: "));
@@ -743,7 +743,7 @@ fn the_offer_of_an_agent_names_each_entry_that_fits() {
     world.install_disabled_agent(&finch.without_its_settings());
     let blog = world.project("blog");
     let _ = world.agent_on(world.in_lark(&blog.dir, &["heron"]).main());
-    let other = world.unknown_session(&blog.dir);
+    let other = world.unknown_soldier(&blog.dir);
     let refusal = world.user_in(&blog.dir, &["open", "worker"]).refused();
     let offer = format!("agents-army adopt {other} worker --agent heron");
     assert_eq!(offers(&refusal), [offer]);
@@ -761,9 +761,9 @@ fn the_offer_of_an_agent_names_each_entry_that_fits() {
 
 // --- Names -------------------------------------------------------------------
 
-// VERIFIES sessions:session-has-its-own-name
+// VERIFIES soldiers:soldier-has-its-own-name
 #[test]
-fn a_name_has_one_session_and_one_form() {
+fn a_name_has_one_soldier_and_one_form() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("worker-shop", "worker", &shop.dir);
@@ -778,18 +778,18 @@ fn a_name_has_one_session_and_one_form() {
     ] {
         let _ = named(name).ends_with(2);
     }
-    assert_eq!(world.session_names(), ["worker-shop"]);
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
 
     // The path of the socket is longer than the address of a socket can be.
     let longest = "w".repeat(64);
     let _ = named(&longest).ok();
-    world.wait_for_session(&longest, "state", "idle");
+    world.wait_for_soldier(&longest, "state", "idle");
     let worker = world.agent(&longest);
     assert!(worker.env("AGENTS_ARMY_SOCKET").unwrap().contains(&longest));
     let _ = worker.run(&["list"]).ok().says(&longest);
 }
 
-// VERIFIES sessions:session-has-its-own-name
+// VERIFIES soldiers:soldier-has-its-own-name
 #[test]
 fn an_aide_of_a_captain_has_the_name_of_the_captain() {
     let world = World::new();
@@ -830,14 +830,14 @@ fn a_value_that_looks_like_an_option_stays_a_value() {
     assert!(aide.first_message().contains(&scope));
     let mut options = aide.argv().iter().take_while(|word| *word != "--");
     assert!(!options.any(|word| word.contains("--dangerous")));
-    assert_eq!(world.session(name)["scope"], scope);
+    assert_eq!(world.soldier(name)["scope"], scope);
     assert!(!mark.exists());
 
     // The same for a folder.
     let odd = world.project_at("~/Projects/$(touch a-command-ran) `id`");
     let _ = world.user_in(&odd.dir, &["open", "worker"]).ok();
-    let session = world.agent("worker-touch-a-command-ran-id");
-    assert_eq!(session.dir(), odd.dir);
+    let soldier = world.agent("worker-touch-a-command-ran-id");
+    assert_eq!(soldier.dir(), odd.dir);
 }
 
 // --- Homes -------------------------------------------------------------------
@@ -851,7 +851,7 @@ fn split_clone(world: &World, shop: &Project) -> (PathBuf, PathBuf) {
     (git, cart)
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn the_folder_of_the_command_leads_to_the_main_checkout() {
     let world = World::new();
@@ -872,12 +872,12 @@ fn the_folder_of_the_command_leads_to_the_main_checkout() {
         .user_in(&elsewhere, &words)
         .refused()
         .error_says(&text(&git));
-    assert_eq!(world.session_names(), ["captain-cart"]);
+    assert_eq!(world.soldier_names(), ["captain-cart"]);
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
-fn a_session_gives_the_root_of_a_repository_that_does_not_name_it() {
+fn a_soldier_gives_the_root_of_a_repository_that_does_not_name_it() {
     let world = World::new();
     let shop = world.project("shop");
     let (git, cart) = split_clone(&world, &shop);
@@ -885,7 +885,7 @@ fn a_session_gives_the_root_of_a_repository_that_does_not_name_it() {
     shop.git_in(&cart, &["worktree", "add", "--quiet", &text(&other)]);
     let captain = world.open("captain-cart", "captain", &cart);
 
-    // The session that calls gives the root, and a lieutenant works where it is told.
+    // The soldier that calls gives the root, and a lieutenant works where it is told.
     let words = ["open", "lieutenant", &text(&other), "--brief", "-"];
     let _ = captain.run_with_stdin(&words, BRIEF).ok();
     assert_eq!(world.agent("lieutenant-cart-other").dir(), other);
@@ -929,7 +929,7 @@ fn a_captain_needs_the_main_checkout() {
     assert_eq!(world.agent("captain-cart-2").dir(), cart);
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn a_bare_repository_is_no_home() {
     let world = World::new();
@@ -950,7 +950,7 @@ fn a_bare_repository_is_no_home() {
     assert!(world.agents().is_empty());
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn an_aide_of_a_captain_stays_in_the_project() {
     let world = World::new();
@@ -969,7 +969,7 @@ fn an_aide_of_a_captain_stays_in_the_project() {
     assert_eq!(facts(&output.stdout)[0], ("home", &*text(&shop.dir)));
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn a_colonel_and_an_aide_of_the_user_need_the_general() {
     let world = World::new();
@@ -982,9 +982,9 @@ fn a_colonel_and_an_aide_of_the_user_need_the_general() {
     assert!(world.agents().is_empty());
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
-fn a_named_home_that_is_missing_stops_only_its_sessions() {
+fn a_named_home_that_is_missing_stops_only_its_soldiers() {
     let world = World::new();
     let shop = world.project("shop");
     let home = world.path("~/rooms/home");
@@ -1009,7 +1009,7 @@ fn a_named_home_that_is_missing_stops_only_its_sessions() {
     assert_eq!(world.agent("general").dir(), home);
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn the_user_gives_no_folder_where_the_rank_has_a_home() {
     let world = World::new();
@@ -1020,8 +1020,8 @@ fn the_user_gives_no_folder_where_the_rank_has_a_home() {
         let words = ["open", rank, &dir, "--scope=news", "--new"];
         let _ = world.user(&words).ends_with(2).error_says("`<dir>`");
     }
-    assert_eq!(world.session_names(), ["general"]);
-    // A session can give one, and the output names the home that counts.
+    assert_eq!(world.soldier_names(), ["general"]);
+    // A soldier can give one, and the output names the home that counts.
     let words = ["open", "colonel", &dir, "--scope=news", "--brief=-"];
     let output = general.run_with_stdin(&words, BRIEF).ok();
     let colonel = world.agent("colonel-news");
@@ -1037,14 +1037,14 @@ fn the_word_general_finds_the_one_with_another_name() {
     let words = ["open", "captain", "--superior=general"];
     let _ = world.user_in(&shop.dir, &words).refused();
     let _ = world.user(&["open", "general", "--name=chief"]).ok();
-    world.wait_for_session("chief", "state", "idle");
+    world.wait_for_soldier("chief", "state", "idle");
     let _ = world.user_in(&shop.dir, &words).ok();
-    assert_eq!(world.session("captain-shop")["superior"], "chief");
+    assert_eq!(world.soldier("captain-shop")["superior"], "chief");
 }
 
 // --- The brief ---------------------------------------------------------------
 
-// VERIFIES sessions:brief-is-only-text
+// VERIFIES soldiers:brief-is-only-text
 #[test]
 fn a_brief_that_is_no_text_file_stops_only_its_own_command() {
     let world = World::new();
@@ -1067,10 +1067,10 @@ fn a_brief_that_is_no_text_file_stops_only_its_own_command() {
         let _ = refusal.error_says("rief");
     }
     assert!(world.agents().is_empty());
-    assert_eq!(world.session_names(), [] as [std::string::String; 0]);
+    assert_eq!(world.soldier_names(), [] as [std::string::String; 0]);
 }
 
-// VERIFIES sessions:brief-is-only-text
+// VERIFIES soldiers:brief-is-only-text
 #[test]
 fn a_second_name_of_a_file_opens_no_way_around() {
     let world = World::new();
@@ -1093,9 +1093,9 @@ fn a_second_name_of_a_file_opens_no_way_around() {
     let _ = captain.run(&words).ok();
 }
 
-// VERIFIES sessions:brief-is-only-text
+// VERIFIES soldiers:brief-is-only-text
 #[test]
-fn a_brief_comes_from_the_scratch_folder_of_any_session() {
+fn a_brief_comes_from_the_scratch_folder_of_any_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -1118,16 +1118,16 @@ fn a_brief_comes_from_the_scratch_folder_of_any_session() {
         let _ = world.user(&words).refused().error_says("--brief -");
         let _ = captain.run(&words).refused().error_says("--brief -");
     }
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     let words = words(&own);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let _ = world.user(&words).ok();
-    // The folder of another session counts too.
+    // The folder of another soldier counts too.
     let _ = world.open("captain-blog", "captain", &world.project("blog").dir);
     let _ = world.agent("captain-blog").run(&words).ok();
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
 fn a_message_too_long_for_a_program_opens_nothing() {
     let world = World::new();
@@ -1135,14 +1135,14 @@ fn a_message_too_long_for_a_program_opens_nothing() {
     let brief = format!("{BRIEF}\n{}\n", "long ".repeat(40_000));
     let command = world.command(&["open", "worker", "--brief", "-"]);
     let _ = command.dir(&shop.dir).stdin(&brief).run().refused();
-    assert_eq!(world.session_names(), [] as [std::string::String; 0]);
+    assert_eq!(world.soldier_names(), [] as [std::string::String; 0]);
 }
 
 // --- Places ------------------------------------------------------------------
 
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 #[test]
-fn a_session_in_a_terminal_takes_only_the_named_variables_of_it() {
+fn a_soldier_in_a_terminal_takes_only_the_named_variables_of_it() {
     let world = World::new();
     world.configure(
         "[run]\nvariables = [\"SHOP_COLOR\", \"DBUS_SESSION_BUS_ADDRESS\", \"SHOP_SIZE\", \
@@ -1168,13 +1168,13 @@ fn a_session_in_a_terminal_takes_only_the_named_variables_of_it() {
     for name in ["SHOP_TOOLS", "SHOP_SIZE", "CLAUDE_SESSION_REENTRY"] {
         assert_eq!(agent.env(name), None, "{name}");
     }
-    // The program names the places of a session itself.
+    // The program names the places of a soldier itself.
     assert_ne!(agent.env("AGENTS_ARMY_SCRATCH"), Some("/nowhere"));
 }
 
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 #[test]
-fn a_session_in_a_terminal_takes_no_variable_of_the_service() {
+fn a_soldier_in_a_terminal_takes_no_variable_of_the_service() {
     let world = World::without_service();
     world.configure("[run]\nvariables = [\"SHOP_COLOR\"]\n");
     let shop = world.project("shop");
@@ -1188,7 +1188,7 @@ fn a_session_in_a_terminal_takes_no_variable_of_the_service() {
 
 // VERIFIES places:caller-gives-the-place
 #[test]
-fn a_terminal_of_the_user_holds_the_session() {
+fn a_terminal_of_the_user_holds_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let type_in = |words: &[&str]| {
@@ -1196,7 +1196,7 @@ fn a_terminal_of_the_user_holds_the_session() {
     };
     let terminal = type_in(&["agents-army", "open", "worker", "--name", "here"]);
     let agent = world.agent_on(&terminal);
-    assert_eq!(agent.session(), Some("here"));
+    assert_eq!(agent.soldier(), Some("here"));
     assert_eq!(agent.dir(), shop.dir);
     // The agent takes the place of the command, with a clean environment.
     assert_eq!(agent.pid(), terminal.pid);
@@ -1220,24 +1220,24 @@ fn a_terminal_of_the_user_holds_the_session() {
     for (rank, name) in [("aide", "aide-news"), ("colonel", "colonel-news")] {
         let words = ["agents-army", "open", rank, "--scope=news"];
         let terminal = type_in(&words);
-        assert_eq!(world.agent_on(&terminal).session(), Some(name));
+        assert_eq!(world.agent_on(&terminal).soldier(), Some(name));
         assert!(!has_a_tab(&world, name));
     }
     let words = ["agents-army", "open", "aide", "--scope=mail", "--tab"];
     assert_eq!(type_in(&words).wait_for_the_end(), 0);
-    let window = |name: &str| world.terminal.tab_of(name).window;
-    assert_eq!(window("aide-mail"), window("general"));
+    let session = |name: &str| world.terminal.tab_of(name).session;
+    assert_eq!(session("aide-mail"), session("general"));
 }
 
 // VERIFIES places:caller-gives-the-place
 #[test]
-fn a_session_opens_no_other_one_in_its_own_terminal() {
+fn a_soldier_opens_no_other_one_in_its_own_terminal() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let words = ["open", "worker", "--here", "--brief", "-"];
     let _ = captain.run_with_stdin(&words, BRIEF).refused();
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     let _ = world
         .user_in(&shop.dir, &["open", "--here", "--tab"])
         .ends_with(2);
@@ -1245,7 +1245,7 @@ fn a_session_opens_no_other_one_in_its_own_terminal() {
 
 // VERIFIES places:caller-gives-the-place
 #[test]
-fn an_agent_that_does_not_start_here_leaves_no_session() {
+fn an_agent_that_does_not_start_here_leaves_no_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let program = world.path("~/broken-agent");
@@ -1261,7 +1261,7 @@ fn an_agent_that_does_not_start_here_leaves_no_session() {
     let terminal = world.in_terminal_with(&words, &shop.dir, support::WIDE, &[]);
     assert_eq!(terminal.wait_for_the_end(), 1);
     let _ = terminal.shows("broken-agent");
-    assert_eq!(world.session_names(), [] as [std::string::String; 0]);
+    assert_eq!(world.soldier_names(), [] as [std::string::String; 0]);
 }
 
 // --- The terminal ------------------------------------------------------------
@@ -1293,7 +1293,7 @@ fn a_file_adds_a_terminal() {
         .user_in(&shop.dir, &["open", "worker", "--new", "--name=two"])
         .ok();
     let _ = world.terminal.tab_of("two");
-    world.wait_for_session("two", "state", "idle");
+    world.wait_for_soldier("two", "state", "idle");
     let calls = fs::read_to_string(&log).unwrap();
     assert!(calls.lines().any(|call| call == "open"), "{calls}");
 
@@ -1324,7 +1324,7 @@ fn a_terminal_that_cannot_open_a_tab_leaves_nothing() {
     let _ = open().ends_with(78).error_says("lark.toml:2");
     world.configure("[places]\nterminal = \"missing\"\n");
     let _ = open().ends_with(78).error_says("config.toml:2");
-    assert_eq!(world.session_names(), [] as [std::string::String; 0]);
+    assert_eq!(world.soldier_names(), [] as [std::string::String; 0]);
     let scratch = world.state_dir().join("scratch/worker-shop");
     assert!(!scratch.exists());
 
@@ -1345,7 +1345,7 @@ fn a_call_with_no_terminal_at_all_opens_nothing() {
             let shown = world.user_in(&shop.dir, words).ends_with(1);
             let _ = shown.error_says("places.terminal").error_says("--here");
         }
-        assert_eq!(world.session_names(), [] as [String; 0]);
+        assert_eq!(world.soldier_names(), [] as [String; 0]);
         assert_eq!(world.agents().len(), 0);
     };
     // The terminal that runs cannot open a tab.
@@ -1367,8 +1367,8 @@ fn change_the_desktop(world: &World, action: &str, text: &str) {
     world.write(file, &format!("[actions]\n{}", lines.concat()));
 }
 
-fn desktop_of(world: &World, session: &str) -> Option<String> {
-    let tab = world.terminal.tab_of(session);
+fn desktop_of(world: &World, soldier: &str) -> Option<String> {
+    let tab = world.terminal.tab_of(soldier);
     world.desktop.desktop_of(&tab.desktop_window)
 }
 
@@ -1381,7 +1381,7 @@ fn the_first_place_with_a_desktop_wins() {
     let shop = world.project("shop");
     let far = world.project_at("~/elsewhere/tea");
     world.configure(&format!(
-        "{ROOST}default = \"9\"\n[places.sessions]\nmine = \"2\"\n[places.ranks]\n\
+        "{ROOST}default = \"9\"\n[places.soldiers]\nmine = \"2\"\n[places.ranks]\n\
          captain = \"3\"\n[places.projects]\n\"~/Projects/*\" = \"6\"\n\
          \"~/Projects/shop\" = \"5\"\n"
     ));
@@ -1402,14 +1402,14 @@ fn the_first_place_with_a_desktop_wins() {
     }
     // The name comes before the rank.
     world.configure(&format!(
-        "{ROOST}[places.sessions]\nother = \"2\"\n[places.ranks]\nworker = \"3\"\n"
+        "{ROOST}[places.soldiers]\nother = \"2\"\n[places.ranks]\nworker = \"3\"\n"
     ));
     let words = ["open", "worker", "--new", "--name=other"];
     let _ = world.user_in(&shop.dir, &words).ok();
     assert_eq!(desktop_of(&world, "other").as_deref(), Some("2"));
     // The name of a helper gives no desktop.
     world.configure(&format!(
-        "{ROOST}default = \"9\"\n[places.sessions]\naide-news = \"2\"\n"
+        "{ROOST}default = \"9\"\n[places.soldiers]\naide-news = \"2\"\n"
     ));
     let words = ["open", "aide", "--superior=user", "--scope=news"];
     let _ = world.user_in(&shop.dir, &words).ok();
@@ -1430,8 +1430,8 @@ fn a_desktop_that_does_not_exist_opens_nothing() {
         ("places.default", "default = \"11\"\n"),
         ("places.ranks.worker", "[places.ranks]\nworker = \"11\"\n"),
         (
-            "places.sessions.worker-shop",
-            "[places.sessions]\nworker-shop = \"11\"\n",
+            "places.soldiers.worker-shop",
+            "[places.soldiers]\nworker-shop = \"11\"\n",
         ),
         (
             "places.projects.\"~/Projects/*\"",
@@ -1450,15 +1450,15 @@ fn a_desktop_that_does_not_exist_opens_nothing() {
     world.configure("[places]\ndesktop = \"missing\"\n");
     let _ = open(&[]).ends_with(78).error_says("config.toml:2");
 
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
     assert!(world.terminal.tabs().is_empty());
     let scratch = world.state_dir().join("scratch/worker-shop");
     assert!(!scratch.exists());
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn a_desktop_that_cannot_tell_its_windows_gives_a_new_window() {
+fn a_desktop_that_cannot_tell_its_windows_gives_a_new_session() {
     let world = World::new();
     let shop = world.project("shop");
     world.configure(ROOST);
@@ -1471,16 +1471,16 @@ fn a_desktop_that_cannot_tell_its_windows_gives_a_new_window() {
         let words = ["open", "worker", "--new", "--name", name];
         world.user_in(&shop.dir, &[&words[..], more].concat()).ok()
     };
-    let window = |name: &str| world.terminal.tab_of(name).window;
+    let session = |name: &str| world.terminal.tab_of(name).session;
     assert_eq!(open("one", &[]).stderr, "");
     let warned = open("two", &["--desktop=3"]).error_says("warning");
     // The text of the desktop stands in the one line of the warning.
     let warned = warned.error_says("no\\ndisplay\\u001b[2J");
     assert_eq!(warned.stderr.lines().count(), 1, "{warned}");
-    assert_ne!(window("two"), window("one"));
-    // With no desktop, the window of the project counts as always.
+    assert_ne!(session("two"), session("one"));
+    // With no desktop, the session of the project counts as always.
     assert_eq!(open("three", &[]).stderr, "");
-    assert_eq!(window("three"), window("one"));
+    assert_eq!(session("three"), session("one"));
 }
 
 // VERIFIES places:unknown-desktop-opens-nothing
@@ -1501,7 +1501,7 @@ fn a_desktop_with_no_names_checks_none() {
         let words = ["open", "worker", "--new", "--desktop=far", "--name", name];
         let output = world.user_in(&shop.dir, &words).ok();
         let _ = output.error_says("`roost`").error_says("`far`");
-        // The window of the project can be on that desktop.
+        // The session of the project can be on that desktop.
         let words = ["open", "worker", "--new", "--desktop=far", "--name"];
         let again = format!("{name}-again");
         let _ = world.user_in(&shop.dir, &[&words[..], &[&again]].concat());
@@ -1509,8 +1509,8 @@ fn a_desktop_with_no_names_checks_none() {
         let words = ["open", "worker", "--new", "--name", &format!("{name}-more")];
         assert_eq!(world.user_in(&shop.dir, &words).ok().stderr, "");
     }
-    // The window of the project counts for each of them.
-    assert_eq!(world.terminal.windows().len(), 1);
+    // The session of the project counts for each of them.
+    assert_eq!(world.terminal.sessions().len(), 1);
     let mut placed = world.actions_of("roost");
     placed.retain(|(action, _)| action == "place");
     assert_eq!(placed.len(), 1);
@@ -1519,7 +1519,7 @@ fn a_desktop_with_no_names_checks_none() {
 
 // VERIFIES places:desktop-by-the-first-match
 #[test]
-fn a_session_in_a_terminal_keeps_its_desktop_for_later() {
+fn a_soldier_in_a_terminal_keeps_its_desktop_for_later() {
     let world = World::new();
     let shop = world.project("shop");
     let words = ["agents-army", "open", "worker", "--desktop", "3", "--new"];
@@ -1531,13 +1531,13 @@ fn a_session_in_a_terminal_keeps_its_desktop_for_later() {
     for (name, more) in [("one", &[][..]), ("two", &["--here"])] {
         let words = [&words[..], &["--name", name], more].concat();
         let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
-        assert_eq!(world.agent_on(&terminal).session(), Some(name));
+        assert_eq!(world.agent_on(&terminal).soldier(), Some(name));
         assert!(!has_a_tab(&world, name));
     }
-    let records = world.state_dir().join("sessions");
+    let records = world.state_dir().join("soldiers");
     let records = fs::read_dir(records).unwrap();
     let desktops = records.map(|record| {
-        let file = record.unwrap().path().join("session.json");
+        let file = record.unwrap().path().join("soldier.json");
         let record: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         record["desktop"].clone()
     });
@@ -1552,7 +1552,7 @@ fn a_session_in_a_terminal_keeps_its_desktop_for_later() {
 
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
-fn a_session_in_a_terminal_needs_no_profile_of_another_one() {
+fn a_soldier_in_a_terminal_needs_no_profile_of_another_one() {
     let world = World::new();
     let shop = world.project("shop");
     for (key, name) in [("terminal", "one"), ("desktop", "two")] {
@@ -1560,13 +1560,13 @@ fn a_session_in_a_terminal_needs_no_profile_of_another_one() {
         let words = ["agents-army", "open", "worker", "--new", "--name", name];
         let _ = world.user_in(&shop.dir, &words[1..]).ends_with(78);
         let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
-        assert_eq!(world.agent_on(&terminal).session(), Some(name));
+        assert_eq!(world.agent_on(&terminal).soldier(), Some(name));
     }
 }
 
 // VERIFIES places:helper-stays-with-its-superior
 #[test]
-fn a_helper_with_no_window_to_share_opens_as_each_other_session() {
+fn a_helper_with_no_session_to_share_opens_as_each_other_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     world.configure(&format!("{ROOST}[places.ranks]\naide = \"4\"\n"));
@@ -1574,7 +1574,7 @@ fn a_helper_with_no_window_to_share_opens_as_each_other_session() {
     let _ = world.user_in(&shop.dir, &words).ok();
     assert_eq!(desktop_of(&world, "aide-news").as_deref(), Some("4"));
 
-    // No window shows this captain.
+    // No session shows this captain.
     let words = ["agents-army", "open", "captain", "--name=captain-shop"];
     let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     let _captain = world.agent_on(&terminal);
@@ -1584,9 +1584,9 @@ fn a_helper_with_no_window_to_share_opens_as_each_other_session() {
     assert_eq!(desktop_of(&world, name).as_deref(), Some("4"));
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn the_older_window_wins_where_none_shows_the_superior() {
+fn the_older_session_wins_where_none_shows_the_superior() {
     let world = World::new();
     world.configure(ROOST);
     let (shop, blog) = (world.project("shop"), world.project("blog"));
@@ -1599,17 +1599,17 @@ fn the_older_window_wins_where_none_shows_the_superior() {
     };
     let older = open("older", &["--desktop=2"]);
     let newer = open("newer", &["--desktop=3"]);
-    assert_ne!(older.window, newer.window);
+    assert_ne!(older.session, newer.session);
     world.desktop.move_window(&newer.desktop_window, Some("2"));
     for (name, superior) in [("one", "user"), ("two", "captain-blog")] {
         let tab = open(name, &["--desktop=2", "--superior", superior]);
-        assert_eq!(tab.window, older.window, "under {superior}");
+        assert_eq!(tab.session, older.session, "under {superior}");
     }
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn a_window_that_nobody_can_place_stays_the_one_of_its_project() {
+fn a_session_that_nobody_can_place_stays_the_one_of_its_project() {
     let world = World::new();
     world.configure(&format!("{ROOST}default = \"4\"\n"));
     change_the_desktop(&world, "place", "echo 'it is stuck' >&2; exit 1");
@@ -1618,9 +1618,9 @@ fn a_window_that_nobody_can_place_stays_the_one_of_its_project() {
         let words = ["open", "worker", "--new", "--name", name];
         world.user_in(&shop.dir, &words).ok()
     };
-    // The session runs, also where its window did not move.
+    // The soldier runs, also where its session did not move.
     let _ = open("one").error_says("it is stuck");
-    world.wait_for_session("one", "state", "idle");
+    world.wait_for_soldier("one", "state", "idle");
 
     // The terminal does not know the id of a window for the desktop.
     let hide = "sed 's/\"desktop_window\":\"[^\"]*\"/\"desktop_window\":null/g'";
@@ -1632,18 +1632,18 @@ fn a_window_that_nobody_can_place_stays_the_one_of_its_project() {
     world.configure(&format!("{ROOST}terminal = \"robin\"\ndefault = \"4\"\n"));
     let _ = open("two").never_says("warning");
     let _ = open("three").never_says("warning");
-    let window = |name: &str| world.terminal.tab_of(name).window;
-    assert_eq!(window("two"), window("one"));
-    assert_eq!(window("three"), window("one"));
+    let session = |name: &str| world.terminal.tab_of(name).session;
+    assert_eq!(session("two"), session("one"));
+    assert_eq!(session("three"), session("one"));
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
-fn a_window_that_a_list_lacks_can_still_be_there() {
+fn a_session_that_a_list_lacks_can_still_be_there() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     let text = "if [ \"$1\" = list ] && [ -e ~/silent ]; then\n\
-                echo '{\"windows\": [], \"complete\": false}'; else exec lark \"$1\"; fi\n";
+                echo '{\"sessions\": [], \"complete\": false}'; else exec lark \"$1\"; fi\n";
     world.install_shell_program("lark-now", text);
     let lines = ["list", "open", "focus"]
         .map(|action| format!("{action} = [\"lark-now\", \"{action}\"]\n"));
@@ -1659,13 +1659,13 @@ fn a_window_that_a_list_lacks_can_still_be_there() {
     let _ = world.open("other", "worker", &blog.dir);
     std::fs::remove_file(world.path("~/silent")).unwrap();
     let _ = world.open("two", "worker", &shop.dir);
-    assert_eq!(world.terminal.tab_of("two").window, tab.window);
+    assert_eq!(world.terminal.tab_of("two").session, tab.session);
 }
 
-/// Nobody knows whether this terminal runs. So its window is not empty and not closed.
+/// Nobody knows whether this terminal runs. So its session is not empty and not closed.
 // VERIFIES places:any-terminal-works
 #[test]
-fn a_terminal_with_no_answer_keeps_its_window() {
+fn a_terminal_with_no_answer_keeps_its_session() {
     let world = World::new();
     world.script_the_actions();
     let shop = world.project("shop");
@@ -1692,12 +1692,12 @@ fn a_terminal_with_no_answer_keeps_its_window() {
             .error_says("Run the command again.")
             .error_says(next);
     }
-    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.soldier_names(), ["one"]);
     assert_eq!(world.terminal.tabs().len(), count);
 
     world.mend_the_action("lark-list");
     let _ = world.user(&open).ok();
-    assert_eq!(world.terminal.tab_of("two").window, tab.window);
+    assert_eq!(world.terminal.tab_of("two").session, tab.session);
 }
 
 /// The terminal possibly opens the tab after the failure. Only a program that is missing
@@ -1716,7 +1716,7 @@ fn a_failed_open_tells_of_a_late_tab() {
         .error_says("comes late starts no agent")
         .error_says("the user can close each late tab");
     world.mend_the_action("lark-open");
-    assert_eq!(world.session_names(), [""; 0]);
+    assert_eq!(world.soldier_names(), [""; 0]);
 
     let file = "~/.config/agents-army/terminals/lark.toml";
     let right = world.read(file);
@@ -1757,7 +1757,7 @@ fn a_terminal_opens_apart_from_the_service() {
     world.install_shell_program("systemd-run", text);
     let _ = world.open("one", "worker", &shop.dir);
     let units = world.read("~/units");
-    // The window with the tab of the user, and the tab of the session.
+    // The session with the tab of the user, and the tab of the soldier.
     assert_eq!(units.lines().count(), 2, "{units}");
     for line in units.lines() {
         assert!(
@@ -1785,7 +1785,7 @@ fn opens_nothing(world: &World, dir: &Path, cause: &str) {
     // No record, no folder, and no message.
     assert_eq!(state(), before);
     assert_eq!(world.actions_of("lark").len(), actions);
-    assert!(world.agents().is_empty() && world.session_names().is_empty());
+    assert!(world.agents().is_empty() && world.soldier_names().is_empty());
 }
 
 // VERIFIES service:failure-loses-nothing
@@ -1799,7 +1799,7 @@ fn without_the_systemd_of_the_user_no_tab_opens() {
     let words = ["agents-army", "open", "worker", "--here"];
     let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     let agent = world.agent_on(&terminal);
-    assert_eq!(agent.session(), Some("worker-shop"));
+    assert_eq!(agent.soldier(), Some("worker-shop"));
 }
 
 // VERIFIES service:failure-loses-nothing
@@ -1822,9 +1822,9 @@ fn a_systemd_with_no_answer_opens_no_tab() {
     opens_nothing(&world, &shop.dir, "`systemctl`");
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn an_empty_window_waits_for_the_next_session_of_its_project() {
+fn an_empty_session_waits_for_the_next_soldier_of_its_project() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     let _ = world.open("one", "worker", &shop.dir);
@@ -1834,17 +1834,17 @@ fn an_empty_window_waits_for_the_next_session_of_its_project() {
     world.start_service();
     let _ = world.open("other", "worker", &blog.dir);
     let _ = world.open("two", "worker", &shop.dir);
-    assert_eq!(world.terminal.tab_of("two").window, tab.window);
-    assert_ne!(world.terminal.tab_of("other").window, tab.window);
+    assert_eq!(world.terminal.tab_of("two").session, tab.session);
+    assert_ne!(world.terminal.tab_of("other").session, tab.session);
 }
 
 /// A terminal `lark` that writes each action into `~/actions.log`. The opening of
-/// one session waits until [`go_on`], and then fails once where `~/fails` exists.
-fn hold_the_first_opening(world: &World, session: &str) {
+/// one soldier waits until [`go_on`], and then fails once where `~/fails` exists.
+fn hold_the_first_opening(world: &World, soldier: &str) {
     let home = world.path("~").display().to_string();
     let text = format!(
         "input=$(cat)\necho \"$1\" >> '{home}/actions.log'\n\
-         case $1$input in\nopen*'\"session\":\"{session}\"'*)\n\
+         case $1$input in\nopen*'\"soldier\":\"{soldier}\"'*)\n\
          touch '{home}/waits'\nuntil [ -e '{home}/go-on' ]; do sleep 0.02; done\n\
          if [ -e '{home}/fails' ]; then rm '{home}/fails'; echo 'it is stuck' >&2; exit 1; fi;;\n\
          esac\n\
@@ -1867,9 +1867,9 @@ fn count(world: &World, file: &str, text: &str) -> usize {
     all.lines().filter(|line| *line == text).count()
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn two_openings_at_the_same_time_share_a_window() {
+fn two_openings_at_the_same_time_share_a_session() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     world.configure("[places]\nterminal = \"lark\"\nfirst_tab = []\n");
@@ -1892,7 +1892,7 @@ fn two_openings_at_the_same_time_share_a_window() {
         (count(&world, "~/logins.log", "login") == 2).then_some(())
     });
     // A whole opening of another project ends in the meantime. It starts later and
-    // has more steps than the second one needs to look for its window.
+    // has more steps than the second one needs to look for its session.
     let lists = count(&world, "~/actions.log", "list");
     assert_eq!(lists, 1);
     let _ = world.user_in(&blog.dir, &["open", "worker"]).ok();
@@ -1904,9 +1904,9 @@ fn two_openings_at_the_same_time_share_a_window() {
     go_on(&world);
     let _ = one.wait().ok();
     let _ = two.wait().ok();
-    let window = |name: &str| world.terminal.tab_of(name).window;
-    assert_eq!(window("one"), window("two"));
-    assert_eq!(world.terminal.windows().len(), 2);
+    let session = |name: &str| world.terminal.tab_of(name).session;
+    assert_eq!(session("one"), session("two"));
+    assert_eq!(world.terminal.sessions().len(), 2);
 }
 
 /// How many calls of the user the service still answers. The kernel lists the end of
@@ -1934,7 +1934,7 @@ fn two_calls_for_the_general(world: &World) -> [UserRun; 2] {
     [first, second]
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn the_command_alone_waits_for_the_opening_of_the_general() {
     let world = World::new();
@@ -1948,11 +1948,11 @@ fn the_command_alone_waits_for_the_opening_of_the_general() {
     let shown = second.wait().ok().says("general");
     let _ = shown.error_says("run.jobs");
     let front = world.terminal.front().unwrap();
-    assert_eq!(front.session.as_deref(), Some("general"));
-    assert_eq!(world.session_names(), ["general", "worker-shop"]);
+    assert_eq!(front.soldier.as_deref(), Some("general"));
+    assert_eq!(world.soldier_names(), ["general", "worker-shop"]);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn the_command_alone_tells_why_the_general_did_not_start() {
     let world = World::new();
@@ -1961,13 +1961,13 @@ fn the_command_alone_tells_why_the_general_did_not_start() {
     go_on(&world);
     let _ = first.wait().refused().error_says("it is stuck");
     let _ = second.wait().refused().error_says("it is stuck");
-    assert_eq!(world.session_names(), ["worker-shop"]);
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
     // An old failure stops no later call.
     let _ = world.user(&[]).ok().says("general");
-    assert_eq!(world.session_names(), ["worker-shop", "general"]);
+    assert_eq!(world.soldier_names(), ["worker-shop", "general"]);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn the_command_alone_waits_before_the_general_is_in_the_list() {
     let world = World::new();
@@ -1987,16 +1987,16 @@ fn the_command_alone_waits_before_the_general_is_in_the_list() {
     let second = world.command(&[]).start();
     let shop = world.project("shop");
     let _ = world.user_in(&shop.dir, &["open", "worker"]).ok();
-    assert_eq!(world.session_names(), ["worker-shop"]);
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
     world.configure("[run]\njobs = 0\n");
     go_on(&world);
     let _ = first.wait().ends_with(78).error_says("run.jobs");
     // The mistake stopped the other call, and not this one.
     let _ = second.wait().refused().error_says("run.jobs");
-    assert_eq!(world.session_names(), ["worker-shop"]);
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn a_caller_that_is_gone_ends_no_opening() {
     let world = World::new();
@@ -2023,10 +2023,10 @@ fn a_caller_that_is_gone_ends_no_opening() {
     // The general, the worker, and the captain: no opening started again.
     assert_eq!(count(&world, "~/actions.log", "open"), 3);
     let front = world.terminal.front().unwrap();
-    assert_eq!(front.session.as_deref(), Some("general"));
+    assert_eq!(front.soldier.as_deref(), Some("general"));
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn a_general_that_comes_to_the_front_slowly_stops_no_other_call() {
     let world = World::new();
@@ -2053,10 +2053,10 @@ fn a_general_that_comes_to_the_front_slowly_stops_no_other_call() {
     assert!(first.runs(), "the first call did not wait for its `focus`");
     go_on(&world);
     let _ = first.wait().ok().says("general");
-    assert_eq!(world.session_names(), ["general"]);
+    assert_eq!(world.soldier_names(), ["general"]);
 }
 
-// VERIFIES sessions:bare-command-opens-the-general
+// VERIFIES soldiers:bare-command-opens-the-general
 #[test]
 fn nothing_moves_for_a_caller_that_is_gone() {
     let world = World::new();
@@ -2069,9 +2069,9 @@ fn nothing_moves_for_a_caller_that_is_gone() {
     assert_eq!(count(&world, "~/actions.log", "focus"), 0);
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn a_window_that_closes_during_an_opening_is_no_mistake_of_the_terminal() {
+fn a_session_that_closes_during_an_opening_is_no_mistake_of_the_terminal() {
     let world = World::new();
     let shop = world.project("shop");
     hold_the_first_opening(&world, "one");
@@ -2080,26 +2080,26 @@ fn a_window_that_closes_during_an_opening_is_no_mistake_of_the_terminal() {
     wait_for("opening that waits", || {
         world.path("~/waits").exists().then_some(())
     });
-    // The user closes the new window with its first tab.
+    // The user closes the new session with its first tab.
     world.terminal.tabs()[0].close();
     go_on(&world);
     let _ = one.wait().refused().error_says("next: Try it again.");
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
     let _ = world.user_in(&shop.dir, &words).ok();
     assert_eq!(world.terminal.tabs().len(), 2);
 }
 
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
-fn a_damaged_list_of_the_windows_stays_as_it_is() {
+fn a_damaged_list_of_the_sessions_stays_as_it_is() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
     let _ = world.open("one", "worker", &shop.dir);
-    let file = world.state_dir().join("windows.json");
+    let file = world.state_dir().join("sessions.json");
     let text = fs::read_to_string(&file).unwrap();
     let damaged = &text[..text.len() / 2];
     fs::write(&file, damaged).unwrap();
-    // The person reads which file is wrong, and each session opens.
+    // The person reads which file is wrong, and each soldier opens.
     let words = ["open", "worker", "--name=other"];
     let output = world.user_in(&blog.dir, &words).ok();
     let _ = output
@@ -2108,32 +2108,32 @@ fn a_damaged_list_of_the_windows_stays_as_it_is() {
     assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
     let words = ["open", "worker", "--new", "--name=two"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    let window = |name: &str| world.terminal.tab_of(name).window;
-    assert_eq!(window("one"), window("two"));
+    let session = |name: &str| world.terminal.tab_of(name).session;
+    assert_eq!(session("one"), session("two"));
     assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn a_later_window_with_the_same_id_is_another_one() {
+fn a_later_session_with_the_same_id_is_another_one() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("one", "worker", &shop.dir);
     let tab = world.terminal.tab_of("one");
     tab.close();
-    // After a restart, the terminal gives the id of its first window again.
+    // After a restart, the terminal gives the id of its first session again.
     let other = format!("s/\"{}\"/\"999\"/g", tab.desktop_window);
     world.install_shell_program("new-lark", &format!("lark \"$1\" | sed '{other}'\n"));
     let file = "~/.config/agents-army/terminals/lark.toml";
     let lines = "[actions]\nlist = [\"new-lark\", \"list\"]\nopen = [\"lark\", \"open\"]\n";
     world.write(file, lines);
     let _ = world.open("two", "worker", &shop.dir);
-    assert_ne!(world.terminal.tab_of("two").window, tab.window);
+    assert_ne!(world.terminal.tab_of("two").session, tab.session);
 }
 
-// VERIFIES places:one-window-per-project
+// VERIFIES places:one-session-per-project
 #[test]
-fn a_window_on_every_desktop_is_on_the_one_of_the_session() {
+fn a_session_on_every_desktop_is_on_the_one_of_the_soldier() {
     let world = World::new();
     world.configure(ROOST);
     let shop = world.project("shop");
@@ -2142,7 +2142,7 @@ fn a_window_on_every_desktop_is_on_the_one_of_the_session() {
     world.desktop.move_window(&tab.desktop_window, None);
     let words = ["open", "worker", "--new", "--name=two", "--desktop=3"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    assert_eq!(world.terminal.tab_of("two").window, tab.window);
+    assert_eq!(world.terminal.tab_of("two").session, tab.session);
 }
 
 // VERIFIES places:tabs-follow-the-ranks
@@ -2196,7 +2196,7 @@ fn a_missing_program_leaves_only_its_own_place_empty() {
     let tabs = world.terminal.tabs();
     assert_eq!(tabs.len(), 2);
     assert_eq!(tabs[0].panes.len(), 1);
-    // The variables of a session stay in its own tab.
+    // The variables of a soldier stay in its own tab.
     assert_eq!(tabs[0].title, "shop");
     world.configure("[places]\nfirst_tab = [\"no-such-program\"]\n");
     let _ = world.user_in(&blog.dir, &["open", "worker"]).ok();
@@ -2216,10 +2216,10 @@ fn is_a_shell_in(pane: &support::Pty, dir: &Path) {
 fn a_shell_takes_the_place_of_the_editor() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
-    let first_tab_of = |session: &str| {
-        let window = world.terminal.tab_of(session).window;
+    let first_tab_of = |soldier: &str| {
+        let session = world.terminal.tab_of(soldier).session;
         let mut tabs = world.terminal.tabs().into_iter();
-        tabs.find(|tab| tab.window == window).unwrap().panes
+        tabs.find(|tab| tab.session == session).unwrap().panes
     };
     let output = world.user_in(&shop.dir, &["open", "worker"]).ok();
     assert_eq!(output.stderr, "");
@@ -2269,7 +2269,7 @@ fn lose_each_tab(world: &World, file: &str) {
     world.write(file, &format!("[actions]\n{}", actions.concat()));
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_failed_opening_ends_its_agent() {
     let world = World::new();
@@ -2281,15 +2281,15 @@ fn a_failed_opening_ends_its_agent() {
         .user_in(&shop.dir, &words)
         .refused()
         .error_says("lost");
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
     assert!(world.path("~/started").exists());
     assert_eq!(world.agents().len(), 0);
     assert_eq!(world.terminal.tabs().len(), 0);
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
-fn a_session_stays_as_starting_until_its_process_is_gone() {
+fn a_soldier_stays_as_starting_until_its_process_is_gone() {
     let world = World::new();
     let shop = world.project("shop");
     lose_each_tab(&world, "~/started");
@@ -2297,7 +2297,7 @@ fn a_session_stays_as_starting_until_its_process_is_gone() {
     world.install_shell_program("claude", started);
     let words = ["open", "worker", "--name=one"];
     let _ = world.user_in(&shop.dir, &words).refused();
-    assert_eq!(world.session("one")["state"], "starting");
+    assert_eq!(world.soldier("one")["state"], "starting");
     // Nobody can use it, and nobody can take its name.
     let _ = world
         .user_in(&shop.dir, &words)
@@ -2306,8 +2306,8 @@ fn a_session_stays_as_starting_until_its_process_is_gone() {
     // The next service goes on with that.
     world.service.crash();
     world.service.wait_until_ready();
-    wait_for("the end of the session", || {
-        world.session_names().is_empty().then_some(())
+    wait_for("the end of the soldier", || {
+        world.soldier_names().is_empty().then_some(())
     });
 }
 
@@ -2318,7 +2318,7 @@ const OPEN_LATER: &str = "cat > ~/tab\n\
     'until [ -e ~/go ]; do sleep 0.02; done; lark open < ~/tab; touch ~/late' \
     > /dev/null 2>&1 < /dev/null";
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_tab_that_starts_after_its_opening_failed_gets_no_agent() {
     let world = World::new();
@@ -2336,7 +2336,7 @@ fn a_tab_that_starts_after_its_opening_failed_gets_no_agent() {
         .user_in(&shop.dir, &words)
         .refused()
         .error_says("lost");
-    assert_eq!(world.session_names(), [""; 0]);
+    assert_eq!(world.soldier_names(), [""; 0]);
     // The user can use the name again at once.
     let _ = world.user_in(&shop.dir, &words).ok();
     let starts = || fs::read_to_string(world.path("~/started")).unwrap_or_default();
@@ -2349,10 +2349,10 @@ fn a_tab_that_starts_after_its_opening_failed_gets_no_agent() {
         (world.terminal.tabs().len() == 1).then_some(())
     });
     assert_eq!(starts(), "one\n");
-    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.soldier_names(), ["one"]);
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_second_tab_of_a_failed_opening_gets_no_agent() {
     let world = World::new();
@@ -2373,15 +2373,15 @@ fn a_second_tab_of_a_failed_opening_gets_no_agent() {
     wait_for("the second tab", || {
         world.path("~/late").exists().then_some(())
     });
-    wait_for("the end of the session", || {
-        world.session_names().is_empty().then_some(())
+    wait_for("the end of the soldier", || {
+        world.soldier_names().is_empty().then_some(())
     });
     assert_eq!(world.read("~/started"), "one\n");
 }
 
 // VERIFIES service:file-is-read-as-the-caller
 #[test]
-fn a_link_in_a_folder_of_a_session_changes_no_target() {
+fn a_link_in_a_folder_of_a_soldier_changes_no_target() {
     let world = World::new();
     let shop = world.project("shop");
     let own = world.path("~/own");
@@ -2401,7 +2401,7 @@ fn a_link_in_a_folder_of_a_session_changes_no_target() {
     let before = state();
     let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
 
-    // The socket of one session, and the folder of the socket of another one.
+    // The socket of one soldier, and the folder of the socket of another one.
     let one = world.open("one", "worker", &shop.dir);
     let two = world.open("two", "worker", &shop.dir);
     let folder = |agent: &Agent| PathBuf::from(agent.env("AGENTS_ARMY_SOCKET_DIR").unwrap());
@@ -2423,7 +2423,7 @@ fn a_link_in_a_folder_of_a_session_changes_no_target() {
     assert!(!late.is_symlink());
 }
 
-// VERIFIES sessions:session-works-at-its-home
+// VERIFIES soldiers:soldier-works-at-its-home
 #[test]
 fn a_project_behind_a_link_opens_as_each_other_one() {
     let world = World::new();
@@ -2441,22 +2441,22 @@ fn a_project_behind_a_link_opens_as_each_other_one() {
 }
 
 /// The one record in the state, with its id.
-fn one_session_in_the_state(world: &World) -> (String, Value) {
-    let folder = world.state_dir().join("sessions");
+fn one_soldier_in_the_state(world: &World) -> (String, Value) {
+    let folder = world.state_dir().join("soldiers");
     let mut all = fs::read_dir(folder).unwrap().map(Result::unwrap);
     let own = all.next().unwrap();
     assert!(all.next().is_none());
-    let text = fs::read(own.path().join("session.json")).unwrap();
+    let text = fs::read(own.path().join("soldier.json")).unwrap();
     let id = own.file_name().into_string().unwrap();
     (id, serde_json::from_slice(&text).unwrap())
 }
 
-fn socket_of(world: &World, session: &str) -> PathBuf {
-    let sockets = world.runtime_dir().join("sessions");
-    sockets.join(session).join("sock")
+fn socket_of(world: &World, soldier: &str) -> PathBuf {
+    let sockets = world.runtime_dir().join("soldiers");
+    sockets.join(soldier).join("sock")
 }
 
-/// Another process asks for the start of a session on the socket of this one.
+/// Another process asks for the start of a soldier on the socket of this one.
 fn ask_for_a_start(world: &World, own: &str, id: &str) -> Output {
     let words = ["start", id, "--", "sh", "-c", "touch ~/second"];
     let own = socket_of(world, own).display().to_string();
@@ -2470,48 +2470,48 @@ fn the_id_of_a_tab_opens_no_file() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("one", "worker", &shop.dir);
-    // A record outside the folder of the sessions, whose opening still counts.
-    let (_, mut record) = one_session_in_the_state(&world);
+    // A record outside the folder of the soldiers, whose opening still counts.
+    let (_, mut record) = one_soldier_in_the_state(&world);
     record["first"] = Value::Null;
     record["name"] = "gone".into();
     let folder = world.state_dir().join("other");
     fs::create_dir(&folder).unwrap();
-    fs::write(folder.join("session.json"), record.to_string()).unwrap();
+    fs::write(folder.join("soldier.json"), record.to_string()).unwrap();
     let full = folder.display().to_string();
     let start = |id: &str| {
         let words = ["start", id, "--", "sh", "-c", "touch ~/second"];
         world.user_in(&shop.dir, &words).refused().stderr
     };
     let unknown = start("0000000000000001");
-    assert!(unknown.contains("sessions/opening-is-over"), "{unknown}");
+    assert!(unknown.contains("soldiers/opening-is-over"), "{unknown}");
     assert_eq!(start("../other"), unknown);
     assert_eq!(start(&full), unknown);
-    fs::write(folder.join("session.json"), "a secret").unwrap();
+    fs::write(folder.join("soldier.json"), "a secret").unwrap();
     assert_eq!(start("../other"), unknown);
     assert!(!world.path("~/second").exists());
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn an_opening_starts_one_agent() {
     let world = World::new();
     let shop = world.project("shop");
-    // This agent reports nothing, so its session stays as starting.
+    // This agent reports nothing, so its soldier stays as starting.
     world.install_shell_program("claude", "touch ~/started; sleep 600\n");
     let words = ["open", "worker", "--name=one"];
     let _ = world.user_in(&shop.dir, &words).ok();
     wait_for("the agent", || {
         world.path("~/started").exists().then_some(())
     });
-    let (id, before) = one_session_in_the_state(&world);
+    let (id, before) = one_soldier_in_the_state(&world);
     assert!(before["first"]["pid"].is_number(), "{before}");
     let shown = ask_for_a_start(&world, "one", &id).refused();
-    let _ = shown.error_says("sessions/opening-is-over");
-    assert_eq!(one_session_in_the_state(&world).1, before);
+    let _ = shown.error_says("soldiers/opening-is-over");
+    assert_eq!(one_soldier_in_the_state(&world).1, before);
     assert!(!world.path("~/second").exists());
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn only_the_tab_of_an_opening_starts_its_agent() {
     let world = World::new();
@@ -2521,11 +2521,11 @@ fn only_the_tab_of_an_opening_starts_its_agent() {
     let words = ["open", "worker", "--new", "--name=late"];
     let call = world.command(&words).dir(&shop.dir).start();
     opening.wait_until_it_starts();
-    let folder = world.state_dir().join("sessions");
+    let folder = world.state_dir().join("soldiers");
     let records = || -> Vec<(String, Value)> {
         let all = fs::read_dir(&folder).unwrap().map(Result::unwrap);
         let read = |one: fs::DirEntry| {
-            let text = fs::read(one.path().join("session.json")).unwrap();
+            let text = fs::read(one.path().join("soldier.json")).unwrap();
             let id = one.file_name().into_string().unwrap();
             (id, serde_json::from_slice(&text).unwrap())
         };
@@ -2536,7 +2536,7 @@ fn only_the_tab_of_an_opening_starts_its_agent() {
         .iter()
         .find(|(_, one)| one["name"] == "late")
         .unwrap();
-    // Another session knows the id, and so does a process on the socket of the user.
+    // Another soldier knows the id, and so does a process on the socket of the user.
     let _ = ask_for_a_start(&world, "other", id).refused();
     let words = ["start", id, "--", "sh", "-c", "touch ~/second"];
     let _ = world.user_in(&shop.dir, &words).refused();
@@ -2547,7 +2547,7 @@ fn only_the_tab_of_an_opening_starts_its_agent() {
     assert!(!world.path("~/second").exists());
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_tab_whose_socket_is_gone_starts_its_agent() {
     let world = World::new();
@@ -2560,10 +2560,10 @@ fn a_tab_whose_socket_is_gone_starts_its_agent() {
     opening.go_on();
     let _ = call.wait().ok();
     world.agent("late").wait_until_idle();
-    assert_eq!(world.session_names(), ["late"]);
+    assert_eq!(world.soldier_names(), ["late"]);
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_tab_that_asks_again_starts_its_agent() {
     let world = World::new();
@@ -2575,7 +2575,7 @@ fn a_tab_that_asks_again_starts_its_agent() {
     let words = ["open", "worker", "--name=one"];
     let _ = world.user_in(&shop.dir, &words).ok();
     let (id, before) = wait_for("the process of the tab", || {
-        let own = one_session_in_the_state(&world);
+        let own = one_soldier_in_the_state(&world);
         own.1["first"]["pid"].is_number().then_some(own)
     });
     fs::write(world.path("~/new-id"), id).unwrap();
@@ -2583,25 +2583,25 @@ fn a_tab_that_asks_again_starts_its_agent() {
     wait_for("the agent", || {
         world.path("~/started").exists().then_some(())
     });
-    assert_eq!(one_session_in_the_state(&world).1["first"], before["first"]);
+    assert_eq!(one_soldier_in_the_state(&world).1["first"], before["first"]);
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
-fn a_session_in_a_terminal_starts_no_agent_in_a_tab() {
+fn a_soldier_in_a_terminal_starts_no_agent_in_a_tab() {
     let world = World::new();
     let shop = world.project("shop");
     let words = ["agents-army", "open", "worker", "--name=one", "--here"];
     let _terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
-    let _ = wait_for("the session", || world.session_names().first().cloned());
-    world.wait_for_session("one", "state", "idle");
-    let (id, before) = one_session_in_the_state(&world);
+    let _ = wait_for("the soldier", || world.soldier_names().first().cloned());
+    world.wait_for_soldier("one", "state", "idle");
+    let (id, before) = one_soldier_in_the_state(&world);
     let shown = ask_for_a_start(&world, "one", &id).refused();
-    let _ = shown.error_says("sessions/opening-is-over");
-    assert_eq!(one_session_in_the_state(&world).1, before);
+    let _ = shown.error_says("soldiers/opening-is-over");
+    assert_eq!(one_soldier_in_the_state(&world).1, before);
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn an_opening_waits_for_the_next_service() {
     let world = World::new();
@@ -2610,7 +2610,7 @@ fn an_opening_waits_for_the_next_service() {
     // The tab starts while no service runs.
     let slow = format!(
         "if [ \"$1\" = open ]; then {OPEN_LATER}\n\
-         echo '{{\"window\": \"1\", \"tab\": \"1\"}}'; exit 0; fi\nexec lark \"$1\"\n"
+         echo '{{\"session\": \"1\", \"tab\": \"1\"}}'; exit 0; fi\nexec lark \"$1\"\n"
     );
     world.install_shell_program("slow", &slow);
     let actions = ["list", "open"].map(|one| format!("{one} = [\"slow\", \"{one}\"]\n"));
@@ -2620,8 +2620,8 @@ fn an_opening_waits_for_the_next_service() {
     let open = world.command(&["open", "worker", "--name=one"]);
     let open = open.dir(&shop.dir).start();
     wait_for("the place of the tab in the record", || {
-        let records = fs::read_dir(world.state_dir().join("sessions")).ok()?;
-        let mut files = records.map(|one| one.unwrap().path().join("session.json"));
+        let records = fs::read_dir(world.state_dir().join("soldiers")).ok()?;
+        let mut files = records.map(|one| one.unwrap().path().join("soldier.json"));
         let text = fs::read_to_string(files.next()?).ok()?;
         let record: Value = serde_json::from_str(&text).ok()?;
         record["tab"].is_object().then_some(())
@@ -2632,12 +2632,12 @@ fn an_opening_waits_for_the_next_service() {
         (world.terminal.tabs().len() == 1).then_some(())
     });
     world.start_service();
-    world.wait_for_session("one", "state", "idle");
+    world.wait_for_soldier("one", "state", "idle");
     // It lost its service, so it ends with no answer.
     let _ = open.wait();
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn an_event_after_a_failed_opening_changes_nothing() {
     let world = World::new();
@@ -2650,16 +2650,16 @@ fn an_event_after_a_failed_opening_changes_nothing() {
         .user_in(&shop.dir, &["open", "captain", "--name=one"])
         .refused();
     assert!(world.path("~/reported").exists());
-    assert_eq!(world.session("one")["state"], "starting");
+    assert_eq!(world.soldier("one")["state"], "starting");
     // It leads nobody, although a captain can lead a worker.
     let words = ["open", "worker", "--new", "--superior=one"];
     let _ = world
         .user_in(&shop.dir, &words)
         .refused()
-        .error_says("no session has the name `one`");
+        .error_says("no soldier has the name `one`");
 }
 
-// VERIFIES sessions:start-is-confirmed
+// VERIFIES soldiers:start-is-confirmed
 #[test]
 fn a_failed_opening_ends_only_its_own_processes() {
     let world = World::new();
@@ -2670,7 +2670,7 @@ fn a_failed_opening_ends_only_its_own_processes() {
     let text = "trap '' HUP; sleep 600 &\necho $! > ~/child; touch ~/started; wait\n";
     world.install_shell_program("starter", text);
     world.enable_agent("mine", &["starter"], "claude");
-    let socket = world.runtime_dir().join("sessions/one/sock");
+    let socket = world.runtime_dir().join("soldiers/one/sock");
     let mut other = std::process::Command::new("sleep")
         .arg("600")
         .env("AGENTS_ARMY_SOCKET", socket)
@@ -2681,7 +2681,7 @@ fn a_failed_opening_ends_only_its_own_processes() {
         .user_in(&shop.dir, &words)
         .refused()
         .error_says("lost");
-    let names = world.session_names();
+    let names = world.soldier_names();
     let runs = other.try_wait().unwrap().is_none();
     other.kill().unwrap();
     other.wait().unwrap();
@@ -2695,15 +2695,15 @@ fn a_failed_opening_ends_only_its_own_processes() {
 
 // VERIFIES chain:rank-has-allowed-superiors
 #[test]
-fn a_session_opens_only_under_an_allowed_superior() {
+fn a_soldier_opens_only_under_an_allowed_superior() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let former = world.open("captain-former", "captain", &shop.dir);
     former.end();
-    world.wait_for_session("captain-former", "state", "ended");
-    let before = world.sessions();
+    world.wait_for_soldier("captain-former", "state", "ended");
+    let before = world.soldiers();
 
     let open = |rank: &str, superior: &str| {
         let words = ["open", rank, "--new", "--scope=far", "--superior", superior];
@@ -2727,7 +2727,7 @@ fn a_session_opens_only_under_an_allowed_superior() {
     let _ = open("worker", "captain-shpo")
         .refused()
         .error_says("captain-shop");
-    // A session opens each one under itself.
+    // A soldier opens each one under itself.
     let words = ["open", "worker", "--superior=general", "--new", "--brief=-"];
     let _ = captain.run_with_stdin(&words, BRIEF).refused();
     let words = ["open", "colonel", "--scope=far", "--brief=-"];
@@ -2735,30 +2735,30 @@ fn a_session_opens_only_under_an_allowed_superior() {
         .run_with_stdin(&words, BRIEF)
         .refused()
         .error_says("a general");
-    assert_eq!(world.sessions(), before);
+    assert_eq!(world.soldiers(), before);
 
     // One that ended can come back, so it still leads.
     let _ = open("worker", "captain-former").ok().says("worker-shop");
-    let own = &world.session("worker-shop")["superior"];
+    let own = &world.soldier("worker-shop")["superior"];
     assert_eq!(own, "captain-former");
     general.end();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     let _ = open("colonel", "general")
         .refused()
         .error_says("agents-army open general");
     let _ = open("aide", "general").ok();
-    assert_eq!(world.session("aide-far")["superior"], "general");
+    assert_eq!(world.soldier("aide-far")["superior"], "general");
 
     let words = ["open", "worker", "--superior=captain-shop", "--new"];
     let _ = world.user_in(&shop.dir, &words).ok().says("worker-shop-2");
-    assert_eq!(world.session("worker-shop-2")["superior"], "captain-shop");
+    assert_eq!(world.soldier("worker-shop-2")["superior"], "captain-shop");
     let words = ["open", "worker", "--superior=user", "--new"];
     let _ = world.user_in(&shop.dir, &words).ok().says("worker-shop-3");
-    assert_eq!(world.session("worker-shop-3")["superior"], "user");
+    assert_eq!(world.soldier("worker-shop-3")["superior"], "user");
     let words = ["open", "aide", "--superior=captain-shop", "--scope=news"];
     let _ = world.user_in(&shop.dir, &words).ok();
     assert_eq!(
-        world.session("aide-captain-shop-news")["superior"],
+        world.soldier("aide-captain-shop-news")["superior"],
         "captain-shop"
     );
 }
@@ -2769,19 +2769,19 @@ fn without_its_variable(agent: &Agent, args: &[&str]) -> Output {
     agent.run_program(&[&words[..], args].concat())
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_agent_with_no_rank_opens_nothing() {
     let world = World::new();
     let shop = world.project("shop");
     let lost = world.open("lost", "worker", &shop.dir);
-    // The session leaves the records, and its agent runs on.
-    fs::remove_dir_all(world.state_dir().join("sessions")).unwrap();
+    // The soldier leaves the records, and its agent runs on.
+    fs::remove_dir_all(world.state_dir().join("soldiers")).unwrap();
     let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
     let brief = shop.dir.join("brief.md");
     fs::write(&brief, BRIEF).unwrap();
     let brief = text(&brief);
-    let before = world.session_names();
+    let before = world.soldier_names();
     assert_eq!(before.len(), 2, "{before:?}");
     for agent in [&lost, &by_hand] {
         for (rank, allowed) in [
@@ -2800,18 +2800,18 @@ fn an_agent_with_no_rank_opens_nothing() {
         }
         let _ = without_its_variable(agent, &["open", "--new"]).ends_with(2);
         let _ = without_its_variable(agent, &[]).ok().says("Usage:");
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
     }
     // The user in a terminal is no agent.
     let words = ["agents-army", "open", "worker", "--new", "--name=mine"];
     let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     world.agent_on(&terminal).wait_until_idle();
-    assert_eq!(world.session("mine")["superior"], "user");
+    assert_eq!(world.soldier("mine")["superior"], "user");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
-fn a_session_without_its_variable_opens_as_itself() {
+fn a_soldier_without_its_variable_opens_as_itself() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -2826,12 +2826,12 @@ fn a_session_without_its_variable_opens_as_itself() {
     let _ = open(&["--brief", &brief, "--superior=user"]).refused();
     let _ = open(&["--brief", &brief, "--here"]).refused();
     let _ = without_its_variable(&captain, &[]).ok().says("Usage:");
-    assert_eq!(world.session_names(), ["captain-shop"]);
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
     let _ = open(&["--brief", &brief]).ok();
-    assert_eq!(world.session("low")["superior"], "captain-shop");
+    assert_eq!(world.soldier("low")["superior"], "captain-shop");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn no_agent_takes_a_start_back() {
     let world = World::new();
@@ -2864,7 +2864,7 @@ fn no_agent_takes_a_start_back() {
         end.contains("next: ").then_some(end)
     });
     assert!(end.contains("`one` stays in the list"), "{end}");
-    assert!(world.session_names().contains(&"one".to_owned()));
+    assert!(world.soldier_names().contains(&"one".to_owned()));
 }
 
 // VERIFIES chain:one-captain-per-project
@@ -2877,12 +2877,12 @@ fn a_chain_has_one_captain_for_each_project() {
     let general = world.open("general", "general", &shop.dir);
     let first = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
-    let before = world.session_names();
+    let before = world.soldier_names();
     let words = ["open", "captain", &fix, "--brief", "-", "--new"];
     for caller in [&general, &colonel] {
         let refusal = caller.run_with_stdin(&words, BRIEF).refused();
         let _ = refusal.error_says("`captain-shop`").error_says("`general`");
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
     }
     for superior in ["general", "colonel-move"] {
         let words = ["open", "captain", "--superior", superior, "--new"];
@@ -2891,7 +2891,7 @@ fn a_chain_has_one_captain_for_each_project() {
         // Without the option, the user sees the one that fits.
         let words = ["open", "captain", "--superior", superior];
         let _ = world.user_in(&shop.dir, &words).ok().says("captain-shop");
-        assert_eq!(world.session_names(), before);
+        assert_eq!(world.soldier_names(), before);
     }
 
     // The user opens one in another chain, and reads which one leads there.
@@ -2905,17 +2905,17 @@ fn a_chain_has_one_captain_for_each_project() {
 
     // One that ended leads nothing.
     first.end();
-    world.wait_for_session("captain-shop", "state", "ended");
+    world.wait_for_soldier("captain-shop", "state", "ended");
     let words = ["open", "captain", &fix, "--brief", "-", "--name", "next"];
     let _ = general.run_with_stdin(&words, BRIEF).ok();
-    assert_eq!(world.session("next")["superior"], "general");
+    assert_eq!(world.soldier("next")["superior"], "general");
 }
 
 // --- The configuration -------------------------------------------------------
 
 // VERIFIES config:project-changes-nothing
 #[test]
-fn no_file_of_a_project_reaches_the_session() {
+fn no_file_of_a_project_reaches_the_soldier() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin"));
     let shop = world.project("shop");
@@ -2963,7 +2963,7 @@ fn two_rule_files_stop_only_their_common_project() {
         }
         assert!(
             world
-                .session_names()
+                .soldier_names()
                 .iter()
                 .all(|name| name != "worker-cart")
         );
@@ -3010,7 +3010,7 @@ fn only_the_entry_of_an_agent_gives_it_arguments() {
     let _ = refusal.ends_with(78).error_says("ranks.worker.args");
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
 fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
     let world = World::new();
@@ -3041,7 +3041,7 @@ fn each_shipped_agent_gets_its_message_after_the_options_of_the_user() {
     }
 }
 
-// VERIFIES sessions:brief-is-the-first-message
+// VERIFIES soldiers:brief-is-the-first-message
 #[test]
 fn an_option_with_no_safe_place_opens_nothing() {
     let world = World::new();
@@ -3058,7 +3058,7 @@ fn an_option_with_no_safe_place_opens_nothing() {
     let words = ["open", "worker", "--agent=robin-fast"];
     let refusal = world.user_in(&shop.dir, &words).ends_with(78);
     let _ = refusal.error_says("`args`").error_says("robin-fast");
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
 }
 
 // VERIFIES agents:broken-profile-stops-only-itself
@@ -3103,12 +3103,12 @@ fn an_agent_that_cannot_start_is_named() {
     world.configure("[agents]\ndefault = \"missing\"\n");
     let named = world.user_in(&shop.dir, &["open", "worker"]);
     let _ = named.ends_with(78).error_says("config.toml:2");
-    assert_eq!(world.session_names(), [] as [std::string::String; 0]);
+    assert_eq!(world.soldier_names(), [] as [std::string::String; 0]);
 }
 
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn a_tool_around_the_agent_gets_the_folders_of_the_session() {
+fn a_tool_around_the_agent_gets_the_folders_of_the_soldier() {
     let world = World::without_service();
     // A tool opens a folder by its path, so no path goes through a link.
     let (link, real) = (world.path("~/.local/state"), world.path("~/real-state"));
@@ -3160,11 +3160,11 @@ fn a_tool_around_the_agent_gets_the_folders_of_the_session() {
     assert_eq!(got[6], "--name=worker-shop");
     let first = worker.first_message();
     assert!(first.contains(marked(BRIEF).trim_end()), "{first}");
-    assert_eq!(world.session("worker-shop")["agent"], "safe");
+    assert_eq!(world.soldier("worker-shop")["agent"], "safe");
     let _ = worker.run(&["whoami"]).ok().says("worker-shop");
 }
 
-/// The process of the session started with the old profile, so its events have the
+/// The process of the soldier started with the old profile, so its events have the
 /// old form.
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
@@ -3184,19 +3184,19 @@ fn a_change_of_the_list_changes_no_running_agent() {
         let item = world.wait_for_item("stuck", Some("worker-shop"));
         assert!(item.to_string().contains("permission"), "{item}");
         worker.end_turn();
-        world.wait_for_session("worker-shop", "state", "idle");
+        world.wait_for_soldier("worker-shop", "state", "idle");
     };
     tells_the_wait();
     world.enable_agent("mine", &["robin"], "robin");
     tells_the_wait();
     world.disable_agent("mine");
     tells_the_wait();
-    assert_eq!(world.session("worker-shop")["agent"], "mine");
+    assert_eq!(world.soldier("worker-shop")["agent"], "mine");
 }
 
 // --- The environment ---------------------------------------------------------
 
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 #[test]
 fn a_slow_program_of_the_user_stops_no_other_caller() {
     let world = World::new();
@@ -3234,10 +3234,10 @@ fn a_slow_program_of_the_user_stops_no_other_caller() {
     held.write_all(b"go\n").unwrap();
     drop(held);
     let _ = open.wait().ok();
-    world.wait_for_session("second", "state", "idle");
+    world.wait_for_soldier("second", "state", "idle");
 }
 
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 #[test]
 fn the_output_of_a_login_shell_changes_no_variable() {
     let world = World::new();
@@ -3255,11 +3255,11 @@ fn the_output_of_a_login_shell_changes_no_variable() {
         .user_in(&shop.dir, &words)
         .refused()
         .error_says("shell");
-    assert_eq!(world.session_names(), ["worker-shop"]);
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
 }
 
 /// A wrapper refuses to start where one of these variables is 1.
-// VERIFIES sessions:environment-is-clean
+// VERIFIES soldiers:environment-is-clean
 #[test]
 fn an_agent_starts_without_the_marks_of_a_wrapper() {
     const MARKS: [&str; 2] = ["CLAUDE_SESSION_REENTRY", "CODEX_SESSION_REENTRY"];
@@ -3294,7 +3294,7 @@ fn an_agent_starts_without_the_marks_of_a_wrapper() {
     let here = world.agent_on(&terminal);
     for agent in [&captain, &worker, &here] {
         for mark in MARKS {
-            assert_eq!(agent.env(mark), None, "{:?}", agent.session());
+            assert_eq!(agent.env(mark), None, "{:?}", agent.soldier());
         }
     }
 }
@@ -3341,19 +3341,19 @@ fn a_stop_during_an_opening_ends_nothing_that_the_terminal_started() {
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_restart_of_the_service_keeps_each_session() {
+fn a_restart_of_the_service_keeps_each_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let before = world.sessions();
+    let before = world.soldiers();
     world.service.stop();
     world.start_service();
-    assert_eq!(world.sessions(), before);
+    assert_eq!(world.soldiers(), before);
     let _ = captain.run(&["list"]).ok().says("captain-shop");
     let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     captain.start_turn("Go on.");
     wait_for("turn of the captain", || {
-        (world.session("captain-shop")["state"] == "working").then_some(())
+        (world.soldier("captain-shop")["state"] == "working").then_some(())
     });
     let list = world.user(&["list"]).ok();
     assert_eq!(rows(&list.stdout).len(), 2, "{list}");
@@ -3363,7 +3363,7 @@ fn a_restart_of_the_service_keeps_each_session() {
 /// same path would stay closed for it.
 // VERIFIES sandbox:folders-exist-before-the-start
 #[test]
-fn the_folders_of_a_session_stay_the_same_over_a_restart_of_the_service() {
+fn the_folders_of_a_soldier_stay_the_same_over_a_restart_of_the_service() {
     use std::os::unix::fs::MetadataExt as _;
     let world = World::new();
     let shop = world.project("shop");
@@ -3381,7 +3381,7 @@ fn the_folders_of_a_session_stay_the_same_over_a_restart_of_the_service() {
     world.service.stop();
     assert_eq!(identities(), before);
     world.start_service();
-    // The service answers here only after it has the socket of each session.
+    // The service answers here only after it has the socket of each soldier.
     let _ = world.user(&["list"]).ok();
     assert_eq!(identities(), before);
     let _ = worker.run(&["whoami"]).ok().says("worker-shop");
@@ -3423,7 +3423,7 @@ fn an_opening_tells_its_facts_to_a_program() {
     let output = world.user_in(&fix, &["open", "captain"]).ok();
     assert_eq!(facts(&output.stdout), [], "{output}");
 
-    // The window stands on a desktop.
+    // The session stands on a desktop.
     world.configure(ROOST);
     let words = ["open", "worker", "--new", "--name", "two", "--desktop", "2"];
     let output = world.user_in(&shop.dir, &words).ok();
@@ -3465,7 +3465,7 @@ fn a_program_beside_the_agent_gets_the_facts_first() {
         world
             .agents()
             .into_iter()
-            .find(|agent| agent.session() == Some("one"))
+            .find(|agent| agent.soldier() == Some("one"))
     });
     agent.end();
     let output = run.wait();

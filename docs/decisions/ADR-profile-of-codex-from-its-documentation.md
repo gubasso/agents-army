@@ -26,7 +26,7 @@ Enforced by `agents:gap-is-stated`.
 
 ## Consequences
 
-- Good: `codex queue` reaches an idle session, so no message waits for the next event.
+- Good: `codex queue` reaches an idle soldier, so no message waits for the next event.
 - Bad: the documentation states no form of the entries of a conversation, and no tool with one path for an edit. Both are in `cannot`.
 
 ## Status

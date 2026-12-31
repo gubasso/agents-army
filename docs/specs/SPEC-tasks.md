@@ -26,15 +26,15 @@
 
 ## Purpose
 
-The task file of a coordinator: the tasks of its scope, their order, their status, and the workers that do them. The ranks belong to `SPEC-chain.md`, and the way a session opens belongs to `SPEC-sessions.md`. The commands, the fields, and the machine output are in [the interface contract](./SPEC-tasks/interface-contract.md).
+The task file of a coordinator: the tasks of its scope, their order, their status, and the workers that do them. The ranks belong to `SPEC-chain.md`, and the way a soldier opens belongs to `SPEC-soldiers.md`. The commands, the fields, and the machine output are in [the interface contract](./SPEC-tasks/interface-contract.md).
 
 ## Requirements
 
 ### `tasks:one-owner-per-file` — A task file has one owner
 
-If a session other than the owner of a task file asks to change it, then the program MUST refuse and name the owner.
+If a soldier other than the owner of a task file asks to change it, then the program MUST refuse and name the owner.
 
-A captain or a lieutenant owns one file for its scope. A worker changes only the task that it works on, through its report and through a question that names the task. The user can change every file, and a superior can read the file of a session below it.
+A captain or a lieutenant owns one file for its scope. A worker changes only the task that it works on, through its report and through a question that names the task. The user can change every file, and a superior can read the file of a soldier below it.
 
 #### Scenario: A lieutenant works for a captain
 
@@ -56,7 +56,7 @@ A `todo` task that is not ready is blocked. The file stores neither word.
 | `script:<id>`   | the script ended as `ok`                         |
 | `reboot`        | the host started again after the entry was added |
 
-An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the session withdrew the earlier one, so the entry settles when that version ends as `ok`. An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading. Each other command that refuses the file for a problem still counts, for each entry that it can assign to one task. It then records only the moment, and the task file stays as it is. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
+An entry that cannot settle without a new step, such as a failed script or the id of no item, shows with its cause. A new version of the script keeps the id, also after the soldier withdrew the earlier one, so the entry settles when that version ends as `ok`. An entry that a command adds is added at that moment. An entry that the list already holds keeps its moment, also when `agents-army task edit` names it again. An entry that a person writes into the file is added when the file last changed before the program first read the entry. `agents-army task validate` does not count as a reading. Each other command that refuses the file for a problem still counts, for each entry that it can assign to one task. It then records only the moment, and the task file stays as it is. So a restart of the host after that change settles `reboot`, also when no command read the file before the restart. A later change of the file does not move the moment of an entry that the program already read.
 
 #### Scenario: A dependency was cut
 
@@ -76,7 +76,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::readiness_is_compu
 
 The program MUST accept a task with no track, a track with no branch, and two tracks in one worktree.
 
-A track groups the tasks of one unit of work, such as a feature or a plan. The rules and the skills that the program ships advise one worktree, one branch, and one worker for each track. The agent decides what fits the work.
+A track groups the tasks of one unit of work, such as a feature or a plan. The rules and the skills that the program ships advise one worktree, one branch, and one worker for each track. The captain or the lieutenant decides what fits the work.
 
 #### Scenario: A small fix needs no track
 
@@ -88,7 +88,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::track_is_optional)
 
 ### `tasks:domain-says-what-belongs` — A domain says which work belongs to it
 
-When the user or a session lists the tasks of a file, the program MUST print each domain of the file first, with its text and the number of its open tasks.
+When the user or a soldier lists the tasks of a file, the program MUST print each domain of the file first, with its text and the number of its open tasks.
 
 A domain is a part of the project that can change on its own. Its text says what belongs to it, so that the owner can compare new work with it. A track or a task can name one domain. A task with no domain of its own has the one of its track. A file with no domain is valid, and so is a task with none. A domain that a track or a task names cannot be removed.
 
@@ -110,7 +110,7 @@ With `--new-worker`, another worker takes the task. Of several such workers, the
 
 - GIVEN a worker of the track `login`, whose first task is closed
 - WHEN the owner starts the second task of `login`
-- THEN the same worker gets it as a message, and no new session opens
+- THEN the same worker gets it as a message, and no new soldier opens
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::worker_stays_in_its_track)'`
 
@@ -142,9 +142,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::list_shows_by_stat
 
 ### `tasks:start-is-atomic` — A start takes one task once
 
-When the owner starts a ready task, the program MUST write the brief from the task, open the session or tell the worker of the track, set the status to `doing`, and record the session as one step.
+When the owner starts a ready task, the program MUST write the brief from the task, open the soldier or tell the worker of the track, set the status to `doing`, and record the soldier as one step.
 
-Below the order and the condition of completion, the brief also holds each reason of a return or a reopening that the history kept since the task was last closed, from the oldest to the newest. For a task that was never closed, these are all of them. A line of the program above each reason names who gave it, when, and for which change, and the reason has the marks of the contract of `SPEC-messages.md`. If the session does not open, the program undoes the whole step. A session that waits for a report of `sessions:start-is-confirmed` keeps the task in `doing`, and `agents-army task start` ends with 1. The task is `todo` as before only when the process of that session is gone.
+Below the order and the condition of completion, the brief also holds each reason of a return or a reopening that the history kept since the task was last closed, from the oldest to the newest. For a task that was never closed, these are all of them. A line of the program above each reason names who gave it, when, and for which change, and the reason has the marks of the contract of `SPEC-messages.md`. If the soldier does not open, the program undoes the whole step. A soldier that waits for a report of `soldiers:start-is-confirmed` keeps the task in `doing`, and `agents-army task start` ends with 1. The task is `todo` as before only when the process of that soldier is gone.
 
 #### Scenario: Two starts at the same moment
 
@@ -162,7 +162,7 @@ If a task in `doing` works in the same worktree and changes a path of the task t
 
 - GIVEN `limit-search` runs in the track `limits` and changes `src/http/limit.rs`
 - WHEN the owner starts `limit-login` of the same track with `--new-worker`, and it changes the same file
-- THEN no session opens, and the task can start when `limit-search` leaves `doing`
+- THEN no soldier opens, and the task can start when `limit-search` leaves `doing`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::start_refuses_an_overlap)'`
 
@@ -201,7 +201,7 @@ If a command asks for a status change that the table does not hold, then the pro
 | `review` | `doing`  | `task return`                         | the owner sends the work back, with a reason                                                                          |
 | `doing`  | `todo`   | `task return`                         | the worker ended, and the task is free again                                                                          |
 | `doing`  | `todo`   | `retire --now`, `prune`, `open --new` | the program archives the worker                                                                                       |
-| `todo`   | `doing`  | `resume`, `recover`                   | the session comes back that had the task before a prune or `retire --now`, by `sessions:session-comes-back-as-it-was` |
+| `todo`   | `doing`  | `resume`, `recover`                   | the soldier comes back that had the task before a prune or `retire --now`, by `soldiers:soldier-comes-back-as-it-was` |
 | `review` | `closed` | `task close`                          | the owner accepts the result, or ends the task                                                                        |
 | `todo`   | `closed` | `task close`                          | the owner cuts or reshapes the task                                                                                   |
 | `closed` | `todo`   | `task reopen`                         | the work was not complete                                                                                             |
@@ -250,12 +250,12 @@ Verify: `cargo nextest run --test acceptance -E 'test(=tasks::writes_are_checked
 
 ### `tasks:validate-names-each-problem` — The validation names each problem with its line
 
-When the user or a session validates a task file, the program MUST print each problem with the file and the line, and change nothing.
+When the user or a soldier validates a task file, the program MUST print each problem with the file and the line, and change nothing.
 
 The checks are the size and the shape of the file, an unknown or repeated id, a circle, and a status that the dependencies do not allow. A problem of the size names the file, its size, and the limit, and no line. A problem of the nesting or the aliases names its line where one is known.
 
 - An empty text in a required field, and a `summary` of a task or a track with more than one line, are problems of the shape.
-- Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a session, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
+- Only the id of a task, a track, or a domain counts as unknown, because the file itself holds them. An agent, a soldier, a decision, or a script that does not exist is no problem of the file. `agents-army task start` names a missing agent.
 - A task in `doing`, in `review`, or closed as `done` is a problem when one of its dependencies is not closed as `done` and never was, by the history of the status changes. A task that was closed as `done` when a command changed it counts too, also when a person wrote that status by hand. So the owner can open a dependency again. The successor of a task that was closed as `done` counts in the same way, and so does a successor of that one.
 
 While a file holds a problem, `agents-army task list`, `task ready`, `task show`, and `task graph` print no task and no domain of it, name each problem on stderr in the same way, and end with 1. Each other place of the program that shows the tasks of this file shows one line instead of them, with the file, the cause, and what to do. No place shows an empty list, as if there were no tasks. When the service itself reads the file and refuses it, `program:failure-without-a-screen-is-seen` applies. The files of the other owners work.
@@ -293,7 +293,7 @@ If the history of an owner cannot be read and its task file is right, then only 
 | `task validate`                               | it prints each problem that it finds, names the damaged file, and ends with 1                                                                                 |
 | each command of `task` that changes a status  | it is refused with 1, writes nothing, and names the damaged file                                                                                              |
 | each other command that changes the task file | it works. Only where the history decides whether the result is allowed, it is refused with 1 and names the damaged file                                       |
-| `retire --now`, `prune`, `open --new`         | the session closes. Its task stays in `doing`, and the output names the damaged file and `agents-army task return`                                            |
+| `retire --now`, `prune`, `open --new`         | the soldier closes. Its task stays in `doing`, and the output names the damaged file and `agents-army task return`                                            |
 
 #### Scenario: The user asks how long a task took
 
@@ -305,7 +305,7 @@ If the history of an owner cannot be read and its task file is right, then only 
 
 - GIVEN an owner with a right task file, one ready task, and a damaged history
 - WHEN the owner runs `agents-army task ready`, and then starts that task
-- THEN the task shows as ready, the start fails and names the damaged file, and no session opens
+- THEN the task shows as ready, the start fails and names the damaged file, and no soldier opens
 
 Verify: `cargo nextest run --test acceptance -E 'test(=tasks::history_keeps_each_change)'`
 

@@ -2,13 +2,13 @@
 
 ## Context and Problem Statement
 
-systemd starts the service again after a failure. The program must do that within five seconds, and the sessions of the agents must run on. The service starts terminals and commands, so an agent can be in the control group of the unit.
+systemd starts the service again after a failure. The program must do that within five seconds, and the soldiers must run on. The service starts terminals and commands, so an agent can be in the control group of the unit.
 
 ## Considered Options
 
 - `KillMode=process` with `Restart=always` — chosen.
 - `KillMode=control-group`, the default — rejected: systemd then ends each process of the unit, the terminals and the agents too.
-- a unit of its own for each terminal — rejected: a terminal of the user can open the window itself, and then the program starts no process to put into a unit.
+- a unit of its own for each terminal — rejected: a terminal of the user can open the session itself, and then the program starts no process to put into a unit.
 
 ## Decision Outcome
 

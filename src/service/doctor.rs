@@ -66,7 +66,7 @@ fn waits_for_the_configuration(name: Name, text: String) -> HostCheck {
     check(Look::default(), name, Finding::Waits, text, next)
 }
 
-/// What the sessions use.
+/// What the soldiers use.
 #[derive(Debug, Default)]
 struct InUse {
     /// The ids of their agents, also the ones that left `agents.list`.
@@ -80,17 +80,17 @@ pub fn not_checked(error: &io::Error) -> Failure {
     Failure::new(Exit::Failed, "service/runtime", what, error.to_string())
 }
 
-/// The checks of the service, which knows each session and its own program.
+/// The checks of the service, which knows each soldier and its own program.
 pub async fn of_the_service(service: &Service, what: HostLook) -> Answer {
     let checks = match what {
         HostLook::Agents => {
-            let sessions = service.sessions.all();
-            let sessions = sessions.map(|sessions| InUse {
-                ids: sessions.iter().map(|one| one.agent.clone()).collect(),
-                profiles: sessions.iter().map(|one| one.profile.clone()).collect(),
+            let soldiers = service.soldiers.all();
+            let soldiers = soldiers.map(|soldiers| InUse {
+                ids: soldiers.iter().map(|one| one.agent.clone()).collect(),
+                profiles: soldiers.iter().map(|one| one.profile.clone()).collect(),
             });
-            let sessions = sessions.map_err(|error| error.to_string());
-            agents(&service.folders, sessions, false).await
+            let soldiers = soldiers.map_err(|error| error.to_string());
+            agents(&service.folders, soldiers, false).await
         }
         HostLook::LoginShell => match own_file() {
             Ok(program) => Ok(vec![login_shell(Look::default(), Ok(&program)).await]),
@@ -133,10 +133,10 @@ async fn variables_of_a_login() -> Result<Variables, String> {
     Ok(variables)
 }
 
-/// Check each agent that a key names or that a session has, and note each other one.
+/// Check each agent that a key names or that a soldier has, and note each other one.
 async fn agents(
     folders: &Folders,
-    of_the_sessions: Result<InUse, String>,
+    of_the_soldiers: Result<InUse, String>,
     is_inside: bool,
 ) -> io::Result<Vec<HostCheck>> {
     let configuration = Configuration::load(folders, &Context::General);
@@ -158,14 +158,14 @@ async fn agents(
         of_the_keys = configuration.agents_of_the_file();
         by_default = configuration.named_agents();
     }
-    let knows_all = of_the_sessions.is_ok() && !configuration.is_closed;
-    match of_the_sessions {
+    let knows_all = of_the_soldiers.is_ok() && !configuration.is_closed;
+    match of_the_soldiers {
         Ok(found) => {
             of_the_keys.extend(found.ids);
             profiles_in_use = found.profiles;
         }
         Err(why) => {
-            let text = format!("nobody knows the agents of the sessions, because {why}");
+            let text = format!("nobody knows the agents of the soldiers, because {why}");
             let next = Some("Run `agents-army doctor service`.".to_owned());
             checks.push(check(look, Name::InUse, Finding::Follows, text, next));
         }
@@ -198,7 +198,7 @@ async fn agents(
     }
     if !configuration.is_closed {
         let user = if knows_all {
-            "no key and no session uses it"
+            "no key and no soldier uses it"
         } else {
             "no key uses it"
         };
@@ -278,7 +278,7 @@ async fn login_shell(look: Look, program: Result<&Path, &str>) -> HostCheck {
     }
 }
 
-/// A key or a session names an agent that the user did not enable.
+/// A key or a soldier names an agent that the user did not enable.
 fn of_an_unknown_one(look: Look, configuration: &Configuration, name: &str) -> HostCheck {
     let shown = visible(name);
     if configuration.agents().is_none() || configuration.named_agents().contains(name) {
@@ -300,8 +300,8 @@ fn of_an_unknown_one(look: Look, configuration: &Configuration, name: &str) -> H
         return waits_for_the_configuration(Name::Profile, text);
     }
     let text = format!(
-        "{shown}: a session has this agent, and `agents.list` holds no entry with its id, so the \
-         session cannot start again"
+        "{shown}: a soldier has this agent, and `agents.list` holds no entry with its id, so the \
+         soldier cannot start again"
     );
     let next = format!("Add an entry with the id `{shown}` to `agents.list`.");
     check(look, Name::Profile, Finding::Wrong, text, Some(next))
@@ -382,7 +382,7 @@ async fn of_the_program(
     };
     checks.push(if is_there {
         let command = [command, version.args.clone()].concat();
-        let (words, next) = if enabled.needs_a_session() {
+        let (words, next) = if enabled.needs_a_soldier() {
             let next = format!(
                 "Correct the `command` of the entry `{shown}` in `agents.list`, or the tool that \
                  it starts."
@@ -403,7 +403,7 @@ async fn of_the_program(
     checks
 }
 
-/// The place of a command that belongs to no session: one new empty folder, which
+/// The place of a command that belongs to no soldier: one new empty folder, which
 /// goes away with this value.
 struct Outside {
     _folder: TempDir,

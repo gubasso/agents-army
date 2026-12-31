@@ -69,7 +69,7 @@ fn the_user_can_keep_the_state_at_another_place() {
     world.start_service();
     let shop = world.project("shop");
     let _ = world.open("one", "worker", &shop.dir);
-    assert_eq!(world.session_names(), ["one"]);
+    assert_eq!(world.soldier_names(), ["one"]);
     assert!(world.state_dir().is_symlink());
     assert!(place.join("log/service.log").is_file());
     assert_eq!(open_to_others(&place), Vec::<PathBuf>::new());
@@ -148,7 +148,7 @@ fn a_service_starts_while_a_child_of_the_killed_one_ends() {
     world.service.stop();
     let lock = fs::File::open(world.state_dir().join("lock")).unwrap();
     lock.lock().unwrap();
-    let sockets = ["sessions/one/sock", "user.sock"].map(|socket| {
+    let sockets = ["soldiers/one/sock", "user.sock"].map(|socket| {
         let socket = world.runtime_dir().join(socket);
         let _ = fs::remove_file(&socket);
         let listener = UnixListener::bind(socket).unwrap();
@@ -189,7 +189,7 @@ fn deaf_listener(socket: &Path) -> (OwnedFd, UnixStream) {
 
 // VERIFIES service:failure-loses-nothing
 #[test]
-fn a_service_starts_in_time_although_somebody_holds_the_sockets_of_sessions() {
+fn a_service_starts_in_time_although_somebody_holds_the_sockets_of_soldiers() {
     let world = World::new();
     let shop = world.project("shop");
     let names = ["one", "two", "three", "four", "five", "six"];
@@ -198,7 +198,7 @@ fn a_service_starts_in_time_although_somebody_holds_the_sockets_of_sessions() {
     }
     world.service.stop();
     let _held = names.map(|name| {
-        let socket = format!("sessions/{name}/sock");
+        let socket = format!("soldiers/{name}/sock");
         deaf_listener(&world.runtime_dir().join(socket))
     });
     let service = world.command(&["service", "run"]).start();
@@ -271,7 +271,7 @@ fn each_cause_that_stops_the_start_has_a_next_step() {
     start("agents-army");
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn a_limit_of_time_ends_only_a_connection() {
     let world = World::new();
@@ -319,9 +319,9 @@ fn a_limit_of_time_ends_only_a_connection() {
     let _ = world.user(&["list"]).ok();
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
-fn a_session_with_too_many_connections_stops_only_itself() {
+fn a_soldier_with_too_many_connections_stops_only_itself() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "worker", &shop.dir);
@@ -354,7 +354,7 @@ fn a_session_with_too_many_connections_stops_only_itself() {
     });
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn a_large_request_changes_nothing() {
     let world = World::new();
@@ -373,7 +373,7 @@ fn a_large_request_changes_nothing() {
     let large = "x".repeat(16 * 1024 * 1024);
     let output = agent.run_with_stdin(&["event", "tool"], &large).ok();
     let _ = output.error_says("16 MiB").error_says("bytes");
-    assert_eq!(world.session("one")["state"], "idle");
+    assert_eq!(world.soldier("one")["state"], "idle");
     // A caller that sends it on its own way gets the same answer.
     let mut stream = UnixStream::connect(world.runtime_dir().join("user.sock")).unwrap();
     let _ = stream.write_all(format!("{large}xx\n").as_bytes());
@@ -418,8 +418,8 @@ fn no_damaged_file_stops_the_service() {
     world.service.stop();
 
     let state = world.state_dir();
-    let sessions = fs::read_dir(state.join("sessions")).unwrap();
-    let mut records = sessions.map(|one| one.unwrap().path().join("session.json"));
+    let soldiers = fs::read_dir(state.join("soldiers")).unwrap();
+    let mut records = soldiers.map(|one| one.unwrap().path().join("soldier.json"));
     let is_of_wren = |file: &PathBuf| fs::read_to_string(file).unwrap().contains("\"wren\"");
     let of_wren = records.find(is_of_wren).unwrap();
     let texts = [
@@ -449,7 +449,7 @@ fn no_damaged_file_stops_the_service() {
     }
 
     world.start_service();
-    let has = |name: &str| world.session_names().iter().any(|one| one == name);
+    let has = |name: &str| world.soldier_names().iter().any(|one| one == name);
     assert!(has("robin") && !has("wren"));
     let shown = world.user(&["doctor", "service"]).ends_with(1);
     for file in texts.iter().chain(&folders) {
@@ -474,7 +474,7 @@ fn no_damaged_file_stops_the_service() {
     drop(wren);
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn an_agent_starts_no_service() {
     const RUN: [&str; 3] = ["agents-army", "service", "run"];
@@ -491,13 +491,13 @@ fn an_agent_starts_no_service() {
 
     let world = World::new();
     let shop = world.project("shop");
-    let session = world.open("one", "worker", &shop.dir);
+    let soldier = world.open("one", "worker", &shop.dir);
     world.service.stop();
     fs::remove_dir_all(world.state_dir()).unwrap();
     let user = world.runtime_dir().join("user.sock");
     let _ = fs::remove_file(&user);
-    refused(session.run_program(&RUN));
-    refused(session.run_program(&[&["env", "-u", "AGENTS_ARMY_SOCKET"][..], &RUN].concat()));
+    refused(soldier.run_program(&RUN));
+    refused(soldier.run_program(&[&["env", "-u", "AGENTS_ARMY_SOCKET"][..], &RUN].concat()));
     assert!(!user.exists() && !world.state_dir().exists());
 }
 
@@ -508,7 +508,7 @@ fn each_command_waits_for_the_service() {
     let world = World::new();
     let shop = world.project("shop");
     let robin = world.open("robin", "worker", &shop.dir);
-    let socket = world.runtime_dir().join("sessions/robin/sock");
+    let socket = world.runtime_dir().join("soldiers/robin/sock");
     let socket = socket.display().to_string();
     let whoami = || {
         let command = world.command(&["whoami"]);
@@ -525,14 +525,14 @@ fn each_command_waits_for_the_service() {
         let _ = shown.error_says("waits up to 9 seconds");
     }
     // A service that runs without this socket is no reason to wait. The command then
-    // goes the way of a call outside each session.
+    // goes the way of a call outside each soldier.
     let start = Instant::now();
     let other = world.command(&["whoami"]);
     let other = other.env("AGENTS_ARMY_SOCKET", &socket.replace("robin", "wren"));
     let _ = other
         .run()
         .ends_with(1)
-        .error_says("the user is no session");
+        .error_says("the user is no soldier");
     assert!(start.elapsed() < Duration::from_secs(5));
 
     world.service.stop();
@@ -585,7 +585,7 @@ fn a_lost_answer_repeats_a_look_and_never_a_change() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("robin", "worker", &shop.dir);
-    let real = world.runtime_dir().join("sessions/robin/sock");
+    let real = world.runtime_dir().join("soldiers/robin/sock");
     let run = |words: &[&str]| {
         let (socket, count) = loses_the_first_answer(&world, real.clone());
         let command = world.command(words);
@@ -596,17 +596,17 @@ fn a_lost_answer_repeats_a_look_and_never_a_change() {
     let _ = look.ok().says("robin");
     assert_eq!(count, 2);
     // The process of a new tab asks again, and still counts as the first one.
-    let mut ids = fs::read_dir(world.state_dir().join("sessions")).unwrap();
+    let mut ids = fs::read_dir(world.state_dir().join("soldiers")).unwrap();
     let id = ids.next().unwrap().unwrap().file_name();
     let record = world
         .state_dir()
-        .join("sessions")
+        .join("soldiers")
         .join(&id)
-        .join("session.json");
-    let mut session: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-    assert!(session["first"].is_object(), "{session:#}");
-    session["first"] = Value::Null;
-    fs::write(&record, session.to_string()).unwrap();
+        .join("soldier.json");
+    let mut soldier: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert!(soldier["first"].is_object(), "{soldier:#}");
+    soldier["first"] = Value::Null;
+    fs::write(&record, soldier.to_string()).unwrap();
     let (start, count) = run(&[
         "start",
         id.to_str().unwrap(),
@@ -637,7 +637,7 @@ fn memory_of_the_service(world: &World) -> usize {
     size.parse::<usize>().unwrap() / 1024
 }
 
-// VERIFIES service:session-has-a-fixed-list
+// VERIFIES service:soldier-has-a-fixed-list
 #[test]
 fn large_requests_wait_outside_the_memory() {
     let world = World::new();

@@ -47,7 +47,7 @@ pub fn run(code: u8) -> Result<Exit, Failure> {
         .block_on(wait.run(code))
 }
 
-/// One `message wait` of a session.
+/// One `message wait` of a soldier.
 struct Wait {
     socket: PathBuf,
     /// `None` where nobody knows the folder of the sockets.
@@ -121,7 +121,7 @@ impl Wait {
 
     async fn reach(&self) -> Try {
         let Ok(mut call) = LongCall::start(&self.socket, &self.request).await else {
-            return self.look_for_the_session().await;
+            return self.look_for_the_soldier().await;
         };
         match answer(&mut call).await {
             Some(Ok(Reply::Nothing)) => Try::Over,
@@ -132,11 +132,11 @@ impl Wait {
         }
     }
 
-    /// Whether the service runs and has no socket for this session. An agent can outlive
-    /// its session, and no text comes for it then.
-    async fn look_for_the_session(&self) -> Try {
+    /// Whether the service runs and has no socket for this soldier. An agent can outlive
+    /// its soldier, and no text comes for it then.
+    async fn look_for_the_soldier(&self) -> Try {
         // The service opens the socket of the user as the last one, so its answer there
-        // tells that the one of each session is open.
+        // tells that the one of each soldier is open.
         let Some(of_the_user) = &self.of_the_user else {
             return Try::NoAnswer;
         };
@@ -146,7 +146,7 @@ impl Wait {
         if answer(&mut call).await.is_none() {
             return Try::NoAnswer;
         }
-        // Each other error, such as a full queue, tells nothing about the session.
+        // Each other error, such as a full queue, tells nothing about the soldier.
         let has_no_listener = |error: &Error| {
             matches!(
                 error.kind(),
@@ -194,7 +194,7 @@ fn no_answer() -> Failure {
     let hours = LONGEST_SILENCE.as_secs() / 3600;
     let why = format!(
         "the service gave no answer for {hours} hours, and this command cannot see the agent of \
-         its session, which a sandbox possibly hides"
+         its soldier, which a sandbox possibly hides"
     );
     let what = "The command waits no longer for a text.";
     Failure::new(Exit::Failed, client::NO_ANSWER, what, why)

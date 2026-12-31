@@ -44,9 +44,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=doctor::category_runs_alo
 
 ### `doctor:doctor-changes-nothing` — A check changes nothing
 
-The program MUST change no file, no session, and no setting while it checks.
+The program MUST change no file, no soldier, and no setting while it checks.
 
-A folder that a check makes for itself belongs to no session, and is gone when the check ends. A program that a check starts can still do its own work, as at each start of the user, such as the clean-up of old conversations by codex-session.
+A folder that a check makes for itself belongs to no soldier, and is gone when the check ends. A program that a check starts can still do its own work, as at each start of the user, such as the clean-up of old conversations by codex-session.
 
 #### Scenario: A broken unit
 
@@ -58,7 +58,7 @@ A folder that a check makes for itself belongs to no session, and is gone when t
 
 - GIVEN a Codex in use
 - WHEN the user runs `agents-army doctor agents`
-- THEN no session and no conversation is new, and no folder of the test is left
+- THEN no soldier and no conversation is new, and no folder of the test is left
 
 Verify: `cargo nextest run --test acceptance -E 'test(=doctor::doctor_changes_nothing)'`
 

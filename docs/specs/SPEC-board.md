@@ -37,7 +37,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::start_is_one_key)'
 
 While the box `Queue` is open, the program MUST show each script below the script that it needs, with its state, its place in the order, and what it waits for.
 
-A running script shows its live output and how long it runs. One that ended as `ok` shows how long it ran, and a failed one its exit code. The output of an ended script opens at its end. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`, also after its session cleaned it up. When a new version takes its place, the history of the item shows the output of the earlier one.
+A running script shows its live output and how long it runs. One that ended as `ok` shows how long it ran, and a failed one its exit code. The output of an ended script opens at its end. A script that waits shows its reason, its needs, and its commands. A script that ended keeps its output in `Done`, also after its soldier cleaned it up. When a new version takes its place, the history of the item shows the output of the earlier one.
 
 #### Scenario: Two scripts run and two wait
 
@@ -45,10 +45,10 @@ A running script shows its live output and how long it runs. One that ended as `
 - WHEN the user opens `Queue`
 - THEN `docs` shows that it waits for a free place, and `deploy` stands below `push` and waits for it
 
-#### Scenario: The session cleans up at once
+#### Scenario: The soldier cleans up at once
 
 - GIVEN `push`, which failed
-- WHEN its session runs `agents-army script done push` before the user looked at it
+- WHEN its soldier runs `agents-army script done push` before the user looked at it
 - THEN `push` is in `Done`, and shows its output
 
 Verify: `cargo nextest run --test acceptance -E 'test(=board::queue_shows_the_order)'`
@@ -103,7 +103,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=board::leaving_asks_about
 
 ### `board:summary-names-each-result` — A summary names each result
 
-When the execution queue is empty again, the program MUST show one summary of the scripts that the user started since its first start: each one that ended with its result, each blocked one with the script that blocks it, and each one that its session withdrew. It also names each script that a start since then held back, with its reason.
+When the execution queue is empty again, the program MUST show one summary of the scripts that the user started since its first start: each one that ended with its result, each blocked one with the script that blocks it, and each one that its soldier withdrew. It also names each script that a start since then held back, with its reason.
 
 The summary of `agents-army run` also says how many scripts arrived during the run.
 

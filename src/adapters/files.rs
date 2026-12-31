@@ -195,7 +195,7 @@ pub fn is_there(place: &Below) -> bool {
 }
 
 /// What the caller finds first in the plain files that stand there. The folder
-/// itself can be a link of the user, and no link below it counts. A session can
+/// itself can be a link of the user, and no link below it counts. A soldier can
 /// change what is below at each moment, so each step starts at an open folder.
 pub fn find<T>(place: &Below, look: impl Fn(&File) -> Option<T>) -> Option<T> {
     let folder = OpenOptions::new()
@@ -379,7 +379,7 @@ pub fn close_folder(path: &Path) -> io::Result<File> {
     Ok(folder)
 }
 
-/// The same for a folder where no session writes. The user can keep it at another place.
+/// The same for a folder where no soldier writes. The user can keep it at another place.
 pub fn close_own_folder(path: &Path) -> io::Result<()> {
     create_folder(path)?;
     close_folder(&fs::canonicalize(path)?).map(drop)

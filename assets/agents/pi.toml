@@ -66,7 +66,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 type Answer = { text?: string; block?: boolean; reason?: string };
 
 export default function (pi: ExtensionAPI) {
-  // Give one event to the session, and take its answer. No failure stops Pi.
+  // Give one event to the soldier, and take its answer. No failure stops Pi.
   const tell = (kind: string, ctx: ExtensionContext, more: object = {}): Promise<Answer> =>
     new Promise((resolve) => {
       const event = { conversation: ctx.sessionManager.getSessionId(), ...more };

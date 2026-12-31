@@ -39,7 +39,7 @@ fn a_track_changes_and_goes_away_without_an_open_task() {
     let pages = shop.dir.join("pages").display().to_string();
     assert_eq!(folders(), [pages, docs.clone()]);
 
-    let file = world.snapshot("~/.local/state/agents-army/sessions");
+    let file = world.snapshot("~/.local/state/agents-army/soldiers");
     let file = file.into_keys().find(|path| path.ends_with("tasks.yaml"));
     let file = file.unwrap();
     let text = || fs::read_to_string(&file).unwrap();

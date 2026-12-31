@@ -497,7 +497,7 @@ fn of_a_task(task: &Task) -> Fields<'_> {
         ("depends_on", Some(Value::List(task.depends_on.clone()))),
         ("touches", Some(Value::List(task.touches.clone()))),
         ("waits_for", waits),
-        ("session", if_any(task.session.as_ref())),
+        ("soldier", if_any(task.soldier.as_ref())),
         ("dir", if_any(task.dir.as_ref())),
         ("note", if_any(task.note.as_ref())),
         ("outcome", task.outcome.map(|one| Value::Text(one.name()))),

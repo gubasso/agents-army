@@ -12,11 +12,11 @@ Several profiles can fit one agent that the user started by hand, for example on
 
 ## Decision Outcome
 
-Chosen option: take the agent of `agents.default`, then the first entry of the list, then the alphabet — the conversation still counts first, as `ADR-command-line-names-a-running-agent` says. The session shows the id of the entry, and the name of the profile where no entry has it.
+Chosen option: take the agent of `agents.default`, then the first entry of the list, then the alphabet — the conversation still counts first, as `ADR-command-line-names-a-running-agent` says. The soldier shows the id of the entry, and the name of the profile where no entry has it.
 
 An opening that finds such an agent offers each entry whose profile fits, because only the user knows which command started the agent.
 
-Enforced by `agents:profile-adds-an-agent` and `sessions:unknown-session-is-offered-first`.
+Enforced by `agents:profile-adds-an-agent` and `soldiers:unknown-soldier-is-offered-first`.
 
 ## Consequences
 

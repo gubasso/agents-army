@@ -14,7 +14,7 @@ An entry of `places.first_tab` and the variables `VISUAL` and `EDITOR` hold a co
 
 Chosen option: shlex — it follows the quotes of a POSIX shell and runs nothing, by [its documentation](https://docs.rs/shlex/2.0.1/shlex/). `editor` is `VISUAL`, else `EDITOR`, else `vi`. `shell` is `SHELL`, else `/bin/sh`. All variables come from the login shell.
 
-A program that is missing leaves only its own place empty, and the command prints a warning. The session matters more than the tab beside it.
+A program that is missing leaves only its own place empty, and the command prints a warning. The soldier matters more than the tab beside it.
 
 The same crate quotes the commands that the program prints for the user, such as `agents-army adopt`.
 

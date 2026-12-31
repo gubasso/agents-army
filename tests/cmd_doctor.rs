@@ -233,12 +233,12 @@ fn an_agent_in_use_has_its_checks_and_each_other_one_a_note() {
     let _ = world.user(&["doctor", "agents"]).ok();
     assert_eq!(about(&world, "robin").len(), 1);
     let unused = one(&world, "robin", "in-use", "note");
-    assert!(unused.contains("no session"), "{unused}");
+    assert!(unused.contains("no soldier"), "{unused}");
     for name in ["program", "version", "settings"] {
         let _ = one(&world, "claude", name, "ok");
     }
 
-    // Its entry is enough, with no session and no other key.
+    // Its entry is enough, with no soldier and no other key.
     let shop = world.project("shop");
     world.enable_agent("robin", &["robin"], "robin");
     let _ = one(&world, "robin", "program", "ok");
@@ -381,7 +381,7 @@ fn a_lowest_version_with_no_number_is_a_mistake() {
             .error_says("agents/robin.toml")
             .error_says("lowest");
     }
-    assert_eq!(world.session_names(), [] as [String; 0]);
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
 }
 
 // VERIFIES doctor:doctor-runs-on-a-broken-host
@@ -398,7 +398,7 @@ fn a_skipped_check_tells_its_cause() {
     skipped("the service does not run", 1);
     let _ = one(&world, "claude", "version", "ok");
     let unused = one(&world, "pi", "in-use", "note");
-    assert!(!unused.contains("session"), "{unused}");
+    assert!(!unused.contains("soldier"), "{unused}");
     let without = world.command(&["doctor", "agents"]);
     let without = without.without_env("XDG_RUNTIME_DIR").run().ends_with(1);
     let _ = without.says("XDG_RUNTIME_DIR").says("claude: its version");
@@ -440,7 +440,7 @@ fn the_command_of_a_version_runs_without_the_marks_of_a_wrapper() {
 
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn a_session_with_an_agent_that_left_the_list_has_a_next_step() {
+fn a_soldier_with_an_agent_that_left_the_list_has_a_next_step() {
     let world = World::new();
     let shop = world.project("shop");
     world.install_agent(&AgentProfile::new("robin"));
@@ -492,7 +492,7 @@ fn the_next_step_of_a_version_is_a_command_that_runs() {
     };
     world.enable_agent("claude", &["around", "a b", "claude"], "claude");
     assert_eq!(next(), "Run `around 'a b' claude --version` in a terminal.");
-    // Nobody can type the folders of a session.
+    // Nobody can type the folders of a soldier.
     world.enable_agent("claude", &["around", "--write={dir}", "claude"], "claude");
     let next = next();
     assert!(
@@ -638,7 +638,7 @@ fn an_agent_that_only_a_default_names_has_notes() {
         check("failed");
     }
 
-    // A session that ended still has the agent.
+    // A soldier that ended still has the agent.
     world.configure("");
     world.write(settings, &whole);
     let worker = world.open("one", "worker", &shop.dir);
@@ -650,14 +650,14 @@ fn an_agent_that_only_a_default_names_has_notes() {
 
 // VERIFIES doctor:category-runs-alone
 #[test]
-fn the_service_looks_for_a_session_too() {
+fn the_service_looks_for_a_soldier_too() {
     let world = World::new();
     world.configure(CLAUDE);
     let shop = world.project("shop");
     let worker = world.open("one", "worker", &shop.dir);
     let empty = world.path("~/empty");
     fs::create_dir(&empty).unwrap();
-    // The session has another home and another login shell, as in a sandbox.
+    // The soldier has another home and another login shell, as in a sandbox.
     let home = format!("HOME={}", empty.display());
     let env = ["env", &home, "SHELL=/bin/false", "agents-army"];
     let result = |category: &str, name: &str| {
@@ -673,7 +673,7 @@ fn the_service_looks_for_a_session_too() {
         ]
     };
     assert_eq!(checks(), ["ok", "ok", "ok"]);
-    // What a session itself does not find can be there.
+    // What a soldier itself does not find can be there.
     world.service.stop();
     assert_eq!(checks(), ["skipped", "skipped", "skipped"]);
 }
@@ -742,7 +742,7 @@ fn each_part_of_the_service_has_a_check() {
     assert_eq!(results(&shown), stopped);
     let next = shown["checks"][1]["next"].as_str().unwrap();
     assert!(next.contains("agents-army service restart"), "{next}");
-    // A session gets the files only from the service, and does not wait for it.
+    // A soldier gets the files only from the service, and does not wait for it.
     let start = Instant::now();
     let shown = robin.run(&DOCTOR).ends_with(1).json();
     assert_eq!(results(&shown)[3], ("files", "skipped"));
@@ -770,15 +770,15 @@ fn a_damaged_file_is_named_with_and_without_the_service() {
     // The history of the items is there once git worked.
     let head = world.state_dir().join("items/.git/refs/heads/items");
     support::wait_for("history", || head.is_file().then_some(()));
-    let sessions = world.state_dir().join("sessions");
-    let folder = fs::read_dir(sessions)
+    let soldiers = world.state_dir().join("soldiers");
+    let folder = fs::read_dir(soldiers)
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
     let damaged = [
-        world.state_dir().join("windows.json"),
+        world.state_dir().join("sessions.json"),
         world.state_dir().join("failures.json"),
         world.state_dir().join("conversations.json"),
         world.state_dir().join("agents-by-hand.json"),
@@ -873,10 +873,10 @@ fn a_long_check_of_the_history_is_no_broken_service() {
     };
     let mut doctor = world.command(&DOCTOR).start();
     hold(&mut || doctor.runs());
-    // The command of a session has only the look of the service.
-    let of_a_session = robin.start(&DOCTOR, "");
-    hold(&mut || !of_a_session.ended());
-    for shown in [doctor.wait(), of_a_session.wait()] {
+    // The command of a soldier has only the look of the service.
+    let of_a_soldier = robin.start(&DOCTOR, "");
+    hold(&mut || !of_a_soldier.ended());
+    for shown in [doctor.wait(), of_a_soldier.wait()] {
         let shown = shown.ok().error_says("the check of the files");
         assert_eq!(part(&shown.json(), "files")[0].0, "ok");
     }
@@ -984,7 +984,7 @@ fn a_host_with_no_git_has_no_damaged_history() {
 // VERIFIES service:damaged-file-stops-only-itself
 #[test]
 fn a_file_in_the_place_of_a_folder_is_named() {
-    for name in ["log", "items", "messages", "scratch", "sessions/robin"] {
+    for name in ["log", "items", "messages", "scratch", "soldiers/robin"] {
         let world = World::new();
         // Without its file, each last number is lost with the folder.
         support::wait_for("the last number of each letter", || {
@@ -1017,13 +1017,13 @@ fn a_file_in_the_place_of_a_folder_is_named() {
 
 // VERIFIES doctor:category-runs-alone
 #[test]
-fn a_session_with_no_open_socket_is_named() {
+fn a_soldier_with_no_open_socket_is_named() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("robin", "worker", &shop.dir);
     let _ = world.open("wren", "worker", &shop.dir);
     world.service.stop();
-    let folder = world.runtime_dir().join("sessions/robin");
+    let folder = world.runtime_dir().join("soldiers/robin");
     fs::remove_dir_all(&folder).unwrap();
     fs::write(&folder, "").unwrap();
     world.start_service();
@@ -1052,7 +1052,7 @@ impl SilentBus {
         let socket = world.path("~").with_file_name("bus");
         let configuration = world.path("~/silent-bus.conf");
         let text = format!(
-            "<busconfig>\n<type>session</type>\n<listen>unix:path={}</listen>\n\
+            "<busconfig>\n<type>soldier</type>\n<listen>unix:path={}</listen>\n\
              <policy context=\"default\"><allow send_destination=\"*\"/>\
              <allow receive_sender=\"*\"/><allow own=\"*\"/>\
              </policy>\n</busconfig>\n",
@@ -1176,7 +1176,7 @@ fn a_service_with_no_answer_is_a_problem_and_the_command_looks_itself() {
 
 // VERIFIES doctor:category-runs-alone
 #[test]
-fn the_service_tells_a_session_what_the_session_cannot_find() {
+fn the_service_tells_a_soldier_what_the_soldier_cannot_find() {
     let world = World::new();
     let _bus = SilentBus::start(&world);
     let shop = world.project("shop");
@@ -1225,10 +1225,10 @@ fn a_mistake_that_hides_the_wish_for_notifications_is_a_note() {
             let place = format!("{}:", config.display());
             assert_eq!(own.1.contains(&place), is_hidden, "{own:?}");
             assert_eq!(own.2.contains("doctor config"), is_hidden, "{own:?}");
-            // Without the service, a session cannot tell what its sandbox hides.
-            let of_a_session = part(&robin.run(&DOCTOR).json(), "notifications")[0].clone();
+            // Without the service, a soldier cannot tell what its sandbox hides.
+            let of_a_soldier = part(&robin.run(&DOCTOR).json(), "notifications")[0].clone();
             let wanted = if runs { result } else { "skipped" };
-            assert_eq!(of_a_session.0, wanted, "{of_a_session:?}");
+            assert_eq!(of_a_soldier.0, wanted, "{of_a_soldier:?}");
         }
     }
 }

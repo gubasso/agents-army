@@ -7,7 +7,7 @@ The program ships a profile for Pi. Pi calls no command at an event. It loads ex
 ## Considered Options
 
 - ship a small extension as the text of the settings — chosen.
-- ship no events for Pi — rejected: the state of a session then stays unknown, and no message arrives.
+- ship no events for Pi — rejected: the state of a soldier then stays unknown, and no message arrives.
 - take each message with a command — rejected: the documentation shows no command that reaches a running session.
 
 ## Decision Outcome

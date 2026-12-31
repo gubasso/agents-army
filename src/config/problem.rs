@@ -15,7 +15,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    /// A mistake that stops each session and each script.
+    /// A mistake that stops each soldier and each script.
     pub fn of_everything(origin: &str, line: Option<usize>, message: String, fix: &str) -> Self {
         Self {
             origin: origin.to_owned(),

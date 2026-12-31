@@ -8,18 +8,18 @@ The public interface of `SPEC-scripts.md`. Each entry serves the rule that its `
 | ------------------------------------ | ---------------- | ---------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------ |
 | `agents-army script new <slug>`      | `<file>`         | a script file, or `-` for steps on stdin                                           | required                         | `scripts:script-is-shown-before-the-start` |
 | `agents-army script new <slug>`      | `--reason`       | one line                                                                           | the reason in the file           | `scripts:script-is-shown-before-the-start` |
-| `agents-army script new <slug>`      | `--needs`        | a slug, or `<session>/<slug>`, repeatable                                          | none                             | `queue:needs-run-first`                    |
+| `agents-army script new <slug>`      | `--needs`        | a slug, or `<soldier>/<slug>`, repeatable                                          | none                             | `queue:needs-run-first`                    |
 | `agents-army script new <slug>`      | `--timeout`      | a duration, such as `90s`, `30m`, or `2h`. A number with no unit counts as seconds | the limit in the file, else none | `scripts:time-limit-ends-a-script`         |
 | `agents-army script done <slug>`     | none             | none                                                                               | none                             | `scripts:done-keeps-a-needed-script`       |
 | `agents-army script withdraw <slug>` | none             | none                                                                               | none                             | `scripts:withdrawn-script-is-skipped`      |
-| `agents-army script show <slug>`     | `--json`         | none                                                                               | off                              | `scripts:result-reaches-its-session-once`  |
-| `agents-army script show <slug>`     | `--output`       | the number of a step                                                               | none                             | `scripts:result-reaches-its-session-once`  |
+| `agents-army script show <slug>`     | `--json`         | none                                                                               | off                              | `scripts:result-reaches-its-soldier-once`  |
+| `agents-army script show <slug>`     | `--output`       | the number of a step                                                               | none                             | `scripts:result-reaches-its-soldier-once`  |
 
-When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`. Only a session with a rank can send a script. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`.
+When it queues a script, `agents-army script new` prints only the line `id=s<number>` on stdout. A new version keeps the id, also after `withdrawn`. Only a soldier with a rank can send a script. The program refuses the user, and it refuses an agent with no rank and names `agents-army adopt`.
 
-A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two sessions can use the same one. Each `<slug>` can also be `<session>/<slug>`, and a call of the user with a slug that two sessions use is refused with both names. A duration is above 0.
+A slug has 1 to 64 characters of `a-z`, `0-9`, and `-`. Two soldiers can use the same one. Each `<slug>` can also be `<soldier>/<slug>`, and a call of the user with a slug that two soldiers use is refused with both names. A duration is above 0.
 
-When several sessions had one name, `<session>/<slug>` and a plain `<slug>` name only a script of the last session that got it. A script of an earlier one starts in the dashboard, or with `agents-army run` and no slug. A need keeps the script that it named when it was sent.
+When several soldiers had one name, `<soldier>/<slug>` and a plain `<slug>` name only a script of the last soldier that got it. A script of an earlier one starts in the dashboard, or with `agents-army run` and no slug. A need keeps the script that it named when it was sent.
 
 ## Files
 
@@ -42,7 +42,7 @@ The section of a project can hold `run.watch` too, as in the example. This list 
 watch = ["justfile", ".envrc", ".git/hooks/"]
 ```
 
-Each program that the service starts gets the default action of each signal, by `scripts:script-environment-is-stated` and `sessions:environment-is-clean`.
+Each program that the service starts gets the default action of each signal, by `scripts:script-environment-is-stated` and `soldiers:environment-is-clean`.
 
 ## Machine output
 
@@ -50,14 +50,14 @@ Each program that the service starts gets the default action of each signal, by 
 
 - Stream: stdout
 - Format: one JSON object
-- Rule: `scripts:result-reaches-its-session-once`
+- Rule: `scripts:result-reaches-its-soldier-once`
 
 ```json
 {
   "schema_version": 1,
   "id": "s7",
   "slug": "push-login",
-  "session": "worker-login",
+  "soldier": "worker-login",
   "state": "failed",
   "exit_code": 1,
   "reason": null,
@@ -69,7 +69,7 @@ Each program that the service starts gets the default action of each signal, by 
 | ----------- | --------------- | -------------- | --------------------------------------------------------------------- |
 | `id`        | string          | yes            | the id of the script                                                  |
 | `slug`      | string          | yes            | the name of the script                                                |
-| `session`   | string          | yes            | the session that sent it                                              |
+| `soldier`   | string          | yes            | the soldier that sent it                                              |
 | `state`     | string          | yes            | one of the states below                                               |
 | `exit_code` | integer or null | yes            | the exit code of the script, or null when it has none                 |
 | `reason`    | string or null  | yes            | why the program ended, held, or blocked it                            |
@@ -79,13 +79,13 @@ Each program that the service starts gets the default action of each signal, by 
 | ------------- | ---------------------------------------------------------------- |
 | `waiting`     | it waits for its start by the user                               |
 | `queued`      | the user started it, and it waits for a need or for a free place |
-| `held`        | a check or a change stops it until its session acts              |
+| `held`        | a check or a change stops it until its soldier acts              |
 | `blocked`     | a script that it needs did not end as `ok`                       |
 | `running`     | it runs                                                          |
 | `ok`          | it ended with the exit code 0                                    |
 | `failed`      | it ended with another exit code, or passed its time limit        |
 | `interrupted` | the user stopped it, a signal ended it, or its run ended early   |
-| `withdrawn`   | its session took it back before it ran                           |
+| `withdrawn`   | its soldier took it back before it ran                           |
 
 ## The default branch
 

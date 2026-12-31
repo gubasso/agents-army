@@ -1,10 +1,10 @@
-//! One session: what the program keeps about it, and what its events change.
+//! One soldier: what the program keeps about it, and what its events change.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::name::SessionName;
+use super::name::SoldierName;
 use super::own_conversation::Stray;
 use super::party::Party;
 use super::process::ProcessId;
@@ -13,12 +13,12 @@ use super::rule::Rule;
 use super::run::{Run, States};
 use super::wait::Wait;
 
-/// The record of a session.
+/// The record of a soldier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Session {
-    /// It never changes, and a later session has a greater one.
-    pub id: SessionId,
-    pub name: SessionName,
+pub struct Soldier {
+    /// It never changes, and a later soldier has a greater one.
+    pub id: SoldierId,
+    pub name: SoldierName,
     pub rank: Rank,
     pub superior: Superior,
     /// The id of the agent in `agents.list`. Each new process takes the present
@@ -29,20 +29,20 @@ pub struct Session {
     pub profile: String,
     /// What its present process does.
     pub run: Run,
-    /// The folder where the session works.
+    /// The folder where the soldier works.
     pub dir: PathBuf,
-    /// The root of the project. A session with the home of the general has none.
+    /// The root of the project. A soldier with the home of the general has none.
     pub project: Option<PathBuf>,
     pub scope: Option<String>,
     pub generation: u32,
     /// The id of the conversation, once the agent told it.
     pub conversation: Option<String>,
-    /// The id of each conversation that it had, with the present one. No other session
+    /// The id of each conversation that it had, with the present one. No other soldier
     /// has one of them.
     pub conversations: Vec<String>,
     /// The one of its agent now, where that is not an own one.
     pub stray: Option<Stray>,
-    /// The tab, where the session runs in one.
+    /// The tab, where the soldier runs in one.
     pub tab: Option<Tab>,
     /// The process of the agent that sent its last event.
     pub process: Option<ProcessId>,
@@ -70,21 +70,21 @@ pub struct Instructions {
     pub rules: Vec<Rule>,
 }
 
-/// A brief as its session got it.
+/// A brief as its soldier got it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptBrief {
     pub text: String,
     pub author: Party,
-    /// Whether the author was the direct superior of the session then.
+    /// Whether the author was the direct superior of the soldier then.
     pub is_from_the_superior: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SessionId(pub String);
+pub struct SoldierId(pub String);
 
-impl SessionId {
-    /// When the session opened, in milliseconds after the start of 1970.
+impl SoldierId {
+    /// When the soldier opened, in milliseconds after the start of 1970.
     pub fn time(&self) -> u64 {
         u64::from_str_radix(&self.0, 16).unwrap_or(0)
     }
@@ -94,7 +94,7 @@ impl SessionId {
 #[serde(rename_all = "snake_case")]
 pub enum Superior {
     User,
-    Session(SessionId),
+    Soldier(SoldierId),
 }
 
 /// The place of a tab.
@@ -102,7 +102,7 @@ pub enum Superior {
 pub struct Tab {
     /// The name of the terminal profile.
     pub terminal: String,
-    pub window: String,
+    pub session: String,
     pub id: String,
 }
 
@@ -183,7 +183,7 @@ impl Event {
     }
 }
 
-/// The session that a caller wants to open.
+/// The soldier that a caller wants to open.
 #[derive(Clone, Debug)]
 pub struct Wanted<'a> {
     pub rank: Rank,
@@ -192,15 +192,15 @@ pub struct Wanted<'a> {
     pub project: Option<&'a PathBuf>,
     pub scope: Option<&'a str>,
     /// The name that the scope of a helper gives.
-    pub name_of_the_scope: Option<&'a SessionName>,
-    /// Whether the user calls, and not a session.
+    pub name_of_the_scope: Option<&'a SoldierName>,
+    /// Whether the user calls, and not a soldier.
     pub by_the_user: bool,
     /// Whether the caller named the superior.
     pub names_the_superior: bool,
 }
 
-impl Session {
-    /// What the session does now.
+impl Soldier {
+    /// What the soldier does now.
     pub fn states(&self) -> States {
         // A failed opening ends only with its process.
         if self.is_given_up {
@@ -227,8 +227,8 @@ impl Session {
         self.process == Some(id) || self.first == Some(id)
     }
 
-    /// Whether the user works with this session: with each one that leads or helps, and
-    /// with each session directly under the user.
+    /// Whether the user works with this soldier: with each one that leads or helps, and
+    /// with each soldier directly under the user.
     pub const fn is_with_the_user(&self) -> bool {
         matches!(self.superior, Superior::User)
             || matches!(
@@ -237,13 +237,13 @@ impl Session {
             )
     }
 
-    /// Whether the user sees a menu of this session: of the general, of its aides and
-    /// its colonels, and of each session directly under the user.
-    pub fn shows_its_menus(&self, sessions: &[Self]) -> bool {
+    /// Whether the user sees a menu of this soldier: of the general, of its aides and
+    /// its colonels, and of each soldier directly under the user.
+    pub fn shows_its_menus(&self, soldiers: &[Self]) -> bool {
         match &self.superior {
             Superior::User => true,
-            Superior::Session(id) => {
-                let superior = sessions.iter().find(|session| session.id == *id);
+            Superior::Soldier(id) => {
+                let superior = soldiers.iter().find(|soldier| soldier.id == *id);
                 self.rank == Rank::General
                     || matches!(self.rank, Rank::Aide | Rank::Colonel)
                         && superior.is_some_and(|superior| superior.rank == Rank::General)
@@ -251,7 +251,7 @@ impl Session {
         }
     }
 
-    fn fits(&self, wanted: &Wanted<'_>, sessions: &[Self]) -> bool {
+    fn fits(&self, wanted: &Wanted<'_>, soldiers: &[Self]) -> bool {
         if !self.is_live() || self.is_given_up || self.rank != wanted.rank {
             return false;
         }
@@ -270,7 +270,7 @@ impl Session {
             }
             Rank::Captain if wanted.by_the_user && wanted.names_the_superior => {
                 self.project.as_ref() == wanted.project
-                    && (has_the_superior || self.shares_its_top_with(wanted.superior, sessions))
+                    && (has_the_superior || self.shares_its_top_with(wanted.superior, soldiers))
             }
             _ => {
                 has_the_superior
@@ -280,31 +280,31 @@ impl Session {
         }
     }
 
-    /// Whether this session and another one have the same top. Under the user, each
+    /// Whether this soldier and another one have the same top. Under the user, each
     /// one is the top of a chain of its own.
-    fn shares_its_top_with(&self, other: &Superior, sessions: &[Self]) -> bool {
-        let Superior::Session(id) = other else {
+    fn shares_its_top_with(&self, other: &Superior, soldiers: &[Self]) -> bool {
+        let Superior::Soldier(id) = other else {
             return false;
         };
-        let other = sessions.iter().find(|session| session.id == *id);
-        let top = |session| &top_of_the_chain(sessions, session).id;
+        let other = soldiers.iter().find(|soldier| soldier.id == *id);
+        let top = |soldier| &top_of_the_chain(soldiers, soldier).id;
         other.is_some_and(|other| top(other) == top(self))
     }
 }
 
-/// The live session that can take the order in place of a new one. One in the
+/// The live soldier that can take the order in place of a new one. One in the
 /// folder comes first, then an idle one, and then the one that started first. A
 /// superior that the user names comes before all of these.
-pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a Session> {
-    sessions
+pub fn fitting<'a>(soldiers: &'a [Soldier], wanted: &Wanted<'_>) -> Option<&'a Soldier> {
+    soldiers
         .iter()
-        .filter(|session| session.fits(wanted, sessions))
-        .min_by_key(|session| {
+        .filter(|soldier| soldier.fits(wanted, soldiers))
+        .min_by_key(|soldier| {
             (
-                wanted.names_the_superior && session.superior != *wanted.superior,
-                session.dir != *wanted.dir,
-                session.state() != State::Idle,
-                &session.id,
+                wanted.names_the_superior && soldier.superior != *wanted.superior,
+                soldier.dir != *wanted.dir,
+                soldier.state() != State::Idle,
+                &soldier.id,
             )
         })
 }
@@ -313,40 +313,40 @@ pub fn fitting<'a>(sessions: &'a [Session], wanted: &Wanted<'_>) -> Option<&'a S
 #[derive(Debug, Default)]
 pub struct Captains<'a> {
     /// The one in the chain of the new captain.
-    pub in_the_chain: Option<&'a Session>,
-    pub in_other_chains: Vec<&'a Session>,
+    pub in_the_chain: Option<&'a Soldier>,
+    pub in_other_chains: Vec<&'a Soldier>,
 }
 
 /// Find the captains of a project. Under the user, a new captain is the top of a
 /// chain of its own.
 pub fn captains<'a>(
-    sessions: &'a [Session],
+    soldiers: &'a [Soldier],
     project: &Path,
-    superior: Option<&Session>,
+    superior: Option<&Soldier>,
 ) -> Captains<'a> {
-    let top = superior.map(|superior| &top_of_the_chain(sessions, superior).id);
-    let live = sessions.iter().filter(|session| {
-        session.rank == Rank::Captain
-            && session.is_live()
-            && session.project.as_deref() == Some(project)
+    let top = superior.map(|superior| &top_of_the_chain(soldiers, superior).id);
+    let live = soldiers.iter().filter(|soldier| {
+        soldier.rank == Rank::Captain
+            && soldier.is_live()
+            && soldier.project.as_deref() == Some(project)
     });
     let (own, in_other_chains): (Vec<_>, Vec<_>) =
-        live.partition(|session| Some(&top_of_the_chain(sessions, session).id) == top);
+        live.partition(|soldier| Some(&top_of_the_chain(soldiers, soldier).id) == top);
     Captains {
         in_the_chain: own.first().copied(),
         in_other_chains,
     }
 }
 
-/// The session directly under the user at the top of the chain of a session.
-pub fn top_of_the_chain<'a>(sessions: &'a [Session], session: &'a Session) -> &'a Session {
-    let mut top = session;
+/// The soldier directly under the user at the top of the chain of a soldier.
+pub fn top_of_the_chain<'a>(soldiers: &'a [Soldier], soldier: &'a Soldier) -> &'a Soldier {
+    let mut top = soldier;
     // A damaged record can close a circle, so the way has an end.
-    for _ in 0..sessions.len() {
-        let Superior::Session(id) = &top.superior else {
+    for _ in 0..soldiers.len() {
+        let Superior::Soldier(id) = &top.superior else {
             break;
         };
-        let Some(above) = sessions.iter().find(|one| one.id == *id) else {
+        let Some(above) = soldiers.iter().find(|one| one.id == *id) else {
             break;
         };
         top = above;
@@ -354,18 +354,18 @@ pub fn top_of_the_chain<'a>(sessions: &'a [Session], session: &'a Session) -> &'
     top
 }
 
-/// Whether a session stands under another one, at any depth.
-pub fn is_below(sessions: &[Session], session: &Session, above: &SessionId) -> bool {
-    let mut one = session;
+/// Whether a soldier stands under another one, at any depth.
+pub fn is_below(soldiers: &[Soldier], soldier: &Soldier, above: &SoldierId) -> bool {
+    let mut one = soldier;
     // A damaged record can close a circle, so the way has an end.
-    for _ in 0..sessions.len() {
-        let Superior::Session(id) = &one.superior else {
+    for _ in 0..soldiers.len() {
+        let Superior::Soldier(id) = &one.superior else {
             return false;
         };
         if id == above {
             return true;
         }
-        let Some(next) = sessions.iter().find(|one| one.id == *id) else {
+        let Some(next) = soldiers.iter().find(|one| one.id == *id) else {
             return false;
         };
         one = next;
@@ -378,10 +378,10 @@ mod tests {
     use super::super::wait::WaitKind;
     use super::*;
 
-    fn session(id: &str, rank: Rank, superior: Superior, dir: &str) -> Session {
-        Session {
-            id: SessionId(id.to_owned()),
-            name: SessionName::parse(&format!("s-{id}")).unwrap(),
+    fn soldier(id: &str, rank: Rank, superior: Superior, dir: &str) -> Soldier {
+        Soldier {
+            id: SoldierId(id.to_owned()),
+            name: SoldierName::parse(&format!("s-{id}")).unwrap(),
             rank,
             superior,
             agent: "robin".to_owned(),
@@ -408,17 +408,17 @@ mod tests {
     // VERIFIES questions:menus-only-where-the-user-works
     #[test]
     fn a_menu_opens_only_at_the_top_and_at_its_helpers() {
-        let sessions = [
-            session("1", Rank::General, Superior::User, "/home"),
-            session("2", Rank::Captain, under("1"), "/shop"),
-            session("3", Rank::Aide, under("1"), "/home"),
-            session("4", Rank::Colonel, under("1"), "/home"),
-            session("5", Rank::Aide, under("2"), "/shop"),
-            session("6", Rank::Worker, under("1"), "/shop"),
-            session("7", Rank::Worker, Superior::User, "/shop"),
-            session("8", Rank::Aide, under("0"), "/shop"),
+        let soldiers = [
+            soldier("1", Rank::General, Superior::User, "/home"),
+            soldier("2", Rank::Captain, under("1"), "/shop"),
+            soldier("3", Rank::Aide, under("1"), "/home"),
+            soldier("4", Rank::Colonel, under("1"), "/home"),
+            soldier("5", Rank::Aide, under("2"), "/shop"),
+            soldier("6", Rank::Worker, under("1"), "/shop"),
+            soldier("7", Rank::Worker, Superior::User, "/shop"),
+            soldier("8", Rank::Aide, under("0"), "/shop"),
         ];
-        let menus = sessions.iter().filter(|one| one.shows_its_menus(&sessions));
+        let menus = soldiers.iter().filter(|one| one.shows_its_menus(&soldiers));
         let ids: Vec<&str> = menus.map(|one| one.id.0.as_str()).collect();
         assert_eq!(ids, ["1", "3", "4", "7"]);
     }
@@ -426,37 +426,37 @@ mod tests {
     // VERIFIES questions:reminder-is-short
     #[test]
     fn the_user_works_with_each_one_that_leads_or_helps() {
-        let sessions = [
-            session("1", Rank::General, Superior::User, "/home"),
-            session("2", Rank::Captain, under("1"), "/shop"),
-            session("3", Rank::Colonel, under("1"), "/home"),
-            session("4", Rank::Aide, under("2"), "/shop"),
-            session("5", Rank::Lieutenant, under("2"), "/shop"),
-            session("6", Rank::Worker, under("2"), "/shop"),
-            session("7", Rank::Lieutenant, Superior::User, "/shop"),
-            session("8", Rank::Worker, Superior::User, "/shop"),
+        let soldiers = [
+            soldier("1", Rank::General, Superior::User, "/home"),
+            soldier("2", Rank::Captain, under("1"), "/shop"),
+            soldier("3", Rank::Colonel, under("1"), "/home"),
+            soldier("4", Rank::Aide, under("2"), "/shop"),
+            soldier("5", Rank::Lieutenant, under("2"), "/shop"),
+            soldier("6", Rank::Worker, under("2"), "/shop"),
+            soldier("7", Rank::Lieutenant, Superior::User, "/shop"),
+            soldier("8", Rank::Worker, Superior::User, "/shop"),
         ];
-        let with_the_user = sessions.iter().filter(|one| one.is_with_the_user());
+        let with_the_user = soldiers.iter().filter(|one| one.is_with_the_user());
         let ids: Vec<&str> = with_the_user.map(|one| one.id.0.as_str()).collect();
         assert_eq!(ids, ["1", "2", "3", "4", "7", "8"]);
     }
 
     // VERIFIES questions:reminder-is-short
     #[test]
-    fn a_session_is_below_each_one_on_its_way_up() {
-        let sessions = [
-            session("1", Rank::Captain, Superior::User, "/shop"),
-            session("2", Rank::Lieutenant, under("1"), "/shop"),
-            session("3", Rank::Worker, under("2"), "/shop"),
-            session("4", Rank::Worker, under("0"), "/shop"),
-            session("5", Rank::Worker, under("6"), "/shop"),
-            session("6", Rank::Lieutenant, under("5"), "/shop"),
+    fn a_soldier_is_below_each_one_on_its_way_up() {
+        let soldiers = [
+            soldier("1", Rank::Captain, Superior::User, "/shop"),
+            soldier("2", Rank::Lieutenant, under("1"), "/shop"),
+            soldier("3", Rank::Worker, under("2"), "/shop"),
+            soldier("4", Rank::Worker, under("0"), "/shop"),
+            soldier("5", Rank::Worker, under("6"), "/shop"),
+            soldier("6", Rank::Lieutenant, under("5"), "/shop"),
         ];
         let below = |above: &str| -> Vec<&str> {
-            let above = SessionId(above.to_owned());
-            let below = sessions
+            let above = SoldierId(above.to_owned());
+            let below = soldiers
                 .iter()
-                .filter(|one| is_below(&sessions, one, &above));
+                .filter(|one| is_below(&soldiers, one, &above));
             below.map(|one| one.id.0.as_str()).collect()
         };
         assert_eq!(below("1"), ["2", "3"]);
@@ -464,30 +464,30 @@ mod tests {
         assert_eq!(below("3"), [] as [&str; 0]);
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
     fn a_process_with_the_id_of_an_earlier_one_is_another_one() {
         let process = |pid, started| ProcessId { pid, started };
-        let mut session = session("1", Rank::Worker, Superior::User, "/shop");
-        assert!(!session.has_the_process(process(7, 100)));
-        session.first = Some(process(7, 100));
-        session.process = Some(process(8, 200));
+        let mut soldier = soldier("1", Rank::Worker, Superior::User, "/shop");
+        assert!(!soldier.has_the_process(process(7, 100)));
+        soldier.first = Some(process(7, 100));
+        soldier.process = Some(process(8, 200));
         for (one, is_own) in [
             (process(7, 100), true),
             (process(8, 200), true),
             (process(7, 300), false),
             (process(8, 300), false),
         ] {
-            assert_eq!(session.has_the_process(one), is_own, "{one:?}");
+            assert_eq!(soldier.has_the_process(one), is_own, "{one:?}");
         }
     }
 
     fn under(id: &str) -> Superior {
-        Superior::Session(SessionId(id.to_owned()))
+        Superior::Soldier(SoldierId(id.to_owned()))
     }
 
-    /// The id of the session that fits.
-    fn fit(sessions: &[Session], rank: Rank, superior: Option<&str>, dir: &str) -> Option<String> {
+    /// The id of the soldier that fits.
+    fn fit(soldiers: &[Soldier], rank: Rank, superior: Option<&str>, dir: &str) -> Option<String> {
         let own = superior.map_or(Superior::User, under);
         let wanted = Wanted {
             rank,
@@ -499,12 +499,12 @@ mod tests {
             by_the_user: superior.is_none(),
             names_the_superior: false,
         };
-        fitting(sessions, &wanted).map(|session| session.id.0.clone())
+        fitting(soldiers, &wanted).map(|soldier| soldier.id.0.clone())
     }
 
     #[test]
-    fn a_session_gets_only_an_idle_one_of_its_own_in_the_folder() {
-        let all = [session("1", Rank::Worker, under("0"), "/shop@a")];
+    fn a_soldier_gets_only_an_idle_one_of_its_own_in_the_folder() {
+        let all = [soldier("1", Rank::Worker, under("0"), "/shop@a")];
         assert_eq!(
             fit(&all, Rank::Worker, Some("0"), "/shop@a").as_deref(),
             Some("1")
@@ -524,32 +524,32 @@ mod tests {
         }
     }
 
-    // VERIFIES sessions:list-shows-the-real-state
+    // VERIFIES soldiers:list-shows-the-real-state
     #[test]
-    fn only_a_wait_that_the_agent_reports_makes_a_session_stuck() {
-        let mut session = session("1", Rank::Worker, under("0"), "/shop");
+    fn only_a_wait_that_the_agent_reports_makes_a_soldier_stuck() {
+        let mut soldier = soldier("1", Rank::Worker, under("0"), "/shop");
         let wait = |kind| Wait {
             number: Some(1),
             kind,
             since: String::new(),
             process: None,
         };
-        session.wait = Some(wait(WaitKind::Permission));
-        assert_eq!(session.state(), State::Stuck);
-        session.wait = Some(wait(WaitKind::Events));
-        assert_eq!(session.state(), State::Idle);
-        session.is_given_up = true;
-        assert_eq!(session.state(), State::Starting);
+        soldier.wait = Some(wait(WaitKind::Permission));
+        assert_eq!(soldier.state(), State::Stuck);
+        soldier.wait = Some(wait(WaitKind::Events));
+        assert_eq!(soldier.state(), State::Idle);
+        soldier.is_given_up = true;
+        assert_eq!(soldier.state(), State::Starting);
     }
 
     #[test]
     fn the_user_gets_each_worker_of_the_project() {
         let mut all = [
-            session("3", Rank::Worker, under("0"), "/shop@b"),
-            session("2", Rank::Worker, under("0"), "/shop@a"),
-            session("1", Rank::Worker, Superior::User, "/shop@a"),
+            soldier("3", Rank::Worker, under("0"), "/shop@b"),
+            soldier("2", Rank::Worker, under("0"), "/shop@a"),
+            soldier("1", Rank::Worker, Superior::User, "/shop@a"),
         ];
-        let worker = |all: &[Session], dir: &str| fit(all, Rank::Worker, None, dir);
+        let worker = |all: &[Soldier], dir: &str| fit(all, Rank::Worker, None, dir);
         assert_eq!(worker(&all, "/shop").as_deref(), Some("1"));
         assert_eq!(worker(&all, "/shop@b").as_deref(), Some("3"));
         all[2].run = Run::in_the_state(State::Working);
@@ -562,9 +562,9 @@ mod tests {
         assert_eq!(worker(&all, "/shop"), None);
     }
 
-    /// The id of the session that fits for a user who names a superior.
+    /// The id of the soldier that fits for a user who names a superior.
     fn fit_for_the_user(
-        sessions: &[Session],
+        soldiers: &[Soldier],
         rank: Rank,
         superior: &Superior,
         dir: &str,
@@ -579,16 +579,16 @@ mod tests {
             by_the_user: true,
             names_the_superior: true,
         };
-        fitting(sessions, &wanted).map(|session| session.id.0.clone())
+        fitting(soldiers, &wanted).map(|soldier| soldier.id.0.clone())
     }
 
-    // VERIFIES sessions:fitting-session-is-reused
+    // VERIFIES soldiers:fitting-soldier-is-reused
     #[test]
     fn a_worker_fits_with_each_superior_and_the_named_one_first() {
         let all = [
-            session("1", Rank::Worker, under("0"), "/shop"),
-            session("2", Rank::Worker, Superior::User, "/shop"),
-            session("3", Rank::Lieutenant, Superior::User, "/shop@a"),
+            soldier("1", Rank::Worker, under("0"), "/shop"),
+            soldier("2", Rank::Worker, Superior::User, "/shop"),
+            soldier("3", Rank::Lieutenant, Superior::User, "/shop@a"),
         ];
         let fits =
             |rank, superior: &Superior, dir: &str| fit_for_the_user(&all, rank, superior, dir);
@@ -600,17 +600,17 @@ mod tests {
         assert_eq!(lieutenant.as_deref(), Some("3"));
     }
 
-    // VERIFIES sessions:fitting-session-is-reused
+    // VERIFIES soldiers:fitting-soldier-is-reused
     #[test]
     fn a_captain_fits_below_the_same_top() {
         let mut all = [
-            session("1", Rank::General, Superior::User, "/home"),
-            session("2", Rank::Colonel, under("1"), "/home"),
-            session("3", Rank::Colonel, under("1"), "/home"),
-            session("4", Rank::Captain, under("2"), "/shop"),
-            session("5", Rank::Captain, Superior::User, "/shop"),
+            soldier("1", Rank::General, Superior::User, "/home"),
+            soldier("2", Rank::Colonel, under("1"), "/home"),
+            soldier("3", Rank::Colonel, under("1"), "/home"),
+            soldier("4", Rank::Captain, under("2"), "/shop"),
+            soldier("5", Rank::Captain, Superior::User, "/shop"),
         ];
-        let captain = |all: &[Session], superior: &Superior| {
+        let captain = |all: &[Soldier], superior: &Superior| {
             fit_for_the_user(all, Rank::Captain, superior, "/shop")
         };
         for id in ["1", "2", "3"] {
@@ -626,12 +626,12 @@ mod tests {
     #[test]
     fn a_project_has_one_captain_in_each_chain() {
         let mut all = vec![
-            session("1", Rank::General, Superior::User, "/home"),
-            session("2", Rank::Colonel, under("1"), "/home"),
-            session("3", Rank::Captain, under("2"), "/shop"),
-            session("4", Rank::Captain, Superior::User, "/shop"),
+            soldier("1", Rank::General, Superior::User, "/home"),
+            soldier("2", Rank::Colonel, under("1"), "/home"),
+            soldier("3", Rank::Captain, under("2"), "/shop"),
+            soldier("4", Rank::Captain, Superior::User, "/shop"),
         ];
-        let ids = |all: &[Session], superior: Option<usize>| {
+        let ids = |all: &[Soldier], superior: Option<usize>| {
             let found = captains(all, Path::new("/shop"), superior.map(|one| &all[one]));
             let others = found.in_other_chains.iter();
             let others: String = others.map(|one| one.id.0.as_str()).collect();
@@ -651,9 +651,9 @@ mod tests {
 
     #[test]
     fn a_captain_of_another_superior_does_not_fit_for_the_user() {
-        let all = [session("1", Rank::Captain, under("0"), "/shop")];
+        let all = [soldier("1", Rank::Captain, under("0"), "/shop")];
         assert_eq!(fit(&all, Rank::Captain, None, "/shop"), None);
-        let all = [session("1", Rank::Captain, Superior::User, "/shop")];
+        let all = [soldier("1", Rank::Captain, Superior::User, "/shop")];
         assert_eq!(
             fit(&all, Rank::Captain, None, "/shop").as_deref(),
             Some("1")
@@ -661,10 +661,10 @@ mod tests {
         assert_eq!(fit(&all, Rank::Captain, None, "/blog"), None);
     }
 
-    // VERIFIES sessions:fitting-session-is-reused
+    // VERIFIES soldiers:fitting-soldier-is-reused
     #[test]
     fn a_helper_fits_by_its_scope() {
-        let mut aide = session("1", Rank::Aide, under("0"), "/shop");
+        let mut aide = soldier("1", Rank::Aide, under("0"), "/shop");
         aide.scope = Some("LogIn".to_owned());
         aide.run = Run::in_the_state(State::Working);
         assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_some());
@@ -673,7 +673,7 @@ mod tests {
         assert!(fit(&[aide.clone()], Rank::Aide, Some("0"), "/x").is_none());
 
         // The name that a scope gives counts only for the user.
-        aide.name = SessionName::parse("aide-login").unwrap();
+        aide.name = SoldierName::parse("aide-login").unwrap();
         let (superior, name) = (under("9"), aide.name.clone());
         for by_the_user in [true, false] {
             let wanted = Wanted {
@@ -694,11 +694,11 @@ mod tests {
     #[test]
     fn the_top_of_a_chain_stands_under_the_user() {
         let all = [
-            session("1", Rank::General, Superior::User, "/home"),
-            session("2", Rank::Captain, under("1"), "/shop"),
-            session("3", Rank::Worker, under("2"), "/shop"),
-            session("4", Rank::Worker, under("5"), "/shop"),
-            session("5", Rank::Worker, under("4"), "/shop"),
+            soldier("1", Rank::General, Superior::User, "/home"),
+            soldier("2", Rank::Captain, under("1"), "/shop"),
+            soldier("3", Rank::Worker, under("2"), "/shop"),
+            soldier("4", Rank::Worker, under("5"), "/shop"),
+            soldier("5", Rank::Worker, under("4"), "/shop"),
         ];
         assert_eq!(top_of_the_chain(&all, &all[2]).id, all[0].id);
         assert_eq!(top_of_the_chain(&all, &all[0]).id, all[0].id);
@@ -707,9 +707,9 @@ mod tests {
     }
 
     #[test]
-    fn an_id_tells_when_its_session_opened() {
-        assert_eq!(SessionId("19b6".to_owned()).time(), 0x19b6);
-        assert_eq!(SessionId("no-number".to_owned()).time(), 0);
+    fn an_id_tells_when_its_soldier_opened() {
+        assert_eq!(SoldierId("19b6".to_owned()).time(), 0x19b6);
+        assert_eq!(SoldierId("no-number".to_owned()).time(), 0);
     }
 
     #[test]

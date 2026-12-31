@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-A hook of the shipped settings waits in the background until a message wakes the agent. Claude Code ends each hook after its `timeout`. A session that is idle for longer then gets no message until its next event.
+A hook of the shipped settings waits in the background until a message wakes the agent. Claude Code ends each hook after its `timeout`. A soldier that is idle for longer then gets no message until its next event.
 
 ## Considered Options
 
@@ -14,11 +14,11 @@ A hook of the shipped settings waits in the background until a message wakes the
 
 Chosen option: 2,147,483 seconds, the longest time that Claude Code keeps — it is about 24 days and 20 hours. This replaces only the number in `ADR-end-of-a-command-wakes-the-agent`, and the rest of that record holds.
 
-Enforced by `messages:idle-session-wakes-up`.
+Enforced by `messages:idle-soldier-wakes-up`.
 
 ## Consequences
 
-- Good: an idle session stays reachable as long as the agent allows.
+- Good: an idle soldier stays reachable as long as the agent allows.
 - Bad: the settings that a user copied earlier keep the shorter time until the user prints them again.
 
 ## Status

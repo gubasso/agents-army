@@ -66,9 +66,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=config::project_changes_n
 
 ### `config:mistake-is-found-before-the-start` — A mistake stops what depends on it
 
-If `config.toml` or a rule file holds an unknown key, a wrong value, or text that cannot be read, then the program MUST open no session and start no script, and name the file, the line, and the accepted values, with the exit code 78.
+If `config.toml` or a rule file holds an unknown key, a wrong value, or text that cannot be read, then the program MUST open no soldier and start no script, and name the file, the line, and the accepted values, with the exit code 78.
 
-A mistake in the profile of an agent, a terminal, or a desktop stops only what uses that profile. A key that names an agent outside `agents.list`, or an entry with no profile, stops only an opening that takes this agent. A key that names a missing terminal profile or desktop profile stops each opening in a tab. An opening with `--here` uses neither, so it goes on. An unknown desktop stops only the session that needs it, by `places:unknown-desktop-opens-nothing`. What runs already goes on. `agents-army config list` and `agents-army config get` refuse with a mistake in `config.toml` or a rule file, and with a key that names a missing agent or profile. They name `agents-army doctor config`. With a mistake in `config.toml` or a rule file that stops the opening, `agents-army open` refuses also when a session fits, and `agents-army` alone still shows a general that runs. Each other command that opens no session and starts no script works, except that `agents-army focus` ends with 78 when a key names a terminal profile or a desktop profile that does not exist. `agents-army doctor config` prints the values that it can read, and says that nothing new uses them.
+A mistake in the profile of an agent, a terminal, or a desktop stops only what uses that profile. A key that names an agent outside `agents.list`, or an entry with no profile, stops only an opening that takes this agent. A key that names a missing terminal profile or desktop profile stops each opening in a tab. An opening with `--here` uses neither, so it goes on. An unknown desktop stops only the soldier that needs it, by `places:unknown-desktop-opens-nothing`. What runs already goes on. `agents-army config list` and `agents-army config get` refuse with a mistake in `config.toml` or a rule file, and with a key that names a missing agent or profile. They name `agents-army doctor config`. With a mistake in `config.toml` or a rule file that stops the opening, `agents-army open` refuses also when a soldier fits, and `agents-army` alone still shows a general that runs. Each other command that opens no soldier and starts no script works, except that `agents-army focus` ends with 78 when a key names a terminal profile or a desktop profile that does not exist. `agents-army doctor config` prints the values that it can read, and says that nothing new uses them.
 
 #### Scenario: A key with a typing error
 
@@ -124,7 +124,7 @@ The list holds each key that a file can hold, and no other one.
 
 #### Scenario: An agent looks for a key
 
-- GIVEN a session that wants to know how many scripts can run
+- GIVEN a soldier that wants to know how many scripts can run
 - WHEN it runs `agents-army config options run`
 - THEN it reads the keys that start with `run`, with their accepted values
 

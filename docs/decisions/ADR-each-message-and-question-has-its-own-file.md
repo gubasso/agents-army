@@ -15,7 +15,7 @@ A message and a question have ids with a number, such as `m42` and `d12`. A numb
 
 Chosen option: `messages/<number>.json`, `questions/<number>.json`, and `last-number` in each folder. The record and the last number are one change, and only the service writes them. So two callers at the same moment get two numbers. After a start, the last number is the highest one of the file and of the names of the records. A damaged record or counter stays as it is, and the log names it.
 
-A record keeps the sender, the receiver, and the asker by the id of the session, and the name of that time beside it. The program shows the present name.
+A record keeps the sender, the receiver, and the asker by the id of the soldier, and the name of that time beside it. The program shows the present name.
 
 The service keeps all records in memory. No contract gives a time to remove them.
 
@@ -23,7 +23,7 @@ Enforced by `questions:question-carries-its-context`.
 
 ## Consequences
 
-- Good: a renamed session still gets its messages and its answers.
+- Good: a renamed soldier still gets its messages and its answers.
 - Bad: the folder and the memory grow with each message.
 
 ## Status

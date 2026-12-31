@@ -1,8 +1,8 @@
-# A login shell gives the environment of a session
+# A login shell gives the environment of a soldier
 
 ## Context and Problem Statement
 
-A session must get the environment of a new login shell of the user. Each shell has its own files for the login, and these files can print text, wait, or fail.
+A soldier must get the environment of a new login shell of the user. Each shell has its own files for the login, and these files can print text, wait, or fail.
 
 ## Considered Options
 
@@ -16,12 +16,12 @@ Chosen option: start `$SHELL -l -c` with a few variables of a login, and read `/
 
 The variables of the desktop, such as `DISPLAY`, come from the environment of the service, because a login shell does not know them.
 
-Enforced by `sessions:environment-is-clean`.
+Enforced by `soldiers:environment-is-clean`.
 
 ## Consequences
 
-- Good: each shell works, and nothing of the caller reaches the session.
-- Bad: each opening waits for the files of the login shell. A service without the variables of the desktop gives none to its sessions.
+- Good: each shell works, and nothing of the caller reaches the soldier.
+- Bad: each opening waits for the files of the login shell. A service without the variables of the desktop gives none to its soldiers.
 
 ## Status
 

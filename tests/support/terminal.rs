@@ -1,4 +1,4 @@
-//! The terminal `lark`: windows with tabs, and a real pseudo-terminal in each.
+//! The terminal `lark`: sessions with tabs, and a real pseudo-terminal in each.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,11 @@ use super::wait::wait_for;
 #[derive(Clone)]
 pub struct Tab {
     pub id: String,
-    pub window: String,
+    pub session: String,
     /// The id of the window that the desktop knows.
     pub desktop_window: String,
     pub title: String,
-    pub session: Option<String>,
+    pub soldier: Option<String>,
     pub dir: PathBuf,
     pub panes: Vec<Pty>,
 }
@@ -54,7 +54,7 @@ impl Tab {
     }
 }
 
-struct Window {
+struct Session {
     id: String,
     on_the_desktop: String,
     front: String,
@@ -65,13 +65,13 @@ struct Window {
 
 #[derive(Default)]
 struct State {
-    windows: Vec<Window>,
+    sessions: Vec<Session>,
     next: u32,
     start: Vec<String>,
     interruption: Option<Interruption>,
-    /// The program of the next new window, which runs already.
+    /// The program of the next new session, which runs already.
     next_program: Option<Fake>,
-    /// The program of this window runs, and answers no action.
+    /// The program of this session runs, and answers no action.
     silent: Option<String>,
 }
 
@@ -119,68 +119,68 @@ impl Terminal {
         });
     }
 
-    /// The next new window belongs to this program.
+    /// The next new session belongs to this program.
     pub(super) fn set_next_program(&self, program: Fake) {
         self.state().next_program = Some(program);
     }
 
-    /// The program of the window with this session answers nothing, or it answers
+    /// The program of the session with this soldier answers nothing, or it answers
     /// again.
-    pub(super) fn set_silent(&self, session: Option<&str>) {
-        let window = session.map(|name| self.tab_of(name).window);
-        self.state().silent = window;
+    pub(super) fn set_silent(&self, soldier: Option<&str>) {
+        let session = soldier.map(|name| self.tab_of(name).session);
+        self.state().silent = session;
     }
 
     /// The state, without each tab whose programs ended. A tab closes with its
-    /// last program, and a window with its last tab.
+    /// last program, and a session with its last tab.
     fn state(&self) -> MutexGuard<'_, State> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        for window in &mut state.windows {
-            window.tabs.retain(Tab::runs);
-            if !window.tabs.iter().any(|tab| tab.id == window.front) {
-                window.front = window
+        for session in &mut state.sessions {
+            session.tabs.retain(Tab::runs);
+            if !session.tabs.iter().any(|tab| tab.id == session.front) {
+                session.front = session
                     .tabs
                     .first()
                     .map_or_else(String::new, |tab| tab.id.clone());
             }
         }
-        state.windows.retain(|window| {
-            if window.tabs.is_empty() {
-                self.desktop.remove_window(&window.on_the_desktop);
+        state.sessions.retain(|session| {
+            if session.tabs.is_empty() {
+                self.desktop.remove_window(&session.on_the_desktop);
             }
-            !window.tabs.is_empty()
+            !session.tabs.is_empty()
         });
         state
     }
 
-    /// Every tab, by window and then by its place.
+    /// Every tab, by session and then by its place.
     #[must_use]
     pub fn tabs(&self) -> Vec<Tab> {
         self.state()
-            .windows
+            .sessions
             .iter()
-            .flat_map(|window| window.tabs.clone())
+            .flat_map(|session| session.tabs.clone())
             .collect()
     }
 
-    /// The ids of the windows, from the oldest to the newest.
+    /// The ids of the sessions, from the oldest to the newest.
     #[must_use]
-    pub fn windows(&self) -> Vec<String> {
+    pub fn sessions(&self) -> Vec<String> {
         self.state()
-            .windows
+            .sessions
             .iter()
-            .map(|window| window.id.clone())
+            .map(|session| session.id.clone())
             .collect()
     }
 
-    /// Wait for the tab of a session.
+    /// Wait for the tab of a soldier.
     #[track_caller]
     #[must_use]
-    pub fn tab_of(&self, session: &str) -> Tab {
-        wait_for(&format!("tab of `{session}`"), || {
+    pub fn tab_of(&self, soldier: &str) -> Tab {
+        wait_for(&format!("tab of `{soldier}`"), || {
             self.tabs()
                 .into_iter()
-                .find(|tab| tab.session.as_deref() == Some(session))
+                .find(|tab| tab.soldier.as_deref() == Some(soldier))
         })
     }
 
@@ -194,14 +194,14 @@ impl Terminal {
             .unwrap_or_else(|| panic!("no tab runs `{}`", program.argv.join(" ")))
     }
 
-    /// The titles of the tabs in the window of a session, in their order.
+    /// The titles of the tabs in the session of a soldier, in their order.
     #[track_caller]
     #[must_use]
-    pub fn titles_beside(&self, session: &str) -> Vec<String> {
-        let window = self.tab_of(session).window;
+    pub fn titles_beside(&self, soldier: &str) -> Vec<String> {
+        let session = self.tab_of(soldier).session;
         self.tabs()
             .into_iter()
-            .filter(|tab| tab.window == window)
+            .filter(|tab| tab.session == session)
             .map(|tab| tab.title)
             .collect()
     }
@@ -211,18 +211,18 @@ impl Terminal {
     pub fn front(&self) -> Option<Tab> {
         let focus = self.desktop.focus();
         let state = self.state();
-        let window = state
-            .windows
+        let session = state
+            .sessions
             .iter()
-            .find(|window| window.on_the_desktop == focus)?;
-        window
+            .find(|session| session.on_the_desktop == focus)?;
+        session
             .tabs
             .iter()
-            .find(|tab| tab.id == window.front)
+            .find(|tab| tab.id == session.front)
             .cloned()
     }
 
-    /// The user opens a tab in a new window and starts a program there.
+    /// The user opens a tab in a new session and starts a program there.
     pub(super) fn open_by_hand(
         &self,
         dir: &Path,
@@ -241,13 +241,13 @@ impl Terminal {
         env: &BTreeMap<String, String>,
     ) -> std::io::Result<Tab> {
         let mut tabs = self.tabs();
-        tabs.retain(|other| other.window == tab.window);
+        tabs.retain(|other| other.session == tab.session);
         let place = tabs.iter().position(|other| other.id == tab.id);
         let place = place.map(|place| place + 1);
         let commands = [argv.to_vec()];
-        let window = Some(tab.window.as_str());
+        let session = Some(tab.session.as_str());
         self.open(
-            None, window, place, "by hand", None, &tab.dir, &commands, env,
+            None, session, place, "by hand", None, &tab.dir, &commands, env,
         )
     }
 
@@ -260,14 +260,14 @@ impl Terminal {
     ) -> std::io::Result<Pty> {
         let mut state = self.state();
         let start = state.start.clone();
-        let window = state.windows.iter_mut().find(|one| one.id == tab.window);
-        let window =
-            window.ok_or_else(|| std::io::Error::other(format!("lark: no tab {}", tab.id)))?;
-        let pane = match &window.program {
+        let session = state.sessions.iter_mut().find(|one| one.id == tab.session);
+        let session =
+            session.ok_or_else(|| std::io::Error::other(format!("lark: no tab {}", tab.id)))?;
+        let pane = match &session.program {
             Some(program) => Pty::start_in(program, argv, &tab.dir, env, WIDE)?,
             None => Pty::start(&start, argv, &tab.dir, env, WIDE)?,
         };
-        for tab in window.tabs.iter_mut().filter(|other| other.id == tab.id) {
+        for tab in session.tabs.iter_mut().filter(|other| other.id == tab.id) {
             tab.panes.push(pane.clone());
         }
         drop(state);
@@ -276,8 +276,8 @@ impl Terminal {
 
     pub(super) fn after_boot(&self, start: Vec<String>) {
         let mut state = self.state();
-        for window in state.windows.drain(..) {
-            self.desktop.remove_window(&window.on_the_desktop);
+        for session in state.sessions.drain(..) {
+            self.desktop.remove_window(&session.on_the_desktop);
         }
         state.start = start;
     }
@@ -289,27 +289,27 @@ impl Terminal {
     fn open(
         &self,
         program: Option<Fake>,
-        window: Option<&str>,
+        session: Option<&str>,
         position: Option<usize>,
         title: &str,
-        session: Option<&str>,
+        soldier: Option<&str>,
         dir: &Path,
         commands: &[Vec<String>],
         env: &BTreeMap<String, String>,
     ) -> std::io::Result<Tab> {
         let mut state = self.state();
-        let place = match window {
+        let place = match session {
             Some(id) => state
-                .windows
+                .sessions
                 .iter()
-                .position(|window| window.id == id)
-                .ok_or_else(|| std::io::Error::other(format!("lark: no window {id}")))?,
-            None => state.windows.len(),
+                .position(|session| session.id == id)
+                .ok_or_else(|| std::io::Error::other(format!("lark: no session {id}")))?,
+            None => state.sessions.len(),
         };
         let program = state
-            .windows
+            .sessions
             .get(place)
-            .map_or(program, |window| window.program.clone());
+            .map_or(program, |session| session.program.clone());
         let panes = commands
             .iter()
             .map(|argv| {
@@ -327,9 +327,9 @@ impl Terminal {
         }
         state.next += 1;
         let tab_id = format!("t{}", state.next);
-        if place == state.windows.len() {
-            let id = format!("w{}", state.next);
-            state.windows.push(Window {
+        if place == state.sessions.len() {
+            let id = format!("s{}", state.next);
+            state.sessions.push(Session {
                 id,
                 on_the_desktop: self.desktop.add_window(),
                 front: tab_id.clone(),
@@ -337,36 +337,36 @@ impl Terminal {
                 program,
             });
         }
-        let window = &mut state.windows[place];
+        let session = &mut state.sessions[place];
         let tab = Tab {
             id: tab_id,
-            window: window.id.clone(),
-            desktop_window: window.on_the_desktop.clone(),
+            session: session.id.clone(),
+            desktop_window: session.on_the_desktop.clone(),
             title: title.to_owned(),
-            session: session.map(str::to_owned),
+            soldier: soldier.map(str::to_owned),
             dir: dir.to_owned(),
             panes,
         };
-        let position = position.map_or(window.tabs.len(), |place| place.min(window.tabs.len()));
-        window.tabs.insert(position, tab.clone());
+        let position = position.map_or(session.tabs.len(), |place| place.min(session.tabs.len()));
+        session.tabs.insert(position, tab.clone());
         drop(state);
         Ok(tab)
     }
 
     fn find(&self, input: &Value) -> Result<Tab, Answer> {
-        let window = input["window"].as_str().unwrap_or_default();
+        let session = input["session"].as_str().unwrap_or_default();
         let id = input["tab"].as_str().unwrap_or_default();
-        self.must_answer(Some(window))?;
+        self.must_answer(Some(session))?;
         self.tabs()
             .into_iter()
-            .find(|tab| tab.id == id && tab.window == window)
-            .ok_or_else(|| failure(&format!("lark: no tab {id} in the window {window}")))
+            .find(|tab| tab.id == id && tab.session == session)
+            .ok_or_else(|| failure(&format!("lark: no tab {id} in the session {session}")))
     }
 
-    fn must_answer(&self, window: Option<&str>) -> Result<(), Answer> {
+    fn must_answer(&self, session: Option<&str>) -> Result<(), Answer> {
         let silent = self.state().silent.clone();
-        if silent.is_some() && silent.as_deref() == window {
-            return Err(failure("lark: the window gives no answer"));
+        if silent.is_some() && silent.as_deref() == session {
+            return Err(failure("lark: the session gives no answer"));
         }
         Ok(())
     }
@@ -381,7 +381,7 @@ impl Terminal {
     }
 
     /// End the part of a tab where a process runs, or the whole tab. What stays of
-    /// a tab is the tab of no session.
+    /// a tab is the tab of no soldier.
     fn close(&self, input: &Value) -> Result<Answer, Answer> {
         let tab = self.find(input)?;
         if input["pid"].is_null() {
@@ -391,17 +391,17 @@ impl Terminal {
         let closed = self.find_pane(input)?;
         closed.close();
         closed.wait_for_the_end();
-        for window in &mut self.state().windows {
-            for left in window.tabs.iter_mut().filter(|left| left.id == tab.id) {
+        for session in &mut self.state().sessions {
+            for left in session.tabs.iter_mut().filter(|left| left.id == tab.id) {
                 left.panes.retain(|pane| pane.pid != closed.pid);
-                left.session = None;
+                left.soldier = None;
             }
         }
         Ok(Answer::default())
     }
 
     /// One action of the terminal profile.
-    /// `program` is the one that a new window has.
+    /// `program` is the one that a new session has.
     pub(super) fn act(&self, action: &str, input: &Value, program: Option<Fake>) -> Answer {
         let answer = self.try_act(action, input, program);
         answer.unwrap_or_else(|answer| answer)
@@ -421,9 +421,9 @@ impl Terminal {
             "open" => self.open_from(input, program),
             "focus" => {
                 let tab = self.find(input)?;
-                for window in &mut self.state().windows {
-                    if window.id == tab.window {
-                        window.front.clone_from(&tab.id);
+                for session in &mut self.state().sessions {
+                    if session.id == tab.session {
+                        session.front.clone_from(&tab.id);
                     }
                 }
                 self.desktop.set_focus(&tab.desktop_window);
@@ -437,12 +437,12 @@ impl Terminal {
 
     fn list(&self) -> Value {
         let state = self.state();
-        let windows: Vec<Value> = state
-            .windows
+        let sessions: Vec<Value> = state
+            .sessions
             .iter()
-            .filter(|window| state.silent.as_ref() != Some(&window.id))
-            .map(|window| {
-                let tabs: Vec<Value> = window
+            .filter(|session| state.silent.as_ref() != Some(&session.id))
+            .map(|session| {
+                let tabs: Vec<Value> = session
                     .tabs
                     .iter()
                     .map(|tab| {
@@ -466,22 +466,22 @@ impl Terminal {
                         json!({
                             "tab": tab.id,
                             "title": tab.title,
-                            "session": tab.session,
+                            "soldier": tab.soldier,
                             "processes": processes,
                         })
                     })
                     .collect();
                 json!({
-                    "window": window.id,
-                    "desktop_window": window.on_the_desktop,
+                    "session": session.id,
+                    "desktop_window": session.on_the_desktop,
                     "tabs": tabs,
                 })
             })
             .collect();
         if state.silent.is_some() {
-            return json!({ "windows": windows, "complete": false });
+            return json!({ "sessions": sessions, "complete": false });
         }
-        json!({ "windows": windows })
+        json!({ "sessions": sessions })
     }
 
     fn open_from(&self, input: &Value, program: Option<Fake>) -> Result<Answer, Answer> {
@@ -494,8 +494,8 @@ impl Terminal {
         let title = input["title"].as_str().ok_or_else(|| wrong("title"))?;
         let position: Option<usize> =
             serde_json::from_value(input["position"].clone()).map_err(|_| wrong("position"))?;
-        self.must_answer(input["window"].as_str())?;
-        let program = if input["window"].is_null() {
+        self.must_answer(input["session"].as_str())?;
+        let program = if input["session"].is_null() {
             self.state().next_program.take().or(program)
         } else {
             program
@@ -515,10 +515,10 @@ impl Terminal {
         let tab = self
             .open(
                 program,
-                input["window"].as_str(),
+                input["session"].as_str(),
                 position,
                 title,
-                input["session"].as_str(),
+                input["soldier"].as_str(),
                 Path::new(dir),
                 &commands,
                 &env,
@@ -528,7 +528,7 @@ impl Terminal {
             act(&env);
         }
         Ok(success(&json!({
-            "window": tab.window,
+            "session": tab.session,
             "tab": tab.id,
             "desktop_window": tab.desktop_window,
         })))

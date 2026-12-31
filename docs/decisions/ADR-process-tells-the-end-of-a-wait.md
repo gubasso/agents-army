@@ -2,19 +2,19 @@
 
 ## Context and Problem Statement
 
-A session waits at a prompt, and the user ends its agent there. Such an agent sends no last event, so its item stays in the list for ever.
+A soldier waits at a prompt, and the user ends its agent there. Such an agent sends no last event, so its item stays in the list for ever.
 
 ## Considered Options
 
-- look every half second whether the process of a waiting session still runs — chosen.
-- wait for the end with a file descriptor of the process — rejected: it needs one open file and one task for each session, and a restart of the service must build them again.
+- look every half second whether the process of a waiting soldier still runs — chosen.
+- wait for the end with a file descriptor of the process — rejected: it needs one open file and one task for each soldier, and a restart of the service must build them again.
 - look only when somebody reads the list — rejected: a notification of the same item stays without a reader.
 
 ## Decision Outcome
 
-Chosen option: look every half second whether the process still runs — it reads one small file for each waiting session, and none where nobody waits.
+Chosen option: look every half second whether the process still runs — it reads one small file for each waiting soldier, and none where nobody waits.
 
-Enforced by `agents:stuck-session-is-noticed`.
+Enforced by `agents:stuck-soldier-is-noticed`.
 
 ## Consequences
 

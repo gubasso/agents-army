@@ -11,7 +11,7 @@ const SKILLS: [&str; 6] = ["setup", "tasks", "scripts", "handoff", "recovery", "
 /// The document in the folder of the skill `setup`.
 const CANDIDATES: &str = "watched-files.md";
 /// The commands that always have a second word, and the second words of
-/// `message` that are commands and no session.
+/// `message` that are commands and no soldier.
 const GROUPS: [&str; 12] = [
     "agent", "config", "domain", "handoff", "queue", "rules", "sandbox", "script", "service",
     "skill", "task", "track",
@@ -91,7 +91,7 @@ const FILES: [&str; 13] = [
     "rules",
     "scratch",
     "scripts",
-    "sessions",
+    "soldiers",
     "terminals",
     "user.sock",
 ];

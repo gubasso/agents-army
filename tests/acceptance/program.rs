@@ -12,7 +12,7 @@ use crate::support::{
     Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, Wait,
     World, never_within, wait_for,
 };
-use crate::{dashboard, service, sessions, times};
+use crate::{dashboard, service, soldiers, times};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -123,9 +123,9 @@ const DOMAINS: [&str; 25] = [
     "script-files",
     "scripts",
     "service",
-    "sessions",
     "setup",
     "skills",
+    "soldiers",
     "tasks",
 ];
 
@@ -198,16 +198,16 @@ fn only_a_profile_stops_the_focus() {
     let _ = world.open("captain-shop", "captain", &shop.dir);
     let _ = world.open("worker-shop", "worker", &shop.dir);
     let works = |case: &str| {
-        for session in ["captain-shop", "worker-shop"] {
-            let _ = world.user(&["focus", session]).ends_with(0);
+        for soldier in ["captain-shop", "worker-shop"] {
+            let _ = world.user(&["focus", soldier]).ends_with(0);
             let front = world.terminal.front().unwrap();
-            assert_eq!(front.session.as_deref(), Some(session), "with {case}");
+            assert_eq!(front.soldier.as_deref(), Some(soldier), "with {case}");
         }
     };
     let stops = |case: &str| {
         let output = world.user(&["focus", "captain-shop"]).ends_with(78);
         let front = world.terminal.front().unwrap();
-        assert_eq!(front.session.as_deref(), Some("worker-shop"), "with {case}");
+        assert_eq!(front.soldier.as_deref(), Some("worker-shop"), "with {case}");
         output
     };
 
@@ -262,7 +262,7 @@ fn only_a_profile_stops_the_focus() {
 fn failed_focus_still_warns(world: &World) {
     world.configure("");
     world.terminal.tab_of("worker-shop").close();
-    world.wait_for_session("worker-shop", "state", "ended");
+    world.wait_for_soldier("worker-shop", "state", "ended");
     let focus = ["focus", "worker-shop"];
     let failure = world.user(&focus).ends_with(1).stderr;
     assert!(!failure.trim().is_empty());
@@ -281,7 +281,7 @@ fn failed_focus_still_warns(world: &World) {
 
 const STEPS: &str = "version: 1\nreason: \"The test.\"\nsteps:\n  - run: [push]\n";
 
-/// Each command that opens a session, starts a script, or shows the values in
+/// Each command that opens a soldier, starts a script, or shows the values in
 /// use, while the configuration holds a mistake.
 #[track_caller]
 fn a_mistake_has_its_own_code(world: &World, dir: &Path, captain: &Agent) {
@@ -290,14 +290,14 @@ fn a_mistake_has_its_own_code(world: &World, dir: &Path, captain: &Agent) {
     add_task(captain, "add-login");
     let ended = world.open_under(captain, "worker-ended", "worker", dir);
     ended.kill();
-    world.wait_for_session("worker-ended", "state", "ended");
+    world.wait_for_soldier("worker-ended", "state", "ended");
     let by_hand = world.agent_on(world.in_lark(dir, &["claude"]).main());
     let _ = by_hand.wait_until_idle();
     by_hand.start_turn("Hello.");
     by_hand.end_turn();
-    let unknown = world.unknown_session(dir);
+    let unknown = world.unknown_soldier(dir);
     world.configure("[run]\njobs = \"many\"\n");
-    let before = world.sessions();
+    let before = world.soldiers();
     for words in [
         &["open", "worker", "--new", "--name", "late"][..],
         &["resume", "worker-ended"],
@@ -314,12 +314,12 @@ fn a_mistake_has_its_own_code(world: &World, dir: &Path, captain: &Agent) {
         &["doctor", "config"],
     ] {
         let _ = world.user_in(dir, words).ends_with(78);
-        assert_eq!(world.sessions(), before, "after {words:?}");
+        assert_eq!(world.soldiers(), before, "after {words:?}");
     }
     let terminal = world.in_terminal(&["agents-army"]);
     assert_eq!(terminal.wait_for_the_end(), 78, "{}", terminal.screen());
     let _ = captain.run(&["task", "start", "add-login"]).ends_with(78);
-    assert_eq!(world.sessions(), before);
+    assert_eq!(world.soldiers(), before);
     assert!(world.command_starts("push").is_empty());
 }
 
@@ -333,8 +333,8 @@ fn refused_command_changes_nothing() {
     let _ = world.open_under(&captain, "lieutenant-login", "lieutenant", &shop.dir);
     let question = captain.ask("Which way?");
     captain.send_script("push-it", &["true"]);
-    for session in world.session_names() {
-        world.wait_for_session(&session, "state", "idle");
+    for soldier in world.soldier_names() {
+        world.wait_for_soldier(&soldier, "state", "idle");
     }
     let folder = shop.dir.display().to_string();
     let now = || {
@@ -347,7 +347,7 @@ fn refused_command_changes_nothing() {
         let state = world.snapshot("~/.local/state/agents-army").into_iter();
         files.extend(state.filter(|(path, _)| !path.starts_with(&log)));
         let data = world.snapshot_if_any("~/.local/share");
-        (world.sessions(), world.pending(), files, data)
+        (world.soldiers(), world.pending(), files, data)
     };
     let before = now();
     let promote = ["promote", "worker-login", "lieutenant"];
@@ -381,7 +381,7 @@ fn refused_command_changes_nothing() {
     for (code, words) in calls {
         let _ = world.user(&words).ends_with(code);
         let after = now();
-        assert_eq!(after.0, before.0, "the sessions after {words:?}");
+        assert_eq!(after.0, before.0, "the soldiers after {words:?}");
         assert_eq!(after.1, before.1, "the items after {words:?}");
         assert!(after.3 == before.3, "the data folder after {words:?}");
         let changed: Vec<&PathBuf> = after
@@ -393,8 +393,8 @@ fn refused_command_changes_nothing() {
             .collect();
         assert!(changed.is_empty(), "{changed:?} after {words:?}");
     }
-    let session = world.session("worker-login");
-    assert_eq!(session["rank"], "worker");
+    let soldier = world.soldier("worker-login");
+    assert_eq!(soldier["rank"], "worker");
     assert!(worker.runs());
     assert_eq!(world.agent("worker-login").pid(), worker.pid());
 }
@@ -407,7 +407,7 @@ fn error_names_the_next_step() {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     worker.kill();
-    world.wait_for_session("worker-login", "state", "ended");
+    world.wait_for_soldier("worker-login", "state", "ended");
     let output = world.user(&["resume", "worker-logn"]).refused();
     let error = output.stderr.to_lowercase();
     for part in ["worker-logn", "unknown", "worker-login"] {
@@ -419,9 +419,9 @@ fn error_names_the_next_step() {
         .replace("resume worker-login", "");
     assert!(rest.contains("resume"), "what was not done? {output}");
     assert!(output.stdout.is_empty(), "{output}");
-    assert_eq!(world.session("worker-login")["state"], "ended");
+    assert_eq!(world.soldier("worker-login")["state"], "ended");
 
-    // A cause of another kind, for a session.
+    // A cause of another kind, for a soldier.
     let order = ["retire", "captain-shop"];
     let general = world.open("general", "general", &shop.dir);
     let _ = world.user(&["move", "captain-shop", "general"]).ok();
@@ -495,24 +495,24 @@ fn machine_output_is_clean() {
     let _ = captain.ask("Which way?");
     fill_the_lists(&captain);
 
-    // The commands of a session, each with its member and the fields there.
-    let of_session = "name rank superior task agent state dir scope generation context_tokens \
+    // The commands of a soldier, each with its member and the fields there.
+    let of_soldier = "name rank superior task agent state dir scope generation context_tokens \
                       chain older_rules";
-    let of_task = "id domain summary order done_when status depends_on touches session dir ready \
+    let of_task = "id domain summary order done_when status depends_on touches soldier dir ready \
                    blocked_by";
     let of_check = "category check result text next";
     let table = [
-        ("list", "sessions", of_session),
-        ("whoami", "session", of_session),
-        ("pending", "items", "id kind box session title mark since"),
+        ("list", "soldiers", of_soldier),
+        ("whoami", "soldier", of_soldier),
+        ("pending", "items", "id kind box soldier title mark since"),
         ("task list", "tasks", of_task),
         ("task list", "domains", "id summary open"),
         (
             "task show add-login",
             "task",
-            "id domain summary order done_when status depends_on touches session dir report history",
+            "id domain summary order done_when status depends_on touches soldier dir report history",
         ),
-        ("task graph", "tasks", "id status session depends_on"),
+        ("task graph", "tasks", "id status soldier depends_on"),
         ("task validate", "problems", "file line text"),
         (
             "message list",
@@ -522,7 +522,7 @@ fn machine_output_is_clean() {
         (
             "handoff list",
             "handoffs",
-            "id session generation for state at",
+            "id soldier generation for state at",
         ),
         (
             "agent list",
@@ -573,7 +573,7 @@ fn machine_output_is_clean() {
     // The task is in `doing`, and these fields hold a value there.
     let task = captain.run(&["task", "show", "add-login", "--json"]).ok();
     let task = object(&task)["task"].clone();
-    assert_eq!(task["session"], "worker-add-login");
+    assert_eq!(task["soldier"], "worker-add-login");
     assert_eq!(task["dir"], worker.dir().display().to_string());
     assert_eq!(task["order"], "Do it.");
     assert_eq!(task["done_when"], "It works.");
@@ -593,7 +593,7 @@ fn a_warning_goes_to_stderr(world: &World) {
         "[drink-water]\ntext = \"Drink some water.\"\n",
     );
     let list = world.user(&["list", "--json"]).ok();
-    assert_eq!(object(&list)["sessions"][0]["older_rules"], true);
+    assert_eq!(object(&list)["soldiers"][0]["older_rules"], true);
     assert!(list.stderr.contains("captain-shop"), "{list}");
 }
 
@@ -785,7 +785,7 @@ fn help_is_at_every_level() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let before = (world.sessions(), world.pending());
+    let before = (world.soldiers(), world.pending());
 
     // The scenario, with one full example.
     let help = captain.run(&["help", "task", "add"]).ok();
@@ -845,7 +845,7 @@ fn help_is_at_every_level() {
         let _ = world.user(&words).ok().says("--now").says("--wait");
     }
     assert!(captain.runs());
-    assert_eq!((world.sessions(), world.pending()), before);
+    assert_eq!((world.soldiers(), world.pending()), before);
     let version = world.user(&["--version"]).ok();
     assert!(
         version.stdout.contains(|sign: char| sign.is_ascii_digit()),
@@ -1119,7 +1119,7 @@ fn has_the_needed_words(agent: &str, words: &[String], resumes: Option<&str>) {
     };
     if of_codex {
         // The hook reports only when a turn begins, so a text begins one.
-        let text = "Your session is open again. Wait for the next message.";
+        let text = "Your conversation is open again. Wait for the next message.";
         let ends = words.ends_with(&["--".to_owned(), text.to_owned()]);
         assert!(ends, "`{agent}`: {words:?}");
     }
@@ -1249,7 +1249,7 @@ fn agent_stays_as_configured() {
         world.configure(&format!("[ranks.captain]\nquiet = {quiet}\n"));
         for agent in agents {
             let words = ["open", "captain", "--new", "--agent", agent];
-            // The agent ends at once, so no session stays.
+            // The agent ends at once, so no soldier stays.
             let _ = world.user_in(&shop.dir, &words).refused();
             let words = words_of_the_start(&world);
             has_only_the_listed_words(agent, &words, quiet);
@@ -1268,7 +1268,7 @@ fn agent_stays_as_configured() {
         let _ = words_of_the_start(&world);
         let conversation = world.read("~/conversation");
         fs::remove_file(world.path("~/stays")).unwrap();
-        world.wait_for_session("head", "state", "ended");
+        world.wait_for_soldier("head", "state", "ended");
         let _ = world.user(&["resume", "head"]).refused();
         let words = words_of_the_start(&world);
         has_only_the_listed_words(agent, &words, false);
@@ -1372,7 +1372,7 @@ fn missing_tool_is_named_first() {
     assert!(world.pending().is_empty());
 
     let folder = shop.dir.display().to_string();
-    let sessions = world.sessions();
+    let soldiers = world.soldiers();
     let agents = world.agents().len();
     let opens_nothing = |missing: &[&str], more: &[&str]| {
         for tool in missing {
@@ -1390,7 +1390,7 @@ fn missing_tool_is_named_first() {
         if missing == ["git"] {
             world.install_host_tool("git");
         }
-        assert_eq!(world.sessions(), sessions);
+        assert_eq!(world.soldiers(), soldiers);
         assert_eq!(world.agents().len(), agents);
     };
     // Each one that is missing has its name in the error.
@@ -1541,13 +1541,13 @@ fn some_commands_need_no_runtime_folder(world: &World) {
     }
 }
 
-/// The user stops the service and works on in an agent that is no session.
+/// The user stops the service and works on in an agent that is no soldier.
 #[track_caller]
 fn works_on_with_no_service() {
     let world = World::new();
     let blog = world.project("blog");
-    let by_hand = sessions::by_hand(&world, &blog.dir);
-    let _ = world.unknown_session(&blog.dir);
+    let by_hand = soldiers::by_hand(&world, &blog.dir);
+    let _ = world.unknown_soldier(&blog.dir);
     world.service.stop();
     let log = || world.snapshot_if_any("~/.local/state/agents-army/log");
     let before = log();
@@ -1560,7 +1560,7 @@ fn works_on_with_no_service() {
     assert_eq!(log(), before);
 
     world.start_service();
-    let _ = world.unknown_session(&blog.dir);
+    let _ = world.unknown_soldier(&blog.dir);
     never_within(ONE_SECOND, "item of the event", || world.pending().pop());
     assert_eq!(log_lines(&world, "event"), Vec::<String>::new());
 }
@@ -1699,7 +1699,7 @@ fn a_failure_from_the_menu_is_seen() {
         first["title"].as_str().unwrap().contains("run.jobs"),
         "{first}"
     );
-    assert_eq!(first["session"], Value::Null);
+    assert_eq!(first["soldier"], Value::Null);
     assert_eq!(first["last"], first["since"]);
     let shown = one_notification(&desktop, &["agents-army", "run.jobs"]);
     let last = error.stderr.trim_end().lines().last().unwrap();
@@ -1745,7 +1745,7 @@ fn came_again(world: &World, first: &Value) {
         let item = one_failure(world);
         (item["last"] != first["last"]).then_some(item)
     });
-    for field in ["id", "title", "session", "since"] {
+    for field in ["id", "title", "soldier", "since"] {
         assert_eq!(again[field], first[field], "{again}");
     }
     times::is_utc(&again["last"]);
@@ -1768,7 +1768,7 @@ fn a_hook_that_fails_again_is_one_item() {
     };
     fails();
     let first = one_failure(&world);
-    assert_eq!(first["session"], "worker-login");
+    assert_eq!(first["soldier"], "worker-login");
     let shown = one_notification(&desktop, &["worker-login"]);
     desktop.close(shown.id);
     never_within(ONE_SECOND * 2, "notification", || desktop.shown().pop());
@@ -1831,17 +1831,17 @@ fn the_user_ends_the_item_of_a_hook() {
 
     let _ = worker.run_with_stdin(&["event", "swim"], "{}").ok();
     let second = one_failure(&world);
-    assert_eq!(second["session"], "worker-login");
+    assert_eq!(second["soldier"], "worker-login");
     assert_ne!(second["id"], first["id"]);
     end_the_item(&world, &second, &["worker-login"]);
 }
 
-/// The item of a session for all failures of its hooks.
+/// The item of a soldier for all failures of its hooks.
 #[track_caller]
-fn failures_of(world: &World, session: Option<&str>) -> Value {
-    wait_for(&format!("item of the failures of {session:?}"), || {
+fn failures_of(world: &World, soldier: Option<&str>) -> Value {
+    wait_for(&format!("item of the failures of {soldier:?}"), || {
         let mut items = world.pending();
-        items.retain(|item| item["session"].as_str() == session);
+        items.retain(|item| item["soldier"].as_str() == soldier);
         assert!(items.len() < 2, "{items:#?}");
         let title = items.first()?["title"].as_str().unwrap();
         assert!(title.starts_with("failure: "), "{items:?}");
@@ -1970,7 +1970,7 @@ fn a_failure_with_no_service_is_seen() {
     let of_the_event = || {
         let items = world.pending().into_iter();
         items
-            .filter(|item| item["session"] == "worker-login")
+            .filter(|item| item["soldier"] == "worker-login")
             .collect::<Vec<_>>()
     };
     let item = wait_for("item of the event", || of_the_event().pop());
@@ -1994,7 +1994,7 @@ fn a_failure_with_no_service_is_seen() {
 /// A command of the settings of an agent, with a code out of the range.
 const WRONG_WAIT: [&str; 4] = ["message", "wait", "--exit-code", "300"];
 
-/// Stop the service, let the hook of a session fail, and give the file in its
+/// Stop the service, let the hook of a soldier fail, and give the file in its
 /// scratch folder.
 #[track_caller]
 fn fail_behind_a_sandbox(world: &World, worker: &Agent) -> PathBuf {
@@ -2022,25 +2022,25 @@ fn failed_at(line: &str, time: &str, word: &str) -> String {
     format!("{} {word}\n", line.trim_end())
 }
 
-/// The failure of a session with no service, as its line in the log.
+/// The failure of a soldier with no service, as its line in the log.
 #[track_caller]
 fn fails_with_no_service(world: &World, agent: &Agent) -> String {
     let _ = agent.run(&["event", "turn_ended"]).ok();
-    let name = agent.session().unwrap();
+    let name = agent.soldier().unwrap();
     let mut lines = log_lines(world, "event turn_ended");
     lines.retain(|line| line.contains(name));
     assert_eq!(lines.len(), 1, "{lines:?}");
     lines.remove(0)
 }
 
-/// Write the lines that the session could not write into the log.
+/// Write the lines that the soldier could not write into the log.
 #[track_caller]
 fn leave_in_the_scratch_folder(agent: &Agent, lines: &[String]) {
     let scratch = Path::new(agent.env("AGENTS_ARMY_SCRATCH").unwrap());
     fs::write(scratch.join("failures.log"), lines.concat()).unwrap();
 }
 
-/// The item of a session has these times, and its title holds this word.
+/// The item of a soldier has these times, and its title holds this word.
 #[track_caller]
 fn began_with(item: &Value, word: &str, since: &str, last: &str) {
     assert!(item["title"].as_str().unwrap().contains(word), "{item}");
@@ -2075,7 +2075,7 @@ fn failures_count_in_the_order_of_their_times() {
     let last = time_of(&of_captain);
     assert!(last > first, "{last} after {first}");
 
-    // For one session, the earliest failure is in its own file, and there it is not
+    // For one soldier, the earliest failure is in its own file, and there it is not
     // the first line. For the other one, it is in the log.
     leave_in_the_scratch_folder(
         &captain,
@@ -2224,7 +2224,7 @@ fn a_failure_behind_a_sandbox_is_seen() {
     let failures = || {
         let items = world.pending();
         for item in &items {
-            assert_eq!(item["session"], "worker-login", "{item}");
+            assert_eq!(item["soldier"], "worker-login", "{item}");
             let title = item["title"].as_str().unwrap();
             assert!(title.starts_with("failure: "), "{item}");
             assert!(!title.contains(char::is_control), "{item}");
@@ -2236,7 +2236,7 @@ fn a_failure_behind_a_sandbox_is_seen() {
     assert_eq!(line.lines().count(), 1, "{line}");
     assert!(line.contains("event turn_ended"), "{line}");
 
-    // Another line of the session counts too, and stays a safe text.
+    // Another line of the soldier counts too, and stays a safe text.
     let forged = line.replace("turn_ended", "turn_ended \u{1b}[2Jnew");
     fs::write(&file, format!("{line}{forged}")).unwrap();
     world.start_service();
@@ -2314,11 +2314,11 @@ fn a_failure_behind_a_sandbox_is_seen() {
     }
 }
 
-/// The terminal names the session that a command waits for, and the reason.
+/// The terminal names the soldier that a command waits for, and the reason.
 #[track_caller]
-pub fn names_its_wait(terminal: &Pty, session: &str, reason: &str) {
-    let _ = terminal.wait_until(&format!("`{reason}` of {session}"), |screen| {
-        screen.contains(session) && screen.to_lowercase().contains(reason)
+pub fn names_its_wait(terminal: &Pty, soldier: &str, reason: &str) {
+    let _ = terminal.wait_until(&format!("`{reason}` of {soldier}"), |screen| {
+        screen.contains(soldier) && screen.to_lowercase().contains(reason)
     });
 }
 
@@ -2334,40 +2334,40 @@ fn an_adoption_says_what_it_waits_for() {
         agent.wait_until_idle();
         agent.start_turn("The word is heron.");
         agent.end_turn();
-        let session = world.unknown_session(&project.dir);
-        world.wait_for_session(&session, "state", "idle");
-        (agent, session)
+        let soldier = world.unknown_soldier(&project.dir);
+        world.wait_for_soldier(&soldier, "state", "idle");
+        (agent, soldier)
     };
-    let adopts = |session: &str, reason: &str| {
-        let terminal = world.in_terminal(&["agents-army", "adopt", session, "captain"]);
-        names_its_wait(&terminal, session, reason);
+    let adopts = |soldier: &str, reason: &str| {
+        let terminal = world.in_terminal(&["agents-army", "adopt", soldier, "captain"]);
+        names_its_wait(&terminal, soldier, reason);
         assert_eq!(terminal.end(), None, "{}", terminal.screen());
         terminal
     };
     let [working, asking, silent] = ["shop", "blog", "wiki"].map(by_hand);
 
-    let (agent, session) = working;
+    let (agent, soldier) = working;
     agent.start_turn("One more thing.");
-    world.wait_for_session(&session, "state", "working");
-    let terminal = adopts(&session, "turn");
+    world.wait_for_soldier(&soldier, "state", "working");
+    let terminal = adopts(&soldier, "turn");
     agent.end_turn();
     assert_eq!(terminal.wait_for_the_end(), 0);
 
-    let (agent, session) = asking;
+    let (agent, soldier) = asking;
     agent.start_turn("One more thing.");
     agent.wait_for_the_user(Wait::Permission);
-    world.wait_for_session(&session, "state", "stuck");
-    let terminal = adopts(&session, "prompt");
+    world.wait_for_soldier(&soldier, "state", "stuck");
+    let terminal = adopts(&soldier, "prompt");
     let _ = service::event(&agent, "turn_ended", &agent.conversation());
     assert_eq!(terminal.wait_for_the_end(), 0);
 
     // The program asks this agent for its state and gets no answer.
-    let (_, session) = silent;
+    let (_, soldier) = silent;
     world.write("~/.robin/states.json", "");
     world.service.stop();
     world.start_service();
-    world.wait_for_session(&session, "state", "unknown");
-    let terminal = adopts(&session, "state");
+    world.wait_for_soldier(&soldier, "state", "unknown");
+    let terminal = adopts(&soldier, "state");
     assert_eq!(terminal.wait_for_the_end(), 0);
 }
 
@@ -2380,7 +2380,7 @@ fn wait_says_what_it_waits_for() {
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
     let waits = |words: &[&str]| -> Pty {
         worker.start_turn("Look for the cause.");
-        world.wait_for_session("worker-login", "state", "working");
+        world.wait_for_soldier("worker-login", "state", "working");
         let terminal = world.in_terminal(words);
         names_its_wait(&terminal, "worker-login", "turn");
         assert_eq!(terminal.end(), None, "{}", terminal.screen());
@@ -2396,7 +2396,7 @@ fn wait_says_what_it_waits_for() {
     // Another command, and its output goes to a pipe.
     let worker = world.open_under(&captain, "worker-cart", "worker", &shop.dir);
     worker.start_turn("Look for the cause.");
-    world.wait_for_session("worker-cart", "state", "working");
+    world.wait_for_soldier("worker-cart", "state", "working");
     let line = "set -o pipefail; agents-army restart worker-cart 2>&1 | cat";
     let terminal = world.in_terminal(&["bash", "-c", line]);
     names_its_wait(&terminal, "worker-cart", "turn");

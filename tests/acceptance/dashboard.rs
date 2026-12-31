@@ -155,7 +155,7 @@ pub fn leave(inbox: &Pty) {
     assert_eq!(inbox.wait_for_the_end(), 0);
 }
 
-/// The user writes a message to the session of an item. With no unsent edit,
+/// The user writes a message to the soldier of an item. With no unsent edit,
 /// the key opens the editor first.
 #[track_caller]
 pub fn send_a_message(world: &World, id: &str, title: &str, text: &str, to: &Agent) {

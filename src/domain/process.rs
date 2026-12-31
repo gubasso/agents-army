@@ -432,7 +432,7 @@ impl Sender {
 }
 
 /// Whether a caller outlived its agent: none stands above it, and the known one of the
-/// session, the first of `line`, runs somewhere else. With no known one, nobody can
+/// soldier, the first of `line`, runs somewhere else. With no known one, nobody can
 /// tell, for example where the variables of the agent are out of reach.
 pub fn is_an_orphan(agents: &[Sender], line: &[ProcessId], above: &[ProcessId]) -> bool {
     agents.is_empty() && line.first().is_some_and(|known| !above.contains(known))
@@ -440,7 +440,7 @@ pub fn is_an_orphan(agents: &[Sender], line: &[ProcessId], above: &[ProcessId]) 
 
 /// Whether the innermost of these agents works for another one of them. They
 /// stand from the innermost to the outermost. `last` sent the last event of the
-/// session. `line` holds the agent that is known to run there, and each process
+/// soldier. `line` holds the agent that is known to run there, and each process
 /// above it.
 ///
 /// An agent can lose its parent, for example when a shell starts it in the
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(of(&[], &["heron"]), [] as [&str; 0]);
     }
 
-    // VERIFIES agents:event-counts-for-its-own-session
+    // VERIFIES agents:event-counts-for-its-own-soldier
     #[test]
     fn an_agent_inside_another_one_is_known() {
         // Each one is a process with its parent and its program.
@@ -751,7 +751,7 @@ mod tests {
         assert!(!is_inside(&[(9, 2, "codex"), pair[1]], Some(3)));
     }
 
-    // VERIFIES agents:event-counts-for-its-own-session
+    // VERIFIES agents:event-counts-for-its-own-soldier
     #[test]
     fn an_agent_in_the_background_works_for_the_one_that_runs() {
         let id = |pid| ProcessId { pid, started: 1 };
@@ -776,7 +776,7 @@ mod tests {
         assert!(!is_inside(&[], 3, &[3, 2, 1]));
     }
 
-    // VERIFIES agents:event-counts-for-its-own-session
+    // VERIFIES agents:event-counts-for-its-own-soldier
     #[test]
     fn a_script_and_its_binary_are_two_programs() {
         let program = |command: &[&str]| {

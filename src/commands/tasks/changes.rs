@@ -6,7 +6,7 @@ use super::no_tasks;
 use crate::cli::domains::DomainCommand;
 use crate::cli::tasks::{AddTaskArgs, ChangedOwnerArgs, EditTaskArgs};
 use crate::cli::tracks::TrackCommand;
-use crate::commands::{client, messages, sessions};
+use crate::commands::{client, messages, soldiers};
 use crate::domain::task::Outcome;
 use crate::domain::task::change::{DomainFields, TaskChange, TaskFields, TrackFields};
 use crate::domain::task::problem::List;
@@ -204,9 +204,9 @@ fn full(dir: &str) -> Result<String, Failure> {
     let full = if dir.is_absolute() {
         dir.to_owned()
     } else {
-        sessions::current_folder(NOT_CHANGED)?.join(dir)
+        soldiers::current_folder(NOT_CHANGED)?.join(dir)
     };
     // A `.` in the middle names no other folder.
     let full = full.components().collect::<std::path::PathBuf>();
-    sessions::text_of(&full, NOT_CHANGED)
+    soldiers::text_of(&full, NOT_CHANGED)
 }

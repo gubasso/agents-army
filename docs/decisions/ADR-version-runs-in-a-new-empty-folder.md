@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-The check of an agent runs its command to learn the version. A tool around the agent can take the folders of a session, and a check has no session. The tool can stop where a folder is missing, or open more than the check needs.
+The check of an agent runs its command to learn the version. A tool around the agent can take the folders of a soldier, and a check has no soldier. The tool can stop where a folder is missing, or open more than the check needs.
 
 ## Considered Options
 
@@ -19,7 +19,7 @@ Enforced by `agents:command-comes-only-from-the-list` and `doctor:doctor-runs-on
 
 ## Consequences
 
-- Good: a check gives a tool the same words and variables as a session, and opens no file of the user.
+- Good: a check gives a tool the same words and variables as a soldier, and opens no file of the user.
 - Bad: the check fails where nobody can write a temporary folder, and then it names this cause.
 
 ## Status

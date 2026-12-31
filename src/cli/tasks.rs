@@ -63,18 +63,18 @@ fn path_of_a_list(text: &str) -> Result<Option<String>, NoEntry> {
 
 #[derive(Debug, Args)]
 pub struct OwnerArgs {
-    /// The session whose task file it is. By default, it is the caller. A session can
-    /// read only its own file and the one of a session below it.
-    #[arg(long, value_name = "SESSION", value_parser = NonEmptyStringValueParser::new())]
+    /// The soldier whose task file it is. By default, it is the caller. A soldier can
+    /// read only its own file and the one of a soldier below it.
+    #[arg(long, value_name = "SOLDIER", value_parser = NonEmptyStringValueParser::new())]
     pub owner: Option<String>,
 }
 
 /// The owner for a command that changes the file.
 #[derive(Debug, Args)]
 pub struct ChangedOwnerArgs {
-    /// The session whose task file changes. By default, it is the caller. Only the
+    /// The soldier whose task file changes. By default, it is the caller. Only the
     /// user can name another one.
-    #[arg(long, value_name = "SESSION", value_parser = NonEmptyStringValueParser::new())]
+    #[arg(long, value_name = "SOLDIER", value_parser = NonEmptyStringValueParser::new())]
     pub owner: Option<String>,
 }
 
@@ -86,7 +86,7 @@ Exit codes:
   2  wrong use, or the caller owns no task file and named no owner
 
 Stdin holds one text, so one of `--order`, `--done-when`, and `--note` can be `-`. Other
-sessions can see the summary, and each of the other two, while the command runs.")]
+soldiers can see the summary, and each of the other two, while the command runs.")]
 pub struct AddTaskArgs {
     /// The new id, in lowercase words with dashes.
     #[arg(value_parser = id)]
@@ -97,10 +97,10 @@ pub struct AddTaskArgs {
     /// The domain of the task. By default, it is the one of its track.
     #[arg(long, value_name = "ID", value_parser = id)]
     pub domain: Option<String>,
-    /// What the task is, in one line. Other sessions can see it while the command runs.
+    /// What the task is, in one line. Other soldiers can see it while the command runs.
     #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
     pub summary: String,
-    /// What the worker does, or `-` for stdin. Other sessions can see an argument while
+    /// What the worker does, or `-` for stdin. Other soldiers can see an argument while
     /// the command runs.
     #[arg(
         long,
@@ -109,7 +109,7 @@ pub struct AddTaskArgs {
         allow_hyphen_values = true
     )]
     pub order: String,
-    /// The condition that you check at the end, or `-` for stdin. Other sessions can see
+    /// The condition that you check at the end, or `-` for stdin. Other soldiers can see
     /// an argument while the command runs.
     #[arg(
         long,
@@ -135,7 +135,7 @@ pub struct AddTaskArgs {
     /// The branch of the task. By default, it is the one of its track.
     #[arg(long, value_name = "NAME", value_parser = NonEmptyStringValueParser::new())]
     pub branch: Option<String>,
-    /// How to handle the task, or `-` for stdin. Other sessions can see an argument
+    /// How to handle the task, or `-` for stdin. Other soldiers can see an argument
     /// while the command runs.
     #[arg(
         long,
@@ -156,7 +156,7 @@ Exit codes:
   2  wrong use, or the caller owns no task file and named no owner
 
 Stdin holds one text, so one of `--order`, `--done-when`, and `--note` can be `-`. Other
-sessions can see each other text while the command runs.")]
+soldiers can see each other text while the command runs.")]
 pub struct EditTaskArgs {
     /// The id of the task.
     #[arg(value_parser = id)]
@@ -168,10 +168,10 @@ pub struct EditTaskArgs {
     /// track counts.
     #[arg(long, value_name = "ID", value_parser = id_or_nothing)]
     pub domain: Option<String>,
-    /// What the task is, in one line. Other sessions can see it while the command runs.
+    /// What the task is, in one line. Other soldiers can see it while the command runs.
     #[arg(long, value_name = "TEXT", value_parser = one_line, allow_hyphen_values = true)]
     pub summary: Option<String>,
-    /// What the worker does, or `-` for stdin. Other sessions can see an argument while
+    /// What the worker does, or `-` for stdin. Other soldiers can see an argument while
     /// the command runs.
     #[arg(
         long,
@@ -180,7 +180,7 @@ pub struct EditTaskArgs {
         allow_hyphen_values = true
     )]
     pub order: Option<String>,
-    /// The condition that you check at the end, or `-` for stdin. Other sessions can see
+    /// The condition that you check at the end, or `-` for stdin. Other soldiers can see
     /// an argument while the command runs.
     #[arg(
         long,
@@ -208,7 +208,7 @@ pub struct EditTaskArgs {
     #[arg(long, value_name = "NAME")]
     pub branch: Option<String>,
     /// How to handle the task, or `-` for stdin. An empty value takes it away. Other
-    /// sessions can see an argument while the command runs.
+    /// soldiers can see an argument while the command runs.
     #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     pub note: Option<String>,
     #[command(flatten)]

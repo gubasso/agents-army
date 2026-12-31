@@ -13,7 +13,7 @@ pub fn sent(what: &str, note: Option<&str>) -> Result<(), Failure> {
     super::text(&format!("{}\n{note}", visible(what)))
 }
 
-/// Tell the answer that goes to the session that asked.
+/// Tell the answer that goes to the soldier that asked.
 pub fn answered(answered: &Answered, local: fn(&str) -> String) -> Result<(), Failure> {
     let Answered {
         sent,

@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 use super::messages::caller_of;
 use super::people::People;
 use super::records::write;
-use super::sessions::{failed, folder_of};
+use super::soldiers::{failed, folder_of};
 use super::{Caller, Service};
 use crate::adapters::clock;
 use crate::adapters::state::{Change, StateError};
 use crate::config::{nearest, place};
 use crate::domain::id::number_of;
 use crate::domain::question::Question;
-use crate::domain::session::{Session, SessionId};
+use crate::domain::soldier::{Soldier, SoldierId};
 use crate::domain::task::history::History;
 use crate::domain::task::marks::directives;
 use crate::domain::task::read::{Checked, Wrong, read};
@@ -33,7 +33,7 @@ use crate::protocol::{
     Answer, Exit, Failure, FileProblem, ListedTasks, Reply, ShownReady, TaskView,
 };
 
-/// The files in the folder of a session. A person can edit only the first one.
+/// The files in the folder of a soldier. A person can edit only the first one.
 pub const TASKS: &str = "tasks.yaml";
 pub const HISTORY: &str = "task-history.json";
 pub const MOMENTS: &str = "task-restarts.json";
@@ -48,7 +48,7 @@ const LIMIT_OF_THE_ENTRIES: u64 = 1024 * 1024;
 const NOT_SHOWN: &str = "The tasks were not shown.";
 const NOT_CHECKED: &str = "The task file was not checked.";
 
-/// The task file of the caller, or of the session that it names.
+/// The task file of the caller, or of the soldier that it names.
 pub fn show(
     service: &Service,
     caller: &Caller,
@@ -103,8 +103,8 @@ pub fn show(
         }));
     }
     let is_running = |name: &str| {
-        let mut sessions = people.sessions.iter();
-        sessions.any(|one: &Session| one.name.as_str() == name && one.is_live())
+        let mut soldiers = people.soldiers.iter();
+        soldiers.any(|one: &Soldier| one.name.as_str() == name && one.is_live())
     };
     let ready = tasks.ready(&loaded.history.unwrap_or_default(), &is_running);
     Ok(Reply::Ready(ShownReady {
@@ -217,7 +217,7 @@ pub struct Faulty {
 }
 
 impl<'a> Files<'a> {
-    pub fn of(service: &'a Service, owner: &SessionId) -> Self {
+    pub fn of(service: &'a Service, owner: &SoldierId) -> Self {
         Self {
             service,
             folder: folder_of(owner),
@@ -240,7 +240,7 @@ impl<'a> Files<'a> {
         let loaded = self.load();
         if let Some((reading, changed)) = &loaded.seen {
             let change = self.moments_after(reading, changed);
-            let kept = change.map(|change| self.service.sessions.commit(&[change]));
+            let kept = change.map(|change| self.service.soldiers.commit(&[change]));
             if let Some(Err(error)) = kept {
                 not_kept(&error);
             }
@@ -250,7 +250,7 @@ impl<'a> Files<'a> {
 
     /// Read and check them. An owner with no file has an empty one.
     fn load(&self) -> Loaded {
-        let history = self.service.sessions.read::<History>(&self.file(HISTORY));
+        let history = self.service.soldiers.read::<History>(&self.file(HISTORY));
         let history = history.map(Option::unwrap_or_default).map_err(|error| {
             let line = match &error {
                 StateError::Damaged(_, error) => error.line().max(1),
@@ -268,7 +268,7 @@ impl<'a> Files<'a> {
             directives: Vec::new(),
             seen: None,
         };
-        match self.service.sessions.text(&self.file(TASKS), LIMIT) {
+        match self.service.soldiers.text(&self.file(TASKS), LIMIT) {
             Ok(None) => {}
             Ok(Some((text, changed))) => {
                 let own = directives(&text).into_iter();
@@ -342,7 +342,7 @@ impl<'a> Files<'a> {
         // A damaged file stays as it is.
         let old = self
             .service
-            .sessions
+            .soldiers
             .read::<Moments>(&self.file(MOMENTS))
             .inspect_err(not_kept)
             .ok()?
@@ -364,10 +364,10 @@ fn not_kept(error: &StateError) {
     tracing::error!("the moment of an entry was not kept: {error}");
 }
 
-/// Whether a session has a task file, also one that nobody can read.
-pub fn has_a_file(service: &Service, owner: &SessionId) -> Result<bool, StateError> {
+/// Whether a soldier has a task file, also one that nobody can read.
+pub fn has_a_file(service: &Service, owner: &SoldierId) -> Result<bool, StateError> {
     let names = service
-        .sessions
+        .soldiers
         .names_in(&folder_of(owner).display().to_string())?;
     Ok(names.iter().any(|name| Path::new(name) == Path::new(TASKS)))
 }

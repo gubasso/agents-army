@@ -819,9 +819,9 @@ fn queue_refuses_a_failed_check() {
     let _ = finds(check_file(&worker, "./push"), "shape/invalid");
 }
 
-/// The cage, which also opens these paths, is the sandbox of each new session.
+/// The cage, which also opens these paths, is the sandbox of each new soldier.
 #[track_caller]
-fn put_sessions_in_the_cage(world: &World, options: &[&str]) {
+fn put_soldiers_in_the_cage(world: &World, options: &[&str]) {
     world.install_cage(options);
     world.configure("[agents]\ndefault = \"caged\"\n");
 }
@@ -831,9 +831,9 @@ fn open_python(world: &World) -> String {
     format!("--open={}", world.path(PYTHON_FOLDER).display())
 }
 
-// VERIFIES script-files:session-code-runs-as-the-session
+// VERIFIES script-files:soldier-code-runs-as-the-soldier
 #[test]
-fn session_code_runs_as_the_session() {
+fn soldier_code_runs_as_the_soldier() {
     let (world, _packages, shop, free) = python_world();
     world.write("~/.ssh/id_ed25519", "a key of the user");
     let script = python(
@@ -857,7 +857,7 @@ fn session_code_runs_as_the_session() {
         .ok()
         .says("a key of the user");
 
-    put_sessions_in_the_cage(&world, &[&open_python(&world)]);
+    put_soldiers_in_the_cage(&world, &[&open_python(&world)]);
     let caged = world.open("caged", "worker", &shop.dir);
     let _ = finds(check_file(&caged, "tell_key.py"), "test/failed").says("test_key");
     the_tests_run_below_the_command(&world, &shop, &caged);
@@ -870,7 +870,7 @@ fn session_code_runs_as_the_session() {
         .run(&["script", "preview", "tell_key.py"])
         .never_says("a key of the user");
 
-    put_sessions_in_the_cage(&world, &[]);
+    put_soldiers_in_the_cage(&world, &[]);
     let closed = world.open("closed", "worker", &shop.dir);
     let folder = world.path(PYTHON_FOLDER).display().to_string();
     let _ = finds(check_file(&closed, "tell_key.py"), "environment/closed")
@@ -883,7 +883,7 @@ fn session_code_runs_as_the_session() {
 
 /// A test writes the processes above it, up to the first one of the host.
 #[track_caller]
-fn the_tests_run_below_the_command(world: &World, shop: &Project, session: &Agent) {
+fn the_tests_run_below_the_command(world: &World, shop: &Project, soldier: &Agent) {
     let script = python(
         &[],
         "from agents_army import run, script\n\nWORD = \"wren\"\n\n\n\
@@ -912,15 +912,15 @@ fn the_tests_run_below_the_command(world: &World, shop: &Project, session: &Agen
         &["script", "new", "tell-family", "tell_family.py"],
     ] {
         world.write("~/family", "");
-        let _ = session.run(words).ok();
+        let _ = soldier.run(words).ok();
         let family = world.read("~/family");
         let family: Vec<&str> = family.split(' ').collect();
-        assert!(family.contains(&pid(session.pid()).as_str()), "{family:?}");
+        assert!(family.contains(&pid(soldier.pid()).as_str()), "{family:?}");
         let service = pid(world.service.pid().unwrap());
         assert!(!family.contains(&service.as_str()), "{family:?}");
     }
-    let _ = session.run(&["script", "withdraw", "tell-family"]).ok();
-    let _ = session.run(&["script", "done", "tell-family"]).ok();
+    let _ = soldier.run(&["script", "withdraw", "tell-family"]).ok();
+    let _ = soldier.run(&["script", "done", "tell-family"]).ok();
 }
 
 #[track_caller]
@@ -944,7 +944,7 @@ fn the_start_runs_no_test_and_no_preview(world: &World, shop: &Project, worker: 
     let _ = worker
         .run(&["script", "new", "look-first", "look_first.py"])
         .ok();
-    // Another session reads none of this script.
+    // Another soldier reads none of this script.
     let other = world.open("worker-other", "worker", &shop.dir);
     for command in ["check", "preview"] {
         let words = ["script", command, "worker-shop/look-first"];
@@ -1401,7 +1401,7 @@ fn a_closed_network_stops_no_package(world: &World, shop: &Project) {
     fs::create_dir_all(&sealed).unwrap();
     write(&sealed, "sealed.py", &telling(&[("red", "1.0.0")]));
     let folder = |option: &str, path: &str| format!("--{option}={}", world.path(path).display());
-    put_sessions_in_the_cage(
+    put_soldiers_in_the_cage(
         world,
         &[
             "--no-network",
@@ -1587,7 +1587,7 @@ fn packages_come_from_one_index() {
         ),
     ];
     let python = open_python(&world);
-    put_sessions_in_the_cage(&world, &["--no-network", &python]);
+    put_soldiers_in_the_cage(&world, &["--no-network", &python]);
     // The script environment exists before the sandbox opens it.
     fs::create_dir_all(world.path(PYTHON_FOLDER)).unwrap();
     let caged = world.open("caged", "worker", &shop.dir);

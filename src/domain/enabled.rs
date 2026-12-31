@@ -59,9 +59,9 @@ impl Enabled {
         self.profile.as_deref().unwrap_or(&self.id)
     }
 
-    /// Whether the command needs the folders of a session, so nobody can run it as
+    /// Whether the command needs the folders of a soldier, so nobody can run it as
     /// it is.
-    pub fn needs_a_session(&self) -> bool {
+    pub fn needs_a_soldier(&self) -> bool {
         let folders = ["{dir}", "{socket_dir}", "{scratch}"];
         let mut words = self.command.iter();
         words.any(|word| folders.iter().any(|folder| word.contains(folder)))
@@ -92,7 +92,7 @@ pub fn is_id(text: &str) -> bool {
 }
 
 /// Whether a text names a program that means the same in each folder and in each
-/// session.
+/// soldier.
 pub fn is_program(text: &str) -> bool {
     let is_path = text.starts_with('/') || text.starts_with("~/");
     let mut words = WORDS.iter();
@@ -106,7 +106,7 @@ mod tests {
 
     // VERIFIES agents:command-comes-only-from-the-list
     #[test]
-    fn a_command_holds_the_folders_of_its_session() {
+    fn a_command_holds_the_folders_of_its_soldier() {
         let words = [
             "~/bin/cage",
             "--open={socket_dir}",
@@ -154,7 +154,7 @@ mod tests {
             ]
         );
         assert_eq!(own.profile(), "codex");
-        assert!(own.needs_a_session());
+        assert!(own.needs_a_soldier());
         let own = Enabled {
             profile: None,
             ..own
@@ -164,7 +164,7 @@ mod tests {
             command: vec!["cage".to_owned(), "{program}".to_owned()],
             ..own
         };
-        assert!(!own.needs_a_session());
+        assert!(!own.needs_a_soldier());
     }
 
     #[test]

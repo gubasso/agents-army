@@ -23,13 +23,13 @@ fn with(agent: &Agent, text: &str) -> Vec<String> {
     all.filter(|message| message.contains(text)).collect()
 }
 
-/// The session leaves the records, and its agent runs on.
-fn drop_the_saved_session(world: &World, name: &str) {
-    let folder = world.state_dir().join("sessions");
+/// The soldier leaves the records, and its agent runs on.
+fn drop_the_saved_soldier(world: &World, name: &str) {
+    let folder = world.state_dir().join("soldiers");
     let is_it = |record: &Path| {
-        let text = fs::read_to_string(record.join("session.json")).unwrap();
-        let session: Value = serde_json::from_str(&text).unwrap();
-        session["name"] == name
+        let text = fs::read_to_string(record.join("soldier.json")).unwrap();
+        let soldier: Value = serde_json::from_str(&text).unwrap();
+        soldier["name"] == name
     };
     let mut all = fs::read_dir(folder).unwrap().map(|one| one.unwrap().path());
     let record = all.find(|record| is_it(record)).unwrap();
@@ -86,13 +86,13 @@ fn the_answer_goes_whole_and_once_to_the_asker_alone() {
 
 // VERIFIES questions:answer-goes-to-the-asker
 #[test]
-fn an_answer_waits_for_a_session_that_cannot_get_it_now() {
+fn an_answer_waits_for_a_soldier_that_cannot_get_it_now() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").way(Way::Event));
     let shop = world.project("shop");
     let words = ["open", "captain", "--name", "one", "--agent", "robin"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    world.wait_for_session("one", "state", "idle");
+    world.wait_for_soldier("one", "state", "idle");
     let robin = world.agent("one");
     let id = robin.ask("Which way?");
     let _ = world.user(&["answer", &id, " 2 "]).ok().says("waits");
@@ -117,7 +117,7 @@ fn no_agent_answers() {
     let one = world.open("one", "captain", &shop.dir);
     let id = one.ask("Which way?");
     let _ = one.run(&["answer", &id, "1"]).refused();
-    // Without its variable, the session is still no user.
+    // Without its variable, the soldier is still no user.
     let words = [
         "env",
         "-u",
@@ -174,15 +174,15 @@ fn a_refused_answer_needs_no_number_of_a_message() {
         .error_says("last-number");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
-fn an_agent_that_outlives_its_session_does_not_answer() {
+fn an_agent_that_outlives_its_soldier_does_not_answer() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "captain", &shop.dir);
     let lost = world.open("lost", "worker", &shop.dir);
     let id = one.ask("Which way?");
-    drop_the_saved_session(&world, "lost");
+    drop_the_saved_soldier(&world, "lost");
     let _ = lost.run(&["answer", &id, "1"]).failed();
     let words = ["env", "-u", SOCKET, "agents-army", "answer", &id, "1"];
     let _ = lost.run_program(&words).refused();
@@ -191,7 +191,7 @@ fn an_agent_that_outlives_its_session_does_not_answer() {
     let _ = world.user(&["answer", &id, "1"]).ok();
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_agent_with_no_entry_does_not_answer() {
     let world = World::new();
@@ -200,7 +200,7 @@ fn an_agent_with_no_entry_does_not_answer() {
     let one = world.open("one", "captain", &shop.dir);
     let id = one.ask("Which way?");
     let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let _ = robin.run(&["answer", &id, "1"]).refused();
     assert_eq!(box_of(&world, &id), "inbox");
     // It sends under its own name, and not as the user.
@@ -209,7 +209,7 @@ fn an_agent_with_no_entry_does_not_answer() {
     assert!(message.contains(&format!(" from {name}]")), "{message}");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_mistake_in_its_profile_makes_no_agent_the_user() {
     let world = World::new();
@@ -224,12 +224,12 @@ fn a_mistake_in_its_profile_makes_no_agent_the_user() {
     let one = world.open("one", "captain", &shop.dir);
     let id = one.ask("Which way?");
     let heron = world.agent_on(world.in_lark(&shop.dir, &["heron"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let changed = |new: &str| right.replace(own, new);
     let is_an_agent = |text: &str| {
         world.write(file, text);
         let _ = heron.run(&["answer", &id, "1"]).refused();
-        assert_eq!(world.session(&name)["agent"], "robin", "{text}");
+        assert_eq!(world.soldier(&name)["agent"], "robin", "{text}");
     };
     // The names are lost, so the last ones count.
     is_an_agent(&changed("process = 5\n"));
@@ -240,13 +240,13 @@ fn a_mistake_in_its_profile_makes_no_agent_the_user() {
     world.service.stop();
     world.write(file, &format!("{own}start = 5\nbird = \n"));
     world.start_service();
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     let _ = heron.run(&["answer", &id, "1"]).refused();
-    assert_eq!(world.session(&name)["agent"], "robin");
+    assert_eq!(world.soldier(&name)["agent"], "robin");
     assert_eq!(box_of(&world, &id), "inbox");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_profile_that_breaks_before_the_first_call_names_its_program() {
     let world = World::new();
@@ -266,7 +266,7 @@ fn a_profile_that_breaks_before_the_first_call_names_its_program() {
     assert_eq!(box_of(&world, &id), "inbox");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_profile_with_no_readable_process_has_the_shipped_one_or_its_name() {
     let world = World::new();
@@ -292,7 +292,7 @@ fn a_profile_with_no_readable_process_has_the_shipped_one_or_its_name() {
     let _ = world.user(&["answer", &id, "1"]).ok();
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_agent_of_another_service_does_not_answer() {
     let world = World::new();
@@ -301,7 +301,7 @@ fn an_agent_of_another_service_does_not_answer() {
     let id = one.ask("Which way?");
     let socket = format!(
         "{SOCKET}={}",
-        world.path("~/other/sessions/far/sock").display()
+        world.path("~/other/soldiers/far/sock").display()
     );
     let far = world.agent_on(world.in_lark(&shop.dir, &["env", &socket, "claude"]).main());
     let words = ["env", "-u", SOCKET, "agents-army", "answer", &id, "1"];
@@ -309,7 +309,7 @@ fn an_agent_of_another_service_does_not_answer() {
     assert_eq!(box_of(&world, &id), "inbox");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_agent_whose_variables_nobody_can_read_does_not_answer() {
     let world = World::new();

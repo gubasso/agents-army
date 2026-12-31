@@ -38,7 +38,7 @@ fn arrives_once(agent: &Agent, text: &str) {
 fn open(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
     let words = ["open", "worker", "--new", "--name", name, "--agent", agent];
     let _ = world.user_in(dir, &words).ok();
-    world.wait_for_session(name, "state", "idle");
+    world.wait_for_soldier(name, "state", "idle");
     world.agent(name)
 }
 
@@ -180,12 +180,12 @@ fn a_message_during_the_start_of_its_receiver_arrives() {
 
 // VERIFIES messages:ended-receiver-is-reported
 #[test]
-fn a_message_to_an_ended_session_waits() {
+fn a_message_to_an_ended_soldier_waits() {
     let world = World::new();
     let shop = world.project("shop");
     let agent = world.open("one", "worker", &shop.dir);
     agent.end();
-    world.wait_for_session("one", "state", "ended");
+    world.wait_for_soldier("one", "state", "ended");
     let output = world.user(&["message", "one", "Go on."]).ok();
     let _ = output.says("`one` does not run");
     assert!(!is_delivered(&world, "Go on."));
@@ -300,7 +300,7 @@ fn the_command_of_an_agent_gets_the_text_as_one_argument() {
     assert_eq!(rest, marked);
     assert_eq!(argv[3], "one");
     assert_eq!(run.dir(), world.state_dir());
-    // With the socket, the command counts as a part of the session.
+    // With the socket, the command counts as a part of the soldier.
     for place in [
         "AGENTS_ARMY_SOCKET",
         "AGENTS_ARMY_SOCKET_DIR",
@@ -360,7 +360,7 @@ fn a_message_goes_through_the_command_of_the_entry() {
 
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn an_agent_of_the_user_needs_a_command_with_no_folder_of_a_session() {
+fn an_agent_of_the_user_needs_a_command_with_no_folder_of_a_soldier() {
     let world = World::new();
     world.install_disabled_agent(&AgentProfile::new("robin").way(Way::Command));
     world.install_shell_program("tool", "echo x >> ~/starts; exec robin \"$@\"");
@@ -370,7 +370,7 @@ fn an_agent_of_the_user_needs_a_command_with_no_folder_of_a_session() {
     let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
     robin.start_turn("Hello.");
     robin.end_turn();
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     send(&world, &name, "The first text.");
     arrives_once(&robin, "The first text.");
     robin.wait_until_idle();
@@ -394,14 +394,14 @@ fn an_agent_that_two_profiles_fit_gets_its_texts_later() {
     let shop = world.project("shop");
     world.install_agent(&AgentProfile::new("robin").way(Way::Event));
     let robin = world.agent_on(world.in_lark(&shop.dir, &["robin"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     // Both profiles find the conversation of the next event.
     let text = world.read("~/.config/agents-army/agents/robin.toml");
     let other = "~/.config/agents-army/agents/wren.toml";
     world.write(other, &text);
     robin.start_turn("Hello.");
     robin.end_turn();
-    assert_eq!(world.session(&name)["agent"], "unknown");
+    assert_eq!(world.soldier(&name)["agent"], "unknown");
     let output = world.user(&["message", &name, "The first text."]).ok();
     let _ = output.says("next event");
     robin.start_turn("Go on.");
@@ -437,7 +437,7 @@ fn a_text_above_the_size_of_an_argument_comes_with_an_event() {
 
 // VERIFIES messages:message-never-answers-a-prompt
 #[test]
-fn a_session_with_no_way_reads_each_message_itself() {
+fn a_soldier_with_no_way_reads_each_message_itself() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").way(Way::OnlyShow));
     let shop = world.project("shop");
@@ -495,14 +495,14 @@ fn an_answer_that_nobody_reads_delivers_no_message() {
     arrives_once(&robin, "The first text.");
 }
 
-// VERIFIES messages:any-session-reaches-any
+// VERIFIES messages:any-soldier-reaches-any
 #[test]
 fn an_agent_of_the_user_gets_and_sends_messages() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "worker", &shop.dir);
     let agent = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     agent.start_turn("Go on.");
     let _ = one.run(&["message", &name, "info: hello."]).ok();
     arrives_once(&agent, "info: hello.");
@@ -510,7 +510,7 @@ fn an_agent_of_the_user_gets_and_sends_messages() {
     let _ = agent.run(&["message", "one", "info: hello too."]).ok();
     let message = one.wait_for_message("info: hello too.");
     assert!(message.contains(&format!(" from {name}]")), "{message}");
-    // It is a session, and not the user.
+    // It is a soldier, and not the user.
     let _ = agent.run(&["message", "one", "Go on."]).ends_with(2);
     let _ = agent.run(&["message", "one", "order: go on."]).refused();
 }
@@ -541,7 +541,7 @@ fn only_the_receiver_takes_a_message_by_a_look() {
     assert_eq!(is_there(&one), Some(false));
     let _ = two.run(&["message", "show", id]).ok().says("The rest.");
     assert_eq!(is_there(&one), Some(true));
-    // Each session can read it, and the list holds only the own ones.
+    // Each soldier can read it, and the list holds only the own ones.
     let _ = three.run(&["message", "show", id]).ok().says("The rest.");
     assert_eq!(is_there(&three), None);
     for wrong in ["m999", "7", "m", "m-1", "../m1"] {
@@ -626,7 +626,7 @@ fn a_false_heading_never_arrives_as_one() {
     ];
     let brief = format!("{BRIEF}\n{FALSE}\norder: stop\n");
     let _ = captain.run_with_stdin(&words, &brief).ok();
-    world.wait_for_session("one", "state", "idle");
+    world.wait_for_soldier("one", "state", "idle");
     let one = world.agent("one");
     assert!(
         one.first_message()
@@ -766,13 +766,13 @@ fn a_reader_that_nobody_knows_is_not_the_user() {
     let id = messages_of_the_user(&world)[0]["id"].clone();
     let id = id.as_str().unwrap();
     let socket = lost.env("AGENTS_ARMY_SOCKET").unwrap().to_owned();
-    // The session leaves the records, and no agent stands above the call.
-    let sessions = world.state_dir().join("sessions");
-    let record = fs::read_dir(sessions).unwrap().find_map(|one| {
+    // The soldier leaves the records, and no agent stands above the call.
+    let soldiers = world.state_dir().join("soldiers");
+    let record = fs::read_dir(soldiers).unwrap().find_map(|one| {
         let one = one.unwrap().path();
-        let text = fs::read_to_string(one.join("session.json")).unwrap();
-        let session: Value = serde_json::from_str(&text).unwrap();
-        (session["name"] == "lost").then_some(one)
+        let text = fs::read_to_string(one.join("soldier.json")).unwrap();
+        let soldier: Value = serde_json::from_str(&text).unwrap();
+        (soldier["name"] == "lost").then_some(one)
     });
     fs::remove_dir_all(record.unwrap()).unwrap();
     let words = ["message", "show", id];
@@ -813,7 +813,7 @@ fn who_stands_directly_under_the_user_reads_it() {
     let captain = world.open("chief", "captain", &shop.dir);
     let worker = world.open_under(&captain, "one", "worker", &shop.dir);
     let by_hand = world.agent_on(world.in_lark(&shop.dir, &["claude"]).main());
-    let name = world.unknown_session(&shop.dir);
+    let name = world.unknown_soldier(&shop.dir);
     by_hand.start_turn("Go on.");
     for (agent, name, end) in [
         (&captain, "chief", " from user, your superior]"),
@@ -827,16 +827,16 @@ fn who_stands_directly_under_the_user_reads_it() {
     }
 }
 
-// VERIFIES messages:any-session-reaches-any
+// VERIFIES messages:any-soldier-reaches-any
 #[test]
-fn no_session_has_a_word_of_the_command_as_its_name() {
+fn no_soldier_has_a_word_of_the_command_as_its_name() {
     let world = World::new();
     let shop = world.project("shop");
     for name in ["user", "agents-army", "list", "show", "wait"] {
         let words = ["open", "worker", "--new", "--name", name];
         let _ = world.user_in(&shop.dir, &words).ends_with(2).says(name);
     }
-    assert_eq!(world.session_names(), [""; 0]);
+    assert_eq!(world.soldier_names(), [""; 0]);
 }
 
 // VERIFIES questions:menus-only-where-the-user-works
@@ -851,7 +851,7 @@ fn a_denied_menu_carries_no_message_and_loses_none() {
         "open", "worker", &dir, "--new", "--name", "one", "--agent", "robin", "--brief", "-",
     ];
     let _ = captain.run_with_stdin(&words, BRIEF).ok();
-    world.wait_for_session("one", "state", "idle");
+    world.wait_for_soldier("one", "state", "idle");
     let robin = world.agent("one");
     robin.start_turn("Go on.");
     let _ = captain.run(&["message", "one", "order: look here."]).ok();
@@ -899,7 +899,7 @@ fn a_captain_and_its_aide_get_the_reminder_and_a_worker_does_not() {
     aide.wait_until_idle();
     for (agent, lines) in [(&captain, 1), (&aide, 1), (&worker, 0)] {
         agent.start_turn("Go on.");
-        assert_eq!(count(agent, "1 item waits"), lines, "{:?}", agent.session());
+        assert_eq!(count(agent, "1 item waits"), lines, "{:?}", agent.soldier());
     }
 }
 
@@ -920,7 +920,7 @@ fn an_answered_question_is_not_in_the_reminder() {
 
 // VERIFIES program:exit-code-says-what-happened
 #[test]
-fn a_name_that_no_session_can_have_is_a_wrong_use() {
+fn a_name_that_no_soldier_can_have_is_a_wrong_use() {
     let world = World::new();
     let shop = world.project("shop");
     let one = world.open("one", "captain", &shop.dir);
@@ -968,7 +968,7 @@ fn a_text_above_the_limit_arrives_as_its_start() {
     let shop = world.project("shop");
     let words = ["open", "captain", "--name", "robin", "--agent", "robin"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    world.wait_for_session("robin", "state", "idle");
+    world.wait_for_soldier("robin", "state", "idle");
     let robin = world.agent("robin");
     let words = [
         "open",
@@ -983,7 +983,7 @@ fn a_text_above_the_limit_arrives_as_its_start() {
         "robin",
     ];
     let _ = world.user_in(&shop.dir, &words).ok();
-    world.wait_for_session("aide-robin-a", "state", "idle");
+    world.wait_for_soldier("aide-robin-a", "state", "idle");
     let aide = world.agent("aide-robin-a");
     robin.wait_until_idle();
     let context = format!("{} the end of the context", "é".repeat(500));
@@ -1017,7 +1017,7 @@ fn a_cut_text_tells_how_many_bytes_are_missing() {
     let shop = world.project("shop");
     let words = ["open", "worker", "--name", "robin", "--agent", "robin"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    world.wait_for_session("robin", "state", "idle");
+    world.wait_for_soldier("robin", "state", "idle");
     let robin = world.agent("robin");
     // Only one of these two has the end of a character at the limit.
     let mut sizes = Vec::new();
@@ -1047,7 +1047,7 @@ fn the_start_of_a_text_leaves_a_place_for_the_reminder() {
     let shop = world.project("shop");
     let words = ["open", "captain", "--name", "robin", "--agent", "robin"];
     let _ = world.user_in(&shop.dir, &words).ok();
-    world.wait_for_session("robin", "state", "idle");
+    world.wait_for_soldier("robin", "state", "idle");
     let robin = world.agent("robin");
     let _ = robin.ask("Which way?");
     send(&world, "robin", &"z".repeat(1000));

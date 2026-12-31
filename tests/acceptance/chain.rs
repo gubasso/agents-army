@@ -20,9 +20,9 @@ const ALLOWED: [(&str, &[&str]); 6] = [
 ];
 
 #[track_caller]
-fn superior(world: &World, session: &str) -> String {
-    let session = world.session(session);
-    session["superior"].as_str().unwrap().to_owned()
+fn superior(world: &World, soldier: &str) -> String {
+    let soldier = world.soldier(soldier);
+    soldier["superior"].as_str().unwrap().to_owned()
 }
 
 /// Ask the user for an authorization, and give its id.
@@ -54,7 +54,7 @@ fn by_hand(world: &World, dir: &Path) -> (Agent, String) {
     agent.wait_until_idle();
     agent.start_turn("Hello.");
     agent.end_turn();
-    (agent, world.unknown_session(dir))
+    (agent, world.unknown_soldier(dir))
 }
 
 // VERIFIES chain:coordinators-delegate
@@ -153,14 +153,14 @@ fn the_first_field_with_a_path_counts(world: &World) {
 }
 
 /// The configuration allows the edits for a rank, in one project or in each one.
-/// The same sessions go on from one change to the next.
+/// The same soldiers go on from one change to the next.
 #[track_caller]
 fn the_user_allows_edits() {
     let world = World::new();
     let shop = world.project("shop");
     let login = shop.worktree("login");
     let blog = world.project("blog");
-    let mut sessions = Vec::new();
+    let mut soldiers = Vec::new();
     for (name, project) in [("shop", &shop), ("blog", &blog)] {
         let captain = world.open(&format!("captain-{name}"), "captain", &project.dir);
         let lieutenant = format!("lieutenant-{name}");
@@ -169,8 +169,8 @@ fn the_user_allows_edits() {
         if name == "shop" {
             files.push(login.join("README.md"));
         }
-        sessions.push((captain, files.clone()));
-        sessions.push((lieutenant, files));
+        soldiers.push((captain, files.clone()));
+        soldiers.push((lieutenant, files));
     }
 
     let in_shop = |rank: &str| format!("[projects.\"{}\".ranks.{rank}]\n", shop.dir.display());
@@ -195,10 +195,10 @@ fn the_user_allows_edits() {
         ),
     ] {
         world.configure(&text);
-        for ((session, files), can_edit) in sessions.iter().zip(can_edit) {
+        for ((soldier, files), can_edit) in soldiers.iter().zip(can_edit) {
             for file in files {
                 assert_eq!(
-                    edits(session, file),
+                    edits(soldier, file),
                     can_edit,
                     "{} with {text}",
                     file.display()
@@ -212,20 +212,20 @@ fn the_user_allows_edits() {
     let wiki = world.project("wiki");
     let captain = world.open("captain-wiki", "captain", &wiki.dir);
     let lieutenant = world.open_under(&captain, "lieutenant-wiki", "lieutenant", &wiki.dir);
-    for session in [&captain, &lieutenant] {
-        assert!(session.rules().contains("Do no task yourself"));
+    for soldier in [&captain, &lieutenant] {
+        assert!(soldier.rules().contains("Do no task yourself"));
     }
 }
 
 /// Add a line to a file with the edit tool. The result is false for a denial,
 /// which leaves the file as it is.
 #[track_caller]
-fn edits(session: &Agent, file: &Path) -> bool {
+fn edits(soldier: &Agent, file: &Path) -> bool {
     let before = fs::read_to_string(file).unwrap();
     let after = format!("{before}One more line.\n");
-    session.start_turn("Add a line.");
-    let denial = session.edit_file(file, &after);
-    session.end_turn();
+    soldier.start_turn("Add a line.");
+    let denial = soldier.edit_file(file, &after);
+    soldier.end_turn();
     let content = fs::read_to_string(file).unwrap();
     if let Some(reason) = denial {
         assert!(reason.contains("agents-army task start"), "{reason}");
@@ -236,26 +236,26 @@ fn edits(session: &Agent, file: &Path) -> bool {
     true
 }
 
-/// The error names each rank of a list, outside the names of the sessions.
+/// The error names each rank of a list, outside the names of the soldiers.
 #[track_caller]
-fn names_the_superiors(output: &Output, allowed: &[&str], sessions: &[&str]) {
+fn names_the_superiors(output: &Output, allowed: &[&str], soldiers: &[&str]) {
     let mut text = output.stderr.clone();
-    for session in sessions {
-        text = text.replace(session, "");
+    for soldier in soldiers {
+        text = text.replace(soldier, "");
     }
     for superior in allowed {
         assert!(text.contains(superior), "no `{superior}` in {output}");
     }
 }
 
-/// The name, the rank, and the superior of each session.
+/// The name, the rank, and the superior of each soldier.
 #[track_caller]
 fn places(world: &World) -> Vec<[String; 3]> {
     let fields = ["name", "rank", "superior"];
-    let sessions = world.sessions();
-    let sessions = sessions.iter();
-    sessions
-        .map(|session| fields.map(|field| session[field].to_string()))
+    let soldiers = world.soldiers();
+    let soldiers = soldiers.iter();
+    soldiers
+        .map(|soldier| fields.map(|field| soldier[field].to_string()))
         .collect()
 }
 
@@ -279,12 +279,12 @@ fn rank_has_allowed_superiors() {
         "--brief",
         "-",
     ];
-    let before = world.sessions();
+    let before = world.soldiers();
     let output = lieutenant.run_with_stdin(&words, BRIEF).refused();
     names_the_superiors(&output, &["captain", "user"], &["lieutenant-one"]);
-    assert_eq!(world.sessions().len(), before.len());
+    assert_eq!(world.soldiers().len(), before.len());
 
-    // One session of each rank moves to one of each rank, by the table.
+    // One soldier of each rank moves to one of each rank, by the table.
     let _ = world.open_under(&general, "colonel-one", "colonel", &shop.dir);
     let _ = world.open_under(&general, "aide-one", "aide", &shop.dir);
     let _ = world.open("worker-one", "worker", &shop.dir);
@@ -363,7 +363,7 @@ fn rank_has_allowed_superiors() {
     let words = ["adopt", &name, "captain", "--superior", "worker-two"];
     let output = world.user(&words).refused();
     names_the_superiors(&output, &["general", "colonel", "user"], &["worker-two"]);
-    assert!(world.session(&name)["rank"].is_null());
+    assert!(world.soldier(&name)["rank"].is_null());
     assert!(agent.runs());
 }
 
@@ -380,7 +380,7 @@ fn tree_stays_valid() {
     let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let home = general.dir().to_owned();
     let (_, by_hand) = by_hand(&world, &home);
-    let before = world.sessions();
+    let before = world.soldiers();
 
     let commands: [&[&str]; 8] = [
         &["resume", "general"],
@@ -405,39 +405,39 @@ fn tree_stays_valid() {
     ];
     for words in commands {
         let output = world.user_in(&shop.dir, words).refused();
-        assert_eq!(world.sessions(), before, "after {output}");
+        assert_eq!(world.soldiers(), before, "after {output}");
         assert_eq!(world.agents().len(), 4, "after {output}");
     }
     assert!(general.runs());
-    ended_session_is_a_superior(&world);
+    ended_soldier_is_a_superior(&world);
 }
 
 /// The world has a general, and `worker-shop` runs under another captain. An
-/// ended session can come back, and a retired one cannot.
+/// ended soldier can come back, and a retired one cannot.
 #[track_caller]
-fn ended_session_is_a_superior(world: &World) {
+fn ended_soldier_is_a_superior(world: &World) {
     let wiki = world.project("wiki");
     let captain = world.open("captain-wiki", "captain", &wiki.dir);
     captain.kill();
-    world.wait_for_session("captain-wiki", "state", "ended");
+    world.wait_for_soldier("captain-wiki", "state", "ended");
     let open = |name: &str| {
         let words = ["open", "worker", "--new", "--name", name];
         let words = [&words[..], &["--superior", "captain-wiki"]].concat();
         world.user_in(&wiki.dir, &words)
     };
     let _ = open("worker-wiki").ok();
-    world.wait_for_session("worker-wiki", "state", "idle");
+    world.wait_for_soldier("worker-wiki", "state", "idle");
     assert_eq!(superior(world, "worker-wiki"), "captain-wiki");
     let move_it = ["move", "worker-shop", "captain-wiki"];
     let _ = world.user(&move_it).ok();
     assert_eq!(superior(world, "worker-shop"), "captain-wiki");
-    assert_eq!(world.session("captain-wiki")["state"], "ended");
+    assert_eq!(world.soldier("captain-wiki")["state"], "ended");
 
-    // The state of a session can change here, because the retirement is told.
+    // The state of a soldier can change here, because the retirement is told.
     let tree = || {
-        let mut sessions = world.sessions();
+        let mut soldiers = world.soldiers();
         let parts = |one: &mut Value| ["name", "rank", "superior"].map(|part| one[part].take());
-        sessions.iter_mut().map(parts).collect::<Vec<_>>()
+        soldiers.iter_mut().map(parts).collect::<Vec<_>>()
     };
     let stays = |refused: &dyn Fn() -> Output| {
         let before = tree();
@@ -453,13 +453,13 @@ fn ended_session_is_a_superior(world: &World) {
 
     // A colonel needs a general that runs.
     world.agent("general").kill();
-    world.wait_for_session("general", "state", "ended");
+    world.wait_for_soldier("general", "state", "ended");
     stays(&|| world.user(&["open", "colonel", "--new", "--scope", "news"]));
 }
 
 // VERIFIES chain:orphan-moves-to-allowed-superior
 #[test]
-fn an_ended_session_moves_when_its_superior_retires() {
+fn an_ended_soldier_moves_when_its_superior_retires() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -468,9 +468,9 @@ fn an_ended_session_moves_when_its_superior_retires() {
     let lieutenant = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
     let worker = world.open_under(&lieutenant, "worker-shop", "worker", &shop.dir);
     for agent in [&worker, &lieutenant, &captain] {
-        let name = agent.session().unwrap().to_owned();
+        let name = agent.soldier().unwrap().to_owned();
         agent.kill();
-        world.wait_for_session(&name, "state", "ended");
+        world.wait_for_soldier(&name, "state", "ended");
     }
     // The captain ended too, and it still is the nearest one. Then the colonel
     // comes next, and a worker cannot stand under it.
@@ -481,7 +481,7 @@ fn an_ended_session_moves_when_its_superior_retires() {
         assert_eq!(superior(&world, "worker-shop"), retired);
         let _ = world.user(&["retire", retired, "--now"]).ok();
         assert_eq!(superior(&world, "worker-shop"), place);
-        assert_eq!(world.session("worker-shop")["state"], "ended");
+        assert_eq!(world.soldier("worker-shop")["state"], "ended");
     }
     let _ = world.user(&["retire", "colonel-move", "--now"]).ok();
     let _ = world.user(&["retire", "general", "--now"]).ok();
@@ -507,33 +507,33 @@ fn orphan_moves_to_allowed_superior() {
     let third = world.open("captain-wiki", "captain", &wiki.dir);
     let _ = world.open_under(&third, "worker-wiki", "worker", &wiki.dir);
     let ends = |agent: &Agent| {
-        let name = agent.session().unwrap().to_owned();
+        let name = agent.soldier().unwrap().to_owned();
         agent.kill();
-        world.wait_for_session(&name, "state", "ended");
+        world.wait_for_soldier(&name, "state", "ended");
     };
     for agent in [&first, &lieutenant, &third] {
         ends(agent);
     }
     // A superior that ended can come back, so nothing moves yet.
-    for (session, place) in [
+    for (soldier, place) in [
         ("worker-shop", "captain-shop"),
         ("worker-blog", "lieutenant-blog"),
         ("worker-wiki", "captain-wiki"),
     ] {
-        assert_eq!(superior(&world, session), place);
+        assert_eq!(superior(&world, soldier), place);
     }
 
     let _ = world.user(&["prune"]).ok();
-    for (session, place) in [
+    for (soldier, place) in [
         ("worker-shop", "general"),
         ("worker-blog", "captain-blog"),
         ("worker-wiki", "user"),
         ("captain-blog", "colonel-move"),
         ("colonel-move", "general"),
     ] {
-        assert_eq!(superior(&world, session), place, "of {session}");
+        assert_eq!(superior(&world, soldier), place, "of {soldier}");
         // The news about its superior can start a turn.
-        world.wait_for_session(session, "state", "idle");
+        world.wait_for_soldier(soldier, "state", "idle");
     }
 
     // A captain that runs loses its colonel, and then its general.
@@ -542,19 +542,19 @@ fn orphan_moves_to_allowed_superior() {
     assert_eq!(superior(&world, "captain-blog"), "general");
     ends(&general);
     let _ = world.user(&["prune"]).ok();
-    for (session, place) in [
+    for (soldier, place) in [
         ("captain-blog", "user"),
         ("worker-blog", "captain-blog"),
         ("worker-shop", "user"),
         // Only a colonel waits for the next general.
         ("colonel-wait", "general"),
     ] {
-        assert_eq!(superior(&world, session), place, "of {session}");
+        assert_eq!(superior(&world, soldier), place, "of {soldier}");
     }
     assert!(second.runs());
     let general = world.open("general", "general", &shop.dir);
     assert_eq!(superior(&world, "colonel-wait"), "general");
-    assert_eq!(world.session("colonel-wait")["chain"], "general");
+    assert_eq!(world.soldier("colonel-wait")["chain"], "general");
     assert!(other.runs());
     assert!(general.runs());
 }
@@ -570,9 +570,9 @@ fn direct_superior_commands() {
     let other = world.open_under(&captain, "worker-two", "worker", &shop.dir);
     let ended = world.open_under(&captain, "worker-ended", "worker", &shop.dir);
     ended.end();
-    world.wait_for_session("worker-ended", "state", "ended");
+    world.wait_for_soldier("worker-ended", "state", "ended");
     let folder = shop.dir.display().to_string();
-    let before = world.sessions();
+    let before = world.soldiers();
 
     for caller in [&general, &other] {
         for words in [
@@ -584,7 +584,7 @@ fn direct_superior_commands() {
         ] {
             let output = caller.run(words).refused();
             assert!(output.stderr.contains("captain-shop"), "{output}");
-            assert_eq!(world.sessions(), before, "after {output}");
+            assert_eq!(world.soldiers(), before, "after {output}");
             assert!(worker.runs());
         }
     }
@@ -600,7 +600,7 @@ fn direct_superior_commands() {
     ];
     let output = general.run_with_stdin(&words, BRIEF).refused();
     assert!(output.stderr.contains("captain-shop"), "{output}");
-    assert_eq!(world.sessions(), before);
+    assert_eq!(world.soldiers(), before);
 
     // The direct superior and the user can do it.
     let _ = captain.run(&["restart", "worker-one"]).ok();
@@ -609,14 +609,14 @@ fn direct_superior_commands() {
     let _ = world.user(&["restart", "worker-one"]).ok();
     assert_ne!(world.agent("worker-one").pid(), again.pid());
     let _ = captain.run(&["resume", "worker-ended"]).ok();
-    world.wait_for_session("worker-ended", "state", "idle");
+    world.wait_for_soldier("worker-ended", "state", "idle");
     let _ = captain.run(&["retire", "worker-ended", "--now"]).ok();
-    // The same counts for a session that its superior retired.
+    // The same counts for a soldier that its superior retired.
     let output = general.run(&["resume", "worker-ended"]).refused();
     assert!(output.stderr.contains("captain-shop"), "{output}");
     let _ = captain.run(&["retire", "worker-one", "--now"]).ok();
     let _ = world.user(&["retire", "worker-two", "--now"]).ok();
-    assert_eq!(world.sessions().len(), 2);
+    assert_eq!(world.soldiers().len(), 2);
 }
 
 // VERIFIES chain:user-decides-a-move
@@ -629,24 +629,24 @@ fn user_decides_a_move() {
     let _ = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
     let _ = world.open("captain-shop", "captain", &shop.dir);
     let lead = world.open("captain-blog", "captain", &blog.dir);
-    let stays = |words: &[&str], session: &str| {
-        let place = superior(&world, session);
+    let stays = |words: &[&str], soldier: &str| {
+        let place = superior(&world, soldier);
         let _ = general.run(words).refused();
-        assert_eq!(superior(&world, session), place, "after {words:?}");
+        assert_eq!(superior(&world, soldier), place, "after {words:?}");
     };
 
     // No authorization, one without an answer, and one with a no.
-    let to_general = |session| ["move", session, "general"];
+    let to_general = |soldier| ["move", soldier, "general"];
     stays(&to_general("captain-shop"), "captain-shop");
     let open = ask_for(&general, "move captain-shop general");
-    let refused_with = |words: &[&str], id: &str, session: &str| {
-        stays(&[words, &["--order", id]].concat(), session);
+    let refused_with = |words: &[&str], id: &str, soldier: &str| {
+        stays(&[words, &["--order", id]].concat(), soldier);
     };
     refused_with(&to_general("captain-shop"), &open, "captain-shop");
     let _ = world.user(&["answer", &open, "2"]).ok();
     refused_with(&to_general("captain-shop"), &open, "captain-shop");
 
-    // One for another session, another superior, or another action.
+    // One for another soldier, another superior, or another action.
     let id = authorized(&world, &general, "move captain-shop general");
     refused_with(&to_general("captain-blog"), &id, "captain-blog");
     refused_with(
@@ -677,7 +677,7 @@ fn user_decides_a_move() {
     assert_eq!(superior(&world, "worker-wiki"), "general");
 
     // A promotion to another superior.
-    world.wait_for_session("worker-wiki", "state", "idle");
+    world.wait_for_soldier("worker-wiki", "state", "idle");
     let promote = [
         "promote",
         "worker-wiki",
@@ -687,7 +687,7 @@ fn user_decides_a_move() {
     ];
     stays(&promote, "worker-wiki");
     refused_with(&promote, &id, "worker-wiki");
-    assert_eq!(world.session("worker-wiki")["rank"], "worker");
+    assert_eq!(world.soldier("worker-wiki")["rank"], "worker");
     let id = authorized(&world, &general, "promote worker-wiki captain colonel-move");
     let _ = general
         .run(&[&promote[..], &["--order", &id]].concat())
@@ -697,9 +697,9 @@ fn user_decides_a_move() {
     // One that changes no superior is no move.
     let _ = world.open_under(&lead, "worker-blog", "worker", &blog.dir);
     let _ = lead.run(&["promote", "worker-blog", "lieutenant"]).ok();
-    let session = world.session("worker-blog");
-    assert_eq!(session["rank"], "lieutenant");
-    assert_eq!(session["superior"], "captain-blog");
+    let soldier = world.soldier("worker-blog");
+    assert_eq!(soldier["rank"], "lieutenant");
+    assert_eq!(soldier["superior"], "captain-blog");
 }
 
 // VERIFIES chain:one-captain-per-project
@@ -714,13 +714,13 @@ fn one_captain_per_project() {
     let worker = world.open_under(&general, "worker-shop", "worker", &shop.dir);
     let folder = fix.display().to_string();
     let open = ["open", "captain", &folder, "--brief", "-", "--new"];
-    let before = world.sessions();
+    let before = world.soldiers();
 
     let names_both = |output: Output| {
         let output = output.refused();
         // The first captain stands in the chain of the general.
         let _ = output.error_says("captain-shop").error_says("general");
-        assert_eq!(world.sessions(), before);
+        assert_eq!(world.soldiers(), before);
     };
     for caller in [&general, &colonel] {
         names_both(caller.run_with_stdin(&open, BRIEF));
@@ -732,11 +732,11 @@ fn one_captain_per_project() {
     // With no `--new`, the user sees the captain that fits.
     let words = ["open", "captain", "--superior", "general"];
     let _ = world.user_in(&fix, &words).ok().says("captain-shop");
-    assert_eq!(world.sessions(), before);
+    assert_eq!(world.soldiers(), before);
     // A promotion and a move come to the same rule.
     let words = ["promote", "worker-shop", "captain", "--name", "second"];
     let _ = world.user(&words).refused().says("captain-shop");
-    assert_eq!(world.session("worker-shop")["rank"], "worker");
+    assert_eq!(world.soldier("worker-shop")["rank"], "worker");
     assert!(worker.runs());
     let _ = world.open("of-the-user", "captain", &shop.dir);
     for target in ["general", "colonel-move"] {
@@ -747,7 +747,7 @@ fn one_captain_per_project() {
 
     // A captain that ended leads nothing.
     first.kill();
-    world.wait_for_session("captain-shop", "state", "ended");
+    world.wait_for_soldier("captain-shop", "state", "ended");
     let _ = world.user(&["move", "of-the-user", "general"]).ok();
     assert_eq!(superior(&world, "of-the-user"), "general");
 }
@@ -800,9 +800,9 @@ fn captain_of_another_chain_warns() {
     assert_eq!(superior(&world, "captain-fourth"), "general");
 }
 
-// VERIFIES chain:unknown-session-stands-under-user
+// VERIFIES chain:unknown-soldier-stands-under-user
 #[test]
-fn unknown_session_stands_under_user() {
+fn unknown_soldier_stands_under_user() {
     let world = World::new();
     // Without its settings, the agent tells nothing, and only its process shows.
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
@@ -819,19 +819,19 @@ fn unknown_session_stands_under_user() {
 
     for (agent, dir) in [(&first, &shop.dir), (&second, &blog.dir)] {
         let dir = dir.display().to_string();
-        let session = wait_for("session with no rank", || {
+        let soldier = wait_for("soldier with no rank", || {
             let list = general.run(&["list", "--json"]).ok().json();
-            let sessions = list["sessions"].as_array().unwrap();
-            let mut unknown = sessions.iter().filter(|session| session["rank"].is_null());
+            let soldiers = list["soldiers"].as_array().unwrap();
+            let mut unknown = soldiers.iter().filter(|soldier| soldier["rank"].is_null());
             // While several profiles count, the agent is `unknown`.
             let program = agent.program();
             unknown
-                .find(|session| session["dir"] == dir && session["agent"] == program)
+                .find(|soldier| soldier["dir"] == dir && soldier["agent"] == program)
                 .cloned()
         });
-        assert_eq!(session["superior"], "user", "{session}");
-        assert!(session["task"].is_null(), "{session}");
-        let name = session["name"].as_str().unwrap();
+        assert_eq!(soldier["superior"], "user", "{soldier}");
+        assert!(soldier["task"].is_null(), "{soldier}");
+        let name = soldier["name"].as_str().unwrap();
         let _ = general.run(&["list"]).ok().says(name);
         for words in [&["retire", name][..], &["retire", name, "--now"]] {
             let _ = general.run(words).refused();
@@ -854,7 +854,7 @@ fn is_a_call_of_nobody(output: Output, command: &str) {
     }
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_call_of_nobody_changes_nothing() {
     let world = World::new();
@@ -862,8 +862,8 @@ fn a_call_of_nobody_changes_nothing() {
     let worker = world.open("worker-shop", "worker", &shop.dir);
     let question = worker.ask("Which way?");
     let (outside, _) = by_hand(&world, &blog.dir);
-    let _ = world.unknown_session(&blog.dir);
-    let known = (world.sessions(), world.pending());
+    let _ = world.unknown_soldier(&blog.dir);
+    let known = (world.soldiers(), world.pending());
     let messages = worker.messages().len();
 
     let service = world.service.opens_one_more_file();
@@ -880,13 +880,13 @@ fn a_call_of_nobody_changes_nothing() {
     assert!(doctor.stdout.contains("ok"), "{doctor}");
 
     world.service.opens_each_file(service);
-    assert_eq!((world.sessions(), world.pending()), known);
+    assert_eq!((world.soldiers(), world.pending()), known);
     assert_eq!(worker.messages().len(), messages);
     let _ = world.user(&answer).ok();
     let _ = worker.wait_for_message("the first way");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_call_of_nobody_starts_no_script() {
     let world = World::new();
@@ -895,7 +895,7 @@ fn a_call_of_nobody_starts_no_script() {
     let worker = world.open("worker-shop", "worker", &shop.dir);
     worker.send_script("push-it", &["push"]);
     let (outside, _) = by_hand(&world, &blog.dir);
-    let _ = world.unknown_session(&blog.dir);
+    let _ = world.unknown_soldier(&blog.dir);
     let known = world.pending();
 
     let service = world.service.opens_one_more_file();
@@ -911,7 +911,7 @@ fn a_call_of_nobody_starts_no_script() {
     assert_eq!(world.command_starts("push").len(), 1);
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn an_open_dashboard_stays_the_one_of_the_user() {
     let world = World::new();
@@ -930,13 +930,13 @@ fn an_open_dashboard_stays_the_one_of_the_user() {
     let _ = captain.wait_for_message("the first way");
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
 fn a_restart_looks_at_its_caller_itself() {
     let world = World::new();
     let blog = world.project("blog");
     let (outside, _) = by_hand(&world, &blog.dir);
-    let _ = world.unknown_session(&blog.dir);
+    let _ = world.unknown_soldier(&blog.dir);
     let service = Some(world.service.opens_one_more_file());
     is_a_call_of_nobody(world.user(&["list"]), "agents-army list");
     let restart = ["service", "restart"];
@@ -947,9 +947,9 @@ fn a_restart_looks_at_its_caller_itself() {
     let _ = world.user(&["list"]).ok();
 }
 
-// VERIFIES chain:caller-is-session-or-user
+// VERIFIES chain:caller-is-soldier-or-user
 #[test]
-fn caller_is_session_or_user() {
+fn caller_is_soldier_or_user() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
     world.install_cage(&[]);
@@ -982,7 +982,7 @@ fn caller_is_session_or_user() {
     let _ = caged.run(&["run", "--yes"]).refused();
     waits();
 
-    // Without its socket, a process inside the agent is still the session.
+    // Without its socket, a process inside the agent is still the soldier.
     let answer = ["agents-army", "answer", &question, "1"];
     let without = ["env", "-u", "AGENTS_ARMY_SOCKET"];
     let _ = worker
@@ -1014,9 +1014,9 @@ fn caller_is_session_or_user() {
     assert_eq!(world.command_starts("push").len(), 1);
 }
 
-// VERIFIES chain:open-questions-follow-the-session
+// VERIFIES chain:open-questions-follow-the-soldier
 #[test]
-fn open_questions_follow_the_session() {
+fn open_questions_follow_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");
@@ -1029,7 +1029,7 @@ fn open_questions_follow_the_session() {
     let items = world.pending();
     for question in &questions {
         let item = items.iter().find(|item| item["id"] == **question);
-        assert_eq!(item.unwrap()["session"], "worker-shop");
+        assert_eq!(item.unwrap()["soldier"], "worker-shop");
     }
 
     let _ = world.user(&["answer", &questions[0], "1"]).ok();

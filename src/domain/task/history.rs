@@ -27,9 +27,9 @@ pub struct StatusChange {
     /// How the task ended, where `to` is `closed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
-    /// The session that got the task, where `to` is `doing`.
+    /// The soldier that got the task, where `to` is `doing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
+    pub soldier: Option<String>,
     /// Why the owner sent the task back or opened it again, and null for each other change.
     pub reason: Option<String>,
 }
@@ -96,7 +96,7 @@ mod tests {
                     from,
                     to,
                     outcome: None,
-                    session: None,
+                    soldier: None,
                     reason: reason.map(ToOwned::to_owned),
                 },
             );

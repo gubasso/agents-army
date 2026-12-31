@@ -152,7 +152,7 @@ impl Notifications {
         let text = format!(
             "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n \
              \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
-             <busconfig>\n<type>session</type>\n<listen>unix:path={}</listen>\n\
+             <busconfig>\n<type>soldier</type>\n<listen>unix:path={}</listen>\n\
              <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
              <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy>\n</busconfig>\n",
             socket.display()

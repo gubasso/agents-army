@@ -1,3 +1,3 @@
 [reuse-before-you-open]
 ranks = ["general", "colonel", "captain", "lieutenant"]
-text = "Before you open a session, look at `agents-army list --live`. Give the order to a live session that fits, and open a new one only when none does."
+text = "Before you open a soldier, look at `agents-army list --live`. Give the order to a live soldier that fits, and open a new one only when none does."
