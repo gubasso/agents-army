@@ -29,6 +29,8 @@ At a question of a command, the end of the input is a no.
 
 The topics of `docs` are `first-day`, `agents`, `board`, `chain`, `closing`, `config`, `doctor`, `handoff`, `inbox`, `messages`, `places`, `program`, `prompts`, `questions`, `queue`, `recovery`, `refresh`, `rules`, `sandbox`, `script-files`, `scripts`, `service`, `setup`, `skills`, `soldiers`, and `tasks`.
 
+The topic `setup` says of an update: `After an update, an older version possibly does not work with your state, and there is no way back.`
+
 ## Machine output
 
 ### An error with `--json`

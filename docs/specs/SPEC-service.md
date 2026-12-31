@@ -235,7 +235,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::failure_loses_no
 
 When the user restarts the service for a new version, the program MUST start no other script, wait until the running scripts end, and then restart.
 
-A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`, except a `message wait` that started before the update, which goes on.
+A script that the user starts during this wait joins the queue, and runs after the restart. A command of another version than the service names `agents-army service restart`, or the newer version where `program:newer-state-is-refused` holds, except a `message wait` that started before the update, which goes on.
 
 When the service gets a stop in another way, such as from systemd, it first ends each running script, as `scripts:stop-ends-only-one-script` says for a stop of the user. The soldier of the script gets the result when the service runs again, and the queue goes on by `queue:restart-empties-the-queue`. Such a stop ends only the scripts. The sessions, with everything in them, and the soldiers run on, by `service:failure-loses-nothing`.
 

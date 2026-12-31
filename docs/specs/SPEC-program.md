@@ -16,6 +16,7 @@
   - [`program:files-follow-the-xdg-folders` — The files follow the XDG folders](#programfiles-follow-the-xdg-folders--the-files-follow-the-xdg-folders)
   - [`program:failure-without-a-screen-is-seen` — A failure that nobody sees reaches the dashboard](#programfailure-without-a-screen-is-seen--a-failure-that-nobody-sees-reaches-the-dashboard)
   - [`program:wait-says-what-it-waits-for` — A command that waits says why](#programwait-says-what-it-waits-for--a-command-that-waits-says-why)
+  - [`program:newer-state-is-refused` — A state of a newer version stays as it is](#programnewer-state-is-refused--a-state-of-a-newer-version-stays-as-it-is)
   - [`program:no-data-leaves-the-host` — The program sends no data away](#programno-data-leaves-the-host--the-program-sends-no-data-away)
   - [`program:agent-stays-as-configured` — An agent stays as the user configured it](#programagent-stays-as-configured--an-agent-stays-as-the-user-configured-it)
 - [Unenforced](#unenforced)
@@ -249,6 +250,26 @@ A wait for an agent names its soldier and the reason, such as a turn that runs, 
 - THEN the terminal names the worker, and shows that the command waits for the end of the turn
 
 Verify: `cargo nextest run --test acceptance -E 'test(=program::wait_says_what_it_waits_for)'`
+
+### `program:newer-state-is-refused` — A state of a newer version stays as it is
+
+If the state has a higher number of its form than the program knows, then the program MUST change nothing in it but the log, and end each command that needs the service with both numbers and the next step: install the newer version again.
+
+The interface contract of `SPEC-service.md` names the file of the number. The number goes up with each release that changes the form of a file of the state, also for one new field. A newer program takes a state with a lower number with no step of the user. The service runs, reads nothing else of the state, and answers with this error at once. `agents-army event` ends with 0, and its event counts as one of a time with no service: it adds no item now, and the newer service counts it at its start. `agents-army message wait` tries again. Before a restart ends a running service, also with `--now`, the program looks at the number. If the state is too new for it, it refuses, and the running service goes on. The agents, the sessions, and what runs in them go on in each case.
+
+#### Scenario: The user goes back to an older version
+
+- GIVEN two soldiers, and a state with a higher number than the older program knows
+- WHEN the user installs the older program, restarts the host, and runs `agents-army list`, and then installs the newer one, restarts the service, and lists again
+- THEN the first list ends with 1 and names both numbers, and the second one shows both soldiers with each value as before
+
+#### Scenario: A restart into an older version
+
+- GIVEN a service of the newer version that runs, and the older program in its place
+- WHEN the user runs `agents-army service restart`
+- THEN the command ends with 1, names the newer version, and the service runs on
+
+Verify: `cargo nextest run --test acceptance -E 'test(=program::newer_state_is_refused)'`
 
 ### `program:no-data-leaves-the-host` — The program sends no data away
 
