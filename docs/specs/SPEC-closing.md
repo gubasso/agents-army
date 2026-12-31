@@ -105,7 +105,7 @@ The command waits for the answer up to the time in `--wait`, and an adoption or 
 - WHEN an authorized restart of that captain starts
 - THEN the captain runs on, and the program asks the user whether to close it
 
-Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stops_a_close)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=closing::unsent_text_stops_a_close)' && cargo nextest run --bin agents-army -E 'test(=limits::unsent_text_stops_a_close)'`
 
 ### `closing:close-waits-for-the-turn` — A close waits for the turn
 

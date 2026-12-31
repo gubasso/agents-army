@@ -1,6 +1,6 @@
 # Board interface contract
 
-The public interface of `SPEC-board.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry. The exit codes are those of the whole program.
+The public interface of `SPEC-board.md`. Each entry serves the rule that its `Rule` column names, and a test that cites that rule proves the entry. The exit codes are those of the whole program.
 
 ## Keys
 

@@ -1,6 +1,6 @@
 # Prompts interface contract
 
-The public interface of `SPEC-prompts.md`. Each entry serves the rule that its `Rule` column names, and that rule's `Verify:` line holds the entry.
+The public interface of `SPEC-prompts.md`. Each entry serves the rule that its `Rule` column names, and a test that cites that rule proves the entry.
 
 ## File formats
 

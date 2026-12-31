@@ -283,7 +283,7 @@ The service starts only through its unit in the systemd of the user, or with `ag
 - WHEN the user runs `agents-army list`
 - THEN the command ends with 1, and names `agents-army service run`
 
-Verify: `cargo nextest run --test acceptance -E 'test(=service::missing_service_is_named)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=service::missing_service_is_named)' && cargo nextest run --bin agents-army -E 'test(=limits::missing_service_is_named)'`
 
 ### `service:state-is-private` — The state belongs to the user alone
 

@@ -243,7 +243,7 @@ Inside the script environment, each set of packages has a package environment of
 - WHEN the service starts
 - THEN the older one is gone, and the script of the newer one still runs with that package
 
-Verify: `cargo nextest run --test acceptance -E 'test(=script_files::unused_environment_is_deleted)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=script_files::unused_environment_is_deleted)' && cargo nextest run --bin agents-army -E 'test(=limits::unused_environment_is_deleted)'`
 
 ### `script-files:preview-changes-nothing` — A preview shows the plan and changes nothing
 

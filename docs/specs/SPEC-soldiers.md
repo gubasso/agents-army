@@ -186,7 +186,7 @@ With no report, such as after `--now`, a prune, or the retirement of a soldier t
 - WHEN the user runs `agents-army prune`, and resumes the worker a day later
 - THEN the log is in its scratch folder
 
-Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::scratch_belongs_to_the_soldier)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::scratch_belongs_to_the_soldier)' && cargo nextest run --bin agents-army -E 'test(=limits::scratch_belongs_to_the_soldier)'`
 
 ### `soldiers:list-shows-the-real-state` — The list shows what each soldier does now
 
@@ -238,7 +238,7 @@ The program takes the agent by itself only when one profile counts for the proce
 - WHEN the user adopts it with no `--agent`
 - THEN the agent runs on, and the error names both entries with their commands
 
-Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::adoption_keeps_the_conversation)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::adoption_keeps_the_conversation)' && cargo nextest run --bin agents-army -E 'test(=limits::adoption_keeps_the_conversation)'`
 
 ### `soldiers:one-process-for-one-conversation` — One conversation has one process
 
@@ -286,7 +286,7 @@ If a subordinate cannot stand under the new rank, the program refuses the change
 - WHEN the user promotes it to `captain-shop` during a turn, and once more after the turn
 - THEN the first command ends with 1 and changes nothing. After the second one, the answer and the result of the script reach `captain-shop`
 
-Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::promotion_takes_everything_along)'`
+Verify: `cargo nextest run --test acceptance -E 'test(=soldiers::promotion_takes_everything_along)' && cargo nextest run --bin agents-army -E 'test(=limits::promotion_takes_everything_along)'`
 
 ### `soldiers:failed-change-restores-the-soldier` — A failed change leaves the soldier as it was
 
