@@ -614,7 +614,8 @@ fn an_authorized_adoption_names_its_agent() {
     let _ = adopt(" claude").refused();
     for wrong in ["[agents]\nlist = 4\n", "[agents\n"] {
         world.write("~/.config/agents-army/config.toml", wrong);
-        let _ = adopt("").ends_with(78).error_says("doctor config");
+        let refusal = adopt("").ends_with(78).error_says("doctor config");
+        let _ = refusal.error_says("config.toml:");
     }
 }
 

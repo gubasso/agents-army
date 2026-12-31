@@ -164,9 +164,13 @@ fn must_be_complete(folders: &Folders, configuration: &Configuration) -> Result<
     first.map_or(Ok(()), |problem| Err(mistake(problem, NOT_SHOWN)))
 }
 
+// SATISFIES config:mistake-is-found-before-the-start
 fn mistake(problem: &Problem, what: &str) -> Failure {
     let failure = Failure::new(Exit::Configuration, "config/mistake", what, problem.text());
-    failure.next("Run `agents-army doctor config`, which shows every mistake.")
+    let next = &problem.next;
+    failure.next(format!(
+        "{next} `agents-army doctor config` shows every mistake."
+    ))
 }
 
 fn known_key(text: &str) -> Result<Key, Failure> {

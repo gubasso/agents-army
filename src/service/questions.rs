@@ -1,5 +1,6 @@
 //! The questions to the user, and the way of each answer.
 
+use super::config::must_be_right;
 use super::focus::{self, Target};
 use super::items::{NewVersion, must_have_git};
 use super::messages::{Messages, caller_of, note};
@@ -197,7 +198,9 @@ fn adopted(
     let enabled = configuration.agents().filter(|_| !configuration.is_closed);
     let enabled = enabled.ok_or_else(|| {
         let why = "a mistake in the configuration hides the enabled agents".to_owned();
-        refused(Exit::Configuration, "agents/mistake", why).next("Run `agents-army doctor config`.")
+        let hidden = refused(Exit::Configuration, "agents/mistake", why);
+        let mistake = must_be_right(&configuration, NOT_ASKED).err();
+        mistake.unwrap_or_else(|| hidden.next("Run `agents-army doctor config`."))
     })?;
     let (choices, profiles, dir) = match target {
         Target::Soldier(own) => {

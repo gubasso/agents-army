@@ -495,6 +495,41 @@ fn a_general_that_runs_shows_with_a_warning() {
     assert_eq!(world.terminal.front().unwrap().id, here.id);
 }
 
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_mistake_says_how_to_correct_it() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let place = format!(
+        "{}:2",
+        world.path("~/.config/agents-army/config.toml").display()
+    );
+    for (text, step) in [
+        ("[run]\njob = 8\n", "rename `run.job` to `run.jobs`"),
+        (
+            "[projects.\"*\"]\nagnt = \"claude\"\n",
+            "to `projects.\"*\".agent`",
+        ),
+        (
+            "[run]\njobs = 0\n",
+            "`run.jobs` takes an integer: 1 or more",
+        ),
+        ("[run]\njobs = = 8\n", "correct the text"),
+    ] {
+        world.configure(text);
+        for words in [
+            &["open", "worker"][..],
+            &["config", "list"],
+            &["config", "get", "run.jobs"],
+        ] {
+            let shown = world.user_in(&shop.dir, words).ends_with(78);
+            let shown = shown.error_says(&place).error_says(step);
+            let _ = shown.error_says("agents-army doctor config");
+        }
+    }
+    assert_eq!(world.soldier_names(), [] as [String; 0]);
+}
+
 // VERIFIES soldiers:bare-command-opens-the-general
 // VERIFIES config:mistake-is-found-before-the-start
 #[test]
