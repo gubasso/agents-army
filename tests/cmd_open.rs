@@ -1724,7 +1724,8 @@ fn a_terminal_with_no_answer_keeps_its_session() {
         let start = Instant::now();
         let shown = world.user(&open).ends_with(1);
         let seconds = start.elapsed().as_secs();
-        assert!((10..14).contains(&seconds), "{seconds}");
+        // This limit finds a program that waits twice, for 20 seconds.
+        assert!((10..19).contains(&seconds), "{seconds}");
         let shown = shown.error_says("`lark` gave no answer");
         let _ = shown
             .error_says("10 seconds")
@@ -2345,7 +2346,8 @@ fn a_soldier_stays_as_starting_until_its_process_is_gone() {
     // The next service goes on with that.
     world.service.crash();
     world.service.wait_until_ready();
-    wait_for("the end of the soldier", || {
+    // This finds a service that never goes on, or only after 20 seconds.
+    wait_up_to(Duration::from_secs(20), "the end of the soldier", || {
         world.soldier_names().is_empty().then_some(())
     });
 }

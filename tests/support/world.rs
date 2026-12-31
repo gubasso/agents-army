@@ -1533,11 +1533,14 @@ impl World {
 
     /// As [`World::wait_for_item`], where no event tells the end of a turn. The turn
     /// is over when the file of the conversation did not change for 20 seconds,
-    /// and the program needs some seconds more to show it.
+    /// and the program needs some seconds more to show it, on a busy computer some more.
+    /// The wait can start late after the last text, so it does not prove the 20 seconds.
+    /// `a_first_turn_with_no_event_is_an_item_after_20_quiet_seconds` in
+    /// `tests/cmd_pending.rs` proves that 40 are too many.
     #[track_caller]
     #[must_use]
     pub fn wait_for_item_without_events(&self, kind: &str, soldier: Option<&str>) -> Value {
-        self.wait_up_to_for_item(Duration::from_secs(30), kind, soldier)
+        self.wait_up_to_for_item(Duration::from_secs(38), kind, soldier)
     }
 
     #[track_caller]

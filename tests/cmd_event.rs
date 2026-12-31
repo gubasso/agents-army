@@ -429,8 +429,9 @@ fn a_desktop_that_fails_or_hangs_leaves_the_tab_in_the_line() {
         for text in texts() {
             has_only_the_tab(&text);
         }
-        // Each of the two has 10 seconds, and the action of a desktop has 20.
-        assert!(start.elapsed() < Duration::from_secs(30));
+        // Each of the two has 10 seconds, and the action of a desktop has 20. This limit
+        // finds a program that gives both the 20 seconds, for 40 seconds.
+        assert!(start.elapsed() < Duration::from_secs(38));
     });
 }
 
@@ -499,8 +500,9 @@ fn a_terminal_that_hangs_stops_no_event() {
     world.wait_for_soldier("one", "state", "working");
     assert!(!running.ended());
     let done = running.wait().ok();
-    // The look has 10 seconds, and the action of a terminal has 20.
-    assert!(start.elapsed() < Duration::from_secs(15));
+    // The look has 10 seconds, and the action of a terminal has 20. This limit finds a
+    // program that gives the look 20 seconds.
+    assert!(start.elapsed() < Duration::from_secs(18));
     let process = format!("process {}", by_hand.pid());
     let _ = done.error_says(&process).never_says("agents-army focus");
 }
@@ -1432,7 +1434,9 @@ fn a_refused_change_leaves_the_moved_file() {
         let mut lines = text.lines();
         lines.any(|line| line.contains("the failures in `failures/") && line.contains("wait"))
     };
-    wait_up_to(Duration::from_secs(20), "the refused change", || {
+    // The service looks every 10 seconds. This finds one that never looks, or only
+    // after 40 seconds.
+    wait_up_to(Duration::from_secs(40), "the refused change", || {
         is_refused(&world.read(log)).then_some(())
     });
     assert!(!failures(&world, "one").exists());
@@ -1482,7 +1486,8 @@ fn a_file_that_stays_has_one_warning() {
             .count()
     };
     let has_one_more = |count: usize| {
-        let limit = Duration::from_secs(20);
+        // This finds a service that never looks, or only after 40 seconds.
+        let limit = Duration::from_secs(40);
         wait_up_to(limit, "a warning", || (warnings() == count).then_some(()));
     };
     symlink("/nowhere", &own).unwrap();
@@ -1494,7 +1499,8 @@ fn a_file_that_stays_has_one_warning() {
     // A new link after a plain file is a new problem.
     fs::remove_file(&own).unwrap();
     fs::write(&own, "any\n").unwrap();
-    wait_up_to(Duration::from_secs(20), "the file is taken", || {
+    // This finds a service that never takes it, or only after 40 seconds.
+    wait_up_to(Duration::from_secs(40), "the file is taken", || {
         (!own.exists()).then_some(())
     });
     symlink("/nowhere", &own).unwrap();

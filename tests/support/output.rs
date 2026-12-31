@@ -76,6 +76,17 @@ impl Output {
         self
     }
 
+    /// The seconds that the command waits for the service at most. The command names them
+    /// while it waits, so a busy computer does not change them.
+    #[track_caller]
+    #[must_use]
+    pub fn longest_wait(&self) -> u64 {
+        let line = self.stderr.split_once("The command waits up to ");
+        let seconds = line.and_then(|(_, rest)| rest.split_once(" seconds for the service"));
+        let seconds = seconds.and_then(|(seconds, _)| seconds.parse().ok());
+        seconds.unwrap_or_else(|| panic!("no time of the wait in {self}"))
+    }
+
     #[track_caller]
     #[must_use]
     pub fn never_says(self, text: &str) -> Self {

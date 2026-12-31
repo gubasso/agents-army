@@ -1313,7 +1313,8 @@ fn a_service_that_hangs_at_a_later_look_is_a_problem() {
     confirm_all_but(&world, &socket, "\"files\"");
     let start = Instant::now();
     let shown = world.user(&DOCTOR).ends_with(1).json();
-    assert!(start.elapsed() < Duration::from_secs(20), "{shown:#}");
+    // A look has 10 seconds. This limit finds a program that waits twice, with 20.
+    assert!(start.elapsed() < Duration::from_secs(19), "{shown:#}");
     let (result, text, next) = part(&shown, "sockets")[0].clone();
     assert_eq!(result, "failed", "{shown:#}");
     assert!(text.contains("hangs"), "{text}");

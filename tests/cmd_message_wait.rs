@@ -16,8 +16,9 @@ use support::{Agent, AgentProfile, Background, World, never_within, signal, wait
 /// The time in which a command that must go on has to do so.
 const A_MOMENT: Duration = Duration::from_millis(500);
 
-/// The ten seconds that a command has to print a text, and the time to see its end.
-const TO_PRINT: Duration = Duration::from_secs(20);
+/// The ten seconds that a command has to print a text, and the time to see its end. This
+/// limit finds a program that gives the command two times ten seconds.
+const TO_PRINT: Duration = Duration::from_secs(19);
 
 const NOTE: &str = "`one` runs `agents-army message list`";
 

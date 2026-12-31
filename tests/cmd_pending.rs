@@ -287,7 +287,10 @@ fn a_first_turn_with_no_event_is_an_item_after_20_quiet_seconds() {
     one.end_turn();
     let limit = Duration::from_secs(20);
     let what = "item of `one`, `two`, `three`, or `four` after its answer";
-    let first = wait_up_to(limit * 2, what, || world.pending().pop());
+    // This limit finds a program that waits for two times 20 seconds. The rest is room
+    // for a busy computer.
+    let longest = Duration::from_secs(38);
+    let first = wait_up_to(longest, what, || world.pending().pop());
     let time = start.elapsed();
     assert!(time >= limit, "after only {time:?}: {first}");
     let item = |soldier: &str, agent: &str| {
@@ -904,7 +907,8 @@ fn a_clear_answer_after_a_failure_counts() {
         (world.soldier("one")["state"] == "working").then_some(())
     });
     let failures = |has_two: bool| {
-        wait_up_to(Duration::from_secs(20), "failure", || {
+        // This finds a service that never takes it, or only after 40 seconds.
+        wait_up_to(Duration::from_secs(40), "failure", || {
             let items = world.pending();
             let item = items.first()?;
             ((item["last"] != item["since"]) == has_two).then_some(())

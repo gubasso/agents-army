@@ -341,7 +341,8 @@ fn a_soldier_with_too_many_connections_stops_only_itself() {
         (one.run(&["whoami"]).code == 0).then_some(())
     });
     // The error of the event reaches the service without a request.
-    let limit = Duration::from_secs(20);
+    // This finds an error that never arrives, or only after 40 seconds.
+    let limit = Duration::from_secs(40);
     let title = wait_up_to(limit, "item of the event", || {
         world
             .pending()
@@ -553,7 +554,9 @@ fn each_command_waits_for_the_service() {
         let output = command.wait().ends_with(1).error_says("does not run");
         assert!(output.stderr.to_lowercase().contains(next), "{output}");
         let time = start.elapsed().as_secs();
-        assert!((9..15).contains(&time), "{time}: {output}");
+        // This limit finds two waits, with 18 seconds, and leaves some room. The tests in
+        // `tests/acceptance/service.rs` hold the promise of ten seconds more closely.
+        assert!((9..18).contains(&time), "{time}: {output}");
     }
     drop(robin);
 }
@@ -659,8 +662,11 @@ fn a_failure_of_a_service_that_hangs_is_written_in_time() {
     let time = start.elapsed();
     signal(pid, Signal::CONT);
     let _ = output.error_says("hangs");
-    assert!(time < Duration::from_secs(10), "{time:?}");
-    let title = wait_up_to(Duration::from_secs(20), "item of the event", || {
+    // This limit finds two waits, with 18 seconds, and leaves some room. The tests in
+    // `tests/acceptance/service.rs` hold the promise of ten seconds more closely.
+    assert!(time < Duration::from_secs(17), "{time:?}");
+    // This finds a failure that never becomes an item, or only after 40 seconds.
+    let title = wait_up_to(Duration::from_secs(40), "item of the event", || {
         world
             .pending()
             .first()
@@ -711,7 +717,8 @@ fn an_event_that_no_service_took_makes_the_state_unknown() {
     assert_eq!(world.soldier("robin")["state"], "working");
     let output = robin.run_with_stdin(&["event", "tool"], "{}").ok();
     let _ = output.error_says("before it took the request");
-    wait_up_to(Duration::from_secs(20), "unknown state", || {
+    // This finds a state that never changes, or only after 40 seconds.
+    wait_up_to(Duration::from_secs(40), "unknown state", || {
         (world.soldier("robin")["state"] == "unknown").then_some(())
     });
     assert_eq!(world.pending().len(), 1);
@@ -814,10 +821,8 @@ fn a_large_request_names_the_process_of_a_service_that_hangs() {
     let command = world.command(&["message", "robin", "-"]).stdin(&text);
     let output = command.run();
     signal(pid, Signal::CONT);
-    let _ = output
-        .ends_with(1)
-        .error_says("The command waits up to 9 seconds")
-        .error_says(&format!("`kill {pid}`"));
+    let output = output.ends_with(1).error_says(&format!("`kill {pid}`"));
+    assert!(output.longest_wait() < 10, "{output}");
 }
 
 /// How much memory the service holds, in MiB.

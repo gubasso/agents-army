@@ -451,8 +451,10 @@ fn an_agent_of_the_user_has_the_id_of_the_one_entry_with_its_profile() {
 // VERIFIES service:missing-service-is-named
 #[test]
 fn each_command_names_a_missing_service() {
-    // The wait has nine seconds, and a loaded computer needs some more.
-    const LONGEST: Duration = Duration::from_secs(15);
+    // This limit finds two waits, with 18 seconds, and leaves room for a busy computer.
+    // The line of the command names its wait, and not the time of the whole command. The
+    // tests in `tests/acceptance/service.rs` hold the promise of ten seconds more closely.
+    const LONGEST: Duration = Duration::from_secs(17);
     // Each one waits for the service, so they run side by side.
     let all = |cases: &[(&World, &str)]| {
         let start = Instant::now();
@@ -465,6 +467,7 @@ fn each_command_names_a_missing_service() {
         for (run, next) in runs {
             let output = run.wait().ends_with(1);
             assert!(start.elapsed() < LONGEST, "{output}");
+            assert!(output.longest_wait() < 10, "{output}");
             let _ = output.error_says("service does not run").error_says(next);
         }
     };

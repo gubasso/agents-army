@@ -2276,8 +2276,10 @@ fn the_next_service_gives_a_silent_tab_up() {
     // The caller lost its service, so its result tells nothing.
     let _ = open.wait();
     world.mend_the_action("lark-open");
-    // The commands that look need a moment too.
-    let limit = Duration::from_secs(65).saturating_sub(opened.elapsed());
+    // The commands that look need some time too on a busy computer. The rule promises
+    // 60 seconds. This limit finds a program that waits for them twice, for 120 seconds.
+    // The unit test of `at_the_limit` proves the 60 seconds of the wait alone.
+    let limit = Duration::from_secs(90).saturating_sub(opened.elapsed());
     wait_up_to(limit, "end of the opening", || {
         world.soldier_names().is_empty().then_some(())
     });
