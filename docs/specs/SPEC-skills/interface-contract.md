@@ -29,6 +29,26 @@ For Codex, the skill runs the test first, with `agents-army doctor agents`. Afte
 
 A user of claude-session gets one short question: `Turn off the desktop notifications of the captains, the lieutenants, and the workers?` After a yes, the skill helps with the entry and the profile for it, by the contract of `SPEC-agents.md`.
 
+## The files of an installed skill
+
+Rule: `skills:service-renews-each-unedited-skill`
+
+The program records each file that it writes for a skill, in the list `created-files` of the contract of `SPEC-service.md`, with the checksum of what it wrote. This list is the record. The path of a file tells its skill, because the name of each skill begins with `agents-army-`. No file of a skill holds a version. A skill is installed while one of its recorded files is there. At its start, the service looks at each recorded file, and at each file that an installed skill has in the running program:
+
+| What it finds                                                                                     | What it does                                                                         |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| the content of the running program, in a recorded file                                            | nothing. It corrects the record where it says something else                         |
+| another content, with the checksum of the record                                                  | it writes the content of the running program                                         |
+| any other content, in a recorded file                                                             | it keeps the file and its line in the record, because the user edited it             |
+| no file, and the record has it                                                                    | nothing. The user removed it, and it stays away until the user lands the skill again |
+| no file, no record of it, and the skill is installed                                              | it writes the file, because the new version has one more                             |
+| the content of the running program, in a file of an installed skill that the record does not have | it adds the file to the record                                                       |
+| any other file that the record does not have                                                      | nothing                                                                              |
+| a link in place of the file or of the folder of the skill                                         | nothing. It follows no link there                                                    |
+| a skill that the running program does not have                                                    | nothing                                                                              |
+
+The service writes a file as a new one, and puts it in the place of the old one in one step. The record comes after it, in the same way. If a write fails, the old file stays whole, and `program:failure-without-a-screen-is-seen` shows one item for all files. With a damaged record, the service changes no skill, by `service:damaged-file-stops-only-itself`. It also changes none while it refuses the state, by `program:newer-state-is-refused`.
+
 ## The candidates for `run.watch`
 
 One document ships in the folder of the skill `agents-army-setup`, with the name `watched-files.md`. It lists files that decide what a command does, grouped by area. `agents-army skill show agents-army-setup` prints it below the skill, and `agents-army skill land` writes it beside the skill. It holds at least these areas:
