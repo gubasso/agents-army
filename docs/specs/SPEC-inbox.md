@@ -103,11 +103,19 @@ When the user presses the edit key, the program MUST open the file of the item i
 
 While the editor is open, a change by a soldier waits and lands after it.
 
+When the editor ends and the item is in another box, the dashboard opens that box with this item selected, so the next key counts for it. The tab stays, and a filter that hides the item ends. When the text was sent, and for each other move of the selected item, the list selects the next one, by `board:keys-reach-only-one-target`.
+
 #### Scenario: A soldier replies during the edit
 
 - GIVEN the user has the item `d12` open in the editor
 - WHEN its soldier sends a reply
 - THEN the text of the user is unchanged, and the reply stands below it after the editor ends
+
+#### Scenario: The user submits after the edit
+
+- GIVEN the questions `d12` and `d13` in `Inbox`, and `d12` is selected
+- WHEN the user edits `d12`, closes the editor, and presses the submit key
+- THEN the box `Drafts` is open, and the confirmation shows the change of `d12`
 
 Verify: `cargo nextest run --test acceptance -E 'test(=inbox::item_opens_in_the_editor)'`
 
@@ -149,7 +157,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=inbox::message_keeps_the_
 
 When the user or a soldier changes an item, the program MUST record the change with its author and its time, and show the history on request.
 
-The items are files in a git repository that the program owns. Each change by the user or a soldier is a commit of its own, with its author and its time. A command reports the change as done when the change, its author, and its time are safe on the disk. The commit can follow later, in the order of the changes, also after the next start of the service. Until then, the change counts in each place that shows or reads the history. So a git that fails or is missing stops no question, no answer, and no other change of an item. It counts as failed work of the service, by `program:failure-without-a-screen-is-seen`, and a damaged history stays as it is, by `service:damaged-file-stops-only-itself`. If the change does not reach the disk, the command or the key fails with the cause, and the item stays as it was. A text that the user wrote in the editor stays as the unsent edit. Changes that the program itself makes, such as a stuck item, can share a commit. The items never hold a text from the input line of an agent, by the contract.
+The items are files in a git repository that the program owns. Each change by the user or a soldier is a commit of its own, with its author and its time. A command reports the change as done when the change, its author, and its time are safe on the disk. The commit can follow later, in the order of the changes, also after the next start of the service. While a commit waits, the program tries again at the next change of an item, at the start of the service, and once a minute. A try of each minute that fails counts as no new failure. Until then, the change counts in each place that shows or reads the history. So a git that fails or is missing stops no question, no answer, and no other change of an item. It counts as failed work of the service, by `program:failure-without-a-screen-is-seen`, and a damaged history stays as it is, by `service:damaged-file-stops-only-itself`. If the change does not reach the disk, the command or the key fails with the cause, and the item stays as it was. A text that the user wrote in the editor stays as the unsent edit. Changes that the program itself makes, such as a stuck item, can share a commit. The items never hold a text from the input line of an agent, by the contract.
 
 #### Scenario: Who changed the options
 

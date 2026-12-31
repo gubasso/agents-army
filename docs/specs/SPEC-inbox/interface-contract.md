@@ -39,7 +39,7 @@ The keys of a list and of a decision:
 
 The name is the `<action>` of `inbox.keys.<action>`. The arrows, the numbers of the tabs, and the mouse always work as in the table.
 
-The last line shows at least the main keys of the selected item, each with a word for its action, such as `a answer`. It shows the key that counts, also one that the user set.
+The last line shows at least the main keys of the selected item, each with a word for its action, such as `a answer`. It shows the key that counts, also one that the user set, in the form of the tables of the keys, such as `enter go`.
 
 | Selected item       | Main keys, by their names                                          |
 | ------------------- | ------------------------------------------------------------------ |
