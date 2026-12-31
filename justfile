@@ -41,6 +41,6 @@ host-test *args:
     cargo build
     AGENTS_ARMY_HOST_TESTS=1 cargo nextest run --test host {{ args }}
 
-# Report the mutants of src/domain/ that no test notices, in target/mutants.out/.
-mutants:
-    cargo mutants --test-tool nextest --file 'src/domain/**' --file src/domain.rs --output target
+# Report the mutants of src/domain/ that no unit test notices, in target/mutants.out/.
+mutants *args:
+    cargo mutants --test-tool nextest --cargo-arg=--bins --cargo-arg=--profile=pre-commit --file 'src/domain/**' --file src/domain.rs --output target {{ args }}

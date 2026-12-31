@@ -28,7 +28,7 @@ CI runs the two hook stages and holds no check of its own. Its job `gate` gives 
 
 - `lychee-system` checks the links at the push stage and stays out of CI, because an outside site can block a CI runner.
 - `just host-test` runs the tests that need systemd, a desktop, and paid agents. Only a person starts it, and without this recipe, each of these tests ends with an error.
-- The workflow `mutants` is a weekly report on the tests of `src/domain/`. It blocks nothing, because a mutant that no test notices is a finding to read and no fault of a change. No push starts it.
+- The workflow `mutants` is a weekly report on the unit tests of `src/domain/`. It runs no other test, so a fault that only an acceptance test finds stands there as not noticed. It blocks nothing, because a mutant that no test notices is a finding to read and no fault of a change. No push starts it.
 
 ### Marked tests
 

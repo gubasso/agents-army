@@ -19,29 +19,41 @@ jobs:
   report:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    # Each job tests a fourth of the mutants, and none stops another one.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # Only the unit tests run, in the nextest profile of the commit stage. The other
+      # tests need more time, and a host test fails without its recipe.
       # cargo mutants exits with 2 for a missed mutant and with 3 for a timeout.
       - name: test the mutants
+        env:
+          SHARD: ${{ matrix.shard }}/4
         run: |
           status=0
-          nix develop --command cargo mutants --test-tool nextest --file 'src/domain/**' --file src/domain.rs --output target || status=$?
+          nix develop --command cargo mutants --test-tool nextest --cargo-arg=--bins --cargo-arg=--profile=pre-commit --file 'src/domain/**' --file src/domain.rs --output target --shard "$SHARD" || status=$?
           case "$status" in
             0 | 2 | 3) ;;
             *) exit "$status" ;;
           esac
-      - name: summarize the mutants that no test noticed
+      - name: summarize the mutants that no unit test noticed
         run: |
           {
-            echo '## Mutants that no test noticed'
+            echo '## Mutants that no unit test noticed'
+            echo 'Only the unit tests ran. A mutant that only an acceptance test finds is here too.'
             echo '```text'
             cat target/mutants.out/missed.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # A job that failed or ended late keeps its report too.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants
+          name: mutants-${{ matrix.shard }}
           path: target/mutants.out/
