@@ -27,15 +27,21 @@ How a script asks the user: a pause, a value, a secret, a yes or no, and a choic
 
 ### `prompts:secret-stays-hidden` — A secret stays hidden
 
-When a script takes a secret, the program MUST keep it out of the screen, the record, each log, each argument, and each environment variable.
+When a script takes a secret, the program MUST keep it out of the screen, the record, each error, each log, each argument, and each environment variable.
 
-The record says `received, hidden`. A command that prints the secret itself still shows it.
+The record says `received, hidden`. A command that prints the secret itself still shows it. No core dump of the program or of a script in Python holds the secret either.
 
 #### Scenario: A trace of the whole script
 
 - GIVEN a script that takes a token and gives it to `gh auth login --with-token`
 - WHEN the script ends and the user searches the record, the output, and the list of processes
 - THEN no place holds the token
+
+#### Scenario: A crash after a secret prompt
+
+- GIVEN a host that keeps a core dump of each crash, and a script in Python that took a token
+- WHEN the script, `agents-army run`, or the service crashes
+- THEN no core dump holds the token
 
 Verify: `cargo nextest run --test acceptance -E 'test(=prompts::secret_stays_hidden)'`
 

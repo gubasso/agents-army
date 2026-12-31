@@ -61,3 +61,9 @@ A name in `save` has the form that the contract of `SPEC-script-files.md` gives 
 | `secret`             | `secret`           | hidden text, and Enter             | `received, hidden`      |
 | `confirm`            | `yes or no`        | `y` or `n`, and Enter              | `yes` or `no`           |
 | `choose`             | `choice`           | the number of an option, and Enter | the value of the option |
+
+## The manual
+
+Rule: `program:manual-is-inside`
+
+The topic `prompts` says that the host decides about a core dump of a command that gets a secret, such as `gh`. A core dump is the copy of the memory that a host can keep after a crash.
