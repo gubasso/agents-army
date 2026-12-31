@@ -8,10 +8,34 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::items::NewVersion;
+use super::messages::WITHOUT_A_NUMBER;
 use super::numbers::Numbers;
 use super::soldiers::Soldiers;
 use crate::adapters::state::{Change, StateError};
 use crate::domain::id::record_with;
+use crate::domain::message::Message;
+use crate::domain::question::Question;
+
+/// Whether a text is a record of one kind.
+pub type Check = fn(&[u8]) -> serde_json::Result<()>;
+
+/// Each folder of the state with records, and the check that tells a damaged one.
+pub const FOLDERS: [(&str, Check); 4] = [
+    ("messages", is_a::<Message>),
+    ("questions", is_a::<Question>),
+    ("item-versions", is_a::<NewVersion>),
+    (WITHOUT_A_NUMBER, is_a::<Message>),
+];
+
+fn is_a<T: DeserializeOwned>(text: &[u8]) -> serde_json::Result<()> {
+    serde_json::from_slice::<T>(text).map(drop)
+}
+
+/// The number of the record with this file name. Another file is no record.
+pub fn number_in(name: &str) -> Option<u64> {
+    name.strip_suffix(".json")?.parse().ok()
+}
 
 /// Every record of a kind. The service alone writes them, so the memory and the
 /// disk hold the same ones.
@@ -52,10 +76,7 @@ impl<T: Serialize + DeserializeOwned> Records<T> {
         let mut last = 0;
         let mut damaged = BTreeSet::new();
         for name in soldiers.names_in(folder)? {
-            let number = name
-                .strip_suffix(".json")
-                .and_then(|name| name.parse().ok());
-            let Some(number) = number else {
+            let Some(number) = number_in(&name) else {
                 continue;
             };
             last = last.max(number);

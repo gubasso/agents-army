@@ -14,7 +14,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
-use super::records::write_number;
+use super::records::{self, Check, write_number};
 use super::soldiers::Soldiers;
 use super::{Service, items};
 use crate::adapters::files;
@@ -24,15 +24,6 @@ use crate::protocol::{Exit, Failure, LostNumber};
 
 /// The pause between two looks for a lost number, while an item of the program waits.
 const BEFORE_A_LOOK: Duration = Duration::from_secs(60);
-
-/// The folders of the state with the records of the items and of the messages. A version
-/// that waits for its place in the history belongs to it.
-const PLACES: [&str; 4] = [
-    "questions",
-    "item-versions",
-    "messages",
-    super::messages::WITHOUT_A_NUMBER,
-];
 
 #[derive(Debug)]
 pub struct Numbers {
@@ -237,7 +228,7 @@ pub async fn look_again(look: impl AsyncFn() -> bool, need: &Notify, is_back: &N
 struct Found {
     letter: char,
     highest: u64,
-    /// The first place that nobody can read.
+    /// The first place that nobody can read, also for its damaged content.
     closed: Option<Closed>,
 }
 
@@ -257,27 +248,43 @@ impl Found {
 
     /// The numbers of the records count since the start of the service.
     fn look_at_the_files(&mut self, root: &Path) {
-        for folder in PLACES.into_iter().chain([items::FOLDER]) {
-            let is_of_items = folder == items::FOLDER;
-            let end = if is_of_items { "md" } else { "json" };
-            let folder_of_it = root.join(folder);
-            let Some(files) = self.open(&folder_of_it, files_in(&folder_of_it)) else {
-                continue;
-            };
-            let files = files.into_iter();
-            for file in files.filter(|file| file.extension().is_some_and(|one| one == end)) {
-                let name = file.file_stem().unwrap_or_default().to_string_lossy();
-                self.read(&name);
-                // A file that is gone now had its name in the list.
-                let text = self.open(&file, files::read(&file, u64::MAX)).flatten();
-                let text = text.unwrap_or_default();
-                let text = String::from_utf8_lossy(&text);
-                if is_of_items {
-                    self.read(&text);
-                } else {
-                    self.read(&without_escapes(&text));
-                }
+        // A version that waits for its place in the history belongs to it.
+        for (folder, is_right) in records::FOLDERS {
+            self.look_in(&root.join(folder), "json", |found, file, text| {
+                found.must_be_a_record(file, text, is_right);
+                found.read(&without_escapes(&String::from_utf8_lossy(text)));
+            });
+        }
+        self.look_in(&root.join(items::FOLDER), "md", |found, _, text| {
+            found.read(&String::from_utf8_lossy(text));
+        });
+    }
+
+    /// Read the name and the text of each file with this end.
+    fn look_in(&mut self, folder: &Path, end: &str, read: impl Fn(&mut Self, &Path, &[u8])) {
+        let files = self.open(folder, files_in(folder)).unwrap_or_default();
+        let files = files.into_iter();
+        for file in files.filter(|file| file.extension().is_some_and(|one| one == end)) {
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            self.read(&name);
+            // A file that is gone now had its name in the list.
+            if let Some(text) = self.open(&file, files::read(&file, u64::MAX)).flatten() {
+                read(self, &file, &text);
             }
+        }
+    }
+
+    /// A damaged record can have lost the text with a higher number. The cause quotes
+    /// nothing of it.
+    fn must_be_a_record(&mut self, file: &Path, text: &[u8], is_right: Check) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if records::number_in(&name).is_none() {
+            return;
+        }
+        if let Err(error) = is_right(text) {
+            let line = error.line().max(1);
+            let why = format!("line {line} makes it no valid record");
+            let _ = self.open(file, Err::<(), _>(io::Error::other(why)));
         }
     }
 

@@ -7,11 +7,11 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 
-use super::items::{self, NewVersion};
+use super::items;
 use super::messages::WITHOUT_A_NUMBER;
 use super::numbers::Numbers;
 use super::open::{REMEMBERED, Remembered};
-use super::records::counter;
+use super::records::{self, Check, counter};
 use super::soldiers::{FOLDER as SOLDIERS, failed};
 use super::{Service, failures, owners_by_hand, runs_by_hand, seen, tasks, waits};
 use crate::adapters::folders::{Folders, SCRATCH};
@@ -19,9 +19,7 @@ use crate::adapters::history::History as Versions;
 use crate::adapters::{files, state};
 use crate::config::{Configuration, Context, place};
 use crate::domain::id::number_in_the_record;
-use crate::domain::message::Message;
 use crate::domain::owner_by_hand::Owner;
-use crate::domain::question::Question;
 use crate::domain::soldier::Soldier;
 use crate::domain::task::history::History;
 use crate::domain::task::read::read;
@@ -76,10 +74,9 @@ pub async fn look_at_the_files(folders: &Folders) -> StateFiles {
     look.value::<runs_by_hand::Kept>(Path::new(runs_by_hand::FILE));
     look.value::<failures::Kept>(Path::new(failures::FILE));
     look.value::<Vec<Remembered>>(Path::new(REMEMBERED));
-    look.records::<Message>("messages");
-    look.records::<Question>("questions");
-    look.records::<NewVersion>("item-versions");
-    look.records::<Message>(WITHOUT_A_NUMBER);
+    for (folder, is_right) in records::FOLDERS {
+        look.records(folder, is_right);
+    }
     for folder in ["item-versions", WITHOUT_A_NUMBER] {
         look.counter(&counter(folder));
     }
@@ -107,9 +104,17 @@ impl Look<'_> {
 
     /// The value in a file, where one is there that can be read.
     fn value<T: DeserializeOwned>(&mut self, file: &Path) -> Option<T> {
+        self.value_by(file, |text| serde_json::from_slice(text))
+    }
+
+    fn value_by<T>(
+        &mut self,
+        file: &Path,
+        read: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    ) -> Option<T> {
         let file = self.root.join(file);
         match files::read(&file, u64::MAX) {
-            Ok(text) => match serde_json::from_slice(&text?) {
+            Ok(text) => match read(&text?) {
                 Ok(value) => return Some(value),
                 Err(error) => self.report(&file, Some(error.line().max(1))),
             },
@@ -140,11 +145,10 @@ impl Look<'_> {
         })
     }
 
-    fn records<T: DeserializeOwned>(&mut self, folder: &str) {
+    fn records(&mut self, folder: &str, is_right: Check) {
         for name in self.names(Path::new(folder)) {
-            let number = name.strip_suffix(".json").map(str::parse::<u64>);
-            if matches!(number, Some(Ok(_))) {
-                let _ = self.value::<T>(&Path::new(folder).join(name));
+            if records::number_in(&name).is_some() {
+                let _ = self.value_by(&Path::new(folder).join(name), is_right);
             }
         }
     }

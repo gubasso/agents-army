@@ -31,6 +31,37 @@ fn ask_openly(agent: &Agent, question: &str) -> String {
     id_of(&agent.run(&words).ok())
 }
 
+/// A new question gets no id. The command and `doctor service` name the record of the
+/// letter and the place that nobody can read, and the record stays as it is.
+#[track_caller]
+fn no_id_comes(world: &World, agent: &Agent, closed: &Path, highest: u64) {
+    let counter = world.state_dir().join("questions/last-number");
+    let before = std::fs::read(&counter).ok();
+    let places = [&*counter, closed].map(|file| file.display().to_string());
+    let count = world.pending().len();
+    let words = [&["ask", "Which tree?", "--open"][..], &CONTEXT].concat();
+    let refused = agent.run(&words).ends_with(1);
+    let _ = refused.error_says(&places[0]).error_says(&places[1]);
+    assert_eq!(world.pending().len(), count);
+    assert_eq!(std::fs::read(&counter).ok(), before);
+    let check = lost_question(world).unwrap();
+    assert_eq!(check["result"], "failed");
+    let [text, next] = ["text", "next"].map(|part| check[part].as_str().unwrap());
+    assert!(places.iter().all(|place| text.contains(place)), "{text}");
+    assert!(text.contains("can be higher"), "{text}");
+    assert!(next.contains(&places[0]), "{next}");
+    assert!(next.contains(&format!("is {highest}.")), "{next}");
+}
+
+/// The check of `doctor service` on the last number of the questions, where it is lost.
+#[track_caller]
+fn lost_question(world: &World) -> Option<Value> {
+    let shown = world.user(&["doctor", "service", "--json"]).json();
+    let checks = shown["checks"].as_array().unwrap().clone();
+    let own = |one: &Value| one["text"].as_str().unwrap().contains("the letter `d`");
+    checks.into_iter().find(own)
+}
+
 /// Wait until the history of the items has this many versions, and give each one
 /// from the first on: its author, the e-mail address, its committer, its signature,
 /// its encoding, and its title.
@@ -220,22 +251,34 @@ fn a_damaged_question_stops_only_itself() {
     let record = folder.join(format!("{}.json", &first[1..]));
     let counter = folder.join("last-number");
     std::fs::write(&record, "{ half").unwrap();
-    std::fs::write(&counter, "x").unwrap();
     world.start_service();
     let all = world.pending();
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0]["id"], *second);
+    // The record of the letter works, so new ids come.
     let third = ask_openly(&one, "Which stone?");
-    assert!(third != first && third != second, "{third}");
+    assert_eq!(third, "d3");
     let _ = world.user(&["answer", &second, "an oak"]).ok();
     let _ = world.user(&["answer", &first, "a heron"]).refused();
+    // With the last number lost too, the text that is gone can name a higher one.
+    world.service.stop();
+    std::fs::write(&counter, "x").unwrap();
+    world.start_service();
+    no_id_comes(&world, &one, &record, 3);
+    // Each other letter works on.
+    let _ = world.user(&["answer", &third, "a flint"]).ok();
     assert_eq!(std::fs::read_to_string(&record).unwrap(), "{ half");
+    // A new id comes with no restart, after a person moved the damaged file.
+    std::fs::rename(&record, world.path("~/half.json")).unwrap();
+    let fourth = ask_openly(&one, "Which cloud?");
+    assert_eq!(fourth, "d4");
+    assert_eq!(lost_question(&world), None);
     // The damaged number keeps its text under another name, and the log names both.
     let aside = folder.join("last-number.damaged-1");
     assert_eq!(std::fs::read_to_string(&aside).unwrap(), "x");
     assert_eq!(
         std::fs::read_to_string(&counter).unwrap(),
-        format!("{}\n", &third[1..])
+        format!("{}\n", &fourth[1..])
     );
     let log = std::fs::read_to_string(world.state_dir().join("log/service.log")).unwrap();
     let names =
@@ -294,20 +337,30 @@ fn a_lost_number_is_above_each_id_that_something_names() {
     });
     assert_eq!(ask(), "d3");
     // A version that waits for its place in the history, with an escape before the id.
-    lose_the_last_question(&world, |state| {
-        std::fs::write(state.join("item-versions/77.json"), r#"{"what":"a\nd20"}"#).unwrap();
+    // The first text is right JSON, but no version.
+    let version = world.state_dir().join("item-versions/77.json");
+    lose_the_last_question(&world, |_| {
+        std::fs::write(&version, r#"{"what":"a\nd20"}"#).unwrap();
     });
+    no_id_comes(&world, &one, &version, 20);
+    let whole =
+        r#"{"id":"d9","content":null,"by":"one","at":"2026-12-29T10:00:00Z","what":"a\nd20"}"#;
+    std::fs::write(&version, whole).unwrap();
     assert_eq!(ask(), "d21");
     lose_the_last_question(&world, |state| {
         std::fs::write(state.join("items/d30.md"), "").unwrap();
     });
     assert_eq!(ask(), "d31");
-    // The name of a record counts, and the damaged one stays under another name.
+    // The name of a damaged record counts for the highest number.
+    let record = world.state_dir().join("questions/40.json");
     lose_the_last_question(&world, |state| {
-        std::fs::write(state.join("questions/40.json"), "{ half").unwrap();
+        std::fs::write(&record, "{ half").unwrap();
         std::fs::write(state.join("questions/last-number"), "-1").unwrap();
         std::fs::write(state.join("questions/last-number.damaged-1"), "x").unwrap();
     });
+    no_id_comes(&world, &one, &record, 40);
+    // A person repairs it. Then the damaged last number gets a free name.
+    std::fs::copy(record.with_file_name("31.json"), &record).unwrap();
     assert_eq!(ask(), "d41");
     let aside = |number: u8| {
         let file = world.state_dir().join("questions");
@@ -339,30 +392,13 @@ fn with_a_closed_place_no_question_gets_an_id() {
         std::fs::create_dir(&closed).unwrap();
         std::fs::write(&counter, "x").unwrap();
     });
-    let words = [&["ask", "Which tree?", "--open"][..], &CONTEXT].concat();
-    let refused = one.run(&words).ends_with(1);
-    let _ = refused
-        .error_says(&counter.display().to_string())
-        .error_says(&closed.display().to_string());
-    assert_eq!(world.pending().len(), 1);
-    assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
-    let failed = || {
-        let shown = world.user(&["doctor", "service", "--json"]).json();
-        let checks = shown["checks"].as_array().unwrap().clone();
-        let own = |one: &Value| one["text"].as_str().unwrap().contains("the letter `d`");
-        checks.into_iter().find(own)
-    };
-    let check = failed().unwrap();
-    assert_eq!(check["result"], "failed");
-    let next = check["next"].as_str().unwrap();
-    assert!(next.contains(&counter.display().to_string()), "{next}");
-    assert!(next.contains("is 7."), "{next}");
+    no_id_comes(&world, &one, &closed, 7);
     // Each item that exists, and each other letter, works on.
     let _ = world.user(&["answer", &first, "a heron"]).ok();
     let _ = world.user(&["message", "one", "info: it works"]).ok();
     // The user can write the number.
     std::fs::write(&counter, "9\n").unwrap();
-    assert_eq!(failed(), None);
+    assert_eq!(lost_question(&world), None);
     assert_eq!(ask_openly(&one, "Which tree?"), "d10");
 }
 

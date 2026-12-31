@@ -422,9 +422,9 @@ fn no_damaged_file_stops_the_service() {
     let mut records = soldiers.map(|one| one.unwrap().path().join("soldier.json"));
     let is_of_wren = |file: &PathBuf| fs::read_to_string(file).unwrap().contains("\"wren\"");
     let of_wren = records.find(is_of_wren).unwrap();
+    let question = state.join("questions/1.json");
     let texts = [
         state.join("journal/changes.json"),
-        state.join("questions/1.json"),
         state.join("item-versions/last-number"),
     ];
     let of_an_id =
@@ -433,7 +433,7 @@ fn no_damaged_file_stops_the_service() {
     for file in &of_an_id {
         fs::write(file, "[{").unwrap();
     }
-    for file in &texts {
+    for file in texts.iter().chain([&question]) {
         fs::write(file, "[{").unwrap();
     }
     // Nobody can read a folder as a file.
@@ -452,10 +452,14 @@ fn no_damaged_file_stops_the_service() {
     let has = |name: &str| world.soldier_names().iter().any(|one| one == name);
     assert!(has("robin") && !has("wren"));
     let shown = world.user(&["doctor", "service"]).ends_with(1);
-    for file in texts.iter().chain(&folders) {
+    for file in texts.iter().chain([&question]).chain(&folders) {
         let _ = shown.clone().says(&file.display().to_string());
     }
     let _ = world.user(&["answer", &first, "1"]).ends_with(1);
+    // Each last number is lost, and the damaged question can name a higher one.
+    let _ = world.user(&["answer", &second, "1"]).ends_with(1);
+    assert_eq!(fs::read_to_string(&question).unwrap(), "[{");
+    fs::rename(&question, world.path("~/question.json")).unwrap();
     let _ = world.user(&["answer", &second, "1"]).ok();
     let _ = world.open("lark", "worker", &shop.dir);
     let third = robin.ask("Which size?");
@@ -467,8 +471,10 @@ fn no_damaged_file_stops_the_service() {
         assert_eq!(fs::read_to_string(file).unwrap(), "[{");
     }
     for file in &of_an_id {
+        // The look for each letter runs beside the start.
         let aside = file.with_extension("damaged-1");
-        assert_eq!(fs::read_to_string(aside).unwrap(), "[{");
+        let text = support::wait_for("a free name", || fs::read_to_string(&aside).ok());
+        assert_eq!(text, "[{");
     }
     assert!(folders.iter().all(|file| file.is_dir()));
     drop(wren);
