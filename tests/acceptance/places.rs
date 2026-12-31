@@ -1322,7 +1322,24 @@ fn an_event_waits_for_a_slow_terminal() {
 
 // VERIFIES places:profile-adds-a-terminal
 #[test]
+#[ignore = "A file adds a terminal or a desktop: needs `agents-army task start`, `agents-army resume`, `agents-army restart`, `agents-army adopt`, `agents-army promote`, `agents-army handoff`, `agents-army refresh`, and `agents-army doctor places`"]
 fn profile_adds_a_terminal() {
+    a_profile_of_the_user_opens_each_tab();
+    a_late_tab_of_a_task_starts_no_agent();
+    a_late_tab_of_a_known_soldier_starts_no_agent();
+    a_session_with_no_place_is_named();
+}
+
+// VERIFIES places:profile-adds-a-terminal
+#[test]
+fn a_profile_of_the_user_gives_the_tabs() {
+    a_profile_of_the_user_opens_each_tab();
+}
+
+/// The configuration names a terminal and a desktop that the user added or
+/// replaced.
+#[track_caller]
+fn a_profile_of_the_user_opens_each_tab() {
     // `lark` comes first in the alphabet, so only the configuration picks `robin`.
     // The second pair replaces the two profiles that the program ships.
     for (terminal, desktop) in [("robin", "swift"), ("kitty", "dwm")] {
@@ -1373,6 +1390,99 @@ fn profile_adds_a_terminal() {
         let line = format!("{desktop} place");
         assert!(log.lines().any(|known| known == line), "{log}");
     }
+}
+
+/// The terminal shows each new tab too late, after a resume, a restart, an
+/// adoption, a promotion, and a refresh.
+#[track_caller]
+fn a_late_tab_of_a_known_soldier_starts_no_agent() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let names = ["to-resume", "to-restart", "to-promote", "to-refresh"];
+    let [resumed, _, _, refreshed] =
+        names.map(|name| worker_of(&world, &captain, name, &shop.dir, &[]));
+    resumed.end();
+    world.wait_for_soldier("to-resume", "state", "ended");
+    let own = world.in_lark(&shop.dir, &["claude"]);
+    let own = world.agent_on(own.main());
+    let _ = own.wait_until_idle();
+    own.start_turn("Hello.");
+    own.end_turn();
+    let own = world.unknown_soldier(&shop.dir);
+    refreshed.start_turn("Go on in a fresh context.");
+    let _ = ready(&refreshed, "refresh");
+    let _ = refreshed.run(&["refresh"]).ok();
+
+    let lines = format!("cat > ~/request-$$\n{}", slow("lark-open"));
+    world.before_the_action("lark-open", &lines);
+    let runs = [
+        &["resume", "to-resume"][..],
+        &["restart", "to-restart"],
+        &["promote", "to-promote", "lieutenant"],
+        &["adopt", &own, "worker", "--name", "to-adopt"],
+    ]
+    .map(|words| world.command(words).start());
+    refreshed.end_turn();
+    for run in runs {
+        let output = run.wait().ends_with(1);
+        let _ = output.error_says("late").error_says("agents-army");
+    }
+    let item = wait_up_to(Duration::from_secs(90), "item of the refresh", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["soldier"] == "to-refresh" && item["kind"] == "stuck")
+    });
+    assert_eq!(item["box"], "inbox", "{item}");
+    slow_commands_ended(&world);
+    world.mend_the_action("lark-open");
+
+    // The tabs come now, and none of them starts an agent.
+    let known = world.agents().len();
+    let open = "for one in ~/request-*; do lark open < $one > /dev/null || exit 1; done";
+    let terminal = world.in_terminal(&["bash", "-c", open]);
+    assert_eq!(terminal.wait_for_the_end(), 0, "no late tab");
+    never_within(A_MOMENT, "an agent in a late tab", || {
+        (world.agents().len() != known).then_some(())
+    });
+    assert!(captain.runs());
+    for name in names {
+        let _ = world.user(&["resume", name]).ok();
+        assert!(world.agent(name).runs());
+    }
+}
+
+/// The desktop does not show the window of a session.
+#[track_caller]
+fn a_session_with_no_place_is_named() {
+    let world = World::new();
+    world.script_the_actions();
+    let shop = world.project("shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    // Each check that names something to know or to repair.
+    let about = || {
+        let checks = world.user(&["doctor", "places", "--json"]).json();
+        let mut checks = checks["checks"].as_array().unwrap().clone();
+        checks.retain(|check| check["result"] != "ok");
+        checks
+    };
+    let before = about();
+    let session = world.terminal.tab_of("captain-shop").session;
+    // A failure of the action gives a check too, which is another one.
+    world.before_the_action("lark-list", "exit 3\n");
+    let failure = about();
+    let hides = r#"lark list | sed 's/"desktop_window": *"[^"]*"/"desktop_window":null/g'; exit"#;
+    world.before_the_action("lark-list", &format!("{hides}\n"));
+    let after = about();
+    let names_it = |check: &serde_json::Value| {
+        let text = check["text"].as_str().unwrap();
+        text.contains("captain-shop") || text.contains(&session)
+    };
+    let mut new = after.iter().filter(|check| !before.contains(check));
+    assert!(
+        new.any(|check| names_it(check) && !failure.contains(check)),
+        "{after:?}"
+    );
 }
 
 // VERIFIES places:profile-adds-a-terminal
@@ -1506,6 +1616,12 @@ fn a_tab_that_comes_too_late_starts_no_agent() {
 #[test]
 #[ignore = "A file adds a terminal or a desktop: needs `agents-army task start`"]
 fn a_tab_that_comes_too_late() {
+    a_late_tab_of_a_task_starts_no_agent();
+}
+
+/// The start of a task gets no answer from the terminal in time.
+#[track_caller]
+fn a_late_tab_of_a_task_starts_no_agent() {
     let world = World::new();
     world.script_the_actions();
     let shop = world.project("shop");

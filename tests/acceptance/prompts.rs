@@ -4,8 +4,10 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::fs;
 use std::ops::Deref;
+use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, Instant};
 
+use rustix::process::{Resource, getrlimit, getuid, setrlimit};
 use serde_json::Value;
 
 use crate::dashboard::{end, focus_the_output, last_line_names, open_behind_a_summary};
@@ -252,29 +254,39 @@ fn run_in_the_dashboard(world: &World, slug: &str) -> Pty {
 #[test]
 #[ignore = "A secret stays hidden: needs `agents-army script` and `agents-army run`"]
 fn secret_stays_hidden() {
+    this_host_keeps_core_dumps();
     let (world, worker) = python_world();
     world.install_command("gh");
-    send(
-        &worker,
-        "log-in",
-        &[
-            "secret: { save: token, text: \"A new forge token.\" }",
-            "{ run: [gh, auth, login, --with-token], input: token }",
-            "run: [tell, done]",
-        ],
-    );
-    send_python(
-        &worker,
-        "python",
-        "run, script, secret",
-        &[
-            "token = secret(\"A new forge token.\")",
-            "run([\"gh\", \"auth\", \"login\", \"--with-token\"], input=token)",
-            "run([\"tell\", \"done\"])",
-        ],
-    );
-    for slug in ["log-in", "python"] {
-        no_place_holds_the_token(&world, &worker, slug);
+    // The command that gets the secret works one time, and fails one time.
+    for (slug, python, code) in [
+        ("log-in", false, 0),
+        ("python", true, 0),
+        ("log-in-fails", false, 1),
+        ("python-fails", true, 1),
+    ] {
+        if python {
+            send_python(
+                &worker,
+                slug,
+                "run, script, secret",
+                &[
+                    "token = secret(\"A new forge token.\")",
+                    "run([\"gh\", \"auth\", \"login\", \"--with-token\"], input=token)",
+                    "run([\"tell\", \"done\"])",
+                ],
+            );
+        } else {
+            send(
+                &worker,
+                slug,
+                &[
+                    "secret: { save: token, text: \"A new forge token.\" }",
+                    "{ run: [gh, auth, login, --with-token], input: token }",
+                    "run: [tell, done]",
+                ],
+            );
+        }
+        no_place_holds_the_token(&world, &worker, slug, python, code);
     }
     assert_eq!(told(&world), ["done", "done"]);
 
@@ -299,9 +311,74 @@ fn secret_stays_hidden() {
     assert_eq!(terminal.wait_for_the_end(), 0);
 }
 
-/// Run a script that gives a token to `gh`, and search every place.
+/// From now on, each process that the test starts can leave a core dump, as far
+/// as it does not change that itself. No process crashes here.
 #[track_caller]
-fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str) {
+fn this_host_keeps_core_dumps() {
+    let mut limit = getrlimit(Resource::Core);
+    assert_ne!(limit.maximum, Some(0), "this host allows no core dump");
+    limit.current = limit.maximum;
+    setrlimit(Resource::Core, limit).unwrap();
+}
+
+/// Whether a crash of this process can leave a core dump. The kernel writes none
+/// with a limit of 0, and none of a process that is not dumpable, whose files in
+/// `/proc` then belong to another user.
+#[track_caller]
+fn can_leave_a_core_dump(pid: i32) -> bool {
+    let file = format!("/proc/{pid}/limits");
+    let limits = fs::read_to_string(&file).unwrap_or_else(|error| panic!("{file}: {error}"));
+    let mut lines = limits.lines();
+    let limit = lines.find_map(|line| line.strip_prefix("Max core file size"));
+    let soft = limit.unwrap().split_whitespace().next().unwrap();
+    let is_dumpable = fs::metadata(&file).unwrap().uid() == getuid().as_raw();
+    soft != "0" && is_dumpable
+}
+
+/// Neither the program nor a script in Python leaves the secret in a core dump.
+/// The host decides about the command that gets it.
+#[track_caller]
+fn no_core_dump_holds_the_token(world: &World, terminal: &Pty, slug: &str, python: bool, gh: i32) {
+    let service = world.service.pid().unwrap();
+    let viewers = family(terminal.pid).into_iter();
+    let mut holders: Vec<_> = viewers
+        .filter(|one| {
+            one.argv
+                .ends_with(&["run", slug, "--yes"].map(str::to_owned))
+        })
+        .filter(|one| {
+            one.argv
+                .iter()
+                .rev()
+                .nth(3)
+                .is_some_and(|word| word.ends_with("agents-army"))
+        })
+        .map(|one| (one.pid, "agents-army run"))
+        .collect();
+    assert!(!holders.is_empty(), "no `agents-army run {slug}`");
+    holders.push((service, "the service"));
+    if python {
+        let is_python = |word: &String| {
+            let name = word.rsplit('/').next().unwrap();
+            name.starts_with("python")
+        };
+        let before = holders.len();
+        let scripts = family(service).into_iter();
+        let scripts = scripts.filter(|one| one.pid != service && one.pid != gh);
+        let scripts = scripts.filter(|one| one.argv.first().is_some_and(is_python));
+        holders.extend(scripts.map(|one| (one.pid, "the script")));
+        assert!(holders.len() > before, "no process of the script `{slug}`");
+    }
+    for (pid, what) in holders {
+        assert!(!can_leave_a_core_dump(pid), "{what} of `{slug}`");
+    }
+    assert!(can_leave_a_core_dump(gh), "`gh` of `{slug}`");
+}
+
+/// Run a script that gives a token to `gh`, which ends with this code, and search
+/// every place.
+#[track_caller]
+fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str, python: bool, code: i32) {
     let terminal = run(world, slug);
     terminal.asks("A new forge token.");
     // The field hides the keys from now on.
@@ -344,8 +421,9 @@ fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str) {
         );
     }
     assert_eq!(gh.read_stdin(), TOKEN);
-    gh.end(0);
-    assert_eq!(terminal.wait_for_the_end(), 0);
+    no_core_dump_holds_the_token(world, &terminal, slug, python, gh.pid());
+    gh.end(code);
+    assert_eq!(terminal.wait_for_the_end() == 0, code == 0);
 
     assert!(!terminal.raw().contains(TOKEN));
     let script = record(world, slug);
@@ -365,11 +443,12 @@ fn no_place_holds_the_token(world: &World, worker: &Agent, slug: &str) {
     let message = worker.wait_for_message(slug);
     assert!(!message.contains(TOKEN), "{message}");
     // The state holds the log of the service.
-    let state = world.state_dir().display().to_string();
-    for folder in [state.as_str(), "~/.local/share/agents-army"] {
-        for (path, (_, content)) in world.snapshot(folder) {
-            assert!(!holds(&content, TOKEN), "{}", path.display());
-        }
+    let mut files = world.snapshot(&world.state_dir().display().to_string());
+    // The data can hold nothing yet.
+    let data = world.snapshot_if_any("~/.local/share/agents-army");
+    files.extend(data.unwrap_or_default());
+    for (path, (_, content)) in files {
+        assert!(!holds(&content, TOKEN), "{}", path.display());
     }
 }
 

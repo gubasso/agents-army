@@ -1,15 +1,20 @@
 //! The rules of `docs/specs/SPEC-skills.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::agents::QUESTION;
-use crate::program::{ON_A_PROFILE, ON_A_SETTING, as_one_line};
-use crate::support::{AgentProfile, World};
+use crate::program::{ON_A_PROFILE, ON_A_SETTING, as_one_line, raise_the_form};
+use crate::setup::{LANDED, RECORD, skill_file};
+use crate::support::{AgentProfile, World, never_within, wait_for};
 
-const SKILLS: [&str; 6] = [
+pub const SKILLS: [&str; 6] = [
     "agents-army-setup",
     "agents-army-tasks",
     "agents-army-scripts",
@@ -18,7 +23,7 @@ const SKILLS: [&str; 6] = [
     "agents-army-rules",
 ];
 /// The document in the folder of the skill `agents-army-setup`.
-const CANDIDATES: &str = "watched-files.md";
+pub const CANDIDATES: &str = "watched-files.md";
 /// The commands that always have a second word, and the second words of
 /// `message` that are commands and no soldier.
 const GROUPS: [&str; 12] = [
@@ -27,7 +32,7 @@ const GROUPS: [&str; 12] = [
 ];
 const OF_MESSAGE: [&str; 2] = ["list", "show"];
 /// The commands of the contracts that have an option.
-const COMMANDS: [&str; 59] = [
+const COMMANDS: [&str; 60] = [
     "adopt",
     "agent list",
     "agent test",
@@ -86,13 +91,16 @@ const COMMANDS: [&str; 59] = [
     "task start",
     "task validate",
     "track add",
+    "uninstall",
     "whoami",
 ];
 /// The first part of each path below the folders of the program.
-const FILES: [&str; 13] = [
+const FILES: [&str; 16] = [
     "agents",
     "config.toml",
+    "created-files",
     "desktops",
+    "form",
     "home",
     "items",
     "log",
@@ -102,6 +110,7 @@ const FILES: [&str; 13] = [
     "scripts",
     "soldiers",
     "terminals",
+    "uninstall.sh",
     "user.sock",
 ];
 
@@ -233,9 +242,9 @@ fn skill_lands_where_the_agent_looks() {
     // The user changed one guide, and the others are not there.
     let tasks = &files["agents-army-tasks"];
     let own = world.read(tasks.to_str().unwrap()) + "\nLook for the heron.\n";
-    std::fs::write(tasks, &own).unwrap();
+    fs::write(tasks, &own).unwrap();
     for path in files.values().filter(|path| *path != tasks) {
-        std::fs::remove_file(path).unwrap();
+        fs::remove_file(path).unwrap();
     }
     let output = world
         .user(&["skill", "land", "--agent", "robin"])
@@ -248,10 +257,254 @@ fn skill_lands_where_the_agent_looks() {
     // Without `--agent`, it is the agent of the configuration.
     let _ = world.user(&["skill", "land"]).ok();
     let _ = landed(&world, "~/.claude/skills");
-    std::fs::remove_dir_all(world.path(folder)).unwrap();
+    fs::remove_dir_all(world.path(folder)).unwrap();
     world.configure("[agents]\ndefault = \"robin\"\n");
     let _ = world.user(&["skill", "land"]).ok();
     assert_eq!(landed(&world, folder), files);
+}
+
+/// The checksum of a file, as the record of the created files holds it.
+#[track_caller]
+fn checksum(world: &World, path: &str) -> String {
+    let path = world.path(path);
+    let output = Command::new("sha256sum").arg(&path).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let sum = text.split(' ').next().unwrap();
+    assert_eq!(sum.len(), 64, "the checksum of {path:?}: {text}");
+    sum.to_owned()
+}
+
+/// The record holds this text of the file as the one that the program wrote.
+#[track_caller]
+fn record(world: &World, path: &str) {
+    let file = world.path(path).display().to_string();
+    let mut text = without(&world.read(RECORD), &file);
+    text.extend([checksum(world, path).as_str(), "  ", &file, "\n"]);
+    world.write(RECORD, &text);
+}
+
+/// The record without the line of a file.
+fn without(record: &str, file: &str) -> String {
+    let lines = record.lines().filter(|line| !line.ends_with(file));
+    lines.flat_map(|line| [line, "\n"]).collect()
+}
+
+/// The record names this file with the checksum that it has now.
+#[track_caller]
+fn is_recorded(world: &World, path: &str) -> bool {
+    let line = format!("{}  {}", checksum(world, path), world.path(path).display());
+    world.read(RECORD).lines().any(|one| one == line)
+}
+
+/// An earlier version wrote this file: it has another text, and the record knows
+/// it.
+#[track_caller]
+fn older(world: &World, path: &str) -> String {
+    let text = world.read(path) + "\nThe old way.\n";
+    world.write(path, &text);
+    record(world, path);
+    text
+}
+
+const ONE_SECOND: Duration = Duration::from_secs(1);
+
+#[track_caller]
+fn restart(world: &World) {
+    world.service.stop();
+    world.start_service();
+}
+
+// VERIFIES skills:service-renews-each-unedited-skill
+#[test]
+#[ignore = "A new version brings its skills along: needs `agents-army skill` and the record of the created files"]
+fn service_renews_each_unedited_skill() {
+    let world = World::new();
+    let _ = world.user(&["skill", "land"]).ok();
+    let [setup, tasks, scripts, handoff, recovery, rules] = SKILLS.map(skill_file);
+    let candidates = format!("{LANDED}/{}/{CANDIDATES}", SKILLS[0]);
+    let mut texts = BTreeMap::new();
+    for file in SKILLS.map(skill_file).iter().chain([&candidates]) {
+        assert!(is_recorded(&world, file), "{file}");
+        texts.insert(file.clone(), world.read(file));
+    }
+
+    // The user edited one skill, and removed another one.
+    let _ = older(&world, &tasks);
+    let own = world.read(&tasks) + "Look for the heron.\n";
+    world.write(&tasks, &own);
+    fs::remove_dir_all(world.path(&recovery).parent().unwrap()).unwrap();
+    // Nobody changed these two. The record is wrong on the second one.
+    let _ = older(&world, &scripts);
+    let text = world
+        .read(RECORD)
+        .replace(&checksum(&world, &rules), &"0".repeat(64));
+    world.write(RECORD, &text);
+    // The new version has one file more.
+    let file = world.path(&candidates);
+    fs::remove_file(&file).unwrap();
+    world.write(
+        RECORD,
+        &without(&world.read(RECORD), &file.display().to_string()),
+    );
+    // The folder of one skill is a link to a folder of the user.
+    let link = world.path(&handoff).parent().unwrap().to_owned();
+    let kept = world.path("~/guides");
+    let kept_text = older(&world, &handoff);
+    fs::rename(&link, &kept).unwrap();
+    symlink(&kept, &link).unwrap();
+    let _ = older(&world, &setup);
+
+    restart(&world);
+    wait_for("the text of the new version", || {
+        let files = [&setup, &scripts, &candidates];
+        let is_new = |file: &&String| {
+            fs::read_to_string(world.path(file)).is_ok_and(|text| text == texts[*file])
+        };
+        (files.iter().all(is_new) && files.iter().all(|file| is_recorded(&world, file)))
+            .then_some(())
+    });
+    wait_for("the corrected record", || {
+        is_recorded(&world, &rules).then_some(())
+    });
+    never_within(ONE_SECOND, "a change of a file of the user", || {
+        let changed = world.read(&tasks) != own
+            || world.path(&recovery).exists()
+            || !link.is_symlink()
+            || fs::read_to_string(kept.join("SKILL.md")).unwrap() != kept_text;
+        changed.then_some(())
+    });
+    assert_eq!(world.read(&rules), texts[&rules]);
+    assert_eq!(world.pending(), Vec::<Value>::new());
+
+    // A file with the right text and no line in the record gets its line.
+    world.write(
+        RECORD,
+        &without(&world.read(RECORD), &file.display().to_string()),
+    );
+    restart(&world);
+    wait_for("the line of the record", || {
+        is_recorded(&world, &candidates).then_some(())
+    });
+
+    // A state of a newer version, and a damaged record, stop each change.
+    let old = older(&world, &scripts);
+    let stays = |cause: &str| {
+        never_within(ONE_SECOND, cause, || {
+            (world.read(&scripts) != old).then_some(())
+        });
+    };
+    let form = world.read(crate::program::FORM);
+    world.service.stop();
+    let _ = raise_the_form(&world);
+    world.start_service();
+    stays("a change with a newer state");
+    world.service.stop();
+    world.write(crate::program::FORM, &form);
+    let sound = world.read(RECORD);
+    world.write(RECORD, "heron\n");
+    world.start_service();
+    stays("a change with a damaged record");
+    world.service.stop();
+    world.write(RECORD, &sound);
+    world.start_service();
+    wait_for("the text of the new version", || {
+        (world.read(&scripts) == texts[&scripts]).then_some(())
+    });
+    drop(world);
+    what_is_not_the_own_text_stays();
+    a_closed_folder_gives_one_item();
+}
+
+/// The service changes no file here but the one of an older skill, and no line of
+/// the record but its line.
+#[track_caller]
+fn what_is_not_the_own_text_stays() {
+    let world = World::new();
+    let _ = world.user(&["skill", "land"]).ok();
+    let [setup, tasks, scripts, handoff, _, _] = SKILLS.map(skill_file);
+    // The user edited the older text of one skill.
+    let _ = older(&world, &tasks);
+    let own = world.read(&tasks) + "Look for the heron.\n";
+    world.write(&tasks, &own);
+    // A link stands in place of the older file of another one.
+    let _ = older(&world, &handoff);
+    let (link, target) = (world.path(&handoff), world.path("~/guide.md"));
+    fs::rename(&link, &target).unwrap();
+    symlink(&target, &link).unwrap();
+    // An earlier version had one skill more.
+    let gone = format!("{LANDED}/agents-army-heron/SKILL.md");
+    world.write(&gone, "Look for the heron.\n");
+    record(&world, &gone);
+    // The record has no line of these two. The user wrote both.
+    let beside = format!("{LANDED}/{}/notes.md", SKILLS[2]);
+    let candidates = format!("{LANDED}/{}/{CANDIDATES}", SKILLS[0]);
+    for path in [&beside, &candidates] {
+        world.write(path, "My own list.\n");
+        let path = world.path(path).display().to_string();
+        world.write(RECORD, &without(&world.read(RECORD), &path));
+    }
+    let look = || {
+        let files = [&tasks, &handoff, &gone, &beside, &candidates];
+        files.map(|path| {
+            let file = world.path(path).display().to_string();
+            let record = world.read(RECORD);
+            let entry = record.lines().find(|one| one.ends_with(&file));
+            (
+                path.clone(),
+                fs::read_to_string(&file).ok(),
+                entry.map(str::to_owned),
+            )
+        })
+    };
+    let before = look();
+    assert_eq!(
+        before.each_ref().map(|(_, _, entry)| entry.is_some()),
+        [true, true, true, false, false]
+    );
+
+    let old = older(&world, &setup);
+    let last = older(&world, &scripts);
+    restart(&world);
+    wait_for("the text of the new version", || {
+        (world.read(&setup) != old && world.read(&scripts) != last).then_some(())
+    });
+    never_within(ONE_SECOND, "a change of another file", || {
+        let now = look();
+        (now != before || !link.is_symlink()).then_some(now)
+    });
+}
+
+/// Nobody can write into the folders of two older skills.
+#[track_caller]
+fn a_closed_folder_gives_one_item() {
+    let world = World::new();
+    let _ = world.user(&["skill", "land"]).ok();
+    let files = [skill_file(SKILLS[2]), skill_file(SKILLS[3])];
+    let old = files.each_ref().map(|file| older(&world, file));
+    let set_mode = |mode: u32| {
+        for file in &files {
+            let folder = world.path(file).parent().unwrap().to_owned();
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        fs::set_permissions(world.path(LANDED), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o555);
+    restart(&world);
+    let item = world.wait_for_item("stuck", None);
+    assert!(item["title"].as_str().unwrap().starts_with("failure: "));
+    let named = world.path(LANDED).display().to_string();
+    assert!(
+        item.to_string()
+            .replace("~/", &format!("{}/", world.path("~").display()))
+            .contains(&named),
+        "no `{named}` in {item}"
+    );
+    never_within(ONE_SECOND, "another item or a change", || {
+        let texts = files.each_ref().map(|file| world.read(file));
+        (world.pending().len() != 1 || texts != old).then_some(())
+    });
+    let _ = world.user(&["list"]).ok();
+    set_mode(0o755);
 }
 
 /// Each part of a skill, by words of which its text holds one.
@@ -490,7 +743,7 @@ fn has_known_files(code: &str, place: &str) {
 
 // VERIFIES skills:skill-commands-exist
 #[test]
-#[ignore = "A skill names only commands that exist: needs each command of the contracts and `agents-army skill`"]
+#[ignore = "A skill names only commands that exist: needs the other commands of the contracts and `agents-army skill`"]
 fn skill_commands_exist() {
     let world = World::new();
     // The help tells a command that does not exist.

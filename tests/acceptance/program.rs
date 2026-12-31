@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::agents::QUESTION;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, Wait,
-    World, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, Snapshot, UserCommand,
+    WIDE, Wait, World, never_within, wait_for,
 };
 use crate::{dashboard, service, soldiers, times};
 
@@ -20,7 +20,7 @@ const A_MOMENT: Duration = Duration::from_millis(500);
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
 /// Every command of the contracts.
-const COMMANDS: [&str; 78] = [
+const COMMANDS: [&str; 79] = [
     "adopt",
     "agent list",
     "agent settings",
@@ -98,6 +98,7 @@ const COMMANDS: [&str; 78] = [
     "track add",
     "track edit",
     "track remove",
+    "uninstall",
     "whoami",
 ];
 
@@ -865,7 +866,7 @@ fn lists_the_codes(output: &Output, codes: &[&str]) {
 
 // VERIFIES program:help-is-at-every-level
 #[test]
-#[ignore = "Help is at every level: needs each command of the contracts and `agents-army help`"]
+#[ignore = "Help is at every level: needs the other commands of the contracts and `agents-army help`"]
 fn help_is_at_every_level() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1324,7 +1325,7 @@ fn codex_gets_only_hooks_and_its_title(world: &World, agent: &str) {
 
 // VERIFIES program:agent-stays-as-configured
 #[test]
-#[ignore = "An agent stays as the user configured it: needs `agents-army retire` and `agents-army resume`"]
+#[ignore = "An agent stays as the user configured it: needs `agents-army retire`, `agents-army resume`, and the failure of an opening whose agent ends at once"]
 fn agent_stays_as_configured() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1722,7 +1723,7 @@ fn the_user_works_on_with_no_service() {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
-#[ignore = "A failure that nobody sees reaches the dashboard: needs `agents-army handoff`, `agents-army refresh`, and the dashboard"]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs `agents-army handoff`, `agents-army refresh`, the dashboard, and the failure of an opening whose agent ends at once"]
 fn failure_without_a_screen_is_seen() {
     works_on_with_no_service();
     let world = World::new();
@@ -2662,4 +2663,128 @@ fn no_data_leaves_the_host() {
     assert!(counters[0].contains("ActiveOpens"));
     assert_eq!(world.service.pid(), Some(service));
     assert_eq!(tries(&counters.concat()), 0, "{}", counters.concat());
+}
+
+/// The file with the number of the form of the state.
+pub const FORM: &str = "~/.local/state/agents-army/form";
+
+/// The service of a newer version left its state here: the number of its form
+/// goes up. Gives the number of this program, and the higher one.
+#[track_caller]
+pub fn raise_the_form(world: &World) -> [String; 2] {
+    let own: u64 = world.read(FORM).trim().parse().unwrap();
+    let newer = own + 40;
+    world.write(FORM, &format!("{newer}\n"));
+    [own.to_string(), newer.to_string()]
+}
+
+/// A command ends with both numbers and with the next step.
+#[track_caller]
+fn names_the_newer_version(output: Output, forms: &[String; 2]) {
+    let output = output.refused();
+    let words: Vec<&str> = output
+        .stderr
+        .split(|one: char| !one.is_alphanumeric())
+        .collect();
+    for form in forms {
+        assert!(words.contains(&form.as_str()), "no {form} in {output}");
+    }
+    for word in ["install", "newer"] {
+        assert!(output.stderr.contains(word), "no `{word}` in {output}");
+    }
+}
+
+/// The state without its log.
+#[track_caller]
+fn state_of(world: &World) -> Snapshot {
+    let mut files = world.snapshot("~/.local/state/agents-army");
+    let log = world.state_dir().join("log");
+    files.retain(|path, _| !path.starts_with(&log) && *path != world.state_dir());
+    files
+}
+
+// VERIFIES program:newer-state-is-refused
+#[test]
+#[ignore = "A state of a newer version stays as it is: needs the number of the form of the state and `agents-army service restart`"]
+fn newer_state_is_refused() {
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    for name in ["captain-shop", "worker-shop"] {
+        world.wait_for_soldier(name, "state", "idle");
+    }
+
+    // A restart into the older version ends no service of the newer one.
+    let own = world.read(FORM);
+    let service = world.service.pid();
+    let forms = raise_the_form(&world);
+    for more in [&[][..], &["--now"]] {
+        let words = [&["service", "restart"][..], more].concat();
+        names_the_newer_version(world.user(&words), &forms);
+        assert_eq!(world.service.pid(), service);
+    }
+    assert_eq!(world.soldiers().len(), 2);
+
+    // The older version runs, and it changes nothing but its log.
+    world.service.stop();
+    let before = state_of(&world);
+    world.start_service();
+    let start = Instant::now();
+    for words in [
+        &["list"][..],
+        &["pending"],
+        &["open", "general"],
+        &["message", "worker-shop", "info: it works"],
+    ] {
+        names_the_newer_version(world.user(words), &forms);
+    }
+    names_the_newer_version(captain.run(&["whoami"]), &forms);
+    // It answers at once, and does not wait for a service.
+    assert!(start.elapsed() < Duration::from_secs(8), "{start:?}");
+    let event = worker.run(&["event", "turn_ended"]).ok();
+    assert!(!event.stderr.is_empty(), "{event}");
+    assert!(event.stdout.is_empty(), "{event}");
+    let wait = worker.start(&["message", "wait"], "");
+    never_within(ONE_SECOND, "end of the wait", || wait.ended().then_some(()));
+    assert_eq!(state_of(&world), before);
+    assert!(captain.runs() && worker.runs());
+
+    // The newer version takes the state up again, and counts the event.
+    world.service.stop();
+    world.write(FORM, &own);
+    world.start_service();
+    assert_eq!(world.soldiers().len(), 2);
+    let item = world.wait_for_item("stuck", Some("worker-shop"));
+    assert!(
+        item["title"].as_str().unwrap().starts_with("failure: "),
+        "{item}"
+    );
+    assert!(!wait.ended());
+
+    // The same holds after a restart of the host.
+    let fixed = |world: &World| {
+        let mut soldiers = world.soldiers();
+        for soldier in &mut soldiers {
+            let fields = soldier.as_object_mut().unwrap();
+            fields.retain(|name, _| {
+                ["name", "rank", "superior", "agent", "dir", "conversation"].contains(&&**name)
+            });
+        }
+        soldiers
+    };
+    let known = fixed(&world);
+    let forms = raise_the_form(&world);
+    world.restart_the_host();
+    names_the_newer_version(world.user(&["list"]), &forms);
+    world.service.stop();
+    world.write(FORM, &own);
+    world.start_service();
+    assert_eq!(fixed(&world), known);
+
+    // A state with no number is an older one, and needs no step of the user.
+    world.service.stop();
+    fs::remove_file(world.path(FORM)).unwrap();
+    world.start_service();
+    assert_eq!(fixed(&world), known);
 }

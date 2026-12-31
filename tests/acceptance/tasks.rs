@@ -1440,7 +1440,7 @@ fn list_shows_by_status() {
 
 // VERIFIES tasks:start-is-atomic
 #[test]
-#[ignore = "A start takes one task once: needs `agents-army task start` and `agents-army task show`"]
+#[ignore = "A start takes one task once: needs `agents-army task start`, `agents-army task show`, and the failure of an opening whose agent ends at once"]
 fn start_is_atomic() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1967,7 +1967,7 @@ fn wrong_writes_change_nothing(world: &World) -> (Agent, PathBuf, String) {
 
 // VERIFIES tasks:writes-are-checked-first
 #[test]
-#[ignore = "A change is checked before it is written: needs `agents-army task start` and `agents-army task show`"]
+#[ignore = "A change is checked before it is written: needs `agents-army task start`, `agents-army task show`, `agents-army retire`, `agents-army prune`, `agents-army promote`, `agents-army resume`, `agents-army handoff`, `agents-army recover`, and the item for work after a reboot"]
 fn writes_are_checked_first() {
     let world = World::new();
     let (captain, file, before) = wrong_writes_change_nothing(&world);
@@ -2025,6 +2025,8 @@ fn writes_are_checked_first() {
 
     an_edit_replaces_a_value(&captain, &file);
     comments_of_a_person_stay(&world);
+    drop(world);
+    a_file_that_cannot_change_keeps_no_soldier();
 }
 
 /// A person writes comments into the file, and later a line and an anchor that
@@ -2529,6 +2531,87 @@ fn a_large_file_still_takes_a_question(captain: &Agent, file: &Path) {
     assert!(size > 1 << 20, "{size} bytes");
     let _ = captain.run(&["task", "remove", "east"]).ok();
     assert_eq!(ids(&tasks(captain, &[])), ["north", "south"]);
+}
+
+/// No command can change a file with such a first line. The soldiers close and
+/// come back beside it.
+#[track_caller]
+fn a_file_that_cannot_change_keeps_no_soldier() {
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let ids = [
+        "paint-door",
+        "paint-wall",
+        "paint-roof",
+        "paint-gate",
+        "paint-sign",
+    ];
+    let [door, wall, roof, gate, sign] = ids.map(|id| {
+        add(&captain, id, &[]);
+        start(&world, &captain, id, &[])
+    });
+    let name = |agent: &Agent| agent.soldier().unwrap().to_owned();
+    let ends = |agents: &[&Agent]| {
+        for agent in agents {
+            agent.kill();
+            world.wait_for_soldier(&name(agent), "state", "ended");
+        }
+        world.user(&["prune"])
+    };
+    // Two soldiers are in the archive, and each task is free again.
+    let _ = crate::handoff::ready(&gate, "reboot");
+    let _ = ends(&[&roof, &gate]).ok();
+    for id in ["paint-roof", "paint-gate"] {
+        assert_eq!(field(&captain, id, "status"), "todo");
+    }
+
+    // An opening with `--new` archives no worker. This one keeps its task as an
+    // aide, which ends after the prune.
+    let words = ["promote", &name(&sign), "aide", "--scope", "signs"];
+    let _ = world.user(&words).ok();
+    let sign = world.agent(&name(&sign));
+
+    let file = file_with(&world, "paint-door");
+    let text = format!("%YAML 1.2\n---\n{}", fs::read_to_string(&file).unwrap());
+    fs::write(&file, &text).unwrap();
+    let by_retire = captain.run(&["retire", &name(&door), "--now"]);
+    let by_prune = ends(&[&wall]);
+    for (output, agent, id) in [
+        (by_retire, &door, "paint-door"),
+        (by_prune, &wall, "paint-wall"),
+    ] {
+        let path = file.display().to_string();
+        let output = output.says(&path).says("agents-army task return");
+        assert!(!world.soldier_names().contains(&name(agent)), "{output}");
+        assert!(!agent.runs(), "after {output}");
+        assert_eq!(field(&captain, id, "status"), "doing");
+    }
+
+    let path = file.display().to_string();
+    sign.kill();
+    world.wait_for_soldier(&name(&sign), "state", "ended");
+    let words = ["open", "aide", "--scope", "signs", "--new"];
+    let words = [&words[..], &["--superior", "captain-shop"]].concat();
+    let output = world.user_in(&shop.dir, &words);
+    let _ = output.says(&path).says("agents-army task return");
+    let fresh = world.agent(&name(&sign));
+    assert_ne!(fresh.conversation(), sign.conversation());
+    assert!(world.soldier(&name(&fresh))["task"].is_null());
+    assert_eq!(field(&captain, "paint-sign", "status"), "doing");
+
+    let _ = world.user(&["resume", &name(&roof)]).ok().says(&path);
+    assert!(world.soldier(&name(&roof))["task"].is_null());
+    assert_eq!(field(&captain, "paint-roof", "status"), "todo");
+    world.restart_the_host();
+    wait_for("the work after the restart", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "reboot" && item["soldier"] == name(&gate).as_str())
+    });
+    let _ = world.user(&["recover"]).ok().says(&path);
+    assert!(world.agent(&name(&gate)).runs());
+    assert!(world.soldier(&name(&gate))["task"].is_null());
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }
 
 // VERIFIES tasks:writes-are-checked-first

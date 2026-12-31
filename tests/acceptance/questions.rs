@@ -575,7 +575,7 @@ fn items_name_their_action(world: &World) -> (PathBuf, Agent, Agent, String, Str
 
 // VERIFIES questions:authorization-names-one-action
 #[test]
-#[ignore = "An authorization is for one action: needs `agents-army restart`, `agents-army retire`, `agents-army close`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army move`, and the dashboard"]
+#[ignore = "An authorization is for one action: needs `agents-army restart`, `agents-army retire`, `agents-army close`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army move`, the dashboard, and the failure of an opening whose agent ends at once"]
 fn authorization_names_one_action() {
     let world = World::new();
     let (shop, general, captain, unknown, retire) = items_name_their_action(&world);

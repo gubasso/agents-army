@@ -92,7 +92,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
     let action = argv.get(1).ok_or_else(usage)?;
     let rest = &argv[2..];
     let words = match action.to_str() {
-        Some("after-boot" | "unit") => 3,
+        Some("after-boot" | "unit" | "with-nix") => 3,
         _ => 1,
     };
     if rest.len() < words {
@@ -102,6 +102,7 @@ fn in_a_namespace(argv: &[OsString]) -> io::Result<i32> {
         Some("isolate") => isolate::isolate(rest),
         Some("first-process") => isolate::first_process(rest),
         Some("after-boot") => isolate::after_boot(rest),
+        Some("with-nix") => isolate::with_nix(rest),
         Some("unit") => unit::unit(rest),
         Some("on-terminal") => isolate::on_terminal(rest),
         Some("beside-terminal") => isolate::beside_terminal(rest),

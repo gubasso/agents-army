@@ -1,6 +1,6 @@
 //! The namespaces of a test: its own processes, another boot id, and a sandbox.
 
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -17,6 +17,7 @@ use rustix::thread::{CapabilitySet, UnshareFlags};
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 /// Its line `btime` is the time of the last start.
 const STATISTICS: &str = "/proc/stat";
+const STORE: &str = "/nix/store";
 
 /// Enter new namespaces as the same user.
 // The safe form of rustix is marked as deprecated because a thread can lose
@@ -88,6 +89,25 @@ pub fn after_boot(argv: &[OsString]) -> io::Result<i32> {
     enter(UnshareFlags::NEWNS)?;
     rustix::mount::mount_bind(&argv[0], BOOT_ID)?;
     rustix::mount::mount_bind(&argv[1], STATISTICS)?;
+    Err(Command::new(&argv[2]).args(&argv[3..]).exec())
+}
+
+/// `with-nix <store> <run> <program>...`: run a program on a host where the
+/// folder `/nix/store` also holds the packages of the first folder, and where the
+/// second folder is `/run`. Nothing can change a package there.
+pub fn with_nix(argv: &[OsString]) -> io::Result<i32> {
+    enter(UnshareFlags::NEWNS)?;
+    let folders = format!("lowerdir={}:{STORE},userxattr", argv[0].display());
+    let folders = CString::new(folders)?;
+    rustix::mount::mount(
+        "overlay",
+        STORE,
+        "overlay",
+        MountFlags::empty(),
+        Some(folders.as_c_str()),
+    )
+    .map_err(|error| io::Error::other(format!("{STORE}: {error}")))?;
+    rustix::mount::mount_bind(&argv[1], "/run")?;
     Err(Command::new(&argv[2]).args(&argv[3..]).exec())
 }
 

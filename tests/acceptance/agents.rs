@@ -2032,7 +2032,7 @@ fn tested_like(world: &World, agent: &Agent) {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
-#[ignore = "An agent starts only when its commands reach the service: needs `agents-army task start`, `agents-army task show`, `agents-army restart`, `agents-army resume`, `agents-army adopt`, and `agents-army promote`"]
+#[ignore = "An agent starts only when its commands reach the service: needs `agents-army task start`, `agents-army task show`, `agents-army restart`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, and the field `sandbox.args`"]
 fn own_sandbox_is_tested() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_own_sandbox());

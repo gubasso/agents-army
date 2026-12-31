@@ -1,17 +1,19 @@
 //! The supervisor of the service, and the program `systemctl` that controls it.
 //!
 //! It starts the service again after each end that nobody asked for, as the
-//! unit does under systemd.
+//! unit does under systemd. While its program is gone, it gives up after some
+//! starts. The two units of the update work as the lines of their files say.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, prlimit};
 
@@ -21,12 +23,22 @@ use super::terminal::failure;
 use super::wait::{SOON, look_until, wait_for};
 
 const UNIT: &str = "agents-army.service";
+/// The unit that watches the program file.
+const WATCH: &str = "agents-army-update.path";
+/// The unit that the watch starts after a change.
+const UPDATE: &str = "agents-army-update.service";
+/// The starts of a program that is gone, before systemd gives up.
+const STARTS: usize = 5;
+/// The time between two looks at the program file. It stands for a notice of the
+/// kernel.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
 const RESTART_AFTER: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct State {
     wanted: bool,
-    enabled: bool,
+    /// The units that start with the session of the user.
+    enabled: BTreeSet<&'static str>,
     pid: Option<i32>,
     /// The process that holds the control group of the service.
     group: Option<i32>,
@@ -36,6 +48,17 @@ struct State {
     turn: u32,
     ends: Vec<i32>,
     start: Vec<String>,
+    /// Systemd gave up on the service, and starts it only after a reset.
+    failed: bool,
+    watching: bool,
+    /// The thread of the last watch. An older one ends itself.
+    watch_turn: u32,
+    /// The codes with which the update ended.
+    updates: Vec<i32>,
+    /// The units that do not stop, each with the error of `systemctl`.
+    stays: BTreeMap<String, String>,
+    /// The error of each reset, while systemd refuses it.
+    no_reset: Option<String>,
 }
 
 /// The background service of the program.
@@ -75,12 +98,27 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The command of the unit.
-    fn command(&self) -> Option<Vec<String>> {
-        let unit = fs::read_to_string(&self.unit).ok()?;
-        let line = unit
-            .lines()
-            .find_map(|line| line.strip_prefix("ExecStart="))?;
+    /// The file of a unit, by its name.
+    fn file_of(&self, unit: &str) -> PathBuf {
+        self.unit.with_file_name(unit)
+    }
+
+    /// The value of the first line `<key>=` of a unit.
+    fn setting(&self, unit: &str, key: &str) -> Option<String> {
+        let unit = fs::read_to_string(self.file_of(unit)).ok()?;
+        let mut lines = unit.lines();
+        let value = lines.find_map(|line| line.strip_prefix(key)?.strip_prefix('='))?;
+        Some(value.trim().to_owned())
+    }
+
+    fn names_the_service(&self, unit: &str, key: &str) -> bool {
+        let units = self.setting(unit, key).unwrap_or_default();
+        units.split_whitespace().any(|one| one == UNIT)
+    }
+
+    /// The command of a unit.
+    fn command(&self, unit: &str) -> Option<Vec<String>> {
+        let line = self.setting(unit, "ExecStart")?;
         let words: Vec<String> = line
             .trim_start_matches(['-', '@', ':', '+', '!'])
             .replace("%h", &self.home.to_string_lossy())
@@ -92,10 +130,7 @@ impl Service {
 
     /// The `KillMode` of the unit of the service, where it has one.
     fn kill_mode(&self) -> Option<String> {
-        let unit = fs::read_to_string(&self.unit).ok()?;
-        let mut lines = unit.lines();
-        let mode = lines.find_map(|line| line.strip_prefix("KillMode="))?;
-        Some(mode.trim().to_owned())
+        self.setting(UNIT, "KillMode")
     }
 
     /// The words that run a program as the main one of a unit.
@@ -187,27 +222,89 @@ impl Service {
 
     /// Start the unit, and go on when its process runs.
     pub(super) fn start(&self) -> Result<(), String> {
-        let Some(command) = self.command() else {
+        let Some(command) = self.command(UNIT) else {
             return Err(format!("Unit {UNIT} not found."));
         };
         let mut state = self.state();
         if state.wanted {
             return Ok(());
         }
+        if state.failed {
+            return Err(format!(
+                "Job for {UNIT} failed. Start request repeated too quickly."
+            ));
+        }
         state.wanted = true;
         state.turn += 1;
         state.ends.clear();
         let turn = state.turn;
         let mut words = state.start.clone();
+        let watch = state.enabled.contains(WATCH) && !state.watching;
         drop(state);
+        let program = PathBuf::from(&command[0]);
         words.extend(command);
         let words = self.in_a_control_group(&words, self.kill_mode().as_deref());
         let service = self.clone();
-        thread::spawn(move || service.supervise(turn, &words));
+        thread::spawn(move || service.supervise(turn, &words, &program));
+        if watch && self.names_the_service(WATCH, "WantedBy") {
+            self.watch()?;
+        }
         Ok(())
     }
 
-    fn supervise(&self, turn: u32, words: &[String]) {
+    /// Start the unit that watches the program file. A new target of a link on its
+    /// path is no change.
+    fn watch(&self) -> Result<(), String> {
+        let Some(path) = self.setting(WATCH, "PathChanged") else {
+            return Err(format!("Unit {WATCH} not found."));
+        };
+        let mut state = self.state();
+        state.watching = true;
+        state.watch_turn += 1;
+        let turn = state.watch_turn;
+        drop(state);
+        let mut file = fs::canonicalize(&path).ok();
+        let mut before = file.as_deref().and_then(version_of);
+        let service = self.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(LOOK_AGAIN);
+                let state = service.state();
+                if !state.watching || state.watch_turn != turn {
+                    return;
+                }
+                drop(state);
+                file = file.take().or_else(|| fs::canonicalize(&path).ok());
+                let now = file.as_deref().and_then(version_of);
+                if now != before {
+                    before = now;
+                    let code = service.update();
+                    service.state().updates.push(code);
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Run the unit of the update, and give the code of its end.
+    fn update(&self) -> i32 {
+        let argv = self.command(UPDATE).unwrap_or_default();
+        if !argv
+            .first()
+            .is_some_and(|program| Path::new(program).exists())
+        {
+            return 203;
+        }
+        let unit = Unit {
+            name: Some(UPDATE.to_owned()),
+            argv,
+            wait: true,
+            ..Unit::default()
+        };
+        self.run_a_unit(&unit).code
+    }
+
+    fn supervise(&self, turn: u32, words: &[String], program: &Path) {
         loop {
             let child = {
                 let mut state = self.state();
@@ -255,6 +352,15 @@ impl Service {
             state.pid = None;
             state.group = None;
             state.ends.push(code);
+            if state.turn == turn && !program.exists() && state.ends.len() >= STARTS {
+                state.wanted = false;
+                state.failed = true;
+                drop(state);
+                if self.setting(WATCH, "StartLimitIntervalSec").as_deref() != Some("0") {
+                    self.state().watching = false;
+                }
+                return;
+            }
             drop(state);
             thread::sleep(RESTART_AFTER);
         }
@@ -345,9 +451,41 @@ impl Service {
         );
     }
 
-    /// Stop the unit.
+    /// From now on, `systemctl` cannot stop this unit, and gives this error.
+    pub fn does_not_stop(&self, unit: &str, error: &str) {
+        let mut state = self.state();
+        state.stays.insert(unit.to_owned(), error.to_owned());
+    }
+
+    /// From now on, `systemctl reset-failed` fails with this error.
+    pub fn refuses_a_reset(&self, error: &str) {
+        self.state().no_reset = Some(error.to_owned());
+    }
+
+    /// Whether systemd gave up on the service.
+    #[must_use]
+    pub fn gave_up(&self) -> bool {
+        self.state().failed
+    }
+
+    /// Whether a unit watches the program file.
+    #[must_use]
+    pub fn watches_the_program(&self) -> bool {
+        self.state().watching
+    }
+
+    /// The codes with which each update until now ended.
+    #[must_use]
+    pub fn updates(&self) -> Vec<i32> {
+        self.state().updates.clone()
+    }
+
+    /// Stop the unit, and each one that is a part of it.
     pub fn stop(&self) {
         self.state().wanted = false;
+        if self.names_the_service(WATCH, "PartOf") {
+            self.state().watching = false;
+        }
         let group = self.state().group;
         if let Some(pid) = self.pid() {
             if self.kill_mode().is_none_or(|mode| mode == "control-group") {
@@ -367,7 +505,9 @@ impl Service {
 
     /// The host goes down: no start again, and no time to end.
     pub(super) fn cut_off(&self) {
-        self.state().wanted = false;
+        let mut state = self.state();
+        state.wanted = false;
+        state.watching = false;
     }
 
     pub(super) fn set_start(&self, start: Vec<String>) {
@@ -375,12 +515,12 @@ impl Service {
     }
 
     pub(super) fn set_enabled(&self, enabled: bool) {
-        self.state().enabled = enabled;
+        self.enable_a(UNIT, enabled);
     }
 
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.state().enabled
+        self.is_enabled_a(UNIT)
     }
 
     #[must_use]
@@ -388,49 +528,50 @@ impl Service {
         self.pid().is_some()
     }
 
-    /// `systemctl --user <verb> [agents-army.service]`.
+    /// `systemctl --user <verb> [<unit>...]`.
     pub(super) fn systemctl(&self, argv: &[String]) -> Answer {
         let words: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
         let now = words.contains(&"--now");
         let mut plain = words.iter().filter(|word| !word.starts_with('-'));
         let verb = plain.next();
-        // Only the unit of the service is known, so no verb hits it by mistake.
-        let acts = matches!(verb, Some(&("start" | "stop" | "restart" | "is-active")));
-        if let Some(other) = plain.next().filter(|_| acts)
-            && other.trim_end_matches(".service") != UNIT.trim_end_matches(".service")
-        {
-            return Answer {
-                code: 5,
-                stderr: format!("Unit {other} not loaded.\n"),
-                ..Answer::default()
-            };
-        }
+        let units = match units_of(verb.copied(), plain.copied()) {
+            Ok(units) => units,
+            Err(error) => return failed(&error),
+        };
+        let each = |act: &dyn Fn(&'static str) -> Result<(), String>| {
+            let results: Vec<_> = units.iter().map(|unit| act(unit)).collect();
+            results.into_iter().collect::<Result<(), String>>()
+        };
         let result = match verb.copied() {
-            Some("start") => self.start(),
-            Some("stop") => {
-                self.stop();
-                Ok(())
-            }
-            Some("restart" | "try-restart" | "reload-or-restart") => {
-                self.stop();
-                self.start()
-            }
-            Some("enable") => {
-                if self.unit.exists() {
-                    self.set_enabled(true);
-                    if now { self.start() } else { Ok(()) }
-                } else {
-                    Err(format!("Unit {UNIT} does not exist."))
+            Some("start") => each(&|unit| self.start_a(unit)),
+            Some("stop") => each(&|unit| self.stop_a(unit)),
+            Some("restart" | "try-restart" | "reload-or-restart") => each(&|unit| {
+                self.stop_a(unit)?;
+                self.start_a(unit)
+            }),
+            Some("enable") => each(&|unit| {
+                if !self.file_of(unit).exists() {
+                    return Err(format!("Unit {unit} does not exist."));
                 }
-            }
-            Some("disable") => {
-                self.set_enabled(false);
-                if now {
-                    self.stop();
+                self.enable_a(unit, true);
+                if now { self.start_a(unit) } else { Ok(()) }
+            }),
+            Some("disable") => each(&|unit| {
+                self.enable_a(unit, false);
+                // Of a unit that is a link, systemd removes the link.
+                let file = self.file_of(unit);
+                if file.is_symlink() {
+                    let _ = fs::remove_file(file);
                 }
-                Ok(())
+                if now { self.stop_a(unit) } else { Ok(()) }
+            }),
+            Some("reset-failed") => {
+                let mut state = self.state();
+                let error = state.no_reset.clone();
+                state.failed &= error.is_some();
+                error.map_or(Ok(()), Err)
             }
-            Some("daemon-reload" | "reset-failed" | "import-environment") => Ok(()),
+            Some("daemon-reload" | "import-environment") => Ok(()),
             Some("show-environment") => {
                 let lines = self
                     .env
@@ -441,8 +582,18 @@ impl Service {
                     ..Answer::default()
                 };
             }
-            Some("is-active") => return say(self.is_active(), "active", "inactive", 3),
-            Some("is-enabled") => return say(self.is_enabled(), "enabled", "disabled", 1),
+            Some("is-active") => {
+                let active = units.iter().any(|unit| self.is_active_a(unit));
+                return say(active, "active", "inactive", 3);
+            }
+            Some("is-enabled") => {
+                let enabled = units.iter().any(|unit| self.is_enabled_a(unit));
+                return say(enabled, "enabled", "disabled", 1);
+            }
+            Some("is-failed") => {
+                let has_failed = units.iter().any(|unit| self.has_failed(unit));
+                return say(has_failed, "failed", "inactive", 1);
+            }
             Some("status") => {
                 return say(
                     self.is_active(),
@@ -462,42 +613,93 @@ impl Service {
         };
         match result {
             Ok(()) => Answer::default(),
-            Err(error) => Answer {
-                code: 5,
-                stderr: format!("{error}\n"),
-                ..Answer::default()
+            Err(error) => failed(&error),
+        }
+    }
+
+    fn start_a(&self, unit: &str) -> Result<(), String> {
+        match unit {
+            UNIT => self.start(),
+            WATCH if self.state().watching => Ok(()),
+            WATCH => self.watch(),
+            _ => match self.update() {
+                0 => Ok(()),
+                _ => Err(format!("Job for {unit} failed.")),
             },
         }
     }
 
+    fn stop_a(&self, unit: &str) -> Result<(), String> {
+        if let Some(error) = self.state().stays.get(unit) {
+            return Err(error.clone());
+        }
+        match unit {
+            UNIT => self.stop(),
+            WATCH => self.state().watching = false,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn enable_a(&self, unit: &'static str, enabled: bool) {
+        let mut state = self.state();
+        if enabled {
+            state.enabled.insert(unit);
+        } else {
+            state.enabled.remove(unit);
+        }
+    }
+
+    fn is_active_a(&self, unit: &str) -> bool {
+        match unit {
+            UNIT => self.is_active(),
+            WATCH => self.state().watching,
+            _ => self.state().units.contains(unit),
+        }
+    }
+
+    fn is_enabled_a(&self, unit: &str) -> bool {
+        self.state().enabled.contains(unit)
+    }
+
+    fn has_failed(&self, unit: &str) -> bool {
+        match unit {
+            UNIT => self.gave_up(),
+            UPDATE => self.state().updates.last().is_some_and(|code| *code != 0),
+            _ => false,
+        }
+    }
+
     fn show(&self, words: &[&str]) -> Answer {
-        let known = self.unit.exists();
-        let active = self.is_active();
+        let named = |unit: &&str| words.contains(unit);
+        let unit = [WATCH, UPDATE].into_iter().find(named).unwrap_or(UNIT);
+        let known = self.file_of(unit).exists();
+        let active = self.is_active_a(unit);
+        let state = match (active, self.has_failed(unit)) {
+            (true, _) => ("active", "running"),
+            (false, true) => ("failed", "failed"),
+            (false, false) => ("inactive", "dead"),
+        };
+        let pid = self.pid().filter(|_| unit == UNIT).unwrap_or(0);
         let all = [
-            ("Id", UNIT.to_owned()),
+            ("Id", unit.to_owned()),
             (
                 "LoadState",
                 if known { "loaded" } else { "not-found" }.to_owned(),
             ),
-            (
-                "ActiveState",
-                if active { "active" } else { "inactive" }.to_owned(),
-            ),
-            (
-                "SubState",
-                if active { "running" } else { "dead" }.to_owned(),
-            ),
+            ("ActiveState", state.0.to_owned()),
+            ("SubState", state.1.to_owned()),
             (
                 "UnitFileState",
-                if self.is_enabled() {
+                if self.is_enabled_a(unit) {
                     "enabled"
                 } else {
                     "disabled"
                 }
                 .to_owned(),
             ),
-            ("MainPID", self.pid().unwrap_or(0).to_string()),
-            ("FragmentPath", self.unit.display().to_string()),
+            ("MainPID", pid.to_string()),
+            ("FragmentPath", self.file_of(unit).display().to_string()),
         ];
         let mut wanted: Vec<&str> = Vec::new();
         for (place, word) in words.iter().enumerate() {
@@ -540,6 +742,55 @@ fn main_process(group: i32) -> Option<i32> {
         Some(Some(main.pid))
     })
     .flatten()
+}
+
+/// What tells one version of a file from the next one.
+fn version_of(file: &Path) -> Option<(u64, SystemTime, u64)> {
+    let data = fs::metadata(file).ok()?;
+    Some((data.ino(), data.modified().ok()?, data.len()))
+}
+
+/// The units that a call names, and the service where it names none. Only the
+/// units of the program are known, so no verb hits another one by mistake.
+fn units_of<'a>(
+    verb: Option<&str>,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<&'static str>, String> {
+    let acts = [
+        "start",
+        "stop",
+        "restart",
+        "try-restart",
+        "reload-or-restart",
+        "enable",
+        "disable",
+        "is-active",
+        "is-enabled",
+        "is-failed",
+    ];
+    if !verb.is_some_and(|verb| acts.contains(&verb)) {
+        return Ok(vec![UNIT]);
+    }
+    let mut units = vec![];
+    for unit in names {
+        let name = unit.rsplit('/').next().unwrap();
+        let known = [UNIT, WATCH, UPDATE]
+            .into_iter()
+            .find(|known| *known == name || known.strip_suffix(".service") == Some(name));
+        units.push(known.ok_or_else(|| format!("Unit {unit} not loaded."))?);
+    }
+    if units.is_empty() {
+        units.push(UNIT);
+    }
+    Ok(units)
+}
+
+fn failed(error: &str) -> Answer {
+    Answer {
+        code: 5,
+        stderr: format!("{error}\n"),
+        ..Answer::default()
+    }
 }
 
 fn say(yes: bool, one: &str, other: &str, code: i32) -> Answer {

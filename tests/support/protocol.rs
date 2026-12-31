@@ -99,6 +99,8 @@ pub struct Plan {
     pub long_turns: bool,
     /// The agent does not read the message of a notice.
     pub leaves_notices: bool,
+    /// The agent asks the user before its first event, and goes on after a yes.
+    pub asks_at_the_start: Option<Wait>,
     /// The plugin of the agent holds each text back, and the agent gets none.
     pub holds_texts: bool,
     /// After the key Esc, the agent refuses each text of its plugin until the user

@@ -16,7 +16,7 @@ use crate::handoff;
 use crate::places::{LATE, the_late_tab_comes};
 use crate::soldiers;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, UserRun, WIDE, World, family,
+    Agent, AgentProfile, BRIEF, Output, Project, Pty, Snapshot, UserRun, WIDE, Way, World, family,
     is_running, never_within, wait_for,
 };
 
@@ -861,7 +861,7 @@ fn a_session_opens_without_systemd_run() {
 
 // VERIFIES service:update-waits-for-the-scripts
 #[test]
-#[ignore = "An update waits for the running scripts: needs `agents-army script`, `agents-army run`, and `agents-army service restart`"]
+#[ignore = "An update waits for the running scripts: needs `agents-army script`, `agents-army run`, `agents-army service restart`, `agents-army handoff`, `agents-army refresh`, and the dashboard"]
 fn update_waits_for_the_scripts() {
     let world = World::new();
     for command in ["copy", "push"] {
@@ -878,8 +878,15 @@ fn update_waits_for_the_scripts() {
     let words = ["agents-army", "service", "restart"];
     let restart = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     restart.shows("copy-the-disk");
-    let push = world.command(&["run", "push-the-login", "--yes"]).start();
+    let words = ["agents-army", "run", "push-the-login", "--yes"];
+    let push = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
     wait_for_the_script(&world, "push-the-login", "queued");
+    // The user sees why nothing starts, in both places.
+    let inbox = dashboard::open(&world, &[]);
+    for place in [&push, &inbox] {
+        place.shows("new version").shows("copy-the-disk");
+    }
+    dashboard::end(&inbox);
     never_within(Duration::from_secs(1), "a restart or a start", || {
         let restarted = world.service.pid() != service || restart.end().is_some();
         let started = !world.command_starts("push").is_empty();
@@ -894,7 +901,7 @@ fn update_waits_for_the_scripts() {
     // The script that the user started during the wait runs now.
     let login = world.running_command("push");
     assert_eq!(world.command_starts("push").len(), 1);
-    push.kill();
+    push.close();
 
     // With `--now`, nothing waits.
     let service = world.service.pid();
@@ -902,6 +909,239 @@ fn update_waits_for_the_scripts() {
     assert_ne!(world.service.pid(), service);
     assert!(!login.runs());
     wait_for_the_script(&world, "push-the-login", "interrupted");
+    drop(world);
+    a_started_change_ends_before_the_restart();
+    a_script_restarts_no_service();
+    a_stop_ends_only_the_scripts();
+    a_restart_works_after_systemd_gave_up();
+    a_restart_goes_on_after_a_failed_reset();
+    another_version_names_the_restart();
+}
+
+/// Systemd refuses the reset, which a service that runs does not need.
+#[track_caller]
+fn a_restart_goes_on_after_a_failed_reset() {
+    let world = World::new();
+    let service = world.service.pid();
+    let error = "Failed to reset failed state of unit agents-army.service.";
+    world.service.refuses_a_reset(error);
+    let _ = world.user(&["service", "restart"]).ok();
+    let calls = world.systemctl_calls();
+    let reset = |call: &Vec<String>| call.iter().any(|word| word == "reset-failed");
+    assert!(calls.iter().any(reset), "{calls:?}");
+    assert_ne!(world.service.pid(), service);
+    let _ = world.user(&["list"]).ok();
+}
+
+/// The user installed another version, and the old service runs on. A `message
+/// wait` that started before goes on with the new service, and names no restart.
+#[track_caller]
+fn another_version_names_the_restart() {
+    let mut world = World::new();
+    let hint = "agents-army service restart";
+    let _ = world.user(&["list"]).ok().never_says(hint);
+    let shop = world.project("shop");
+    // A text reaches this agent only through the command that waits.
+    world.install_agent(&AgentProfile::new("robin").way(Way::EventOrWait));
+    let words = [
+        "open",
+        "worker",
+        "--name",
+        "worker-shop",
+        "--agent",
+        "robin",
+    ];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_soldier("worker-shop", "state", "idle");
+    let worker = world.agent("worker-shop");
+    let wait = worker.start(&["message", "wait"], "");
+    let goes_on = || {
+        never_within(Duration::from_secs(1), "the end of the wait", || {
+            wait.ended().then_some(())
+        });
+    };
+    goes_on();
+    let service = world.service.pid();
+    world.link_to_another_version();
+    let _ = world.user(&["list"]).says(hint);
+    assert_eq!(world.service.pid(), service);
+    let _ = world.user(&["service", "restart"]).ok();
+    assert_ne!(world.service.pid(), service);
+    let _ = world.user(&["list"]).ok().never_says(hint);
+    goes_on();
+    let words = ["message", "worker-shop", "info: the bell is red"];
+    let _ = world.user(&words).ok();
+    let _ = wait.wait().ok().says("the bell is red").never_says(hint);
+}
+
+/// `agents-army service restart` in a terminal, which waits for this script.
+#[track_caller]
+fn restart_behind(world: &World, slug: &str) -> Pty {
+    let restart = world.in_terminal(&["agents-army", "service", "restart"]);
+    restart.shows(slug);
+    restart
+}
+
+/// The process of an agent is on its way when the last script ends. A refresh
+/// before the end of its turn holds nothing.
+#[track_caller]
+fn a_started_change_ends_before_the_restart() {
+    let world = World::new();
+    world.install_command("copy");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let old = world.open("worker-next", "worker", &shop.dir);
+    old.start_turn("Go on in a fresh context.");
+    let _ = handoff::ready(&old, "refresh");
+    let _ = old.run(&["refresh"]).ok();
+    worker.send_script("copy-the-disk", &["copy"]);
+    let copy = world.command(&["run", "copy-the-disk", "--yes"]).start();
+    let disk = world.running_command("copy");
+
+    let service = world.service.pid();
+    let restart = restart_behind(&world, "copy-the-disk");
+    let opens = |name: &str| {
+        let words = ["open", "worker", "--new", "--name", name];
+        world.command(&words).dir(&shop.dir).start()
+    };
+    let opening = world.hold_the_next_opening(true);
+    let first = opens("worker-first");
+    opening.wait_until_it_starts();
+    disk.end(0);
+    wait_for_the_script(&world, "copy-the-disk", "ok");
+    let second = opens("worker-second");
+    let runs = |name: &str| {
+        let mut agents = world.agents().into_iter();
+        agents.any(|agent| agent.soldier() == Some(name) && agent.runs())
+    };
+    never_within(Duration::from_secs(1), "a restart or an opening", || {
+        let restarted = world.service.pid() != service || restart.end().is_some();
+        (restarted || runs("worker-second")).then_some(())
+    });
+    opening.go_on();
+    assert_eq!(restart.wait_for_the_end(), 0);
+    assert_ne!(world.service.pid(), service);
+    assert!(runs("worker-first"));
+    world.wait_for_soldier("worker-first", "state", "idle");
+    drop((copy, first, second));
+
+    // The refresh goes on after the restart.
+    assert!(old.runs());
+    let _ = handoff::after_the_turn(&world, "worker-next", &old);
+}
+
+/// The restart would wait for the script that runs it, or end it.
+#[track_caller]
+fn a_script_restarts_no_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let service = world.service.pid();
+    for (slug, more) in [("restart-it", &[][..]), ("restart-now", &["--now"])] {
+        let words = [&["agents-army", "service", "restart"], more].concat();
+        worker.send_script(slug, &words);
+        let start = Instant::now();
+        let _ = world.user(&["run", slug, "--yes"]).failed();
+        assert!(start.elapsed() < TEN_SECONDS, "`{slug}` waited");
+        let script = script(&world, slug);
+        assert_eq!(script["state"], "failed", "{script}");
+        let step = &script["steps"][0];
+        assert_eq!(step["exit_code"], 1, "{script}");
+        assert!(step["stderr"].as_str().unwrap().contains(slug), "{script}");
+        assert_eq!(world.service.pid(), service, "after `{slug}`");
+    }
+    // The service still starts scripts.
+    world.install_command_that_ends("tell", 0);
+    worker.send_script("tell-it", &["tell"]);
+    let _ = world.user(&["run", "tell-it", "--yes"]).ok();
+}
+
+/// The user stops the unit during a script, and later also during a restart.
+#[track_caller]
+fn a_stop_ends_only_the_scripts() {
+    let world = World::new();
+    world.each_session_is_a_program();
+    world.configure("[run]\njobs = 1\n");
+    for command in ["copy", "push"] {
+        world.install_command(command);
+    }
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let editor = world.unsaved_text_beside("worker-shop", "buy red ink");
+    let systemctl = |verb: &str| {
+        let words = ["systemctl", "--user", verb, "agents-army"];
+        assert_eq!(world.in_terminal(&words).wait_for_the_end(), 0);
+    };
+    worker.send_script("copy-the-disk", &["copy"]);
+    worker.send_script("push-the-login", &["push"]);
+    let copy = world.command(&["run", "copy-the-disk", "--yes"]).start();
+    let disk = world.running_command("copy");
+    let push = world.command(&["run", "push-the-login", "--yes"]).start();
+    wait_for_the_script(&world, "push-the-login", "queued");
+
+    systemctl("stop");
+    assert!(!disk.runs());
+    assert!(worker.runs());
+    assert!(editor.screen().contains("buy red ink"));
+    assert!(world.command_starts("push").is_empty());
+    systemctl("start");
+    let login = world.running_command("push");
+    let results = || {
+        let mut messages = worker.messages();
+        messages.retain(|text| text.contains("copy-the-disk"));
+        messages
+    };
+    let result = worker.wait_for_message("copy-the-disk");
+    assert!(result.contains("interrupted"), "{result}");
+    drop((copy, push));
+
+    // The restart waits for the second script, and the stop ends this wait.
+    let restart = restart_behind(&world, "push-the-login");
+    systemctl("stop");
+    assert!(!login.runs());
+    assert_eq!(restart.wait_for_the_end(), 1);
+    never_within(Duration::from_secs(1), "a service", || world.service.pid());
+    systemctl("start");
+    wait_for_the_script(&world, "push-the-login", "interrupted");
+    let _ = worker.wait_for_message("push-the-login");
+    assert_eq!(results().len(), 1, "{:?}", results());
+    assert_eq!(world.command_starts("copy").len(), 1);
+    assert_eq!(world.command_starts("push").len(), 1);
+}
+
+/// The program was gone for a while, and systemd starts the service no more.
+#[track_caller]
+fn a_restart_works_after_systemd_gave_up() {
+    let world = World::without_service();
+    let unit = "~/.config/systemd/user/agents-army.service";
+    let right = world.read(unit);
+    let gone = world.path("~/gone").display().to_string();
+    let line = right.lines().find(|line| line.starts_with("ExecStart="));
+    let wrong = format!("ExecStart={gone} service run");
+    world.write(unit, &right.replace(line.unwrap(), &wrong));
+    let words = ["systemctl", "--user", "start", "agents-army"];
+    let _ = world.in_terminal(&words).wait_for_the_end();
+    wait_for("end of the tries", || world.service.gave_up().then_some(()));
+
+    world.write(unit, &right);
+    let before = world.systemctl_calls().len();
+    let _ = world.user(&["service", "restart"]).ok();
+    let _ = world.user(&["list"]).ok();
+    let calls = world.systemctl_calls().split_off(before);
+    let place = |verb: &str| {
+        let has = |call: &Vec<String>| call.iter().any(|word| word == verb);
+        calls.iter().position(has)
+    };
+    let reset = place("reset-failed").unwrap_or_else(|| panic!("no reset in {calls:?}"));
+    for unit in [
+        "agents-army.service",
+        "agents-army-update.path",
+        "agents-army-update.service",
+    ] {
+        assert!(calls[reset].iter().any(|word| word == unit), "{calls:?}");
+    }
+    let start = place("restart").or_else(|| place("start"));
+    assert!(start.is_some_and(|start| reset < start), "{calls:?}");
 }
 
 /// A whole command ends before this time, also where no service runs.
@@ -970,7 +1210,8 @@ fn missing_service_is_named() {
     let _ = world.user(&["list"]).ok();
     drop(world);
     let world = World::before_setup();
-    let _ = world.user(&["setup", "--yes"]).ok();
+    // A check of this small host fails, and the service runs in each case.
+    let _ = world.user(&["setup", "--yes"]);
     let _ = world.user(&["list"]).ok();
 
     // This service takes each connection, and confirms no request.

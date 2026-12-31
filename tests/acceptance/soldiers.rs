@@ -405,6 +405,12 @@ fn end_without_a_retirement(world: &World, name: &str) {
 #[test]
 #[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier and `agents-army retire`"]
 fn ended_captain_comes_back() {
+    an_ended_captain_fits();
+}
+
+/// A captain that ended and did not retire fits as an idle one.
+#[track_caller]
+fn an_ended_captain_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -489,6 +495,12 @@ fn is_name(word: &str, name: &str) -> bool {
 #[test]
 #[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier"]
 fn ended_worker_comes_back_with_no_brief() {
+    an_ended_worker_fits_with_no_brief();
+}
+
+/// A worker that ended fits only a call with no brief.
+#[track_caller]
+fn an_ended_worker_fits_with_no_brief() {
     let world = World::new();
     let shop = world.project("shop");
     let login = shop.worktree("login");
@@ -541,6 +553,12 @@ fn ended_worker_comes_back_with_no_brief() {
 #[test]
 #[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier and `agents-army retire`"]
 fn ended_aide_comes_back() {
+    an_ended_aide_fits();
+}
+
+/// An aide that ended fits a call with its scope.
+#[track_caller]
+fn an_ended_aide_fits() {
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -636,7 +654,7 @@ fn openings_show_a_soldier_that_fits(world: &World) -> (Project, Agent) {
 
 // VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
-#[ignore = "A soldier that fits is used before a new one opens: needs `agents-army task start`"]
+#[ignore = "A soldier that fits is used before a new one opens: needs `agents-army task start`, the return of an ended soldier, and `agents-army retire`"]
 fn fitting_soldier_is_reused() {
     let world = World::new();
     let (shop, captain) = openings_show_a_soldier_that_fits(&world);
@@ -645,6 +663,10 @@ fn fitting_soldier_is_reused() {
     add_task(&captain, "add-door");
     let of_the_task = opened(&world, || captain.run(&["task", "start", "add-door"]));
     assert_eq!(of_the_task, "worker-add-door");
+    drop(world);
+    an_ended_captain_fits();
+    an_ended_worker_fits_with_no_brief();
+    an_ended_aide_fits();
 }
 
 /// The user names the general, and the captain stands below its colonel.
@@ -982,7 +1004,7 @@ fn the_agent_gets_the_name() {
 
 // VERIFIES soldiers:soldier-has-its-own-name
 #[test]
-#[ignore = "Each soldier has one name of its own: needs `agents-army task start`, `agents-army task show`, `agents-army retire`, `agents-army resume`, `agents-army prune`, `agents-army adopt`, and `agents-army promote`"]
+#[ignore = "Each soldier has one name of its own: needs `agents-army task start`, `agents-army task show`, `agents-army retire`, `agents-army resume`, `agents-army prune`, `agents-army adopt`, `agents-army promote`, and the failure of an opening whose agent ends at once"]
 fn soldier_has_its_own_name() {
     the_agent_gets_the_name();
     let world = World::new();
@@ -1791,7 +1813,7 @@ fn brief_is_only_text() {
 
 // VERIFIES soldiers:start-is-confirmed
 #[test]
-#[ignore = "An opening ends with a running soldier or an error: needs `agents-army task start` and `agents-army task show`"]
+#[ignore = "An opening ends with a running soldier or an error: needs `agents-army task start`, `agents-army task show`, the report of a start, the desktop notification, `agents-army resume`, `agents-army handoff`, `agents-army refresh`, the failure of an opening whose agent ends at once, and the tab of a question at the start in the output of an opening"]
 fn start_is_confirmed() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1827,6 +1849,51 @@ fn start_is_confirmed() {
     assert_eq!(task_status(&captain, "add-login"), "doing");
     next_service_ends_the_opening(&world, &captain);
     a_silent_session_ends_no_opening();
+    drop(world);
+    a_report_that_misses_is_named();
+    a_report_that_misses_beside_the_agent();
+    each_new_process_has_to_report();
+    an_opening_waits_for_an_answer();
+}
+
+// VERIFIES soldiers:start-is-confirmed
+#[test]
+#[ignore = "An opening ends with a running soldier or an error: needs the tab of a question at the start in the output of an opening"]
+fn a_question_at_the_start_is_no_failure() {
+    an_opening_waits_for_an_answer();
+}
+
+/// The agent asks the user before its first report.
+#[track_caller]
+fn an_opening_waits_for_an_answer() {
+    let world = World::new();
+    // The hook at the start gives the rules, so the opening waits for its report.
+    world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
+    world.asks_at_the_start("robin");
+    let shop = world.project("shop");
+    let name = "worker-shop";
+    let words = [&opens(name, "robin")[..], &["--brief", "-"]].concat();
+    let open = world.command(&words).dir(&shop.dir).stdin(BRIEF);
+    let output = open.run().ok().says(name);
+    assert!(output.text().contains("tab"), "no tab in {output}");
+    let worker = world.agent(name);
+    assert_eq!(worker.doing(), Doing::WaitingForTheUser);
+    let item = world.wait_for_item("stuck", Some(name));
+    assert_eq!(item["title"], format!("dialog: {name}"));
+    assert_eq!(world.soldier(name)["state"], "stuck");
+    // The program answers no question of trust.
+    never_within(A_MOMENT, "a message or an answer", || {
+        let answered = worker.doing() != Doing::WaitingForTheUser;
+        (answered || !worker.messages().is_empty()).then_some(())
+    });
+
+    world.terminal.tab_of(name).main().keys("y");
+    let _ = worker.wait_for_message("Do the work.");
+    world.wait_for_soldier(name, "state", "idle");
+    assert_eq!(world.agent(name).pid(), worker.pid());
+    wait_for("end of the item", || {
+        world.pending().is_empty().then_some(())
+    });
 }
 
 /// The hook of the agent reports an event late.
@@ -1880,10 +1947,88 @@ fn a_failed_close_can_still_end_the_process() {
     assert_eq!(world.agent("worker-shop").conversation(), conversation);
 }
 
+/// The process of a resume and the one of a refresh have to report too.
+#[track_caller]
+fn each_new_process_has_to_report() {
+    let world = World::new();
+    // The hook at the start gives the rules, so its report has to come.
+    world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
+    let shop = world.project("shop");
+    for name in ["worker-back", "worker-next"] {
+        let _ = world.user_in(&shop.dir, &opens(name, "robin")).ok();
+        world.wait_for_soldier(name, "state", "idle");
+    }
+    end_without_a_retirement(&world, "worker-back");
+    let old = world.agent("worker-next");
+    old.start_turn("Go on in a fresh context.");
+    let _ = handoff::ready(&old, "refresh");
+    let _ = old.run(&["refresh"]).ok();
+    let opening = world.hold_the_next_opening(true);
+    old.end_turn();
+    opening.wait_until_it_starts();
+    // From now on, no agent of this program finds its hooks.
+    fs::remove_file(world.path("~/.robin/hooks.json")).unwrap();
+    opening.go_on();
+    let _ = world
+        .user(&["resume", "worker-back"])
+        .refused()
+        .error_says("worker-back")
+        .error_says("no report; look in the tab for a question");
+    for (name, state) in [("worker-back", "starting"), ("worker-next", "refreshing")] {
+        let _ = missing_report(&world, name);
+        assert_eq!(world.soldier(name)["state"], state);
+        let agent = world.agent(name);
+        assert_ne!(agent.pid(), old.pid());
+        reports(&agent, "started", "on_start");
+        wait_for("end of the opening", || {
+            (world.soldier(name)["state"] != state).then_some(())
+        });
+        assert_eq!(world.agent(name).pid(), agent.pid());
+    }
+}
+
+// VERIFIES soldiers:start-is-confirmed
+#[test]
+#[ignore = "An opening ends with a running soldier or an error: needs the failure of an opening whose agent ends at once"]
+fn an_agent_that_ends_at_once_opens_no_soldier() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    world.program_fails("claude", "Please log in");
+    let start = Instant::now();
+    let folder = shop.dir.display().to_string();
+    let of_the_captain = [
+        "open", "worker", &folder, "--new", "--name", "late", "--brief", "-",
+    ];
+    let of_the_user = ["open", "worker", "--new", "--name", "late"];
+    for output in [
+        captain.run_with_stdin(&of_the_captain, BRIEF),
+        world.user_in(&shop.dir, &of_the_user),
+    ] {
+        let _ = output.refused().says("Please log in");
+        assert_eq!(chain(&world), ["captain-shop"]);
+    }
+    // The agent ended early, so no command waits for a limit.
+    assert!(start.elapsed() < Duration::from_secs(20));
+
+    world.program_works("claude");
+    let _ = captain.run_with_stdin(&of_the_captain, BRIEF).ok();
+    // The success comes only after the agent runs, so nothing waits here.
+    let mut agents = world.agents().into_iter();
+    assert!(agents.any(|agent| agent.soldier() == Some("late")));
+    a_silent_session_ends_no_opening();
+}
+
 // VERIFIES soldiers:start-is-confirmed
 #[test]
 #[ignore = "An opening ends with a running soldier or an error: needs the report of a start, `agents-army task start`, and `agents-army task show`"]
 fn a_missing_report_keeps_the_soldier() {
+    a_report_that_misses_is_named();
+}
+
+/// The opening names the report that did not come, and ends no process.
+#[track_caller]
+fn a_report_that_misses_is_named() {
     let world = World::new();
     // The hook at the start gives the rules, so its report has to come.
     let robin = AgentProfile::new("robin").with_rules_from_its_hook();
@@ -1961,6 +2106,12 @@ fn a_missing_report_keeps_the_soldier() {
 #[test]
 #[ignore = "An opening ends with a running soldier or an error: needs the report of a start and the desktop notification"]
 fn a_missing_report_stays_out_of_the_terminal() {
+    a_report_that_misses_beside_the_agent();
+}
+
+/// The agent runs in the terminal of the command, which belongs to the agent.
+#[track_caller]
+fn a_report_that_misses_beside_the_agent() {
     let world = World::without_service();
     let desktop = world.notifications();
     world.start_service();
@@ -2400,7 +2551,7 @@ fn live_leaves_out_a_start(world: &World, dir: &Path) {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
-#[ignore = "The list shows what each soldier does now: needs `agents-army task start`"]
+#[ignore = "The list shows what each soldier does now: needs `agents-army task start`, the value of `context_tokens` in `agents-army list`, `agents-army restart`, `agents-army resume`, `agents-army handoff`, `agents-army refresh`, and the value `plugin` of `message.way`"]
 fn list_shows_the_real_state() {
     let world = World::new();
     let every_event = [
@@ -2494,6 +2645,59 @@ fn list_shows_the_real_state() {
     assert!(silent["conversation"].is_null(), "{silent}");
     let line = line_of(&world, "silent");
     assert!(line.matches("unknown").count() >= 2, "{line}");
+    live_leaves_out_a_start(&world, &shop.dir);
+    drop(world);
+    a_plugin_begins_the_first_turn();
+    a_resume_counts_only_a_text();
+    a_restart_counts_only_a_text();
+    a_refresh_has_a_state_of_its_own();
+}
+
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn list_follows_each_agent() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let login = shop.worktree("login");
+    let worker = world.open_under(&captain, "worker-login", "worker", &login);
+    let state = |state: &str| world.wait_for_soldier("worker-login", "state", state);
+
+    state("idle");
+    worker.long_turns(true);
+    worker.start_turn("Go on.");
+    state("working");
+    worker.wait_for_the_user(Wait::Permission);
+    state("stuck");
+    world.terminal.tab_of("worker-login").main().keys("y");
+    let _ = worker.wait_until(Doing::Working);
+    worker.end_turn();
+    state("idle");
+    let soldier = world.soldier("worker-login");
+    let folder = login.display().to_string();
+    for (field, value) in [
+        ("rank", "worker"),
+        ("superior", "captain-shop"),
+        ("agent", "claude"),
+        ("dir", folder.as_str()),
+        ("chain", "captain-shop"),
+    ] {
+        assert_eq!(soldier[field], value, "`{field}` in {soldier}");
+    }
+    assert!(soldier["task"].is_null(), "{soldier}");
+    assert_eq!(soldier["generation"], 1, "{soldier}");
+    assert_eq!(soldier["conversation"], worker.conversation(), "{soldier}");
+    whoami_gives_the_last_brief(&world);
+    chains_stand_together(&world, &captain, &shop);
+
+    worker.kill();
+    state("ended");
+    assert!(line_of(&world, "worker-login").contains("ended"));
+    let _ = captain
+        .run(&["list", "--live"])
+        .ok()
+        .says("captain-shop")
+        .never_says("worker-login");
     live_leaves_out_a_start(&world, &shop.dir);
 }
 
@@ -2662,6 +2866,12 @@ fn a_notice_at_the_start_begins_a_turn() {
 #[test]
 #[ignore = "The list shows what each soldier does now: needs the value `plugin` of `message.way`"]
 fn a_new_soldier_works_until_its_first_turn_ends() {
+    a_plugin_begins_the_first_turn();
+}
+
+/// The plugin gives the first message, and it begins the first turn.
+#[track_caller]
+fn a_plugin_begins_the_first_turn() {
     let world = World::new();
     world.install_agent(&tells_no_begin("wren").with_an_id_and_a_plugin());
     works_in_its_first_turn(&world, "wren");
@@ -2775,6 +2985,12 @@ fn a_worker_of_a_task_works_from_its_start_on() {
 #[test]
 #[ignore = "The list shows what each soldier does now: needs `agents-army resume` and the value `plugin` of `message.way`"]
 fn a_resumed_soldier_works_only_with_a_text() {
+    a_resume_counts_only_a_text();
+}
+
+/// After a resume, only a text of the program begins a turn.
+#[track_caller]
+fn a_resume_counts_only_a_text() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
     // The command that goes on with a conversation holds a fixed text.
@@ -2814,6 +3030,12 @@ fn a_resumed_soldier_works_only_with_a_text() {
 #[test]
 #[ignore = "The list shows what each soldier does now: needs `agents-army restart`"]
 fn a_restarted_soldier_works_only_with_a_text() {
+    a_restart_counts_only_a_text();
+}
+
+/// After a restart, only a text of the program begins a turn.
+#[track_caller]
+fn a_restart_counts_only_a_text() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
     world.install_agent(&tells_no_begin("owl").with_a_first_turn());
@@ -2836,6 +3058,12 @@ fn a_restarted_soldier_works_only_with_a_text() {
 #[test]
 #[ignore = "The list shows what each soldier does now: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_refresh_shows_until_the_next_start() {
+    a_refresh_has_a_state_of_its_own();
+}
+
+/// A soldier is `refreshing` until its next generation runs.
+#[track_caller]
+fn a_refresh_has_a_state_of_its_own() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
     let shop = world.project("shop");
@@ -3327,7 +3555,7 @@ fn a_return_finds_the_superior_by_its_name() {
 
 // VERIFIES soldiers:soldier-comes-back-as-it-was
 #[test]
-#[ignore = "An ended soldier comes back as it was: needs `agents-army resume`"]
+#[ignore = "An ended soldier comes back as it was: needs `agents-army resume` and the failure of an opening whose agent ends at once"]
 fn a_message_comes_with_the_return() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3732,7 +3960,7 @@ fn a_general_can_have_another_name() {
 
 // VERIFIES soldiers:failed-change-restores-the-soldier
 #[test]
-#[ignore = "A failed change leaves the soldier as it was: needs `agents-army restart`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, and the dashboard"]
+#[ignore = "A failed change leaves the soldier as it was: needs `agents-army restart`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, the dashboard, and the failure of an opening whose agent ends at once"]
 fn failed_change_restores_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3912,12 +4140,20 @@ fn old_name_starts_empty() {
     let back = world.agent("worker-shop");
     assert_eq!(back.conversation(), second.conversation());
     changed_name_starts_empty(&world);
+    drop(world);
+    the_tasks_of_an_ended_captain_go_over();
 }
 
 // VERIFIES soldiers:old-name-starts-empty
 #[test]
 #[ignore = "A reused name starts empty: needs `agents-army handoff`"]
 fn a_fresh_soldier_takes_the_tasks_over() {
+    the_tasks_of_an_ended_captain_go_over();
+}
+
+/// An opening with `--new` takes the name of a captain that ended.
+#[track_caller]
+fn the_tasks_of_an_ended_captain_go_over() {
     let world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");

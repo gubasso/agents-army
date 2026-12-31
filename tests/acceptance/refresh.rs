@@ -705,7 +705,7 @@ fn a_sent_text_makes_the_story_old() {
 
 // VERIFIES refresh:stopped-refresh-waits
 #[test]
-#[ignore = "A refresh that cannot finish waits: needs `agents-army restart`, `agents-army resume`, `agents-army handoff`, and `agents-army refresh`"]
+#[ignore = "A refresh that cannot finish waits: needs `agents-army restart`, `agents-army resume`, `agents-army handoff`, `agents-army refresh`, and the failure of an opening whose agent ends at once"]
 fn stopped_refresh_waits() {
     let world = World::new();
     let shop = world.project("shop");

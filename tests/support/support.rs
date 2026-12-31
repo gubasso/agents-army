@@ -224,6 +224,16 @@
 //! world.start_service();
 //! world.restart_the_host();               // every process ends, and the boot id and the start time change
 //! let calls = world.systemctl_calls();     // the words of each run, such as `--user enable`
+//! world.service.does_not_stop("agents-army.service", "Job canceled."); // `systemctl` fails from now on
+//! ```
+//!
+//! The program as a file of its own, which the user replaces, as an update does:
+//!
+//! ```ignore
+//! let mut world = World::before_setup();
+//! world.put_the_program_at("~/.local/bin/agents-army", true);
+//! let _ = world.user(&["setup", "--yes"]);
+//! world.install_a_new_version();          // another content, and the same behavior
 //! ```
 //!
 //! The notifications of the desktop. Start them before the service:
@@ -253,7 +263,8 @@
 //! The clock is the one of the host. A rule about days works only where a file
 //! of its contract holds the time, as for a package environment. No second
 //! version of the program exists, so no test covers a command of another version
-//! than the service. After [`World::restart_the_host`], the boot id and `btime`
+//! than the service. A file in the form of a contract stands for what another
+//! version left: a number in `form`, or a line in `created-files`. After [`World::restart_the_host`], the boot id and `btime`
 //! of `/proc/stat` tell the new start. `/proc/uptime` and the clock since the
 //! start stay the ones of the host.
 

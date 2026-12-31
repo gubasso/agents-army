@@ -303,6 +303,11 @@ impl Agent {
             };
             self.remember("rules", &text)?;
         }
+        if let Some(kind) = self.plan.asks_at_the_start
+            && !self.asks_first(kind, input)?
+        {
+            return Ok(1);
+        }
         self.start_the_plugin()?;
         let context = self.event("started", &json!({}))?;
         self.wait_in_the_background("on_start_wait")?;
@@ -323,6 +328,24 @@ impl Agent {
         self.stop_the_plugin()?;
         self.event("ended", &json!({}))?;
         Ok(self.ended.unwrap_or(0))
+    }
+
+    /// A question of trust, before the agent does anything else. Gives whether the
+    /// user said yes.
+    fn asks_first(&mut self, kind: Wait, input: &mpsc::Receiver<Input>) -> io::Result<bool> {
+        self.wait_for_the_user(kind)?;
+        loop {
+            match input.recv() {
+                Ok(Input::Typed(text)) if text.contains(['y', '\r']) => {
+                    self.wait = None;
+                    self.set(Doing::Starting)?;
+                    return Ok(true);
+                }
+                Ok(Input::Order(id, order)) => self.obey(id, order)?,
+                Ok(Input::TestEnded) | Err(_) => return Ok(false),
+                Ok(_) => {}
+            }
+        }
     }
 
     fn obey(&mut self, id: u64, order: Order) -> io::Result<()> {

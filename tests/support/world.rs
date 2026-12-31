@@ -24,7 +24,7 @@ use super::packages::{self, PYTHON, Packages};
 use super::process::{self, family, is_running};
 use super::programs::{CommandRun, Editor};
 use super::project::Project;
-use super::protocol::{Answer, Role};
+use super::protocol::{Answer, Role, Wait};
 use super::pty::{Pty, Size, WIDE};
 use super::server::{Fake, Registry};
 use super::service::Service;
@@ -57,10 +57,48 @@ fn entry(id: &str, command: &[&str], profile: &str) -> (String, String) {
 const LOGIN_FILES: [&str; 3] = ["~/.bash_profile", "~/.profile", "~/.zprofile"];
 
 /// The programs of the host that each test finds on its `PATH`.
-const HOST_TOOLS: [&str; 31] = [
-    "basename", "bash", "cat", "chmod", "cp", "cut", "date", "dirname", "env", "false", "git",
-    "grep", "head", "id", "ls", "mkdir", "mktemp", "mv", "printf", "readlink", "rm", "sed", "sh",
-    "sleep", "sort", "tail", "test", "touch", "tr", "true", "uname",
+const HOST_TOOLS: [&str; 41] = [
+    "awk",
+    "basename",
+    "bash",
+    "cat",
+    "chmod",
+    "comm",
+    "cp",
+    "cut",
+    "date",
+    "dirname",
+    "env",
+    "false",
+    "git",
+    "grep",
+    "head",
+    "id",
+    "ls",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "paste",
+    "printf",
+    "readlink",
+    "realpath",
+    "rm",
+    "rmdir",
+    "sed",
+    "sh",
+    "sha256sum",
+    "sleep",
+    "sort",
+    "stat",
+    "tail",
+    "tee",
+    "test",
+    "touch",
+    "tr",
+    "true",
+    "uname",
+    "uniq",
+    "wc",
 ];
 
 /// The file that tells `lark` to start a program for each session.
@@ -101,6 +139,40 @@ fn program_under_test() -> PathBuf {
     )
 }
 
+/// The number of the version that this program prints.
+#[track_caller]
+fn version_of(program: &Path) -> String {
+    let output = Command::new(program)
+        .arg("--version")
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("{}: {error}", program.display()));
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let last = text.split_whitespace().last();
+    last.unwrap_or_else(|| panic!("no version in `{text}`"))
+        .to_owned()
+}
+
+/// The program under test with another number of its version. The number has the
+/// same length, so nothing in the file moves.
+#[track_caller]
+fn content_of_another_version() -> Vec<u8> {
+    let program = program_under_test();
+    let own = version_of(&program);
+    let last = if own.ends_with('9') { "8" } else { "9" };
+    let other = format!("{}{last}", &own[..own.len() - 1]);
+    let mut content = fs::read(&program).unwrap();
+    let mut at = 0;
+    while at + own.len() <= content.len() {
+        if content[at] == own.as_bytes()[0] && content[at..].starts_with(own.as_bytes()) {
+            content[at..at + own.len()].copy_from_slice(other.as_bytes());
+        }
+        at += 1;
+    }
+    content
+}
+
 fn find_on_the_host(tool: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -133,6 +205,8 @@ pub struct World {
     /// The background service of the program.
     pub service: Service,
     env: BTreeMap<String, String>,
+    /// The program that the commands of the user run.
+    program: PathBuf,
     configuration: Mutex<Configuration>,
     boots: u32,
     /// The socket of the window system, while one runs.
@@ -216,6 +290,7 @@ impl World {
             Registry::listen(&path).unwrap_or_else(|error| panic!("world.sock: {error}"));
         let desktop = Desktop::new();
         let world = Self {
+            program: path.join("bin/agents-army"),
             registry,
             terminal: Terminal::new(desktop.clone()),
             desktop,
@@ -245,17 +320,7 @@ impl World {
             self.install_host_tool(tool);
         }
         self.link(&program_under_test(), "agents-army");
-        // A new login shell of the user reads one of these files. The login of the
-        // host sets the folders before it, and these lines stand for that.
-        let mut login = String::from("export EDITOR=quill\n");
-        for (name, value) in &self.env {
-            if name == "PATH" || name.starts_with("XDG_") {
-                let _ = writeln!(login, "export {name}='{value}'");
-            }
-        }
-        for file in LOGIN_FILES {
-            self.write(file, &login);
-        }
+        self.write_the_login_files();
         self.write(
             "~/.gitconfig",
             "[user]\n\tname = Me\n\temail = me@example.com\n[init]\n\tdefaultBranch = main\n",
@@ -305,6 +370,20 @@ impl World {
             &actions("roost", &["desktops", "place", "focus"]),
         );
         self.install_agent(&AgentProfile::new("claude"));
+    }
+
+    /// A new login shell of the user reads one of these files. The login of the
+    /// host sets the folders before it, and these lines stand for that.
+    fn write_the_login_files(&self) {
+        let mut login = String::from("export EDITOR=quill\n");
+        for (name, value) in &self.env {
+            if name == "PATH" || name.starts_with("XDG_") {
+                let _ = writeln!(login, "export {name}='{value}'");
+            }
+        }
+        for file in LOGIN_FILES {
+            self.write(file, &login);
+        }
     }
 
     // --- Files ---------------------------------------------------------------
@@ -519,6 +598,89 @@ impl World {
         self.link(&program, tool);
     }
 
+    /// The program under test stands at this path now, as a file of its own, and
+    /// no longer in the folder of the other programs. With `at_login`, its folder
+    /// is the first one in the `PATH` of the user, also in a new login shell.
+    /// Gives the whole path.
+    #[track_caller]
+    pub fn put_the_program_at(&mut self, path: &str, at_login: bool) -> PathBuf {
+        let _ = fs::remove_file(&self.program);
+        self.program = self.path(path);
+        self.replace_the_program(&fs::read(program_under_test()).unwrap());
+        if at_login {
+            let folder = self.program.parent().unwrap().display();
+            let bin = self.root.path().join("bin");
+            let folders = format!("{folder}:{}", bin.display());
+            self.env.insert("PATH".to_owned(), folders);
+            self.write_the_login_files();
+        }
+        self.program.clone()
+    }
+
+    /// The user installs another version: a new file, with another content, takes
+    /// the place of the program in one step. It works as the one before, because
+    /// no second version exists.
+    #[track_caller]
+    pub fn install_a_new_version(&self) {
+        let mut content = fs::read(program_under_test()).unwrap();
+        content.extend_from_slice(b"\n# a new version\n");
+        self.replace_the_program(&content);
+    }
+
+    /// A new file with this content takes the place of the program in one step.
+    #[track_caller]
+    pub fn replace_the_program(&self, content: &[u8]) {
+        let place = fs::canonicalize(&self.program).unwrap_or_else(|_| self.program.clone());
+        // The world starts with a link to the build of cargo, which must stay.
+        assert!(
+            place.starts_with(self.root.path()),
+            "call `put_the_program_at` first"
+        );
+        make_folder(place.parent().unwrap());
+        let new = place.with_extension("new");
+        fs::write(&new, content)
+            .and_then(|()| fs::set_permissions(&new, fs::Permissions::from_mode(0o755)))
+            .and_then(|()| fs::rename(&new, &place))
+            .unwrap_or_else(|error| panic!("{}: {error}", place.display()));
+    }
+
+    /// The link to the program on the `PATH` gets a new target: a copy of the
+    /// program that holds another number of its version, as after an update of a
+    /// profile of Nix. The commands of the user run it from now on.
+    #[track_caller]
+    pub fn link_to_another_version(&mut self) {
+        let next = self.path("~/next/agents-army");
+        make_folder(next.parent().unwrap());
+        fs::write(&next, content_of_another_version())
+            .and_then(|()| fs::set_permissions(&next, fs::Permissions::from_mode(0o755)))
+            .unwrap_or_else(|error| panic!("{}: {error}", next.display()));
+        let link = self.bin("agents-army");
+        let new = self.bin("agents-army.new");
+        symlink(&next, &new)
+            .and_then(|()| fs::rename(&new, &link))
+            .unwrap_or_else(|error| panic!("{}: {error}", link.display()));
+        assert_ne!(version_of(&next), version_of(&program_under_test()));
+        self.program = link;
+    }
+
+    /// The words before a program that runs on a host with these packages in
+    /// `/nix/store`, and with this folder as `/run`.
+    #[must_use]
+    pub fn on_a_host_with_nix(store: &Path, run: &Path) -> Vec<String> {
+        vec![
+            fake_program().display().to_string(),
+            "with-nix".to_owned(),
+            store.display().to_string(),
+            run.display().to_string(),
+        ]
+    }
+
+    /// The user deletes the program.
+    #[track_caller]
+    pub fn delete_the_program(&self) {
+        fs::remove_file(&self.program).unwrap();
+    }
+
     /// Remove a program from the `PATH`.
     pub fn uninstall(&self, name: &str) {
         fs::remove_file(self.bin(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -649,6 +811,13 @@ impl World {
     /// its first one included.
     pub fn leaves_notices_from_the_start(&self, name: &str) {
         self.registry.plan(name, |plan| plan.leaves_notices = true);
+    }
+
+    /// Each agent of this name asks the user before its first event. The key `y`
+    /// answers it.
+    pub fn asks_at_the_start(&self, name: &str) {
+        self.registry
+            .plan(name, |plan| plan.asks_at_the_start = Some(Wait::Dialog));
     }
 
     /// Install a command that waits for the test, for a step of a script.
@@ -908,7 +1077,7 @@ impl World {
     pub fn command(&self, args: &[&str]) -> UserCommand {
         let mut argv = self.boot_words();
         let own = argv.len();
-        argv.push(self.bin("agents-army").to_string_lossy().into_owned());
+        argv.push(self.program.to_string_lossy().into_owned());
         argv.extend(args.iter().map(|word| (*word).to_owned()));
         UserCommand {
             argv,

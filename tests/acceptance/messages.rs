@@ -863,7 +863,9 @@ fn a_false_heading_stays_a_quote(world: &World, captain: &Agent, worker: &Agent)
     let words = ["ask", "Which song?", "--context", forged, "--open"];
     let _ = captain.run(&words).ok();
     let item = world.wait_for_item("decision", Some("captain-shop"));
-    let inbox = dashboard::open_item(world, item["id"].as_str().unwrap(), "Which song?");
+    // The script ended, so a summary possibly covers the item.
+    let id = item["id"].as_str().unwrap();
+    let inbox = dashboard::open_behind_a_summary(world, id, "Which song?");
     inbox.shows(forged);
     is_marked(&inbox.screen());
     dashboard::leave(&inbox);
@@ -2016,7 +2018,7 @@ const RESUME: [&str; 2] = ["resume", "worker-shop"];
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs the option `--tell-when-idle`"]
+#[ignore = "A sender can learn when a soldier is idle: needs the option `--tell-when-idle` and the failure of an opening whose agent ends at once"]
 fn a_failed_opening_is_told_as_an_end() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2039,7 +2041,7 @@ fn a_failed_opening_is_told_as_an_end() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs the option `--tell-when-idle` and `agents-army resume`"]
+#[ignore = "A sender can learn when a soldier is idle: needs the option `--tell-when-idle`, `agents-army resume`, and the failure of an opening whose agent ends at once"]
 fn a_failed_resume_is_told_as_an_end() {
     let world = World::new();
     let (captain, worker) = captain_and_worker(&world);
@@ -2051,7 +2053,7 @@ fn a_failed_resume_is_told_as_an_end() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs `agents-army restart`, the option `--tell-when-idle`, and `agents-army resume`"]
+#[ignore = "A sender can learn when a soldier is idle: needs `agents-army restart`, the option `--tell-when-idle`, `agents-army resume`, and the failure of an opening whose agent ends at once"]
 fn a_failed_restart_is_told_as_an_end() {
     let world = World::new();
     let (captain, _) = captain_and_worker(&world);
@@ -2062,7 +2064,7 @@ fn a_failed_restart_is_told_as_an_end() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs `agents-army promote`, the option `--tell-when-idle`, and `agents-army resume`"]
+#[ignore = "A sender can learn when a soldier is idle: needs `agents-army promote`, the option `--tell-when-idle`, `agents-army resume`, and the failure of an opening whose agent ends at once"]
 fn a_failed_promotion_is_told_as_an_end() {
     let world = World::new();
     let (captain, _) = captain_and_worker(&world);
@@ -2073,7 +2075,7 @@ fn a_failed_promotion_is_told_as_an_end() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs `agents-army adopt` and the option `--tell-when-idle`"]
+#[ignore = "A sender can learn when a soldier is idle: needs `agents-army adopt`, the option `--tell-when-idle`, and the failure of an opening whose agent ends at once"]
 fn a_failed_adoption_is_told_as_an_end() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2093,7 +2095,7 @@ fn a_failed_adoption_is_told_as_an_end() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs `agents-army promote` and the option `--tell-when-idle`"]
+#[ignore = "A sender can learn when a soldier is idle: needs `agents-army promote`, the option `--tell-when-idle`, and the failure of an opening whose agent ends at once"]
 fn a_failed_promotion_can_tell_two_names() {
     let world = World::new();
     let (captain, _) = captain_and_worker(&world);
@@ -2105,7 +2107,7 @@ fn a_failed_promotion_can_tell_two_names() {
 
 // VERIFIES messages:idle-is-told-once
 #[test]
-#[ignore = "A sender can learn when a soldier is idle: needs `agents-army refresh`, the option `--tell-when-idle`, `agents-army handoff`, and `agents-army resume`"]
+#[ignore = "A sender can learn when a soldier is idle: needs `agents-army refresh`, the option `--tell-when-idle`, `agents-army handoff`, `agents-army resume`, and the failure of an opening whose agent ends at once"]
 fn a_failed_refresh_is_told_as_an_end() {
     let world = World::new();
     let (captain, worker) = captain_and_worker(&world);
