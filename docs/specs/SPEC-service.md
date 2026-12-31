@@ -41,9 +41,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::changes_at_one_m
 
 When a request arrives on the socket of a soldier, the program MUST treat it as a request of that soldier, whatever else the request says.
 
-Each soldier has its own socket, which `AGENTS_ARMY_SOCKET` names. A sandbox must open only that one. The socket is the only identity of a soldier.
-
-An agent that can open each socket of the user can act as each soldier, because a soldier that names the socket of another one is that soldier. This holds with no sandbox, and also in a sandbox that closes files and leaves the sockets open. `agents-army doctor sandbox` names each open socket. An agent can also set `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `PATH`, and the variables of git and of the loader for a command that it runs. The command then still has only the access of that agent. So where the sockets are open, the ranks guide agents that work together, and they are no wall between them.
+Each soldier has its own socket, which `AGENTS_ARMY_SOCKET` names. A sandbox must open only that one. The socket is the only identity of a soldier. An agent that can open each socket of the user can act as each soldier, because a soldier that names the socket of another one is that soldier. This holds with no sandbox, and also in a sandbox that closes files and leaves the sockets open. `agents-army doctor sandbox` names each open socket. An agent can also set `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `PATH`, and the variables of git and of the loader for a command that it runs. The command then still has only the access of that agent. So where the sockets are open, the ranks guide agents that work together, and they are no wall between them.
 
 #### Scenario: A worker claims to be the general
 
@@ -181,13 +179,19 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::soldier_has_a_fi
 
 ### `service:request-runs-to-its-end` — An accepted request runs to its end
 
-When a caller goes away after its request was accepted, the program MUST finish the request.
+When a caller goes away after its request was accepted, the program MUST finish the request. A request counts as accepted when the service confirmed it while its command still waited. A request that was not accepted changes nothing, also when the service goes on after its command ended, such as at the limit of ten seconds or by Ctrl-C.
 
 #### Scenario: A captain restarts itself through its superior
 
 - GIVEN the general restarts a captain, and the terminal of the general closes
 - WHEN the restart is half done
 - THEN the captain runs again in its new process
+
+#### Scenario: A service hangs and then goes on
+
+- GIVEN a service that hangs, and a message of a captain to its worker, whose command ended with the error
+- WHEN the service goes on, and the captain sends the message again
+- THEN the worker gets the message once
 
 Verify: `cargo nextest run --test acceptance -E 'test(=service::request_runs_to_its_end)'`
 
@@ -257,9 +261,9 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::update_waits_for
 
 If the service does not run and does not start, then the program MUST end each command with the cause and the next step.
 
-The service starts only through its unit in the systemd of the user, or with `agents-army service run`. Of the commands, only `agents-army setup` and `agents-army service restart` start the unit. Each other command that needs the service waits up to ten seconds for it, and never starts it. The error then names `agents-army service run` where no systemd of the user answers, else `agents-army setup` where the unit is missing, and else `agents-army service restart`. A soldier can use none of these three commands, also while no service runs, so its error says that the user has to run `agents-army doctor service`, which names the right one. A start of the unit with `systemctl --user` stays free, also for a soldier, because the service then has no limit of that soldier.
+The service starts only through its unit in the systemd of the user, or with `agents-army service run`. Of the commands, only `agents-army setup` and `agents-army service restart` start the unit. Each other command that needs the service waits up to ten seconds for it, and never starts it. The error then names `agents-army service run` where no systemd of the user answers, else `agents-army setup` where the unit is missing, and else `agents-army service restart`. A service that runs and does not confirm in this time that it took the request counts as missing, and the error names `agents-army service restart --now`. The answer itself can take longer. A soldier can use none of these three commands, also while no service runs, so its error says that the user has to run `agents-army doctor service`, which names the right one. A start of the unit with `systemctl --user` stays free, also for a soldier, because the service then has no limit of that soldier.
 
-`agents-army message wait` is the exception: it tries again until its agent ends. Where a sandbox hides that agent, and the service gives no answer for 24 hours, it ends with 1 and names both causes. `agents-army event` waits only where `AGENTS_ARMY_SOCKET` is set, as it is for each soldier, also behind a sandbox that hides the agent. With no service, it ends at once with 0 in every other agent, prints the cause on stderr, and counts as no failure, because that agent works without the program. Its next event after the start of the service counts again. By the same sign, `agents-army message wait` of an agent that is no soldier ends with 0 at once, also with no service.
+`agents-army message wait` is the exception: it tries again until its agent ends. Where a sandbox hides that agent, and no service takes its call for 24 hours, it ends with 1 and names both causes. `agents-army event` waits only where `AGENTS_ARMY_SOCKET` is set, as it is for each soldier, also behind a sandbox that hides the agent. With no service, it ends at once with 0 in every other agent, prints the cause on stderr, and counts as no failure, because that agent works without the program. Its next event after the start of the service counts again. By the same sign, `agents-army message wait` of an agent that is no soldier ends with 0 at once, also with no service.
 
 #### Scenario: The unit is not installed
 
