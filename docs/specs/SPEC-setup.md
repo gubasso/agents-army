@@ -8,6 +8,7 @@
   - [`setup:existing-file-stays` — An existing file stays](#setupexisting-file-stays--an-existing-file-stays)
   - [`setup:setup-can-only-print` — The setup can only print](#setupsetup-can-only-print--the-setup-can-only-print)
   - [`setup:setup-ends-with-a-running-service` — The setup ends with a check](#setupsetup-ends-with-a-running-service--the-setup-ends-with-a-check)
+  - [`setup:update-restarts-the-service` — An update restarts the service](#setupupdate-restarts-the-service--an-update-restarts-the-service)
   - [`setup:second-setup-changes-nothing` — A second setup changes nothing](#setupsecond-setup-changes-nothing--a-second-setup-changes-nothing)
   - [`setup:removal-keeps-the-work` — A removal keeps the files of the user](#setupremoval-keeps-the-work--a-removal-keeps-the-files-of-the-user)
   - [`setup:removal-works-without-the-program` — A script removes everything](#setupremoval-works-without-the-program--a-script-removes-everything)
@@ -64,7 +65,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=setup::setup_can_only_pri
 
 When the setup wrote its files, the program MUST start the service, run every check, and print the first command for the user.
 
-The unit names the program by the path at which a new login shell of the user finds it, by the interface contract. If that shell does not find the running program at a path that stays, the setup writes nothing, ends with 1, and names the paths and the next step.
+Each unit names the program by the path at which a new login shell of the user finds it, by the interface contract. If that shell does not find the running program at a path that stays, the setup writes nothing, ends with 1, and names the paths and the next step.
 
 #### Scenario: A first day
 
@@ -85,6 +86,40 @@ The unit names the program by the path at which a new login shell of the user fi
 - THEN it ends with 1, names its own path and the missing folder in `PATH`, and no file and no unit exists
 
 Verify: `cargo nextest run --test acceptance -E 'test(=setup::setup_ends_with_a_running_service)'`
+
+### `setup:update-restarts-the-service` — An update restarts the service
+
+When another file takes the place of the program file of the unit, or its content changes, the units of the setup MUST restart the service with the command `agents-army service restart` of the new file, except when the user stopped the service.
+
+Systemd watches the file, and nothing polls. The restart follows `service:update-waits-for-the-scripts`. If the new file does not start as a program, no restart begins, and the old service runs on. After a failure of the service, a new file starts it again. This holds for a program in each folder, also behind a link that stays the same, such as one into a build folder of a project.
+
+An update that only gives a link on the path a new target is no such change and restarts nothing, such as with a profile of Nix. The old service then runs on until the user runs `agents-army service restart`, or their configuration does it.
+
+#### Scenario: The user installs a new version
+
+- GIVEN a service that runs, and a running script
+- WHEN the user installs a new version and does nothing else
+- THEN the script ends first, and then the service of the new version runs
+
+#### Scenario: The user stopped the service
+
+- GIVEN a service that the user stopped with `systemctl --user stop agents-army`
+- WHEN the user installs a new version
+- THEN no service runs until the user starts it
+
+#### Scenario: A build that does not start
+
+- GIVEN a service that runs, and a new program file that does not start
+- WHEN that file takes the place of the program
+- THEN the old service runs on, and each script runs on
+
+#### Scenario: An update with a profile of Nix
+
+- GIVEN a service that runs, and a program from a profile of Nix
+- WHEN the user updates the profile, and then runs `agents-army list`
+- THEN the old service still runs, and the output names `agents-army service restart`
+
+Verify: `cargo nextest run --test acceptance -E 'test(=setup::update_restarts_the_service)'`
 
 ### `setup:second-setup-changes-nothing` — A second setup changes nothing
 

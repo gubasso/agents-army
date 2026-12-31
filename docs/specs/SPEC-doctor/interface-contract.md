@@ -11,14 +11,14 @@ The public interface of `SPEC-doctor.md`. Each entry serves the rule that its `R
 
 ## Categories
 
-| Category  | Checks                                                                                                                                                 | Rule                         |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `service` | the unit, the sockets, the version, the files of the state, `git`, the `agents-army` of a new login shell, and the service of the desktop notification | `doctor:category-runs-alone` |
-| `config`  | each file, key, value, and rule                                                                                                                        | `doctor:category-runs-alone` |
-| `agents`  | each agent in use: the program, its version, its settings, the test of its own sandbox, its gaps, and its installed skills                             | `doctor:category-runs-alone` |
-| `sandbox` | inside a sandbox, each need, and what is open without a need                                                                                           | `doctor:category-runs-alone` |
-| `places`  | the terminal, the desktop, and the names of the desktops in the configuration                                                                          | `doctor:category-runs-alone` |
-| `scripts` | `uv`, the script environment, and the tools of the checks                                                                                              | `doctor:category-runs-alone` |
+| Category  | Checks                                                                                                                                                  | Rule                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `service` | the units, the sockets, the version, the files of the state, `git`, the `agents-army` of a new login shell, and the service of the desktop notification | `doctor:category-runs-alone` |
+| `config`  | each file, key, value, and rule                                                                                                                         | `doctor:category-runs-alone` |
+| `agents`  | each agent in use: the program, its version, its settings, the test of its own sandbox, its gaps, and its installed skills                              | `doctor:category-runs-alone` |
+| `sandbox` | inside a sandbox, each need, and what is open without a need                                                                                            | `doctor:category-runs-alone` |
+| `places`  | the terminal, the desktop, and the names of the desktops in the configuration                                                                           | `doctor:category-runs-alone` |
+| `scripts` | `uv`, the script environment, and the tools of the checks                                                                                               | `doctor:category-runs-alone` |
 
 These results are fixed:
 
