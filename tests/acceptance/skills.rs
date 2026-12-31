@@ -3,12 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 use crate::agents::QUESTION;
 use crate::program::{ON_A_PROFILE, ON_A_SETTING, as_one_line};
 use crate::support::{AgentProfile, World};
 
-const SKILLS: [&str; 6] = ["setup", "tasks", "scripts", "handoff", "recovery", "rules"];
-/// The document in the folder of the skill `setup`.
+const SKILLS: [&str; 6] = [
+    "agents-army-setup",
+    "agents-army-tasks",
+    "agents-army-scripts",
+    "agents-army-handoff",
+    "agents-army-recovery",
+    "agents-army-rules",
+];
+/// The document in the folder of the skill `agents-army-setup`.
 const CANDIDATES: &str = "watched-files.md";
 /// The commands that always have a second word, and the second words of
 /// `message` that are commands and no soldier.
@@ -104,7 +113,17 @@ fn skill(world: &World, name: &str) -> String {
     text
 }
 
-/// The files below a folder that hold the text of a skill, by the skill.
+/// The values between the two lines `---` at the top of a file.
+#[track_caller]
+fn front_matter(content: &str) -> Value {
+    let (front, _) = content
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or_else(|| panic!("no front matter in {content}"));
+    serde_saphyr::from_str(front).unwrap_or_else(|error| panic!("{error} in {front}"))
+}
+
+/// The file `SKILL.md` of each skill in the folder of the skills, by the skill.
 #[track_caller]
 fn landed(world: &World, folder: &str) -> BTreeMap<&'static str, PathBuf> {
     let files = world.snapshot(folder);
@@ -117,15 +136,17 @@ fn landed(world: &World, folder: &str) -> BTreeMap<&'static str, PathBuf> {
             for (_, (_, list)) in files.iter().filter(|(path, _)| is_a_list(path)) {
                 text = text.replace(String::from_utf8_lossy(list).trim(), "");
             }
-            let mut fitting = files.iter().filter(|(path, (_, content))| {
-                let below = path.strip_prefix(world.path(folder)).unwrap();
-                let content = String::from_utf8_lossy(content);
-                below.to_string_lossy().contains(name) && content.contains(text.trim())
-            });
-            let (path, _) = fitting
-                .next()
+            let path = world.path(folder).join(name).join("SKILL.md");
+            let (_, content) = files
+                .get(&path)
                 .unwrap_or_else(|| panic!("no file of `{name}` in {:?}", files.keys()));
-            (name, path.clone())
+            let content = String::from_utf8_lossy(content);
+            assert!(content.contains(text.trim()), "{name}: {content}");
+            let front = front_matter(&content);
+            assert_eq!(front["name"], name, "{content}");
+            let description = front["description"].as_str().unwrap_or_default();
+            assert!(!description.trim().is_empty(), "{name}: {content}");
+            (name, path)
         })
         .collect()
 }
@@ -203,22 +224,23 @@ fn skill_lands_where_the_agent_looks() {
         }
     }
     assert!(before.iter().all(|(path, file)| after[path] == *file));
-    let candidates = files["setup"].with_file_name(CANDIDATES);
+    let candidates = files["agents-army-setup"].with_file_name(CANDIDATES);
     let candidates = world.read(candidates.to_str().unwrap());
     assert!(candidates.contains(".git/hooks/"), "{candidates}");
 
     // The user changed one guide, and the others are not there.
-    let own = world.read(files["tasks"].to_str().unwrap()) + "\nLook for the heron.\n";
-    std::fs::write(&files["tasks"], &own).unwrap();
-    for (_, path) in files.iter().filter(|(name, _)| **name != "tasks") {
+    let tasks = &files["agents-army-tasks"];
+    let own = world.read(tasks.to_str().unwrap()) + "\nLook for the heron.\n";
+    std::fs::write(tasks, &own).unwrap();
+    for path in files.values().filter(|path| *path != tasks) {
         std::fs::remove_file(path).unwrap();
     }
     let output = world
         .user(&["skill", "land", "--agent", "robin"])
         .ok()
         .says("Look for the heron.");
-    assert!(is_named(&output.stdout, &files["tasks"]), "{output}");
-    assert_eq!(world.read(files["tasks"].to_str().unwrap()), own);
+    assert!(is_named(&output.stdout, tasks), "{output}");
+    assert_eq!(world.read(tasks.to_str().unwrap()), own);
     assert_eq!(landed(&world, folder), files);
 
     // Without `--agent`, it is the agent of the configuration.
@@ -233,7 +255,7 @@ fn skill_lands_where_the_agent_looks() {
 /// Each part of a skill, by words of which its text holds one.
 const PARTS: [(&str, &[&[&str]]); 6] = [
     (
-        "setup",
+        "agents-army-setup",
         &[
             &["agents-army setup"],
             &["agents.default"],
@@ -258,7 +280,7 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         ],
     ),
     (
-        "tasks",
+        "agents-army-tasks",
         &[
             &["domain"],
             &["lieutenant"],
@@ -272,7 +294,7 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         ],
     ),
     (
-        "scripts",
+        "agents-army-scripts",
         &[
             &["agents-army script new"],
             &[
@@ -297,7 +319,7 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         ],
     ),
     (
-        "handoff",
+        "agents-army-handoff",
         &[
             &["clean point"],
             &["## goal"],
@@ -315,7 +337,7 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         ],
     ),
     (
-        "recovery",
+        "agents-army-recovery",
         &[
             &["agents-army handoff new"],
             &["reboot"],
@@ -325,7 +347,7 @@ const PARTS: [(&str, &[&[&str]]); 6] = [
         ],
     ),
     (
-        "rules",
+        "agents-army-rules",
         &[
             &["rules/"],
             &["text ="],
@@ -356,7 +378,7 @@ fn each_skill_covers_its_job() {
     }
 
     // The user answers the question before the skill shows a setting.
-    let text = as_one_line(&skill(&world, "setup"));
+    let text = as_one_line(&skill(&world, "agents-army-setup"));
     let (before, after) = text.split_once(QUESTION).expect("no question");
     for setting in ["workspace-write", "danger-full-access"] {
         assert!(!before.contains(setting), "`{setting}` before the question");

@@ -34,7 +34,7 @@ The setup installs no agent and no settings of an agent. It names the commands t
 
 Rule: `program:manual-is-inside`
 
-`agents-army docs setup` prints this list, and the skill `setup` goes through it. Each row names the place of its fact. Where a row says `none`, `agents-army doctor` does not show the need. What stands neither here nor in the list of the contract of `SPEC-agents.md` is the choice of the user, by `program:agent-stays-as-configured`.
+`agents-army docs setup` prints this list, and the skill `agents-army-setup` goes through it. Each row names the place of its fact. Where a row says `none`, `agents-army doctor` does not show the need. What stands neither here nor in the list of the contract of `SPEC-agents.md` is the choice of the user, by `program:agent-stays-as-configured`.
 
 Every user needs these:
 

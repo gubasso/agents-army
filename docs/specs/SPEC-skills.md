@@ -24,7 +24,7 @@ When a caller asks for a skill, the program MUST print its text, with no need of
 #### Scenario: An agent that knows no skills
 
 - GIVEN an agent with no such feature
-- WHEN its soldier runs `agents-army skill show scripts`
+- WHEN its soldier runs `agents-army skill show agents-army-scripts`
 - THEN it reads the whole guide
 
 Verify: `cargo nextest run --test acceptance -E 'test(=skills::skill_is_read_by_any_agent)'`
@@ -37,9 +37,9 @@ If a file there was changed by the user, the program keeps it, and shows the dif
 
 #### Scenario: The user changed a guide
 
-- GIVEN the user edited the landed skill `tasks`
+- GIVEN the user edited the landed skill `agents-army-tasks`
 - WHEN the user lands the skills of a new version
-- THEN `tasks` stays as it is with a line that says so, and each other skill is new
+- THEN `agents-army-tasks` stays as it is with a line that says so, and each other skill is new
 
 Verify: `cargo nextest run --test acceptance -E 'test(=skills::skill_lands_where_the_agent_looks)'`
 
@@ -50,7 +50,7 @@ The program MUST ship each skill of the list in the contract, with every part th
 #### Scenario: The guide for scripts
 
 - GIVEN a soldier that needs a command that only the user can run
-- WHEN it reads the skill `scripts`
+- WHEN it reads the skill `agents-army-scripts`
 - THEN it finds when to write one, both forms, the checks, the tests, and what to do with the result
 
 Verify: `cargo nextest run --test acceptance -E 'test(=skills::each_skill_covers_its_job)'`

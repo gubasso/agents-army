@@ -35,7 +35,7 @@ When several soldiers had one name, `<soldier>/<slug>` and a plain `<slug>` name
 | `run.watch`           | list of strings | an empty list                                                                           | patterns in the syntax of gitignore | `scripts:changed-tools-show-first`             |
 | `run.variables`       | list of strings | `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` | names of variables                  | `scripts:script-environment-is-stated`         |
 
-The section of a project can hold `run.watch` too, as in the example. This list then counts alone for that project, by `config:highest-level-wins`. No file of a repository gives a value, by `config:project-changes-nothing`. No command writes a list by itself, also not `agents-army setup`. The skill `setup` helps the user to build one. The topic `scripts` of `agents-army docs` says in one sentence that, with an empty list, a change of a git hook or of a `justfile` shows nowhere before a script starts.
+The section of a project can hold `run.watch` too, as in the example. This list then counts alone for that project, by `config:highest-level-wins`. No file of a repository gives a value, by `config:project-changes-nothing`. No command writes a list by itself, also not `agents-army setup`. The skill `agents-army-setup` helps the user to build one. The topic `scripts` of `agents-army docs` says in one sentence that, with an empty list, a change of a git hook or of a `justfile` shows nowhere before a script starts.
 
 ```toml
 [projects."~/Projects/shop".run]

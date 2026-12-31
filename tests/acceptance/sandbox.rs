@@ -91,7 +91,7 @@ fn each_command(worker: &Agent, task: &str) -> Vec<String> {
     let mut results: Vec<String> = [
         &["config", "get", "run.jobs"][..],
         &["rules", "show", "worker"],
-        &["skill", "show", "scripts"],
+        &["skill", "show", "agents-army-scripts"],
         &["agent", "settings", "claude"],
         &["script", "check", "-"],
     ]

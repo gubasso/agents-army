@@ -675,7 +675,7 @@ fn a_sandbox_that_closes_the_service_is_a_failure() {
         let check = failed.find(|check| {
             let next = check["next"].as_str().unwrap();
             check["text"].as_str().unwrap().contains(name)
-                && next.contains("agents-army skill show setup")
+                && next.contains("agents-army skill show agents-army-setup")
         });
         let check = check.unwrap_or_else(|| panic!("no failure of {name} in {checks:#?}"));
         shows(&world.user(&["doctor", "agents"]).ends_with(1), check);

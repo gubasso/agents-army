@@ -88,6 +88,6 @@ When every check is `ok`, `note`, or `skipped` because the host does not use it 
 
 - GIVEN an `agents.list` with `claude` and `codex`, and a Codex with its default sandbox
 - WHEN the user runs `agents-army doctor agents`
-- THEN the line of the test is `failed` and names the setting and the skill `setup`, and the exit code is 1
+- THEN the line of the test is `failed` and names the setting and the skill `agents-army-setup`, and the exit code is 1
 
 Verify: `cargo nextest run --test acceptance -E 'test(=doctor::failure_shows_in_the_exit_code)'`
