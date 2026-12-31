@@ -6,7 +6,9 @@ use std::time::Duration;
 use super::client;
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::{clock, failure_files};
-use crate::domain::failure::{Line, Taken, command_of, in_one_line, is_of_the_settings};
+use crate::domain::failure::{
+    Line, Taken, command_of, in_one_line, is_an_event, is_of_the_settings,
+};
 use crate::domain::name::USER;
 use crate::protocol::{Failure, Request};
 
@@ -22,8 +24,13 @@ pub fn report(words: &[String], failure: &Failure) {
         command: command.clone(),
         error: error.clone(),
     };
+    // A service that hangs counts as missing, so nobody waits for it once more. An agent
+    // waits for the end of its event, so an event that nobody took asks no more either.
+    let is_missing = *failure.code == *client::HANGS
+        || is_an_event(&command) && *failure.code == *client::NOT_TAKEN;
     let socket = client::socket_of_the_caller(NOT_KEPT);
-    let taken = socket.is_ok_and(|socket| client::is_taken(&socket, &request, LIMIT));
+    let taken =
+        !is_missing && socket.is_ok_and(|socket| client::is_taken(&socket, &request, LIMIT));
     if !taken {
         write_alone(command, error);
     }

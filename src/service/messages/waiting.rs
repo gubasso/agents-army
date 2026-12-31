@@ -79,11 +79,6 @@ pub async fn wait(
         let _ = answer(&mut stream, Reply::Nothing).await;
         return;
     };
-    // The command then knows that a service took its call.
-    if answer(&mut stream, Reply::Waits).await.is_err() {
-        waiting.stop();
-        return;
-    }
     // After a stop, the command waits for the next service.
     while !service.messages.stops.get() {
         match waiting.look() {

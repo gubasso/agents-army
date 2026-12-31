@@ -5,6 +5,8 @@ mod cli;
 mod commands;
 mod config;
 mod domain;
+#[cfg(test)]
+mod limits;
 mod protocol;
 mod service;
 mod ui;

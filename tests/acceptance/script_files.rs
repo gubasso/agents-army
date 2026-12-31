@@ -753,6 +753,53 @@ fn a_checker_that_fails_refuses_the_script() {
     is_not_queued(&world, "works");
 }
 
+/// The service calls `uv` for the check, so it took the request when `uv` runs.
+// VERIFIES service:request-runs-to-its-end
+#[test]
+#[ignore = "An accepted request runs to its end: needs `agents-army script`"]
+fn a_check_with_no_answer_is_not_asked_again() {
+    let (world, _packages, shop, worker) = python_world();
+    let text = calling(
+        "from agents_army import run, script",
+        "run([\"tell\", \"it works\"])",
+    );
+    write(&shop.dir, "works.py", &text);
+    let real = fs::read_link(PathBuf::from(&world.env()["PATH"]).join("uv")).unwrap();
+    // While `~/hold` is there, each call waits. A question for the version does not.
+    world.write("~/hold", "");
+    world.write("~/asked", "");
+    let [hold, asked] = ["~/hold", "~/asked"].map(|path| world.path(path));
+    world.install_shell_program(
+        "uv",
+        &format!(
+            "case \"$*\" in *--version*) ;; *)\n\
+             echo \"$*\" >> '{}'\n\
+             while [ -e '{}' ]; do sleep 0.05; done ;;\nesac\n\
+             exec '{}' \"$@\"\n",
+            asked.display(),
+            hold.display(),
+            real.display()
+        ),
+    );
+    let calls = || world.read("~/asked").lines().count();
+    let check = worker.start(&["script", "check", "works.py"], "");
+    wait_for("call of `uv`", || (calls() > 0).then_some(()));
+    let before = calls();
+    world.service.crash();
+    let output = check.wait().refused().error_says("result");
+    let error = output.stderr.to_lowercase();
+    assert!(!error.contains("nothing happened"), "{output}");
+    assert!(output.stdout.is_empty(), "{output}");
+    world.service.wait_until_ready();
+    never_within(Duration::from_secs(2), "a second request", || {
+        (calls() != before).then_some(())
+    });
+
+    // The soldier can ask again.
+    fs::remove_file(&hold).unwrap();
+    let _ = check_file(&worker, "works.py").ok();
+}
+
 // VERIFIES script-files:queue-refuses-a-failed-check
 #[test]
 #[ignore = "A script that fails a check is not queued: needs `agents-army script` and `agents-army run`"]

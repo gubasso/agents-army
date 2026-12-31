@@ -256,7 +256,7 @@ async fn login_shell(look: Look, program: Result<&Path, &str>) -> HostCheck {
                 "a new login shell finds `{}`, and nobody knows the program of the service: {why}",
                 shown(&found)
             );
-            let next = "Start the service, and run the command again.".to_owned();
+            let next = "Run the command again when the service answers.".to_owned();
             check(Finding::Follows, text, Some(next))
         }
         (Some(found), Ok(own)) => {

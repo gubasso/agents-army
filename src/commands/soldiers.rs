@@ -2,7 +2,6 @@
 
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::{client, help};
 use crate::adapters::{environment, files, process};
@@ -18,9 +17,6 @@ const NOT_STARTED: &str = "No agent started in this tab.";
 const NOT_FOCUSED: &str = "Nothing came to the front.";
 const NOT_SHOWN: &str = "The soldiers were not shown.";
 const NOT_KNOWN: &str = "The soldier was not shown.";
-
-/// How long the process of a new tab waits for the answer of a service that runs.
-const TO_ANSWER: Duration = Duration::from_secs(10);
 
 pub fn open(args: OpenArgs) -> Result<Exit, Failure> {
     open_or_show(args, false)
@@ -47,7 +43,7 @@ fn open_or_show(args: OpenArgs, is_bare: bool) -> Result<Exit, Failure> {
         is_here,
         is_bare,
     };
-    match client::call(&socket, &Request::Open(order), None, NOT_OPENED)? {
+    match client::call(&socket, &Request::Open(order), NOT_OPENED)? {
         Reply::Opened(opened) => {
             ui::soldiers::opened(&opened)?;
             let start = opened.start.as_ref();
@@ -72,7 +68,7 @@ pub fn show_the_general() -> Result<Exit, Failure> {
 pub fn focus(args: FocusArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_FOCUSED)?;
     let request = Request::Focus { name: args.soldier };
-    match client::call(&socket, &request, None, NOT_FOCUSED)? {
+    match client::call(&socket, &request, NOT_FOCUSED)? {
         Reply::Place(place) => {
             ui::soldiers::place(&place)?;
             Ok(Exit::Done)
@@ -111,7 +107,7 @@ pub fn start(args: StartArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_STARTED)?;
     let id = SoldierId(args.id);
     let request = Request::Start { id };
-    match client::call(&socket, &request, Some(TO_ANSWER), NOT_STARTED)? {
+    match client::call(&socket, &request, NOT_STARTED)? {
         Reply::Nothing => {
             let (program, error) = process::become_in_place(&args.agent);
             let program = visible(&program);
@@ -131,7 +127,7 @@ fn become_the_agent(socket: &Path, opened: &Opened, start: &Start) -> Result<Exi
     let error = process::become_program(&start.command, &env, Path::new(&opened.dir));
     let id = start.id.clone();
     let request = Request::NotStarted { id };
-    let gone = client::call(socket, &request, None, NOT_OPENED);
+    let gone = client::call(socket, &request, NOT_OPENED);
     let why = format!("`{}` does not start: {error}", start.command[0]);
     let failure = Failure::new(Exit::Failed, "soldiers/not-started", NOT_OPENED, why);
     Err(failure.next(if gone.is_ok() {
@@ -155,7 +151,7 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
         live: args.live,
         dir: dir.transpose()?,
     };
-    match client::call(&socket, &request, None, NOT_SHOWN)? {
+    match client::call(&socket, &request, NOT_SHOWN)? {
         Reply::Soldiers(soldiers) => {
             ui::soldiers::list(&soldiers, args.json)?;
             Ok(Exit::Done)
@@ -166,7 +162,7 @@ pub fn list(args: ListArgs) -> Result<Exit, Failure> {
 
 pub fn whoami(args: &WhoamiArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_KNOWN)?;
-    match client::call(&socket, &Request::Me, None, NOT_KNOWN)? {
+    match client::call(&socket, &Request::Me, NOT_KNOWN)? {
         Reply::Me(me) => show_me(&me, args),
         _ => Err(client::wrong_answer(NOT_KNOWN)),
     }

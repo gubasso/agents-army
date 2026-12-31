@@ -40,7 +40,7 @@ use crate::protocol::{Answer, Exit, Failure, Opened, Order, Reply, Start};
 use place::Screen;
 use plan::{Draft, New, Plan};
 
-pub use failed::watch as watch_the_failed;
+pub use failed::{give_up, watch as watch_the_failed};
 pub use place::{FILE as REMEMBERED, Openings, Remembered};
 
 const NOT_OPENED: &str = "No soldier opened.";
@@ -571,8 +571,7 @@ pub fn still_counts(
     let soldiers = service.soldiers.all();
     let soldiers = soldiers.map_err(|error| failed(NOT_STARTED, &error))?;
     let counts = |soldier: &Soldier| {
-        // Another tab of the opening came first, or the soldier runs already. A tab asks
-        // again when the service stopped before its answer.
+        // Another tab of the opening came first, or the soldier runs already.
         let is_own = soldier.first.is_none_or(|own| own == first);
         // Another soldier can know the id. The tab itself comes on the socket of the user
         // only where its own one is gone. After a start of the service, that one opens

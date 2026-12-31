@@ -7,9 +7,9 @@
 mod support;
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -137,8 +137,8 @@ fn a_service_with_a_wrong_answer_does_not_stop_the_check() {
     let listener = UnixListener::bind(world.runtime_dir().join("user.sock")).unwrap();
     let broken = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut request = String::new();
-        stream.read_to_string(&mut request).unwrap();
+        let mut request = BufReader::new(&stream);
+        request.read_line(&mut String::new()).unwrap();
         stream.write_all(b"what?\n").unwrap();
     });
     let _ = world.user(&["doctor", "config"]).ok();
@@ -1172,6 +1172,156 @@ fn a_service_with_no_answer_is_a_problem_and_the_command_looks_itself() {
     ] {
         assert_eq!(part(&shown, name)[0].0, wanted, "{shown:#}");
     }
+}
+
+/// Stand between the command and the service, and give no answer to a request that holds
+/// this word.
+fn cut_the_answer_to(world: &World, socket: &Path, asks: &'static str) {
+    stand_between(world, socket, move |request| {
+        if request.contains(asks) {
+            Share::NoAnswer
+        } else {
+            Share::All
+        }
+    });
+}
+
+/// Stand there, and hold a request with this word for ever.
+fn confirm_all_but(world: &World, socket: &Path, asks: &'static str) {
+    stand_between(world, socket, move |request| {
+        if request.contains(asks) {
+            Share::Nothing
+        } else {
+            Share::All
+        }
+    });
+}
+
+/// What the command gets of the service.
+enum Share {
+    All,
+    /// The confirmation, and then the end of the connection.
+    NoAnswer,
+    /// Not the confirmation, and an open connection.
+    Nothing,
+}
+
+fn stand_between(world: &World, socket: &Path, share: impl Fn(&str) -> Share + Send + 'static) {
+    let real = world.path("~/real.sock");
+    if !real.exists() {
+        fs::rename(socket, &real).unwrap();
+    }
+    let _ = fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut command = BufReader::new(stream.unwrap());
+            let mut request = String::new();
+            // A look for a listener sends nothing.
+            if command.read_line(&mut request).unwrap() == 0 {
+                continue;
+            }
+            let share = share(&request);
+            if matches!(share, Share::Nothing) {
+                // The connection stays open until the command goes away.
+                std::thread::spawn(move || command.read_line(&mut String::new()));
+                continue;
+            }
+            let mut service = BufReader::new(UnixStream::connect(&real).unwrap());
+            // The confirmation goes one way, the release the other way, then the answer.
+            service.get_mut().write_all(request.as_bytes()).unwrap();
+            let mut line = String::new();
+            service.read_line(&mut line).unwrap();
+            command.get_mut().write_all(line.as_bytes()).unwrap();
+            line.clear();
+            command.read_line(&mut line).unwrap();
+            service.get_mut().write_all(line.as_bytes()).unwrap();
+            line.clear();
+            service.read_line(&mut line).unwrap();
+            if matches!(share, Share::All) {
+                command.get_mut().write_all(line.as_bytes()).unwrap();
+            }
+        }
+    });
+}
+
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_service_that_ends_during_a_look_is_a_problem() {
+    let world = World::new();
+    world.configure("[inbox]\nnotify = false\n");
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let of_the_user = world.runtime_dir().join("user.sock");
+    let well = part(&world.user(&DOCTOR).ok().json(), "sockets");
+    for word in ["\"health\"", "\"host\"", "\"files\"", "\"login_shell\""] {
+        cut_the_answer_to(&world, &of_the_user, word);
+        let shown = world.user(&DOCTOR).ends_with(1).json();
+        let sockets = part(&shown, "sockets");
+        let (result, text, next) = &sockets[0];
+        assert_eq!(result, "failed", "{word}: {shown:#}");
+        assert!(text.contains("cannot know the result"), "{word}: {text}");
+        assert!(!next.is_empty(), "{word}: {shown:#}");
+        assert!(!sockets.contains(&well[0]), "{word}: {shown:#}");
+        // The command of the user looks itself.
+        for name in ["unit", "files", "login-shell"] {
+            assert_ne!(part(&shown, name)[0].0, "failed", "{word}: {shown:#}");
+        }
+        assert_eq!(part(&shown, "files")[0].0, "ok", "{word}: {shown:#}");
+    }
+    // This category has no check of the service.
+    cut_the_answer_to(&world, &of_the_user, "\"look\"");
+    let shown = world.user(&["doctor", "agents", "--json"]).json();
+    assert_ne!(shown["checks"].as_array().unwrap().len(), 0, "{shown:#}");
+
+    fs::remove_file(world.path("~/real.sock")).unwrap();
+    let own = world.runtime_dir().join("soldiers/robin/sock");
+    cut_the_answer_to(&world, &own, "\"files\"");
+    let shown = robin.run(&DOCTOR).ends_with(1).json();
+    assert_eq!(part(&shown, "sockets")[0].0, "failed", "{shown:#}");
+    assert_eq!(part(&shown, "files")[0].0, "skipped", "{shown:#}");
+}
+
+/// The next step fits a host with no systemd, and a check has no result to look at.
+// VERIFIES doctor:each-problem-has-a-next-step
+#[test]
+fn a_lost_answer_names_a_step_that_the_host_can_do() {
+    let world = World::new();
+    world.configure("[inbox]\nnotify = false\n");
+    world.without_systemd();
+    cut_the_answer_to(&world, &world.runtime_dir().join("user.sock"), "\"health\"");
+    let shown = world.user(&DOCTOR).ends_with(1).json();
+    // This test listens in the place of the service.
+    let step = format!("`kill {}`", std::process::id());
+    for (name, result) in [("sockets", "failed"), ("version", "skipped")] {
+        let own = &part(&shown, name)[0];
+        assert_eq!(own.0, result, "{shown:#}");
+        assert!(own.2.contains(&step), "{name}: {}", own.2);
+        assert!(!own.2.contains("service restart"), "{name}: {}", own.2);
+    }
+}
+
+/// The service answers first, and then it hangs. The limit of the look is much longer.
+// VERIFIES doctor:each-problem-has-a-next-step
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn a_service_that_hangs_at_a_later_look_is_a_problem() {
+    let world = World::new();
+    world.configure("[inbox]\nnotify = false\n");
+    let socket = world.runtime_dir().join("user.sock");
+    confirm_all_but(&world, &socket, "\"files\"");
+    let start = Instant::now();
+    let shown = world.user(&DOCTOR).ends_with(1).json();
+    assert!(start.elapsed() < Duration::from_secs(20), "{shown:#}");
+    let (result, text, next) = part(&shown, "sockets")[0].clone();
+    assert_eq!(result, "failed", "{shown:#}");
+    assert!(text.contains("hangs"), "{text}");
+    assert!(next.contains("agents-army service restart --now"), "{next}");
+    assert_eq!(part(&shown, "files")[0].0, "ok", "{shown:#}");
+    let (result, _, next) = part(&shown, "login-shell")[0].clone();
+    assert_eq!(result, "skipped", "{shown:#}");
+    assert!(!next.contains("Start the service"), "{next}");
 }
 
 // VERIFIES doctor:category-runs-alone

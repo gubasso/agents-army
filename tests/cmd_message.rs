@@ -6,7 +6,7 @@
 mod support;
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -482,8 +482,11 @@ fn an_answer_that_nobody_reads_delivers_no_message() {
     let sent = world.command(&["message", "one", "-"]).stdin(&text);
     let _ = sent.run().ok();
     let id = messages_of_the_user(&world)[0]["id"].clone();
-    let mut reader = UnixStream::connect(robin.env("AGENTS_ARMY_SOCKET").unwrap()).unwrap();
-    writeln!(reader, "{}", json!({ "show_message": { "id": id } })).unwrap();
+    let reader = UnixStream::connect(robin.env("AGENTS_ARMY_SOCKET").unwrap()).unwrap();
+    let mut reader = BufReader::new(reader);
+    let request = json!({ "show_message": { "id": id } });
+    write!(reader.get_mut(), "{request}\n\"go\"\n").unwrap();
+    reader.read_line(&mut String::new()).unwrap();
     let mut first = [0];
     reader.read_exact(&mut first).unwrap();
     drop(reader);

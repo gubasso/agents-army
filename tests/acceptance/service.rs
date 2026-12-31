@@ -9,15 +9,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use rustix::fs::Mode;
+use rustix::process::Signal;
 use serde_json::{Value, json};
 
 use crate::dashboard::{self, script, wait_for_the_script};
 use crate::handoff;
 use crate::places::{LATE, the_late_tab_comes};
+use crate::program::log_lines;
 use crate::soldiers;
 use crate::support::{
     Agent, AgentProfile, BRIEF, Output, Project, Pty, Snapshot, UserRun, WIDE, Way, World, family,
-    is_running, never_within, wait_for,
+    is_running, never_within, processes, signal, wait_for,
 };
 
 const STORY: &str = "## Goal\n\nThe login works.\n\n## Done\n\nThe form.\n\n\
@@ -626,6 +628,8 @@ fn a_limit_stops_only_its_caller(world: &World, captain: &Agent, worker: &Agent)
 #[test]
 #[ignore = "An accepted request runs to its end: needs `agents-army restart`"]
 fn request_runs_to_its_end() {
+    each_confirmed_request_runs();
+
     let world = World::new();
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
@@ -660,6 +664,112 @@ fn request_runs_to_its_end() {
     world.wait_for_soldier("captain-shop", "state", "idle");
     assert!(!is_running(captain.pid()));
     assert_eq!(next.conversation(), captain.conversation());
+}
+
+/// The service hangs: it takes each connection, and does nothing.
+#[track_caller]
+fn hangs(world: &World) -> i32 {
+    let pid = wait_for("process of the service", || world.service.pid());
+    signal(pid, Signal::STOP);
+    pid
+}
+
+/// The same service goes on.
+#[track_caller]
+fn goes_on(world: &World, pid: i32) {
+    assert_eq!(world.service.pid(), Some(pid), "another service runs");
+    signal(pid, Signal::CONT);
+}
+
+// VERIFIES service:request-runs-to-its-end
+#[test]
+fn only_a_confirmed_request_runs() {
+    each_confirmed_request_runs();
+}
+
+#[track_caller]
+fn each_confirmed_request_runs() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    a_request_of_a_hanging_service_changes_nothing(&world, &captain, &worker);
+
+    // The service took this request, and its caller goes away before the answer.
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--new", "--name", "worker-first"];
+    let open = world.command(&words).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    open.kill();
+    opening.go_on();
+    world.wait_for_soldier("worker-first", "state", "idle");
+    assert!(world.agent("worker-first").runs());
+
+    a_break_before_the_answer_is_named(&world, &captain, &shop);
+}
+
+/// A command ended at its limit, and another one by Ctrl-C. The service goes on
+/// later, and does nothing of both.
+#[track_caller]
+fn a_request_of_a_hanging_service_changes_nothing(world: &World, captain: &Agent, worker: &Agent) {
+    let order = "order: the bell is red";
+    let names = world.soldier_names();
+    let service = hangs(world);
+    let start = Instant::now();
+    let send = captain.start(&["message", "worker-shop", order], "");
+    let add = captain.start(&task("add-login", "Build it."), "");
+    let open = world.command(&["open", "general"]).start();
+    let words = ["agents-army", "message", "worker-shop", "info: the cup"];
+    let stopped = world.in_terminal(&words);
+    never_within(Duration::from_secs(2), "end of the command", || {
+        stopped.end()
+    });
+    stopped.keys("\x03");
+    assert_ne!(stopped.wait_for_the_end(), 0);
+    for output in [send.wait(), add.wait(), open.wait()] {
+        let output = output.failed();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+    }
+    goes_on(world, service);
+
+    let _ = captain.run(&["message", "worker-shop", order]).ok();
+    let _ = worker.wait_for_message(order);
+    let count = |text: &str| {
+        let context = worker.context();
+        let texts = context.iter().filter(|entry| entry.role == "message");
+        texts
+            .map(|entry| entry.text.matches(text).count())
+            .sum::<usize>()
+    };
+    never_within(Duration::from_secs(2), "work of an old request", || {
+        let texts = (count("the bell is red"), count("the cup"));
+        let is_old = texts != (1, 0) || world.soldier_names() != names;
+        is_old.then_some(texts)
+    });
+    assert_eq!(tasks(captain), Vec::<String>::new());
+}
+
+/// The service ends after it took the request. The command cannot know the
+/// result, says so, and does not ask the next service again.
+#[track_caller]
+fn a_break_before_the_answer_is_named(world: &World, captain: &Agent, shop: &Project) {
+    let opening = world.hold_the_next_opening(true);
+    let dir = shop.dir.display().to_string();
+    let words = ["open", "worker", &dir, "--new", "--name", "worker-second"];
+    let words = [&words[..], &["--brief", "-"]].concat();
+    let open = captain.start(&words, BRIEF);
+    opening.wait_until_it_starts();
+    let agents = world.agents().len();
+    world.service.crash();
+    let output = open.wait().refused().error_says("result");
+    let error = output.stderr.to_lowercase();
+    assert!(!error.contains("nothing happened"), "{output}");
+    assert!(output.stdout.is_empty(), "{output}");
+    world.service.wait_until_ready();
+    opening.go_on();
+    never_within(Duration::from_secs(2), "a second opening", || {
+        (world.agents().len() != agents).then_some(())
+    });
 }
 
 // VERIFIES service:values-stay-values
@@ -795,6 +905,31 @@ fn failure_loses_nothing() {
 
     each_session_outlives_the_service();
     a_session_opens_without_systemd_run();
+}
+
+// VERIFIES service:failure-loses-nothing
+#[test]
+fn an_agent_in_the_own_terminal_outlives_the_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let command = ["sh", "-c", "claude \"$@\"; exit 7", "claude"];
+    world.enable_agent("claude", &command, "claude");
+    let words = ["agents-army", "open", "worker", "--here", "--name"];
+    let words = [&words[..], &["worker-here"]].concat();
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &[]);
+    let agent = world.agent_on(&terminal);
+    world.wait_for_soldier("worker-here", "state", "idle");
+
+    world.service.crash();
+    world.service.wait_until_ready();
+    never_within(Duration::from_secs(1), "end of the command", || {
+        terminal.end()
+    });
+    assert!(agent.runs());
+    let _ = agent.run(&["whoami"]).ok().says("worker-here");
+    // The command ends with the code of the agent, and not with an error of its own.
+    agent.end();
+    assert_eq!(terminal.wait_for_the_end(), 7);
 }
 
 /// No terminal runs, so the opening starts one, and the service ends then.
@@ -1200,7 +1335,7 @@ fn each_missing_service_is_named() {
 
 // VERIFIES service:missing-service-is-named
 #[test]
-#[ignore = "A missing service is named at once: needs `agents-army service restart`, `agents-army setup`, and the confirmation of a request"]
+#[ignore = "A missing service is named at once: needs `agents-army service restart`, `agents-army setup`, `agents-army script`, and `agents-army run`"]
 fn missing_service_is_named() {
     each_missing_service_is_named();
 
@@ -1221,10 +1356,107 @@ fn missing_service_is_named() {
     fs::create_dir_all(world.runtime_dir()).unwrap();
     let _deaf = UnixListener::bind(&socket).unwrap();
     in_time(&world, "agents-army service restart --now");
+    drop(world);
+
+    a_hanging_service_is_named();
+    a_wait_goes_on();
+    the_event_of_another_agent_waits_a_second();
+    the_user_ends_a_hanging_service();
+    the_check_names_the_steps();
+    no_restart_without_systemd(true);
 }
 
 /// A command that ends at once does not wait for the service.
 const AT_ONCE: Duration = Duration::from_secs(5);
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_service_that_confirms_nothing_is_missing() {
+    a_hanging_service_is_named();
+}
+
+#[track_caller]
+fn a_hanging_service_is_named() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let service = hangs(&world);
+    let start = Instant::now();
+    let of_the_soldier = [&["list"][..], &["whoami"]].map(|words| worker.start(words, ""));
+    in_time(&world, "agents-army service restart --now");
+    for command in of_the_soldier {
+        let output = command.wait().refused();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+        let output = output.error_says("agents-army doctor service");
+        let output = output.never_says("agents-army service restart");
+        assert!(output.stderr.contains("user"), "{output}");
+    }
+    starts_no_unit(&world);
+    goes_on(&world, service);
+    let _ = world.user(&["list"]).ok();
+    let _ = worker.run(&["list"]).ok();
+
+    // The service took this request, and only the answer is late.
+    let opening = world.hold_the_next_opening(true);
+    let words = ["open", "worker", "--new", "--name", "worker-late"];
+    let mut open = world.command(&words).dir(&shop.dir).start();
+    opening.wait_until_it_starts();
+    let late = Duration::from_secs(12);
+    never_within(late, "end of the command", || (!open.runs()).then_some(()));
+    opening.go_on();
+    let _ = open.wait().ok();
+    assert!(world.agent("worker-late").runs());
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_wait_outlives_a_service_that_hangs() {
+    a_wait_goes_on();
+}
+
+#[track_caller]
+fn a_wait_goes_on() {
+    let world = World::new();
+    // A text reaches this agent only through the command that waits.
+    world.install_agent(&AgentProfile::new("robin").way(Way::EventOrWait));
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let words = ["open", "worker", "--name", "worker-shop", "--agent=robin"];
+    let _ = world.user_in(&shop.dir, &words).ok();
+    world.wait_for_soldier("worker-shop", "state", "idle");
+    let worker = world.agent("worker-shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let by_hand = soldiers::by_hand(&world, &blog.dir);
+    let prompt = json!({ "hook": "prompt", "session_id": captain.conversation() });
+
+    let service = hangs(&world);
+    let start = Instant::now();
+    let wait = worker.start(&["message", "wait"], "");
+    let of_a_soldier = captain.start(&["event", "prompt"], &prompt.to_string());
+    let output = by_hand.run(&["message", "wait"]).ok();
+    assert!(start.elapsed() < AT_ONCE, "{output}");
+    // The event ends with 0, also when nobody took it.
+    let output = of_a_soldier.wait().ok();
+    assert!(start.elapsed() < TEN_SECONDS, "{output}");
+    assert!(output.stderr.contains("service"), "{output}");
+    assert!(output.stdout.is_empty(), "{output}");
+    let rest = Duration::from_secs(12).saturating_sub(start.elapsed());
+    never_within(rest, "end of the wait", || wait.ended().then_some(()));
+    goes_on(&world, service);
+
+    // The lost event starts no turn, and the next one does.
+    never_within(Duration::from_secs(1), "the lost event", || {
+        (world.soldier("captain-shop")["state"] == "working").then_some(())
+    });
+    let _ = event(&captain, "prompt", &captain.conversation());
+    world.wait_for_soldier("captain-shop", "state", "working");
+
+    assert!(!wait.ended(), "the wait ended with no text");
+    let words = ["message", "worker-shop", "info: the bell is red"];
+    let _ = world.user(&words).ok();
+    let output = wait.wait().ok();
+    let count = output.stdout.matches("the bell is red").count();
+    assert_eq!(count, 1, "{output}");
+}
 
 // VERIFIES service:missing-service-is-named
 #[test]
@@ -1271,6 +1503,213 @@ fn an_agent_that_is_no_soldier_waits_for_no_service() {
     let _ = event(&by_hand, "prompt", &conversation);
     world.wait_for_soldier(&name, "state", "working");
     assert_eq!(world.pending(), Vec::<Value>::new());
+}
+
+/// The time of the event of an agent that is no soldier, while the service hangs:
+/// the one second of the rule, and two seconds for the start and the end of the
+/// process on a busy host.
+const ONE_SECOND_WITH_ROOM: Duration = Duration::from_secs(3);
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn an_event_of_another_agent_waits_only_a_second() {
+    the_event_of_another_agent_waits_a_second();
+}
+
+#[track_caller]
+fn the_event_of_another_agent_waits_a_second() {
+    let world = World::new();
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let by_hand = soldiers::by_hand(&world, &blog.dir);
+    let name = world.unknown_soldier(&blog.dir);
+    world.wait_for_soldier(&name, "state", "idle");
+    let prompt = json!({ "hook": "prompt", "session_id": captain.conversation() });
+    let conversation = by_hand.conversation();
+    let in_the_log = || log_lines(&world, "agents-army event");
+    assert_eq!(in_the_log(), Vec::<String>::new());
+
+    let service = hangs(&world);
+    let of_a_soldier = captain.start(&["event", "prompt"], &prompt.to_string());
+    let start = Instant::now();
+    let output = event(&by_hand, "prompt", &conversation);
+    assert!(start.elapsed() < ONE_SECOND_WITH_ROOM, "{output}");
+    assert!(output.stderr.contains("service"), "{output}");
+    assert!(output.stdout.is_empty(), "{output}");
+    // The event of the soldier waits longer, and only this one counts as failed.
+    assert!(!of_a_soldier.ended());
+    assert_eq!(in_the_log(), Vec::<String>::new());
+    let _ = of_a_soldier.wait().ok().error_says("service");
+    let failed = in_the_log();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("captain-shop"), "{failed:?}");
+    goes_on(&world, service);
+
+    never_within(Duration::from_secs(2), "work of the lost event", || {
+        let mut items = world.pending().into_iter();
+        let item = items.find(|item| item["soldier"] != "captain-shop");
+        let works = world.soldier(&name)["state"] != "idle";
+        (item.is_some() || works || in_the_log() != failed).then_some(item)
+    });
+    let _ = event(&by_hand, "prompt", &conversation);
+    world.wait_for_soldier(&name, "state", "working");
+}
+
+/// No systemd of the user answers, and the user runs the service by hand. Gives the
+/// process of the service.
+#[track_caller]
+fn service_by_hand(world: &World) -> (UserRun, i32) {
+    world.without_systemd();
+    let run = world.command(&["service", "run"]).start();
+    world.service.wait_until_ready();
+    let all = processes().into_iter();
+    let all: Vec<_> = all
+        .filter(|one| one.argv.ends_with(&["service".into(), "run".into()]))
+        .collect();
+    let has_a_child = |pid: i32| all.iter().any(|one| one.parent == pid);
+    let service = all.iter().find(|one| !has_a_child(one.pid));
+    let pid = service.expect("no process of the service").pid;
+    (run, pid)
+}
+
+/// A soldier runs already, and then no systemd of the user answers. Its service runs
+/// on. Gives the process of the service.
+#[track_caller]
+fn systemd_goes_away(world: &World) -> (Agent, i32) {
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    world.without_systemd();
+    let pid = wait_for("process of the service", || world.service.pid());
+    (worker, pid)
+}
+
+/// The steps with which the user ends a service by hand, in their order.
+#[track_caller]
+fn names_the_steps(output: &Output, pid: i32) {
+    let text = output.text();
+    let steps = [
+        format!("kill {pid}"),
+        format!("kill -KILL {pid}"),
+        "agents-army service run".to_owned(),
+    ];
+    let mut rest = text.as_str();
+    for step in &steps {
+        let place = rest.find(step.as_str());
+        let place = place.unwrap_or_else(|| panic!("no `{step}` in its place in {output}"));
+        rest = &rest[place + step.len()..];
+    }
+    assert!(text.contains("interrupted"), "{output}");
+    assert!(
+        !text.contains("agents-army service restart --now"),
+        "{output}"
+    );
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_hanging_service_without_systemd_ends_by_hand() {
+    the_user_ends_a_hanging_service();
+}
+
+#[track_caller]
+fn the_user_ends_a_hanging_service() {
+    let world = World::new();
+    let (worker, pid) = systemd_goes_away(&world);
+    signal(pid, Signal::STOP);
+    let start = Instant::now();
+    let of_the_soldier = worker.start(&["list"], "");
+    let of_the_user = [
+        &["list"][..],
+        &["pending"],
+        &["message", "worker-shop", "info: it works"],
+    ]
+    .map(|words| world.command(words).start());
+    for command in of_the_user {
+        let output = command.wait().refused();
+        assert!(start.elapsed() < TEN_SECONDS, "{output}");
+        names_the_steps(&output, pid);
+    }
+    let output = of_the_soldier.wait().refused();
+    assert!(start.elapsed() < TEN_SECONDS, "{output}");
+    let output = output.error_says("agents-army doctor service");
+    let _ = output.never_says("kill").never_says("service run");
+    assert!(is_running(pid));
+    signal(pid, Signal::CONT);
+    let _ = world.user(&["list"]).ok();
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn the_check_of_a_hanging_service_names_the_steps() {
+    the_check_names_the_steps();
+}
+
+#[track_caller]
+fn the_check_names_the_steps() {
+    let world = World::without_service();
+    let (_run, pid) = service_by_hand(&world);
+    signal(pid, Signal::STOP);
+    let output = world.user(&["doctor", "service"]).refused();
+    names_the_steps(&output, pid);
+    assert!(is_running(pid));
+    signal(pid, Signal::CONT);
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+#[ignore = "A missing service is named at once: needs `agents-army service restart`"]
+fn a_restart_without_systemd_changes_nothing() {
+    no_restart_without_systemd(false);
+}
+
+/// Without a systemd of the user, `agents-army service restart` ends nothing, and
+/// only names the steps of the user.
+#[track_caller]
+fn no_restart_without_systemd(during_a_script: bool) {
+    let restarts = [
+        &["service", "restart"][..],
+        &["service", "restart", "--now"],
+    ];
+    let world = if during_a_script {
+        World::new()
+    } else {
+        World::without_service()
+    };
+    world.install_command("copy");
+    let (service, script, pid) = if during_a_script {
+        let (worker, pid) = systemd_goes_away(&world);
+        worker.send_script("copy-the-disk", &["copy"]);
+        let run = world.command(&["run", "copy-the-disk", "--yes"]).start();
+        (None, Some((run, world.running_command("copy"))), pid)
+    } else {
+        let (run, pid) = service_by_hand(&world);
+        (Some(run), None, pid)
+    };
+    for sent in [Signal::CONT, Signal::STOP] {
+        signal(pid, sent);
+        for run in restarts.map(|words| world.command(words).start()) {
+            names_the_steps(&run.wait().refused(), pid);
+        }
+        assert!(is_running(pid));
+    }
+    signal(pid, Signal::CONT);
+    let _ = world.user(&["list"]).ok();
+    if let Some((run, disk)) = script {
+        disk.end(0);
+        wait_for_the_script(&world, "copy-the-disk", "ok");
+        drop(run);
+    }
+    drop((service, world));
+
+    // No service runs, so nothing ends.
+    let world = World::without_service();
+    world.without_systemd();
+    for words in restarts {
+        let output = world.user(words).refused();
+        let output = output.error_says("agents-army service run");
+        let output = output.never_says("kill").never_says("interrupted");
+        let _ = output.never_says("agents-army service restart --now");
+    }
 }
 
 /// No command until now asked systemd to start something.

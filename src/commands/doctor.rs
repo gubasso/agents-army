@@ -2,6 +2,7 @@
 
 mod of_the_service;
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use super::client;
@@ -34,15 +35,44 @@ pub fn run(command: DoctorCommand) -> Result<Exit, Failure> {
 
 fn agents(as_json: bool) -> Result<Exit, Failure> {
     let waits = "The command waits for your login shell and for the version of each agent.\n";
-    show(&look(HostLook::Agents, waits)?, as_json)
+    show(&look(HostLook::Agents, waits, &Break::default())?, as_json)
+}
+
+/// Why the service was gone at one of several looks. Each later look then goes on alone,
+/// and asks no service.
+#[derive(Default)]
+struct Break(RefCell<Option<Failure>>);
+
+impl Break {
+    fn keep(&self, failure: &Failure) {
+        // A service that is only slow took the request, so it is there.
+        let gone = [
+            client::NO_ANSWER,
+            client::NOT_TAKEN,
+            client::NOT_RUNNING,
+            client::HANGS,
+        ];
+        if gone.contains(&&*failure.code) {
+            self.0.borrow_mut().get_or_insert_with(|| failure.clone());
+        }
+    }
+
+    /// Ask the service, where it was there until now.
+    fn ask<T>(&self, ask: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+        if let Some(failure) = &*self.0.borrow() {
+            return Err(failure.clone());
+        }
+        ask().inspect_err(|failure| self.keep(failure))
+    }
 }
 
 /// The checks of a look at the host. The service looks, and the command looks itself
 /// only where no service answers. `waits` tells the user what takes long.
-fn look(what: HostLook, waits: &str) -> Result<Vec<Check>, Failure> {
-    let checks = match checks_of_the_service(what, waits) {
+fn look(what: HostLook, waits: &str, end: &Break) -> Result<Vec<Check>, Failure> {
+    let checks = match end.ask(|| checks_of_the_service(what, waits)) {
         Ok(checks) => checks,
-        Err(why) => {
+        Err(failure) => {
+            let why = failure.why;
             let folders = find_folders(NO_LOOK)?;
             let is_inside = client::own_socket().is_some();
             let own = || service::check_the_host(&folders, what, why, is_inside);
@@ -61,20 +91,26 @@ fn show(checks: &[Check], as_json: bool) -> Result<Exit, Failure> {
     })
 }
 
-/// The checks that the service made, or why it gave none. The first question needs no
-/// look at the host, so it finds a service that hangs.
-fn checks_of_the_service(what: HostLook, waits: &str) -> Result<Vec<HostCheck>, String> {
-    let socket = client::socket_of_the_caller(NO_LOOK).map_err(|failure| failure.why)?;
-    let ask = |request: &Request, limit| {
-        let answer = client::call_once(&socket, request, Some(limit), NO_LOOK);
-        answer.map_err(|failure| failure.why)
-    };
-    let _ = ask(&Request::Agents, LIMIT)?;
-    let look = || ask(&Request::Look(what), LIMIT_OF_THE_LOOKS);
+/// The checks that the service made, or why it gave none.
+fn checks_of_the_service(what: HostLook, waits: &str) -> Result<Vec<HostCheck>, Failure> {
+    let look = || ask(&Request::Look(what), LIMIT_OF_THE_LOOKS, NO_LOOK);
     match client::after_the_silence(|| ui::message(waits), look)? {
         Reply::HostChecks(checks) => Ok(checks),
-        _ => Err(client::wrong_answer(NO_LOOK).why),
+        _ => Err(client::wrong_answer(NO_LOOK)),
     }
+}
+
+/// Ask the service once. A check has no result that somebody can look at, so its next step
+/// brings the service back.
+fn ask(request: &Request, limit: Duration, what: &str) -> Result<Reply, Failure> {
+    let socket = client::socket_of_the_caller(what)?;
+    client::call_once(&socket, request, limit, what).map_err(|failure| {
+        if [client::NO_ANSWER, client::NOT_TAKEN].contains(&&*failure.code) {
+            failure.next(client::step_after_a_loss(&socket))
+        } else {
+            failure
+        }
+    })
 }
 
 fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {
@@ -87,8 +123,16 @@ fn config(context: ContextArgs, json: bool) -> Result<Exit, Failure> {
     // the check reads the same files itself.
     let answer = client::socket_of_the_caller(NOT_CHECKED)
         .ok()
-        .and_then(|socket| client::ask(&socket, &request, Some(LIMIT), NOT_CHECKED))
-        .filter(|answer| !matches!(answer, Err(failure) if *failure.code == *client::NO_ANSWER));
+        .and_then(|socket| client::ask(&socket, &request, LIMIT, NOT_CHECKED))
+        .filter(|answer| {
+            let has_none = [
+                client::NO_ANSWER,
+                client::NOT_TAKEN,
+                client::HANGS,
+                client::SLOW,
+            ];
+            !matches!(answer, Err(failure) if has_none.contains(&&*failure.code))
+        });
     let answer = match answer {
         Some(answer) => answer,
         None => service::check_configuration(&find_folders(NOT_CHECKED)?, &context),
@@ -108,4 +152,30 @@ fn find_folders(what: &str) -> Result<Folders, Failure> {
     Folders::find().map_err(|error| {
         Failure::new(Exit::Failed, "program/no-home", what, error.to_string()).next("Set `HOME`.")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // VERIFIES doctor:doctor-runs-on-a-broken-host
+    #[test]
+    fn only_a_service_that_is_gone_ends_the_questions() {
+        let is_asked_again = |code: &str| {
+            let end = Break::default();
+            let failure = || Failure::new(Exit::Failed, code, NO_LOOK, "");
+            assert!(end.ask(|| Err::<(), _>(failure())).is_err());
+            end.ask(|| Ok(())).is_ok()
+        };
+        // A slow service took the request, so the look at its sockets stays right.
+        assert!(is_asked_again(client::SLOW));
+        for gone in [
+            client::NO_ANSWER,
+            client::NOT_TAKEN,
+            client::NOT_RUNNING,
+            client::HANGS,
+        ] {
+            assert!(!is_asked_again(gone), "{gone}");
+        }
+    }
 }

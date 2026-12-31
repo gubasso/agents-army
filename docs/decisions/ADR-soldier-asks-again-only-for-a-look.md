@@ -23,4 +23,4 @@ Enforced by `service:failure-loses-nothing` and `service:missing-service-is-name
 
 ## Status
 
-Accepted
+Superseded by [A command sends no request twice](ADR-command-sends-no-request-twice.md).

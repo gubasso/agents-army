@@ -9,6 +9,7 @@ use tokio::time::sleep;
 
 use super::Service;
 use super::by_hand::{OwnAgents, Profiles};
+use super::started::Interrupted;
 use super::waits;
 use crate::adapters::processes::{self, Processes};
 use crate::adapters::{clock, files};
@@ -37,7 +38,7 @@ const FIRST_MESSAGE: u64 = 1024 * 1024;
 const FIRST_TURN: u64 = 16 * 1024 * 1024;
 
 /// Mark each soldier whose agent is gone. Such an agent can end with no last event.
-pub async fn watch_the_ends(service: Rc<Service>) {
+pub async fn watch_the_ends(service: Rc<Service>, interrupted: Interrupted) {
     // Each soldier with no agent at the last look.
     let mut alone: BTreeSet<SoldierId> = BTreeSet::new();
     loop {
@@ -73,9 +74,7 @@ pub async fn watch_the_ends(service: Rc<Service>) {
                     now.first = other;
                     return;
                 }
-                now.wait = None;
-                now.stray = None;
-                now.run.end();
+                interrupted.end(now);
             });
         }
     }

@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::agents::NO_ANSWER;
-use crate::support::{AgentProfile, Notifications, Output, World};
+use crate::support::{AgentProfile, Notifications, Output, World, wait_for};
 
 /// The categories in the order of the contract.
 const CATEGORIES: [&str; 6] = [
@@ -712,6 +712,44 @@ fn a_sandbox_that_closes_the_service_is_a_failure() {
     let words = [NO_ANSWER, "43", "wrap: unknown word"];
     let _ = failure(&checks(&world), "agents", &words);
     let _ = world.user(&["doctor", "agents"]).ends_with(1);
+}
+
+/// The service looks at a login shell for the check, so it took the request when the
+/// first login shell waits.
+// VERIFIES doctor:doctor-runs-on-a-broken-host
+#[test]
+fn a_check_goes_on_when_the_service_ends() {
+    let (world, _notifications) = healthy_host();
+    let of_the_service = ["doctor", "service", "--json"];
+    let _ = world.user(&of_the_service).ok();
+    world.write("~/hold", "");
+    let wait = "if mkdir ~/held 2> /dev/null; then\n\
+                while [ -e ~/hold ]; do sleep 0.05; done; fi\n";
+    for file in ["~/.bash_profile", "~/.profile", "~/.zprofile"] {
+        let whole = fs::read_to_string(world.path(file)).unwrap_or_default();
+        world.write(file, &format!("{whole}{wait}"));
+    }
+    let doctor = world.command(&of_the_service).start();
+    wait_for("login shell of the service", || {
+        world.path("~/held").exists().then_some(())
+    });
+    world.service.crash();
+    fs::remove_file(world.path("~/hold")).unwrap();
+
+    // Before the crash, no check failed.
+    let output = doctor.wait().refused();
+    let result = output.json();
+    let checks = result["checks"].as_array().unwrap();
+    let failed = with_result(checks, "service", "failed");
+    let names_the_service = failed.iter().any(|check| {
+        let text = check["text"].as_str().unwrap();
+        text.contains("service") && !text.contains("notification")
+    });
+    assert!(names_the_service, "{checks:#?}");
+    for result in ["skipped", "ok"] {
+        let some = !with_result(checks, "service", result).is_empty();
+        assert!(some, "nothing is `{result}` in {checks:#?}");
+    }
 }
 
 // VERIFIES doctor:failure-shows-in-the-exit-code

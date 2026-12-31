@@ -1,8 +1,7 @@
 //! The sockets between a command and the service.
 
 use std::fs::File;
-use std::io::{self, BufWriter, IntoInnerError, Read, Seek as _, Write};
-use std::net::Shutdown;
+use std::io::{self, BufRead as _, BufReader, BufWriter, IntoInnerError, Read, Seek as _, Write};
 use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -12,17 +11,16 @@ use std::time::{Duration, Instant};
 use rustix::fs::{Mode, fchmod};
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tempfile::SpooledTempFile;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _,
+};
 use tokio::net::UnixListener;
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at};
 
 use super::files;
 
 /// The most bytes that the address of a socket can have.
 const LONGEST: usize = 107;
-
-/// How long a call with no limit of its own tries to connect.
-const TO_CONNECT: Duration = Duration::from_secs(5);
 
 /// The most callers that wait for their turn.
 const QUEUE: i32 = 1024;
@@ -92,29 +90,106 @@ pub fn has_a_listener(socket: &Path) -> bool {
     connect_now(socket).map_or_else(|error| error.kind() == io::ErrorKind::WouldBlock, |_| true)
 }
 
-/// Send one request, and read the answer to its end. An error of the kind
-/// `NotFound` or `ConnectionRefused` says that nobody listens. With a limit, a
-/// listener that takes no caller or is silent for so long is an error. Without one, only
-/// the answer can take for ever.
-pub fn ask(socket: &Path, request: &[u8], limit: Option<Duration>) -> io::Result<Vec<u8>> {
-    let mut stream = connect_until(socket, Instant::now() + limit.unwrap_or(TO_CONNECT))?;
-    stream.set_read_timeout(limit)?;
-    stream.set_write_timeout(limit)?;
-    let sent = stream.write_all(request);
-    let sent = sent.and_then(|()| stream.shutdown(Shutdown::Write));
-    // The listener can refuse the call before it takes the request.
-    let mut answer = Vec::new();
-    let taken = stream.read_to_end(&mut answer);
-    if answer.ends_with(b"\n") {
-        return Ok(answer);
-    }
-    sent.and(taken)?;
-    Err(io::ErrorKind::UnexpectedEof.into())
+/// One call to a listener. Each limit is a moment, and an error of the kind `TimedOut`
+/// says that it came.
+pub struct Call {
+    stream: BufReader<UnixStream>,
+    /// How much of the request the listener has.
+    sent: usize,
+    /// The part of the next line that is there.
+    line: Vec<u8>,
 }
 
-/// Whether the listener closed the connection of a call before the whole request
-/// arrived. Where the request arrived, the kind of the error is `UnexpectedEof`.
-pub fn is_cut(error: &io::Error) -> bool {
+impl Call {
+    /// Connect. An error of the kind `NotFound` or `ConnectionRefused` says that nobody
+    /// listens.
+    pub fn connect(socket: &Path, end: Instant) -> io::Result<Self> {
+        Ok(Self {
+            stream: BufReader::new(connect_until(socket, end)?),
+            sent: 0,
+            line: Vec::new(),
+        })
+    }
+
+    /// Send the request. After the moment `end`, a later call goes on with the rest of it.
+    pub fn send(&mut self, request: &[u8], end: Instant) -> io::Result<()> {
+        while self.sent < request.len() {
+            let stream = self.stream.get_mut();
+            stream.set_write_timeout(Some(left_until(end)?))?;
+            match stream.write(&request[self.sent..]) {
+                Ok(taken) => self.sent += taken,
+                // The listener can refuse the call before it takes the whole request. Its
+                // line then says why.
+                Err(error) if went_away(&error) => break,
+                Err(error) if is_a_pause(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// The next line. It has no end where the listener went away before that. After the
+    /// moment `end`, a later call goes on with the same line.
+    pub fn line(&mut self, end: Option<Instant>) -> io::Result<Vec<u8>> {
+        while !self.line.ends_with(b"\n") {
+            let left = end.map(left_until).transpose()?;
+            self.stream.get_ref().set_read_timeout(left)?;
+            let part = match self.stream.fill_buf() {
+                Ok(part) => part,
+                Err(error) if went_away(&error) => break,
+                Err(error) if is_a_pause(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            if part.is_empty() {
+                break;
+            }
+            let end = part.iter().position(|byte| *byte == b'\n');
+            let taken = end.map_or(part.len(), |end| end + 1);
+            self.line.extend_from_slice(&part[..taken]);
+            self.stream.consume(taken);
+        }
+        Ok(std::mem::take(&mut self.line))
+    }
+
+    pub fn say(&mut self, line: &[u8]) -> io::Result<()> {
+        self.stream.get_mut().write_all(line)
+    }
+
+    /// The process that listens, where this process can see it.
+    pub fn listener(&self) -> Option<u32> {
+        let stream = self.stream.get_ref().try_clone().ok()?;
+        stream.set_nonblocking(true).ok()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .ok()?;
+        let _inside = runtime.enter();
+        let peer = tokio::net::UnixStream::from_std(stream).ok()?.peer_cred();
+        // The number is zero where the listener is outside the namespace of this process.
+        let pid = peer.ok()?.pid().filter(|pid| *pid > 0)?;
+        u32::try_from(pid).ok()
+    }
+}
+
+fn left_until(end: Instant) -> io::Result<Duration> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        let why = "it gives no answer";
+        return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+    }
+    Ok(left)
+}
+
+/// Whether a read or a write ended with no result, such as at its own limit.
+fn is_a_pause(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
+}
+
+/// Whether the listener closed the connection of a call.
+fn went_away(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected
@@ -124,8 +199,8 @@ pub fn is_cut(error: &io::Error) -> bool {
 /// The most bytes of a request, without the end of its line.
 pub const LARGEST_REQUEST: u64 = 16 * 1024 * 1024;
 
-/// How long a request can take to arrive whole, and a caller to take nothing of an
-/// answer. The clock of both stands still while the host sleeps.
+/// How long a request can take to arrive whole with its release, and a caller to take
+/// nothing of an answer. The clock of both stands still while the host sleeps.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// How much of a request or of an answer is in memory before the rest goes into a file.
@@ -144,15 +219,38 @@ pub enum Arrived {
     TooSlow,
 }
 
+/// When a request that begins now has to be there with its release.
+pub fn end_of_a_request() -> tokio::time::Instant {
+    tokio::time::Instant::now() + PATIENCE
+}
+
+/// Confirm a request that arrived, and wait until its caller releases it. A caller that
+/// went away or says something else releases nothing.
+pub async fn is_released(
+    stream: &mut (impl AsyncBufRead + AsyncWrite + Unpin),
+    confirmation: &[u8],
+    release: &[u8],
+    end: tokio::time::Instant,
+) -> bool {
+    let mut said = vec![0; release.len()];
+    let exchange = async {
+        stream.write_all(confirmation).await?;
+        stream.read_exact(&mut said).await
+    };
+    let is_there = matches!(timeout_at(end, exchange).await, Ok(Ok(_)));
+    is_there && said == release
+}
+
 /// Read one request, with each limit. A long one waits in a file with no name until it
 /// is whole. `folder` is a place that only this user can read, and an error is one of
 /// that file.
 pub async fn arrive(
     stream: &mut (impl AsyncBufRead + Unpin),
     folder: &Path,
+    end: tokio::time::Instant,
 ) -> io::Result<Arrived> {
     let mut file = tempfile::spooled_tempfile_in(PART, folder);
-    let Ok(end) = timeout(PATIENCE, collect(stream, &mut file)).await else {
+    let Ok(end) = timeout_at(end, collect(stream, &mut file)).await else {
         return Ok(Arrived::TooSlow);
     };
     match end? {
@@ -320,9 +418,14 @@ fn listen_at(socket: &Path) -> io::Result<UnixListener> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::AsyncReadExt as _;
 
     use super::*;
+
+    fn started(socket: &Path, request: &[u8], end: Instant) -> io::Result<Call> {
+        let mut call = Call::connect(socket, end)?;
+        call.send(request, end)?;
+        Ok(call)
+    }
 
     #[tokio::test]
     async fn a_listener_that_takes_no_caller_ends_no_limit() {
@@ -338,13 +441,15 @@ mod tests {
         }
         assert!(!waiting.is_empty());
         assert!(has_a_listener(&socket));
-        let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let error = started(&socket, b"a", soon()).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(LongCall::start(&socket, b"").await.is_err());
         // The queue has a place again, and only the answer is missing.
         drop(net::accept(&own).unwrap());
-        let error = ask(&socket, b"", Some(Duration::from_millis(50))).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        let mut call = started(&socket, b"a", soon()).unwrap();
+        let error = call.line(Some(soon())).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(connect_now(&socket).is_err());
     }
 
@@ -404,7 +509,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("a".repeat(120));
         let socket = folder.join("sock");
-        let error = ask(&socket, b"", None).unwrap_err();
+        let error = started(&socket, b"", Instant::now()).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         let _listener = listen(&socket).unwrap();
         assert!(connect_now(&socket).is_ok());
@@ -419,7 +524,7 @@ mod tests {
         let folder = folder.path();
         let of = |text: Vec<u8>| async move {
             let mut text = tokio::io::BufReader::new(&text[..]);
-            arrive(&mut text, folder).await.unwrap()
+            arrive(&mut text, folder, end_of_a_request()).await.unwrap()
         };
         let largest = usize::try_from(LARGEST_REQUEST).unwrap();
         let whole = [vec![b'a'; largest], b"\n".to_vec()].concat();
@@ -439,12 +544,30 @@ mod tests {
         let start = tokio::time::Instant::now();
         let mut own = tokio::io::BufReader::new(own);
         let arrived = async {
-            let arrived = arrive(&mut own, folder).await.unwrap();
+            let arrived = arrive(&mut own, folder, end_of_a_request()).await.unwrap();
             (arrived, start.elapsed())
         };
         let ((arrived, time), ()) = tokio::join!(arrived, write);
         assert_eq!(arrived, Arrived::TooSlow);
         assert_eq!(time.as_secs(), 30);
+    }
+
+    // VERIFIES service:request-runs-to-its-end
+    #[tokio::test(start_paused = true)]
+    async fn only_the_word_of_its_caller_releases_a_request() {
+        for (said, wanted) in [("go\n", true), ("no\n", false), ("g", false)] {
+            let (own, mut other) = tokio::io::duplex(64);
+            let mut own = tokio::io::BufReader::new(own);
+            let start = tokio::time::Instant::now();
+            other.write_all(said.as_bytes()).await.unwrap();
+            let end = end_of_a_request();
+            assert_eq!(is_released(&mut own, b"yes\n", b"go\n", end).await, wanted);
+            let waited = start.elapsed().as_secs();
+            assert_eq!(waited, if said == "g" { 30 } else { 0 }, "{said}");
+            let mut confirmation = [0; 4];
+            other.read_exact(&mut confirmation).await.unwrap();
+            assert_eq!(&confirmation, b"yes\n");
+        }
     }
 
     fn waiting(folder: &Path, text: &[u8]) -> Waiting {
@@ -514,19 +637,37 @@ mod tests {
         let answer = |request: &[u8], serve: fn(UnixStream)| {
             std::thread::scope(|scope| {
                 let _ = scope.spawn(|| serve(listener.accept().unwrap().0));
-                ask(&socket, request, None)
+                let end = Instant::now() + Duration::from_secs(20);
+                let mut call = started(&socket, request, end).unwrap();
+                assert_eq!(call.listener(), Some(std::process::id()));
+                call.line(Some(end)).unwrap()
             })
         };
         // It refuses a large request that it did not read.
         let refuse = |mut stream: UnixStream| stream.write_all(b"no\n").unwrap();
         let large = vec![b'a'; 4 * 1024 * 1024];
-        assert_eq!(answer(&large, refuse).unwrap(), b"no\n");
-        let error = answer(&large, drop).unwrap_err();
-        assert!(is_cut(&error), "{error:?}");
-        let read = |mut stream: UnixStream| {
-            stream.read_to_end(&mut Vec::new()).unwrap();
+        assert_eq!(answer(&large, refuse), b"no\n");
+        assert_eq!(answer(&large, drop), b"");
+        let half = |mut stream: UnixStream| {
+            stream.read_exact(&mut [0; 2]).unwrap();
+            stream.write_all(b"ye").unwrap();
         };
-        let error = answer(b"a\n", read).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(answer(b"a\n", half), b"ye");
+    }
+
+    #[test]
+    fn a_line_goes_on_after_its_limit() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let mut call = started(&socket, b"a\n", soon()).unwrap();
+        let mut other = listener.accept().unwrap().0;
+        other.write_all(b"on").unwrap();
+        let error = call.line(Some(soon())).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        other.write_all(b"e\ntwo\n").unwrap();
+        assert_eq!(call.line(None).unwrap(), b"one\n");
+        assert_eq!(call.line(None).unwrap(), b"two\n");
     }
 }

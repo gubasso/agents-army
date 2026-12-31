@@ -1,7 +1,10 @@
 //! The requests of a command, and the answers of the service.
 //!
 //! A connection carries one request and one answer. Each of them is one line of
-//! JSON. Only after the text of a [`Request::Wait`], the caller sends a second line.
+//! JSON. Between them, the service says [`Reply::Confirms`], and the caller answers with
+//! a [`Release`]. Only then the service acts. Its answer to a request that it refuses
+//! comes in place of the confirmation. After the text of a [`Request::Wait`], the
+//! caller also sends a [`Receipt`].
 
 use std::io::{self, Write};
 
@@ -139,26 +142,6 @@ impl Request {
             | Self::Files => false,
         }
     }
-
-    /// Whether a second try after a lost answer does no work twice.
-    pub const fn can_run_twice(&self) -> bool {
-        matches!(
-            self,
-            Self::Config { .. }
-                | Self::List { .. }
-                | Self::Agents
-                | Self::Look(_)
-                | Self::Settings { .. }
-                | Self::Me
-                | Self::Start { .. }
-                | Self::Pending
-                | Self::Rules { .. }
-                | Self::Tasks { .. }
-                | Self::Health
-                | Self::Host
-                | Self::Files
-        )
-    }
 }
 
 /// What a caller wants to see of a task file.
@@ -233,8 +216,8 @@ pub type Answer = Result<Reply, Failure>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    /// The first line for a [`Request::Wait`] that goes on. Its text comes later.
-    Waits,
+    /// The service has the whole request, and waits for the [`Release`] of its caller.
+    Confirms,
     Config(Configured),
     Opened(Opened),
     /// A soldier gave no command, and gets the help.
@@ -550,6 +533,13 @@ pub struct Failure {
     /// The mistakes of the configuration that did not cause the failure.
     pub warnings: Box<[String]>,
     pub exit: Exit,
+}
+
+/// The caller of a confirmed request still waits, so the service can act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Release {
+    Go,
 }
 
 /// What a caller did with a text that it waited for.

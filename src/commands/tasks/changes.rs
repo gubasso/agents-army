@@ -141,7 +141,7 @@ fn send(change: TaskChange, owner: ChangedOwnerArgs, done: &str) -> Result<Exit,
     let socket = client::socket_of_the_caller(NOT_CHANGED)?;
     let owner = owner.owner;
     let request = Request::ChangeTasks { owner, change };
-    match client::call(&socket, &request, None, NOT_CHANGED)? {
+    match client::call(&socket, &request, NOT_CHANGED)? {
         Reply::TasksChanged(gone) => {
             ui::tasks::warn_of(&gone);
             ui::text(&done)?;

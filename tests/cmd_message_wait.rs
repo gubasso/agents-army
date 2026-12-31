@@ -60,15 +60,23 @@ fn waits(agent: &Agent) -> Vec<i32> {
 
 /// Start the command as the agent does at the end of its turn, and look until the
 /// service knows it. Then a message needs no note.
+///
+/// A process does not show whether the service confirmed its call. But the service ends
+/// each command of a soldier that is not the newest one, so after the end of one of two,
+/// it knows the other one.
 #[track_caller]
 fn start(agent: &Agent) -> Background {
-    let before = waits(agent);
-    let wait = agent.start(&["message", "wait", "--exit-code", "2"], "");
-    wait_for("start of the command", || {
-        waits(agent)
-            .into_iter()
-            .find(|pid| !before.contains(pid) && is_asleep(*pid))
+    let words = ["message", "wait", "--exit-code", "2"];
+    let [one, other] = [agent.start(&words, ""), agent.start(&words, "")];
+    let ends = wait_for("end of the earlier command", || {
+        [&one, &other].iter().position(|wait| wait.ended())
     });
+    let (ended, wait) = if ends == 0 {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(ended.wait().ok().stdout, "");
     wait
 }
 

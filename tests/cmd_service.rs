@@ -6,8 +6,7 @@
 mod support;
 
 use std::fs;
-use std::io::{ErrorKind, Read as _, Write as _};
-use std::net::Shutdown;
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -18,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::Mode;
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
-use serde_json::Value;
-use support::{UserCommand, World, ignored_signals, never_within, wait_for, wait_up_to};
+use rustix::process::Signal;
+use support::{UserCommand, World, ignored_signals, never_within, signal, wait_for, wait_up_to};
 
 /// Each file and folder that another user of the host can open.
 fn open_to_others(top: &Path) -> Vec<PathBuf> {
@@ -291,7 +290,7 @@ fn a_limit_of_time_ends_only_a_connection() {
         stream
     };
     let mut half = connect(b"{");
-    let mut silent = connect(b"{\"show_message\": {\"id\": \"m2\"}}\n");
+    let mut silent = connect(b"{\"show_message\": {\"id\": \"m2\"}}\n\"go\"\n");
     // The reader of this command takes nothing for a time above the limit.
     let command = "agents-army message show m2 | { sleep 32; cat; } > ~/slow; \
                    echo ${PIPESTATUS[0]} > ~/code";
@@ -308,8 +307,10 @@ fn a_limit_of_time_ends_only_a_connection() {
     std::thread::sleep(Duration::from_secs(35).saturating_sub(start.elapsed()));
     // The caller took nothing, so the service closed the connection.
     let _ = silent.read_to_end(&mut rest);
+    let end = rest.iter().position(|byte| *byte == b'\n').unwrap();
+    let answer = &rest[end + 1..];
     assert!(
-        !rest.is_empty() && !rest.ends_with(b"\n"),
+        !answer.is_empty() && !answer.ends_with(b"\n"),
         "{}",
         String::from_utf8_lossy(&rest)
     );
@@ -557,9 +558,21 @@ fn each_command_waits_for_the_service() {
     drop(robin);
 }
 
-/// A socket that hands each request to the real one, and loses the first answer. The
-/// result is the number of requests until now.
-fn loses_the_first_answer(world: &World, real: PathBuf) -> (PathBuf, Arc<AtomicUsize>) {
+/// The exchange of one request, up to its release. The result is the request.
+fn take_a_request(stream: &mut BufReader<UnixStream>) -> String {
+    let mut request = String::new();
+    stream.read_line(&mut request).unwrap();
+    let confirms = b"{\"Ok\":\"confirms\"}\n";
+    stream.get_mut().write_all(confirms).unwrap();
+    let mut release = String::new();
+    stream.read_line(&mut release).unwrap();
+    assert_eq!(release, "\"go\"\n");
+    request
+}
+
+/// A socket that hands each request to the real one, and gives only this many bytes of each
+/// answer. The result is the number of requests until now.
+fn cuts_each_answer(world: &World, real: PathBuf, size: usize) -> (PathBuf, Arc<AtomicUsize>) {
     let place = world.path("~/lossy.sock");
     let _ = fs::remove_file(&place);
     let listener = UnixListener::bind(&place).unwrap();
@@ -567,71 +580,179 @@ fn loses_the_first_answer(world: &World, real: PathBuf) -> (PathBuf, Arc<AtomicU
     let own = Arc::clone(&count);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut request = Vec::new();
-            stream.read_to_end(&mut request).unwrap();
-            let is_first = own.fetch_add(1, Ordering::SeqCst) == 0;
-            let mut service = UnixStream::connect(&real).unwrap();
-            service.write_all(&request).unwrap();
-            service.shutdown(Shutdown::Write).unwrap();
-            let mut answer = Vec::new();
-            service.read_to_end(&mut answer).unwrap();
-            if is_first {
-                continue;
-            }
-            stream.write_all(&answer).unwrap();
+            let mut stream = BufReader::new(stream.unwrap());
+            let request = take_a_request(&mut stream);
+            own.fetch_add(1, Ordering::SeqCst);
+            let mut service = BufReader::new(UnixStream::connect(&real).unwrap());
+            let exchange = format!("{request}\"go\"\n");
+            service.get_mut().write_all(exchange.as_bytes()).unwrap();
+            let mut lines = String::new();
+            service.read_to_string(&mut lines).unwrap();
+            let (_, answer) = lines.split_once('\n').unwrap();
+            stream
+                .get_mut()
+                .write_all(&answer.as_bytes()[..size])
+                .unwrap();
         }
     });
     (place, count)
 }
 
-// VERIFIES service:failure-loses-nothing
+// VERIFIES service:request-runs-to-its-end
 #[test]
-fn a_lost_answer_repeats_a_look_and_never_a_change() {
+fn a_command_that_loses_its_answer_asks_nothing_again() {
     let world = World::new();
     let shop = world.project("shop");
     let _ = world.open("robin", "worker", &shop.dir);
     let real = world.runtime_dir().join("soldiers/robin/sock");
-    let run = |words: &[&str]| {
-        let (socket, count) = loses_the_first_answer(&world, real.clone());
+    let run = |words: &[&str], size| {
+        let (socket, count) = cuts_each_answer(&world, real.clone(), size);
         let command = world.command(words);
         let command = command.env("AGENTS_ARMY_SOCKET", &socket.display().to_string());
-        (command.run(), count.load(Ordering::SeqCst))
+        let output = command
+            .run()
+            .ends_with(1)
+            .error_says("cannot know the result")
+            .error_says("While the service runs, the request runs to its end.");
+        assert_eq!(output.stdout, "", "{output}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{output}");
     };
-    let (look, count) = run(&["whoami"]);
-    let _ = look.ok().says("robin");
-    assert_eq!(count, 2);
-    // The process of a new tab asks again, and still counts as the first one.
-    let mut ids = fs::read_dir(world.state_dir().join("soldiers")).unwrap();
-    let id = ids.next().unwrap().unwrap().file_name();
-    let record = world
-        .state_dir()
-        .join("soldiers")
-        .join(&id)
-        .join("soldier.json");
-    let mut soldier: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-    assert!(soldier["first"].is_object(), "{soldier:#}");
-    soldier["first"] = Value::Null;
-    fs::write(&record, soldier.to_string()).unwrap();
-    let (start, count) = run(&[
-        "start",
-        id.to_str().unwrap(),
-        "--",
-        "/bin/sh",
-        "-c",
-        "echo it runs",
-    ]);
-    let _ = start.ok().says("it runs");
-    assert_eq!(count, 2);
+    // A part of an answer is no answer.
+    for size in [0, 5] {
+        run(&["whoami"], size);
+    }
     let _ = world.open("wren", "worker", &shop.dir);
-    // The service can have done it already.
-    let (change, count) = run(&["message", "wren", "info: a word"]);
-    let _ = change.ends_with(1).error_says("The request arrived whole");
-    assert_eq!(count, 1);
+    run(&["message", "wren", "info: a word"], 0);
     let list = world.command(&["message", "list"]);
     let list = list.env("AGENTS_ARMY_SOCKET", &real.display().to_string());
     let sent = list.run().ok();
     assert_eq!(sent.stdout.matches("a word").count(), 1, "{sent}");
+}
+
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_failure_of_a_service_that_hangs_is_written_in_time() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    let pid = world.service.pid().unwrap();
+    signal(pid, Signal::STOP);
+    let start = Instant::now();
+    let output = robin.run_with_stdin(&["event", "tool"], "{}").ok();
+    let time = start.elapsed();
+    signal(pid, Signal::CONT);
+    let _ = output.error_says("hangs");
+    assert!(time < Duration::from_secs(10), "{time:?}");
+    let title = wait_up_to(Duration::from_secs(20), "item of the event", || {
+        world
+            .pending()
+            .first()
+            .map(|item| item["title"].to_string())
+    });
+    assert!(title.contains("agents-army event tool"), "{title}");
+}
+
+/// The last try of the command has no time left, and it hides no earlier cause.
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_service_that_closes_each_connection_does_not_hang() {
+    let world = World::without_service();
+    fs::create_dir_all(world.runtime_dir()).unwrap();
+    let listener = UnixListener::bind(world.runtime_dir().join("user.sock")).unwrap();
+    std::thread::spawn(move || {
+        for command in listener.incoming() {
+            // The command can be gone.
+            let _ = BufReader::new(command.unwrap()).read_line(&mut String::new());
+        }
+    });
+    let output = world.user(&["list"]).ends_with(1);
+    let output = output
+        .error_says("the service closed the connection before it took the request")
+        .error_says("Nothing changed. Run the command again.");
+    assert!(!output.stderr.contains("hangs"), "{output}");
+}
+
+/// Only the first try has the whole time for a confirmation.
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_service_that_comes_late_does_not_hang() {
+    let world = World::without_service();
+    fs::create_dir_all(world.runtime_dir()).unwrap();
+    // Before it listens, the socket refuses each caller.
+    let place = world.runtime_dir().join("user.sock");
+    let socket = net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    net::bind(&socket, &SocketAddrUnix::new(&place).unwrap()).unwrap();
+    let mut command = world.command(&["list"]).start();
+    never_within(Duration::from_secs(2), "end of the command", || {
+        (!command.runs()).then_some(())
+    });
+    net::listen(&socket, 8).unwrap();
+    let output = command.wait().ends_with(1);
+    let output = output
+        .error_says("the service came late")
+        .error_says("Nothing changed. Run the command again.");
+    assert!(!output.stderr.contains("hangs"), "{output}");
+}
+
+/// The service comes late and hangs, and it goes on before the report of the failure.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_command_that_no_service_took_reports_its_failure() {
+    let world = World::new();
+    let place = world.runtime_dir().join("user.sock");
+    let real = world.path("~/real.sock");
+    fs::rename(&place, &real).unwrap();
+    // Before it listens, the socket refuses each caller.
+    let socket = net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    net::bind(&socket, &SocketAddrUnix::new(&place).unwrap()).unwrap();
+    let mut command = world.command(&["list"]).with_no_terminal().start();
+    never_within(Duration::from_secs(1), "end of the command", || {
+        (!command.runs()).then_some(())
+    });
+    net::listen(&socket, 8).unwrap();
+    std::thread::spawn(move || {
+        let listener = UnixListener::from(socket);
+        // Nobody confirms the first request, and its connection stays open.
+        let first = listener.accept().unwrap();
+        for stream in listener.incoming() {
+            let mut command = BufReader::new(stream.unwrap());
+            let mut service = BufReader::new(UnixStream::connect(&real).unwrap());
+            // The request, its confirmation, its release, and its answer.
+            for _ in 0..2 {
+                let mut line = String::new();
+                command.read_line(&mut line).unwrap();
+                service.get_mut().write_all(line.as_bytes()).unwrap();
+                line.clear();
+                service.read_line(&mut line).unwrap();
+                command.get_mut().write_all(line.as_bytes()).unwrap();
+            }
+        }
+        drop(first);
+    });
+    let _ = command.wait().ends_with(1).error_says("came late");
+    let item = world.wait_for_item("stuck", None);
+    let title = item["title"].as_str().unwrap();
+    assert!(title.contains("agents-army list"), "{title}");
+}
+
+/// The service takes the connection, and not the whole request.
+// VERIFIES service:missing-service-is-named
+#[test]
+fn a_large_request_names_the_process_of_a_service_that_hangs() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _ = world.open("robin", "worker", &shop.dir);
+    world.without_systemd();
+    let pid = world.service.pid().unwrap();
+    signal(pid, Signal::STOP);
+    let text = format!("info: {}", "a".repeat(1_000_000));
+    let command = world.command(&["message", "robin", "-"]).stdin(&text);
+    let output = command.run();
+    signal(pid, Signal::CONT);
+    let _ = output
+        .ends_with(1)
+        .error_says("The command waits up to 9 seconds")
+        .error_says(&format!("`kill {pid}`"));
 }
 
 /// How much memory the service holds, in MiB.

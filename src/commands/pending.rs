@@ -10,7 +10,7 @@ const NOT_SHOWN: &str = "The items were not shown.";
 
 pub fn run(args: &PendingArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_SHOWN)?;
-    match client::call(&socket, &Request::Pending, None, NOT_SHOWN)? {
+    match client::call(&socket, &Request::Pending, NOT_SHOWN)? {
         Reply::Items(items) => {
             ui::items::list(&items, args.json, clock::local)?;
             Ok(Exit::Done)

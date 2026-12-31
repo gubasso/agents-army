@@ -6,14 +6,18 @@
 mod support;
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
-use serde_json::Value;
-use support::{Agent, AgentProfile, BROWSER, Output, Project, UserRun, WIDE, World, wait_for};
+use rustix::net::sockopt::socket_peercred;
+use serde_json::{Value, json};
+use support::{
+    Agent, AgentProfile, BROWSER, Output, Project, UserRun, WIDE, World, wait_for, wait_up_to,
+};
 
 const BRIEF: &str = "## Order\n\nDo the work.\n\n## Done when\n\nThe work is done.\n";
 
@@ -2636,13 +2640,10 @@ fn a_soldier_in_a_terminal_starts_no_agent_in_a_tab() {
     assert_eq!(one_soldier_in_the_state(&world).1, before);
 }
 
-// VERIFIES soldiers:start-is-confirmed
-#[test]
-fn an_opening_waits_for_the_next_service() {
-    let world = World::new();
-    let shop = world.project("shop");
+/// Open the worker `one`, whose tab starts only after `~/go` is there. The place of the
+/// tab is in the record when this returns.
+fn open_slowly(world: &World, dir: &Path) -> UserRun {
     world.configure("[places]\nfirst_tab = []\n");
-    // The tab starts while no service runs.
     let slow = format!(
         "if [ \"$1\" = open ]; then {OPEN_LATER}\n\
          echo '{{\"session\": \"1\", \"tab\": \"1\"}}'; exit 0; fi\nexec lark \"$1\"\n"
@@ -2653,7 +2654,7 @@ fn an_opening_waits_for_the_next_service() {
     world.write(file, &format!("[actions]\n{}", actions.concat()));
     // The command waits for the start of the agent, which comes only later.
     let open = world.command(&["open", "worker", "--name=one"]);
-    let open = open.dir(&shop.dir).start();
+    let open = open.dir(dir).start();
     wait_for("the place of the tab in the record", || {
         let records = fs::read_dir(world.state_dir().join("soldiers")).ok()?;
         let mut files = records.map(|one| one.unwrap().path().join("soldier.json"));
@@ -2661,6 +2662,16 @@ fn an_opening_waits_for_the_next_service() {
         let record: Value = serde_json::from_str(&text).ok()?;
         record["tab"].is_object().then_some(())
     });
+    open
+}
+
+// VERIFIES soldiers:start-is-confirmed
+#[test]
+fn an_opening_waits_for_the_next_service() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let open = open_slowly(&world, &shop.dir);
+    // The tab starts while no service runs.
     world.service.stop();
     fs::write(world.path("~/go"), "").unwrap();
     wait_for("the tab", || {
@@ -2670,6 +2681,56 @@ fn an_opening_waits_for_the_next_service() {
     world.wait_for_soldier("one", "state", "idle");
     // It lost its service, so it ends with no answer.
     let _ = open.wait();
+}
+
+/// Write the process of the tab into the record of the only soldier, as a service does
+/// before it answers.
+fn keep_the_first_process(world: &World, pid: i32) {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let (_, fields) = stat.rsplit_once(") ").unwrap();
+    let started: u64 = fields.split(' ').nth(19).unwrap().parse().unwrap();
+    let (id, mut soldier) = one_soldier_in_the_state(world);
+    soldier["first"] = json!({ "pid": pid, "started": started });
+    let record = world.state_dir().join("soldiers").join(id);
+    fs::write(record.join("soldier.json"), soldier.to_string()).unwrap();
+}
+
+// VERIFIES soldiers:start-is-confirmed
+// VERIFIES service:request-runs-to-its-end
+#[test]
+fn an_opening_whose_tab_lost_its_service_leaves_nothing_behind() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let open = open_slowly(&world, &shop.dir);
+    world.service.stop();
+    let _ = open.wait();
+    // The service takes the request of the tab, and ends before its answer arrives.
+    let socket = world.runtime_dir().join("soldiers/one/sock");
+    let _ = fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::write(world.path("~/go"), "").unwrap();
+    let mut tab = BufReader::new(listener.accept().unwrap().0);
+    let mut request = String::new();
+    tab.read_line(&mut request).unwrap();
+    assert!(request.contains("start"), "{request}");
+    let confirms = b"{\"Ok\":\"confirms\"}\n";
+    tab.get_mut().write_all(confirms).unwrap();
+    tab.read_line(&mut String::new()).unwrap();
+    let pid = socket_peercred(tab.get_ref()).unwrap().pid;
+    keep_the_first_process(&world, pid.as_raw_nonzero().get());
+    drop((tab, listener));
+    wait_for("the end of the tab", || {
+        let is_over = world.path("~/late").exists() && world.terminal.tabs().is_empty();
+        is_over.then_some(())
+    });
+    assert_eq!(world.agents().len(), 0);
+
+    world.start_service();
+    wait_up_to(Duration::from_secs(20), "end of the opening", || {
+        world.soldier_names().is_empty().then_some(())
+    });
+    world.install_shell_program("slow", "exec lark \"$1\"\n");
+    let _ = world.open("one", "worker", &shop.dir);
 }
 
 // VERIFIES soldiers:start-is-confirmed

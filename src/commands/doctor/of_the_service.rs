@@ -1,8 +1,9 @@
 //! `doctor service`.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
-use super::{LIMIT, find_folders, look, show};
+use super::{Break, LIMIT, ask, find_folders, look, show};
 use crate::adapters::history::LIMIT_OF_A_CHECK;
 use crate::commands::client;
 use crate::domain::check::{Check, CheckResult, HostLook};
@@ -20,10 +21,6 @@ const LIMIT_OF_THE_FILES: Duration = LIMIT_OF_A_CHECK.saturating_add(Duration::f
 /// How long the check waits for the looks at the host. They stop first.
 const LIMIT_OF_THE_HOST: Duration = service::LIMIT_OF_A_LOOK.saturating_mul(3);
 
-/// The next step for a service that runs and gives no answer.
-const RESTART: &str = "Restart the service with `agents-army service restart --now`. This command \
-                       ends each running script as `interrupted`.";
-
 /// The version of this command.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -39,21 +36,43 @@ enum Looker {
 pub fn run(as_json: bool) -> Result<Exit, Failure> {
     let health = with_a_word(LIMIT, "the answer of the service", health);
     let (host, looker) = with_a_word(LIMIT_OF_THE_HOST, "the look at the host", || host(&health))?;
-    let mut checks = vec![of_the_unit(&host.unit, &looker)];
-    checks.extend(of_the_sockets(&health));
-    checks.push(of_the_version(&health));
-    checks.extend(of_the_files(&health)?);
+    let end = Break(RefCell::new(health.as_ref().err().cloned()));
+    if let Looker::User(failure) | Looker::Soldier(failure) = &looker {
+        end.keep(failure);
+    }
+    let mut checks = vec![of_the_version(&health)];
+    checks.extend(of_the_files(&health, &end)?);
     checks.push(of_the_desktop(&host.desktop, &looker, &wants(&health)));
     let waits = "The command waits for your login shell.\n";
-    checks.extend(look(HostLook::LoginShell, waits)?);
+    checks.extend(look(HostLook::LoginShell, waits, &end)?);
     let waits = "The command waits for your terminal.\n";
-    checks.extend(look(HostLook::Conversations, waits)?);
+    checks.extend(look(HostLook::Conversations, waits, &end)?);
+    // The service can end after it told about itself.
+    let last = end.0.into_inner().map_or(health, Err);
+    let mut all = vec![of_the_unit(&host.unit, &looker)];
+    all.extend(of_the_sockets(&last));
+    all.extend(checks);
+    let checks = all;
     show(&checks, as_json)
+}
+
+/// This answer needs no look, so a slow one tells that the service is stuck.
+fn ask_for_the_health() -> Result<Reply, Failure> {
+    ask(&Request::Health, LIMIT, NOT_CHECKED).map_err(|failure| {
+        if *failure.code != *client::SLOW {
+            return failure;
+        }
+        let socket = client::socket_of_the_caller(NOT_CHECKED);
+        socket.map_or_else(
+            |_| failure.clone(),
+            |socket| failure.clone().next(client::step_after_a_loss(&socket)),
+        )
+    })
 }
 
 /// What the service tells about itself, or why it tells nothing.
 fn health() -> Result<Health, Failure> {
-    let Reply::Health(health) = ask(&Request::Health, LIMIT)? else {
+    let Reply::Health(health) = ask_for_the_health()? else {
         return Err(client::wrong_answer(NOT_CHECKED));
     };
     Ok(health)
@@ -61,7 +80,7 @@ fn health() -> Result<Health, Failure> {
 
 /// What somebody sees on the host.
 fn host(health: &Result<Health, Failure>) -> Result<(Host, Looker), Failure> {
-    let of_the_service = || match ask(&Request::Host, LIMIT_OF_THE_HOST)? {
+    let of_the_service = || match ask(&Request::Host, LIMIT_OF_THE_HOST, NOT_CHECKED)? {
         Reply::Host(host) => Ok(host),
         _ => Err(client::wrong_answer(NOT_CHECKED)),
     };
@@ -78,11 +97,6 @@ fn host(health: &Result<Health, Failure>) -> Result<(Host, Looker), Failure> {
         Looker::User(failure)
     };
     Ok((host, looker))
-}
-
-fn ask(request: &Request, limit: Duration) -> Result<Reply, Failure> {
-    let socket = client::socket_of_the_caller(NOT_CHECKED)?;
-    client::call_once(&socket, request, Some(limit), NOT_CHECKED)
 }
 
 /// Whether the user wants notifications, or the mistake that hides it.
@@ -154,8 +168,10 @@ fn not_seen(name: &'static str, found: &str, failure: &Failure) -> Check {
 fn of_the_sockets(health: &Result<Health, Failure>) -> Vec<Check> {
     match health {
         Err(failure) => {
-            let next = if *failure.code == *client::NO_ANSWER {
-                Some(RESTART.to_owned())
+            let hangs = *failure.code == *client::HANGS;
+            // A sandbox can hide the systemd of the user from a soldier.
+            let next = if hangs && client::own_socket().is_some() {
+                Some(client::RESTART.to_owned())
             } else {
                 next_of(failure)
             };
@@ -208,11 +224,8 @@ fn next_of(failure: &Failure) -> Option<String> {
 
 /// The files that nobody can read. The service looks, because the limits of a
 /// soldier can close the state. Without the service, the command of the user looks.
-fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure> {
-    let look = || match health {
-        Ok(_) => files_of_the_service(),
-        Err(failure) => Err(failure.clone()),
-    };
+fn of_the_files(health: &Result<Health, Failure>, end: &Break) -> Result<Vec<Check>, Failure> {
+    let look = || end.ask(files_of_the_service);
     let found = match with_a_word(LIMIT_OF_THE_FILES, "the check of the files", look) {
         Ok(found) => found,
         Err(failure) if client::own_socket().is_some() => {
@@ -253,7 +266,7 @@ fn of_the_files(health: &Result<Health, Failure>) -> Result<Vec<Check>, Failure>
 }
 
 fn files_of_the_service() -> Result<StateFiles, Failure> {
-    let Reply::Files(found) = ask(&Request::Files, LIMIT_OF_THE_FILES)? else {
+    let Reply::Files(found) = ask(&Request::Files, LIMIT_OF_THE_FILES, NOT_CHECKED)? else {
         return Err(client::wrong_answer(NOT_CHECKED));
     };
     Ok(found)

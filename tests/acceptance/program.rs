@@ -1770,7 +1770,7 @@ fn failure_without_a_screen_is_seen() {
 
 /// The lines of the log that hold a text.
 #[track_caller]
-fn log_lines(world: &World, text: &str) -> Vec<String> {
+pub fn log_lines(world: &World, text: &str) -> Vec<String> {
     let log = world.snapshot("~/.local/state/agents-army/log");
     let texts = log.values().map(|(_, text)| String::from_utf8_lossy(text));
     let lines = texts.flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>());

@@ -6,7 +6,7 @@
 mod support;
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -908,7 +908,8 @@ fn a_service_with_a_wrong_answer_has_a_next_step() {
     let listener = UnixListener::bind(world.runtime_dir().join("user.sock")).unwrap();
     let broken = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        stream.read_to_string(&mut String::new()).unwrap();
+        let mut request = BufReader::new(&stream);
+        request.read_line(&mut String::new()).unwrap();
         stream.write_all(b"what?\n").unwrap();
     });
     let list = world.user(&["config", "list"]).ends_with(1);

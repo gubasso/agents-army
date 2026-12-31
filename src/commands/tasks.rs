@@ -68,7 +68,7 @@ pub fn run(command: TaskCommand) -> Result<Exit, Failure> {
 
 fn ask(owner: Option<String>, view: TaskView, what: &str) -> Result<Reply, Failure> {
     let socket = client::socket_of_the_caller(what)?;
-    client::call(&socket, &Request::Tasks { owner, view }, None, what)
+    client::call(&socket, &Request::Tasks { owner, view }, what)
 }
 
 /// Name each problem of a file whose tasks nobody can trust.

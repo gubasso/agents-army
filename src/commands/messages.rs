@@ -17,7 +17,7 @@ const NOT_ASSIGNED: &str = "Nobody got the question.";
 
 fn call(request: &Request, what: &str) -> Result<Reply, Failure> {
     let socket = client::socket_of_the_caller(what)?;
-    client::call(&socket, request, None, what)
+    client::call(&socket, request, what)
 }
 
 /// The text of an argument, or of stdin for `-`. The command reads it with the

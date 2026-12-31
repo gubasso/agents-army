@@ -1850,6 +1850,7 @@ fn start_is_confirmed() {
     next_service_ends_the_opening(&world, &captain);
     a_silent_session_ends_no_opening();
     drop(world);
+    the_next_service_gives_a_silent_tab_up();
     a_report_that_misses_is_named();
     a_report_that_misses_beside_the_agent();
     each_new_process_has_to_report();
@@ -2230,6 +2231,72 @@ fn next_service_ends_the_opening(world: &World, captain: &Agent) {
     let of_the_soldier =
         of_the_soldier.filter(|agent| agent.soldier() == Some("worker-add-logout"));
     assert_eq!(of_the_soldier.count(), 1);
+}
+
+// VERIFIES soldiers:start-is-confirmed
+#[test]
+fn an_opening_whose_tab_never_reports_ends_after_its_limit() {
+    the_next_service_gives_a_silent_tab_up();
+}
+
+/// The tab of a soldier opens, and nothing starts in it. The service ends, and the next
+/// one gives the opening up 60 seconds after the tab opened.
+#[track_caller]
+fn the_next_service_gives_a_silent_tab_up() {
+    let world = World::new();
+    world.configure("[places]\nfirst_tab = []\n");
+    let shop = world.project("shop");
+    world.script_the_actions();
+    let silent = json!({
+        "schema_version": 1,
+        "session": null,
+        "position": null,
+        "title": "worker-shop",
+        "soldier": "worker-shop",
+        "dir": shop.dir,
+        "commands": [["sleep", "600"]],
+        "env": world.env(),
+    });
+    world.write("~/silent", &silent.to_string());
+    let lines = "cat > ~/request\nlark open < ~/silent && echo 1 > ~/opened\nexit 0\n";
+    world.before_the_action("lark-open", lines);
+    let words = opens("worker-shop", "claude");
+    let mut open = world.command(&words).dir(&shop.dir).start();
+    wait_for("tab of the soldier", || {
+        world.path("~/opened").exists().then_some(())
+    });
+    let opened = Instant::now();
+    never_within(A_MOMENT, "end of the opening", || {
+        (!open.runs()).then_some(())
+    });
+    assert_eq!(world.soldier("worker-shop")["state"], "starting");
+
+    world.service.crash();
+    world.service.wait_until_ready();
+    // The caller lost its service, so its result tells nothing.
+    let _ = open.wait();
+    world.mend_the_action("lark-open");
+    // The commands that look need a moment too.
+    let limit = Duration::from_secs(65).saturating_sub(opened.elapsed());
+    wait_up_to(limit, "end of the opening", || {
+        world.soldier_names().is_empty().then_some(())
+    });
+    assert!(world.agents().is_empty());
+
+    // The name is free, and the start of the first tab gives it no second agent.
+    let _ = world.user_in(&shop.dir, &words).ok();
+    let worker = world.agent("worker-shop");
+    world.wait_for_soldier("worker-shop", "state", "idle");
+    let late = ["sh", "-c", "lark open < ~/request > ~/late"];
+    assert_eq!(world.in_terminal(&late).wait_for_the_end(), 0);
+    let late: Value = serde_json::from_str(&world.read("~/late")).unwrap();
+    wait_for("end of the late tab", || {
+        let tabs = world.terminal.tabs();
+        tabs.iter().all(|tab| late["tab"] != *tab.id).then_some(())
+    });
+    assert_eq!(world.agents().len(), 1);
+    assert_eq!(world.agent("worker-shop").pid(), worker.pid());
+    assert_eq!(world.soldier_names(), ["worker-shop"]);
 }
 
 /// The service gets ignored signals from its own start. Each program that it

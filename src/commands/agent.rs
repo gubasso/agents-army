@@ -30,7 +30,7 @@ pub fn run(command: AgentCommand) -> Result<Exit, Failure> {
 
 fn list(as_json: bool) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_SHOWN)?;
-    match client::call(&socket, &Request::Agents, None, NOT_SHOWN)? {
+    match client::call(&socket, &Request::Agents, NOT_SHOWN)? {
         Reply::Agents(agents) => {
             ui::agents::list(&agents, as_json)?;
             Ok(Exit::Done)
@@ -41,7 +41,7 @@ fn list(as_json: bool) -> Result<Exit, Failure> {
 
 fn settings(agent: String) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NO_SETTINGS)?;
-    match client::call(&socket, &Request::Settings { agent }, None, NO_SETTINGS)? {
+    match client::call(&socket, &Request::Settings { agent }, NO_SETTINGS)? {
         Reply::Settings(settings) => {
             ui::agents::settings(&settings)?;
             Ok(Exit::Done)
@@ -50,6 +50,10 @@ fn settings(agent: String) -> Result<Exit, Failure> {
     }
 }
 
+/// How long the event of an agent that is no soldier waits for a service that hangs.
+const OF_ANOTHER_AGENT: Duration = Duration::from_secs(1);
+
+// SATISFIES service:missing-service-is-named
 pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
     let socket = client::socket_of_the_caller(NOT_KEPT)?;
     // The event counts also where nobody can read its text.
@@ -64,14 +68,16 @@ pub fn event(args: &EventArgs) -> Result<Exit, Failure> {
     };
     // The answer comes after a look for a tab, and the texts for the agent come with it.
     let reply = if client::own_socket().is_some() {
-        client::call(&socket, &request, None, NOT_KEPT)?
-    } else if let Some(answer) = client::ask(&socket, &request, None, NOT_KEPT) {
-        answer?
+        client::call(&socket, &request, NOT_KEPT)?
     } else {
         // An agent that is no soldier works without the program.
-        let why = client::why_no_service(&socket);
-        ui::warn(&[format!("{NOT_KEPT} {why}.")]);
-        return Ok(Exit::Done);
+        match client::ask_in_passing(&socket, &request, OF_ANOTHER_AGENT, NOT_KEPT) {
+            Ok(answer) => answer?,
+            Err(why) => {
+                ui::warn(&[format!("{NOT_KEPT} {why}.")]);
+                return Ok(Exit::Done);
+            }
+        }
     };
     let (answer, warning) = match reply {
         Reply::ForTheAgent(answer) => (Some(answer), None),

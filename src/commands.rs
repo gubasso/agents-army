@@ -14,7 +14,7 @@ mod service;
 mod soldiers;
 mod tasks;
 mod usage;
-mod wait;
+pub mod wait;
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal as _};

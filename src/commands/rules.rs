@@ -18,7 +18,7 @@ pub fn run(command: RulesCommand) -> Result<Exit, Failure> {
     let next = "Go to a folder that exists, or give one with `--project`.";
     let context = context_of_the_folder(project, NOT_SHOWN, next)?;
     let request = Request::Rules { rank, context };
-    match client::call(&socket, &request, None, NOT_SHOWN)? {
+    match client::call(&socket, &request, NOT_SHOWN)? {
         Reply::Rules(rules) => {
             ui::rules::show(&rules, json)?;
             Ok(Exit::Done)

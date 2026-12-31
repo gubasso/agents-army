@@ -52,7 +52,7 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::{JoinSet, LocalSet, spawn_local};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::adapters::folders::{self, Folders};
 use crate::adapters::patience::Patience;
@@ -65,7 +65,8 @@ use crate::domain::check::{HostCheck, HostLook};
 use crate::domain::question::Question;
 use crate::domain::soldier::SoldierId;
 use crate::protocol::{
-    Answer, Ask, Exit, Failure, Host, Reply, Request, StateFiles, decode, encode, encode_into,
+    Answer, Ask, Exit, Failure, Host, Release, Reply, Request, StateFiles, decode, encode,
+    encode_into,
 };
 use by_hand::{AllByHand, LastPrograms, Profiles};
 use connections::Connections;
@@ -272,7 +273,8 @@ async fn serve(folders: &Folders, runtime: &Path, state: State) -> Result<(), Fa
     // It comes last, so who reaches it finds the socket of each soldier too.
     let listener = patience.with(|| socket::listen(socket), socket::is_in_use);
     let listener = listener.map_err(no_socket)?;
-    spawn_local(stuck::watch_the_ends(service.clone()));
+    let interrupted = started::Interrupted::go_on(&service);
+    spawn_local(stuck::watch_the_ends(service.clone(), interrupted));
     spawn_local(stuck::watch_the_silent(service.clone()));
     spawn_local(at_prompt::watch(service.clone()));
     spawn_local(started::watch(service.clone()));
@@ -347,7 +349,8 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
     let caller_pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
     let caller_pid = caller_pid.and_then(|pid| u32::try_from(pid).ok());
     let mut stream = BufReader::new(stream);
-    let line = match socket::arrive(&mut stream, &service.folders.state).await {
+    let end = socket::end_of_a_request();
+    let line = match socket::arrive(&mut stream, &service.folders.state, end).await {
         Ok(Arrived::Whole(line)) => line,
         Ok(Arrived::Cut) => return,
         Ok(Arrived::TooSlow) => return tracing::warn!("a request did not arrive in time"),
@@ -359,16 +362,25 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
             return refuse(&service, &mut stream, failure).await;
         }
     };
-    let given = match decode::<Request>(&line) {
-        Ok(Request::Wait) => return messages::wait(&service, &caller, caller_pid, stream).await,
-        Ok(request) => handle(&service, &caller, caller_pid, request).await,
-        Err(error) => Err(Failure::new(
-            Exit::Failed,
-            "service/unknown-request",
-            "The service did nothing.",
-            format!("it cannot read the request: {error}"),
-        )
-        .next("Restart the service, so that it has the version of the command.")),
+    let request = match decode::<Request>(&line) {
+        Ok(request) => request,
+        Err(error) => {
+            let failure = Failure::new(
+                Exit::Failed,
+                "service/unknown-request",
+                "The service did nothing.",
+                format!("it cannot read the request: {error}"),
+            )
+            .next("Restart the service, so that it has the version of the command.");
+            return refuse(&service, &mut stream, failure).await;
+        }
+    };
+    if !is_released(&mut stream, end).await {
+        return tracing::info!("a caller did not wait for its request, which changes nothing");
+    }
+    let given = match request {
+        Request::Wait => return messages::wait(&service, &caller, caller_pid, stream).await,
+        request => handle(&service, &caller, caller_pid, request).await,
     };
     let (answer, handed): (Answer, Handed) = match given {
         Ok(given) => (Ok(given.reply), given.handed),
@@ -381,6 +393,19 @@ async fn answer((caller, stream): Connection, service: Rc<Service>) {
     if let Err(error) = sent {
         tracing::warn!("an answer did not reach its caller: {error}");
     }
+}
+
+// SATISFIES service:request-runs-to-its-end
+/// Whether the caller of a whole request still waits for it. A service that hung finds
+/// also the requests whose commands ended in the meantime. Such a request must do
+/// nothing: a second message would arrive, and the call of an ended `message wait` would
+/// end a newer one.
+async fn is_released(stream: &mut BufReader<UnixStream>, end: Instant) -> bool {
+    let confirmation: Answer = Ok(Reply::Confirms);
+    let (Ok(confirmation), Ok(release)) = (encode(&confirmation), encode(&Release::Go)) else {
+        return false;
+    };
+    socket::is_released(stream, &confirmation, &release, end).await
 }
 
 async fn send(

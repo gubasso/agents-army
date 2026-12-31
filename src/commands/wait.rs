@@ -10,14 +10,14 @@ use super::client;
 use crate::adapters::folders;
 use crate::adapters::processes::EndOf;
 use crate::adapters::socket::LongCall;
-use crate::protocol::{Answer, Exit, Failure, Receipt, Reply, Request, decode, encode};
+use crate::protocol::{Answer, Exit, Failure, Receipt, Release, Reply, Request, decode, encode};
 use crate::service::own_agent;
 use crate::ui;
 
 /// The pause between two tries to reach the service.
 const PAUSE: Duration = Duration::from_secs(1);
 
-/// How long a command that cannot see its agent goes on with no answer of the service.
+/// How long a command that cannot see its agent goes on while no service takes its call.
 /// Without both, it never learns that nobody needs it. The clock stands still while the
 /// host sleeps.
 const LONGEST_SILENCE: Duration = Duration::from_hours(24);
@@ -38,6 +38,7 @@ pub fn run(code: u8) -> Result<Exit, Failure> {
         socket,
         of_the_user: folders::runtime().map(|runtime| folders::user_socket(&runtime)),
         request: encode(&Request::Wait).map_err(|error| not_printed(&error.into()))?,
+        release: encode(&Release::Go).map_err(|error| not_printed(&error.into()))?,
         agent,
     };
     tokio::runtime::Builder::new_current_thread()
@@ -53,6 +54,7 @@ struct Wait {
     /// `None` where nobody knows the folder of the sockets.
     of_the_user: Option<PathBuf>,
     request: Vec<u8>,
+    release: Vec<u8>,
     /// `None` where this command cannot see it.
     agent: Option<EndOf>,
 }
@@ -61,12 +63,11 @@ struct Wait {
 enum Try {
     /// The command has nothing to do.
     Over,
-    Text(LongCall, String),
-    /// The service waits for a text.
-    Waits(LongCall),
+    /// The service took the call, and answers when a text is there.
+    Taken(LongCall),
     /// The service answered, and the next try can give more.
     Later,
-    NoAnswer,
+    NotTaken,
 }
 
 impl Wait {
@@ -96,12 +97,11 @@ impl Wait {
             let end = last + LONGEST_SILENCE;
             let tried = match &self.agent {
                 Some(_) => self.reach().await,
-                None => timeout_at(end, self.reach()).await.unwrap_or(Try::NoAnswer),
+                None => timeout_at(end, self.reach()).await.unwrap_or(Try::NotTaken),
             };
             match tried {
                 Try::Over => return Ok(None),
-                Try::Text(call, text) => return Ok(Some((call, text))),
-                Try::Waits(mut call) => {
+                Try::Taken(mut call) => {
                     match answer(&mut call).await {
                         Some(Ok(Reply::Nothing)) => return Ok(None),
                         Some(Ok(Reply::ForTheAgent(text))) => return Ok(Some((call, text))),
@@ -110,10 +110,10 @@ impl Wait {
                     last = Instant::now();
                 }
                 Try::Later => last = Instant::now(),
-                Try::NoAnswer if self.agent.is_none() && Instant::now() >= end => {
-                    return Err(no_answer());
+                Try::NotTaken if self.agent.is_none() && Instant::now() >= end => {
+                    return Err(not_taken());
                 }
-                Try::NoAnswer => {}
+                Try::NotTaken => {}
             }
             sleep(PAUSE).await;
         }
@@ -124,11 +124,12 @@ impl Wait {
             return self.look_for_the_soldier().await;
         };
         match answer(&mut call).await {
-            Some(Ok(Reply::Nothing)) => Try::Over,
-            Some(Ok(Reply::ForTheAgent(text))) => Try::Text(call, text),
-            Some(Ok(Reply::Waits)) => Try::Waits(call),
+            Some(Ok(Reply::Confirms)) => match call.say(&self.release).await {
+                Ok(()) => Try::Taken(call),
+                Err(_) => Try::NotTaken,
+            },
             Some(_) => Try::Later,
-            None => Try::NoAnswer,
+            None => Try::NotTaken,
         }
     }
 
@@ -136,15 +137,16 @@ impl Wait {
     /// its soldier, and no text comes for it then.
     async fn look_for_the_soldier(&self) -> Try {
         // The service opens the socket of the user as the last one, so its answer there
-        // tells that the one of each soldier is open.
+        // tells that the one of each soldier is open. This call is never released, so it
+        // changes nothing.
         let Some(of_the_user) = &self.of_the_user else {
-            return Try::NoAnswer;
+            return Try::NotTaken;
         };
         let Ok(mut call) = LongCall::start(of_the_user, &self.request).await else {
-            return Try::NoAnswer;
+            return Try::NotTaken;
         };
         if answer(&mut call).await.is_none() {
-            return Try::NoAnswer;
+            return Try::NotTaken;
         }
         // Each other error, such as a full queue, tells nothing about the soldier.
         let has_no_listener = |error: &Error| {
@@ -190,10 +192,10 @@ async fn answer(call: &mut LongCall) -> Option<Answer> {
     decode::<Answer>(&line).ok()
 }
 
-fn no_answer() -> Failure {
+fn not_taken() -> Failure {
     let hours = LONGEST_SILENCE.as_secs() / 3600;
     let why = format!(
-        "the service gave no answer for {hours} hours, and this command cannot see the agent of \
+        "no service took this call for {hours} hours, and this command cannot see the agent of \
          its soldier, which a sandbox possibly hides"
     );
     let what = "The command waits no longer for a text.";
@@ -207,34 +209,15 @@ fn not_printed(error: &Error) -> Failure {
         .next("Read it with `agents-army message list`.")
 }
 
+/// A command that cannot see its agent.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // VERIFIES service:missing-service-is-named
-    #[tokio::test(start_paused = true)]
-    async fn a_hidden_command_ends_after_a_day_with_no_answer() {
-        let home = tempfile::tempdir().unwrap();
-        let socket = home.path().join("sock");
-        let wait = Wait {
-            of_the_user: Some(home.path().join("user.sock")),
-            request: Vec::new(),
-            agent: None,
-            socket: socket.clone(),
-        };
-        let start = Instant::now();
-        let failure = wait.run(2).await.unwrap_err();
-        let hours = |start: Instant| start.elapsed().as_secs() / 3600;
-        assert_eq!((failure.exit, hours(start)), (Exit::Failed, 24));
-        for cause in ["no answer for 24 hours", "cannot see the agent"] {
-            assert!(failure.why.contains(cause), "{}", failure.why);
-        }
-
-        // A listener that takes the call and says nothing gives no answer either.
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let start = Instant::now();
-        assert!(wait.run(2).await.is_err());
-        assert_eq!(hours(start), 24);
-        drop(listener);
-    }
+pub async fn run_hidden(socket: PathBuf, of_the_user: PathBuf) -> Result<Exit, Failure> {
+    let wait = Wait {
+        socket,
+        of_the_user: Some(of_the_user),
+        request: encode(&Request::Wait).unwrap(),
+        release: encode(&Release::Go).unwrap(),
+        agent: None,
+    };
+    wait.run(2).await
 }
