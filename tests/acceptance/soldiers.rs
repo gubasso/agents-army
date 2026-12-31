@@ -2577,7 +2577,7 @@ fn missing_events_end_the_first_turn() {
     let _ = robin.wait_until(Doing::Working);
     robin.says_to_the_user("The door is open.");
     robin.end_turn();
-    let _ = world.wait_for_item("stuck", Some("robin"));
+    let _ = world.wait_for_item_without_events("stuck", Some("robin"));
     world.wait_for_soldier("robin", "state", "idle");
 }
 

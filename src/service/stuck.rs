@@ -161,8 +161,6 @@ struct Search {
     mark: String,
     /// No file of this conversation is older.
     since: SystemTime,
-    /// Whether a turn is over when the file stays as it is.
-    quiet_is_enough: bool,
 }
 
 impl Search {
@@ -173,7 +171,6 @@ impl Search {
         let home = service.folders.home.display().to_string();
         let scratch = service.folders.scratch(soldier.name.as_str());
         Some(Self {
-            quiet_is_enough: profile.is_over_when_quiet(),
             files: Below::of(profile.conversation_files()?, "*", &home)?,
             form: profile.conversation_form(),
             // Without the marks, the folder of `one` stands in the one of `one-more`.
@@ -197,11 +194,7 @@ impl Search {
             (progress != Progress::NotHere).then_some((progress, changed))
         });
         found.is_some_and(|(progress, changed)| match progress {
-            Progress::IsOver => true,
-            Progress::Answers => {
-                let is_quiet = changed.elapsed().is_ok_and(|time| time >= QUIET);
-                self.quiet_is_enough && is_quiet
-            }
+            Progress::Answers => changed.elapsed().is_ok_and(|time| time >= QUIET),
             Progress::NotHere | Progress::Waits => false,
         })
     }
@@ -230,7 +223,7 @@ mod tests {
             file.set_modified(now - Duration::from_secs(seconds))
                 .unwrap();
         };
-        let search = |mark: &str, opened: u64, quiet_is_enough: bool| {
+        let search = |mark: &str, opened: u64| {
             let search = Search {
                 files: Below {
                     folder: folder.display().to_string(),
@@ -239,19 +232,16 @@ mod tests {
                 form: None,
                 mark: format!("`{mark}`"),
                 since: now - Duration::from_secs(opened),
-                quiet_is_enough,
             };
             search.finds_the_end_of_a_turn()
         };
         written(60);
-        assert!(search("/scratch/one", 90, true));
-        assert!(!search("/scratch/o", 90, true));
+        assert!(search("/scratch/one", 90));
+        assert!(!search("/scratch/o", 90));
         // The file belongs to an earlier soldier with the same name.
-        assert!(!search("/scratch/one", 30, true));
-        // The agent can still work, and tells only the end of a turn.
-        assert!(!search("/scratch/one", 90, false));
-        written(2);
-        assert!(!search("/scratch/one", 90, true));
+        assert!(!search("/scratch/one", 30));
+        written(10);
+        assert!(!search("/scratch/one", 90));
     }
 
     // VERIFIES soldiers:list-shows-the-real-state

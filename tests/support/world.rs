@@ -29,7 +29,7 @@ use super::pty::{Pty, Size, WIDE};
 use super::server::{Fake, Registry};
 use super::service::Service;
 use super::terminal::{Tab, TabOfAnOpening, Terminal};
-use super::wait::{SOON, look_until, wait_for};
+use super::wait::{SOON, look_until, wait_for, wait_up_to};
 
 /// The limit of one command. A rule gives the longest wait of a command, which
 /// is the 60 seconds of an opening.
@@ -1359,7 +1359,22 @@ impl World {
     #[track_caller]
     #[must_use]
     pub fn wait_for_item(&self, kind: &str, soldier: Option<&str>) -> Value {
-        wait_for(
+        self.wait_up_to_for_item(SOON, kind, soldier)
+    }
+
+    /// As [`World::wait_for_item`], where no event tells the end of a turn. The turn
+    /// is over when the file of the conversation did not change for 20 seconds,
+    /// and the program needs some seconds more to show it.
+    #[track_caller]
+    #[must_use]
+    pub fn wait_for_item_without_events(&self, kind: &str, soldier: Option<&str>) -> Value {
+        self.wait_up_to_for_item(Duration::from_secs(30), kind, soldier)
+    }
+
+    #[track_caller]
+    fn wait_up_to_for_item(&self, limit: Duration, kind: &str, soldier: Option<&str>) -> Value {
+        wait_up_to(
+            limit,
             &format!("item of the kind `{kind}` for {soldier:?}"),
             || {
                 self.pending().into_iter().find(|item| {

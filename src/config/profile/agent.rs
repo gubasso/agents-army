@@ -94,7 +94,6 @@ struct Conversation {
     files: Option<String>,
     context_tokens: Option<Value>,
     author: Option<String>,
-    user: Vec<String>,
     agent: Vec<String>,
     text: Option<String>,
     skip: Vec<String>,
@@ -148,18 +147,6 @@ impl Agent {
             sees_an_end: has_a_status || self.reports(Event::TurnEnded),
             needs_no_event: has_a_status || self.conversation.files.is_some(),
         }
-    }
-
-    /// Whether an event tells that a turn started.
-    fn tells_a_start(&self) -> bool {
-        self.reports(Event::Started) || self.reports(Event::Prompt)
-    }
-
-    /// Whether a turn is over when the file of its conversation stays as it is. Where
-    /// the file tells its authors, an agent that reports only the end of a turn can
-    /// still work.
-    pub fn is_over_when_quiet(&self) -> bool {
-        self.conversation.author.is_none() || self.tells_a_start()
     }
 
     /// The path of the field with the id of the conversation in an event.
@@ -233,7 +220,6 @@ impl Agent {
         let own = &self.conversation;
         Some(Form {
             author: own.author.clone()?,
-            user: own.user.clone(),
             agent: own.agent.clone(),
             text: own.text.clone()?,
             skip: own.skip.clone(),
@@ -452,22 +438,6 @@ mod tests {
         let found = problems("start = []\n");
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].1.contains("`process`"), "{found:?}");
-    }
-
-    // VERIFIES agents:missing-events-are-found
-    #[test]
-    fn a_quiet_file_ends_a_turn_where_nothing_else_tells_it() {
-        let with = |event: &str, authors: &str| {
-            let files = "conversation.files = \"~/x/{conversation}\"\n";
-            let field = "fields.conversation = \"id\"\n";
-            let events = format!("[events]\n{event} = \"Now\"\n");
-            agent(&format!("{SMALL}{files}{authors}{field}{events}")).is_over_when_quiet()
-        };
-        let authors = "conversation.author = \"role\"\nconversation.user = [\"user\"]\n\
-                       conversation.agent = [\"agent\"]\nconversation.text = \"text\"\n";
-        assert!(!with("turn_ended", authors));
-        assert!(with("prompt", authors));
-        assert!(with("turn_ended", ""));
     }
 
     // VERIFIES agents:profile-adds-an-agent

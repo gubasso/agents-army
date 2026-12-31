@@ -965,7 +965,7 @@ fn event_of_another_agent_never_counts() {
 
 #[track_caller]
 fn names_the_settings(world: &World, agent: &str, soldier: &str) {
-    let item = world.wait_for_item("stuck", Some(soldier));
+    let item = world.wait_for_item_without_events("stuck", Some(soldier));
     let title = item["title"].as_str().unwrap();
     assert!(title.starts_with("events: "), "{title}");
     let after = title.split_once(&format!("agents-army agent settings {agent}"));

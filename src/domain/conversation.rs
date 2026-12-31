@@ -12,8 +12,7 @@ pub fn field<'a>(entry: &'a Value, path: &str) -> Option<&'a Value> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
     pub author: String,
-    /// The values of `author` for the user, and for the agent.
-    pub user: Vec<String>,
+    /// The values of `author` for the agent.
     pub agent: Vec<String>,
     pub text: String,
     /// An entry where one of these fields is true does not count.
@@ -23,18 +22,17 @@ pub struct Form {
 /// How far the first turn of a conversation is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-    /// The file does not hold the first message.
+    /// The file does not hold the text that began the turn.
     NotHere,
-    /// Nothing follows the first message.
+    /// No entry of the agent follows this text.
     Waits,
     /// The agent wrote something after it.
     Answers,
-    /// The user wrote the next text, so the first turn is over.
-    IsOver,
 }
 
-/// Look for the progress of a conversation whose first message holds `mark`.
-/// Without a form, nobody knows who wrote an entry.
+/// Look for the progress of a conversation. The text that began the turn holds `mark`.
+/// Without a form, nobody knows who wrote an entry, so each one counts. The next text of
+/// the user ends nothing.
 pub fn progress(text: &str, mark: &str, form: Option<&Form>) -> Progress {
     let quoted = Value::from(mark).to_string();
     // The mark stands inside a longer text of JSON.
@@ -43,33 +41,26 @@ pub fn progress(text: &str, mark: &str, form: Option<&Form>) -> Progress {
     if !lines.any(|line| line.contains(mark)) {
         return Progress::NotHere;
     }
-    let Some(form) = form else {
-        let goes_on = lines.any(|line| !line.trim().is_empty());
-        return if goes_on {
-            Progress::Answers
-        } else {
-            Progress::Waits
+    let is_of_the_agent = |line: &str| {
+        let Some(form) = form else {
+            return !line.trim().is_empty();
         };
+        // The agent can write the last line just now.
+        serde_json::from_str::<Value>(line).is_ok_and(|entry| form.is_of_the_agent(&entry))
     };
-    let mut progress = Progress::Waits;
-    // The agent can write the last line just now.
-    for entry in lines.filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
-        let author = field(&entry, &form.author).and_then(Value::as_str);
-        let is_one = |all: &[String]| author.is_some_and(|own| all.iter().any(|one| one == own));
-        if !form.counts(&entry) {
-            continue;
-        }
-        if is_one(&form.user) {
-            return Progress::IsOver;
-        }
-        if is_one(&form.agent) {
-            progress = Progress::Answers;
-        }
+    if lines.any(is_of_the_agent) {
+        Progress::Answers
+    } else {
+        Progress::Waits
     }
-    progress
 }
 
 impl Form {
+    fn is_of_the_agent(&self, entry: &Value) -> bool {
+        let author = field(entry, &self.author).and_then(Value::as_str);
+        author.is_some_and(|own| self.agent.iter().any(|one| one == own)) && self.counts(entry)
+    }
+
     /// Whether an entry has a text, and is no summary of the agent.
     fn counts(&self, entry: &Value) -> bool {
         let is_true = |path: &String| field(entry, path) == Some(&Value::Bool(true));
@@ -95,7 +86,6 @@ mod tests {
     fn form() -> Form {
         Form {
             author: "who.role".to_owned(),
-            user: vec!["user".to_owned()],
             agent: vec!["agent".to_owned()],
             text: "text".to_owned(),
             skip: vec!["summary".to_owned()],
@@ -104,36 +94,34 @@ mod tests {
 
     // VERIFIES agents:missing-events-are-found
     #[test]
-    fn the_next_text_of_the_user_ends_the_first_turn() {
+    fn only_an_entry_of_the_agent_is_an_answer() {
+        const ANSWER: &str = r#"{"who":{"role":"agent"},"text":"Yes."}"#;
+        const NEXT: &str = r#"{"who":{"role":"user"},"text":"Go on."}"#;
         let after = |more: &str| progress(&format!("{FIRST}\n{more}"), MARK, Some(&form()));
-        for (more, expected) in [
-            ("", Progress::Waits),
-            (
-                r#"{"who":{"role":"user"},"text":"Go on."}"#,
-                Progress::IsOver,
-            ),
-            (
-                r#"{"who":{"role":"user"},"text":[{"text":"Go"}]}"#,
-                Progress::IsOver,
-            ),
-            // The result of a tool, and a summary.
-            (
-                r#"{"who":{"role":"user"},"text":[{"n":1}]}"#,
-                Progress::Waits,
-            ),
-            (
-                r#"{"who":{"role":"user"},"text":"All.","summary":true}"#,
-                Progress::Waits,
-            ),
-            (
-                r#"{"who":{"role":"agent"},"text":"Yes."}"#,
-                Progress::Answers,
-            ),
-            (r#"{"who":{"role":"system"},"text":"x"}"#, Progress::Waits),
-            (r#"{"who":{"role":"us"#, Progress::Waits),
+        for more in [
+            "",
+            NEXT,
+            r#"{"who":{"role":"system"},"text":"x"}"#,
+            // An entry with no author, one with no text, and a summary.
+            r#"{"text":"Yes."}"#,
+            r#"{"who":{"role":"agent"},"text":[{"n":1}]}"#,
+            r#"{"who":{"role":"agent"},"text":"All.","summary":true}"#,
+            r#"{"who":{"role":"agent"},"text":"Ye"#,
         ] {
-            assert_eq!(after(more), expected, "{more}");
+            assert_eq!(after(more), Progress::Waits, "{more}");
         }
+        for more in [
+            ANSWER.to_owned(),
+            r#"{"who":{"role":"agent"},"text":[{"text":"Yes"}]}"#.to_owned(),
+            // The next text of the user changes nothing, before the answer and after it.
+            format!("{NEXT}\n{ANSWER}"),
+            format!("{ANSWER}\n{NEXT}"),
+        ] {
+            assert_eq!(after(&more), Progress::Answers, "{more}");
+        }
+        // An answer from before the text that began the turn does not count.
+        let before = progress(&format!("{ANSWER}\n{FIRST}"), MARK, Some(&form()));
+        assert_eq!(before, Progress::Waits);
         assert_eq!(progress(FIRST, "/a/c", Some(&form())), Progress::NotHere);
     }
 

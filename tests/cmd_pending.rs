@@ -8,11 +8,13 @@ mod support;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
 use serde_json::Value;
-use support::{Agent, AgentProfile, Project, Wait, World, never_within, wait_for, wait_up_to};
+use support::{
+    Agent, AgentProfile, Project, SOON, Wait, World, look_until, never_within, wait_for, wait_up_to,
+};
 
 /// The user opens a soldier with this agent, and it is idle.
 fn open(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
@@ -245,87 +247,119 @@ fn an_agent_tells_that_it_waits_no_more() {
     assert!(asked.lines().all(|line| line == "agents --json"), "{asked}");
 }
 
+/// The 20 seconds of each soldier run at the same time.
 // VERIFIES agents:missing-events-are-found
 #[test]
-fn an_event_ends_the_item_about_missing_ones() {
+fn a_first_turn_with_no_event_is_an_item_after_20_quiet_seconds() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
-    let shop = world.project("shop");
-    let agent = open(&world, &shop.dir, "one", "robin");
-    // The name of one soldier is the start of the name of the other one.
-    let _ = open(&world, &shop.dir, "one-more", "robin");
-    agent.start_turn("Go on.");
-    agent.end_turn();
-    let item = world.wait_for_item("stuck", Some("one"));
-    let title = "events: agents-army agent settings robin, and then agents-army restart one";
-    assert_eq!(item["title"], title);
-    // This item is no wait of the agent for the user.
-    assert_eq!(world.soldier("one")["state"], "idle");
-    // Nothing tells that the first turn of the other one is over.
-    let time = Duration::from_secs(5);
-    never_within(time, "second item", || {
-        let items = world.pending();
-        (items.len() != 1).then_some(items)
-    });
-    let _ = agent.run(&["event", "prompt"]).ok();
-    assert_eq!(world.pending(), [] as [Value; 0]);
-    assert_eq!(world.soldier("one")["state"], "working");
-}
-
-/// The id of the agent is the name of no profile.
-// VERIFIES agents:missing-events-are-found
-#[test]
-fn an_agent_with_another_id_than_its_profile_is_silent_too() {
-    let world = World::new();
-    world.install_disabled_agent(&AgentProfile::new("robin").without_its_settings());
+    // The id of this entry is the name of no profile.
     world.enable_agent("mine", &["robin"], "robin");
+    // The profile of this one names no event of a start.
+    let heron = AgentProfile::new("heron").without("started");
+    world.install_agent(&heron.without("prompt").without_its_settings());
     let shop = world.project("shop");
-    let agent = open(&world, &shop.dir, "one", "mine");
-    agent.start_turn("Go on.");
-    agent.end_turn();
-    let item = world.wait_for_item("stuck", Some("one"));
-    let title = "events: agents-army agent settings mine, and then agents-army restart one";
-    assert_eq!(item["title"], title);
-}
-
-// VERIFIES agents:missing-events-are-found
-#[test]
-fn the_end_of_a_silent_agent_ends_its_item() {
-    let world = World::new();
-    world.install_agent(&AgentProfile::new("robin").without_its_settings());
-    let shop = world.project("shop");
-    let agent = open(&world, &shop.dir, "one", "robin");
-    agent.start_turn("Go on.");
-    let _ = world.wait_for_item("stuck", Some("one"));
-    agent.kill();
-    wait_for_no_item(&world);
-    assert_eq!(world.soldier("one")["state"], "ended");
-}
-
-// VERIFIES agents:missing-events-are-found
-#[test]
-fn the_end_of_another_program_ends_no_item() {
-    let world = World::new();
-    world.install_agent(&AgentProfile::new("robin").without_its_settings());
-    let shop = world.project("shop");
-    // It is older than the agent, and holds the variable of the same soldier.
-    let socket = world.runtime_dir().join("soldiers/one/sock");
+    // It is older than the agent of `three`, and holds the variable of this soldier.
+    let socket = world.runtime_dir().join("soldiers/three/sock");
     let mut other = std::process::Command::new("sleep")
         .arg("600")
         .env("AGENTS_ARMY_SOCKET", socket)
         .spawn()
         .unwrap();
-    let agent = open(&world, &shop.dir, "one", "robin");
-    agent.start_turn("Go on.");
-    agent.end_turn();
-    let _ = world.wait_for_item("stuck", Some("one"));
+    let [one, two, three, four] = [
+        ("one", "robin"),
+        ("two", "mine"),
+        ("three", "robin"),
+        ("four", "heron"),
+    ]
+    .map(|(name, agent)| open(&world, &shop.dir, name, agent));
+    // The name of one soldier is the start of the name of this one. The next text of
+    // the user ends no turn, and its agent gives no answer.
+    let silent = open(&world, &shop.dir, "one-more", "robin");
+    silent.start_turn("Go on.");
+    silent.end_turn();
+
+    let start = Instant::now();
+    for agent in [&one, &two, &three, &four] {
+        agent.start_turn("Go on.");
+        agent.says_to_the_user("The door is open.");
+    }
+    one.end_turn();
+    let limit = Duration::from_secs(20);
+    let what = "item of `one`, `two`, `three`, or `four` after its answer";
+    let first = wait_up_to(limit * 2, what, || world.pending().pop());
+    let time = start.elapsed();
+    assert!(time >= limit, "after only {time:?}: {first}");
+    let item = |soldier: &str, agent: &str| {
+        let title = format!(
+            "events: agents-army agent settings {agent}, and then agents-army restart {soldier}"
+        );
+        (soldier.to_owned(), title)
+    };
+    let mut expected = vec![
+        item("four", "heron"),
+        item("one", "robin"),
+        item("three", "robin"),
+        item("two", "mine"),
+    ];
+    wait_for_the_items(&world, "after 20 quiet seconds", &expected);
+    // This item is no wait of the agent for the user.
+    assert_eq!(world.soldier("one")["state"], "idle");
+    // The end of another program ends no item, and the silent agent gets none.
     other.kill().unwrap();
     other.wait().unwrap();
-    never_within(Duration::from_millis(1500), "the end of the item", || {
-        world.pending().is_empty().then_some(())
+    never_within(
+        Duration::from_secs(5),
+        "after the end of another program, a change of the items",
+        || changes_of_the_items(&world, &expected),
+    );
+
+    let _ = one.run(&["event", "prompt"]).ok();
+    expected.retain(|(soldier, _)| soldier != "one");
+    let changes = changes_of_the_items(&world, &expected);
+    assert_eq!(changes, None, "after an event of `one`");
+    assert_eq!(world.soldier("one")["state"], "working");
+    // The end of the agent ends its item too, also during a turn.
+    two.kill();
+    three.kill();
+    expected.retain(|(soldier, _)| soldier == "four");
+    wait_for_the_items(&world, "after the end of `two` and `three`", &expected);
+    assert_eq!(world.soldier("two")["state"], "ended");
+}
+
+/// Each item that is missing, and each one too many, with the name of its soldier.
+/// `expected` holds the soldier and the title of each item, by the name.
+#[track_caller]
+fn changes_of_the_items(world: &World, expected: &[(String, String)]) -> Option<String> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let mut items: Vec<_> = world
+        .pending()
+        .iter()
+        .map(|item| (text(&item["soldier"]), text(&item["title"])))
+        .collect();
+    items.sort();
+    if items == expected {
+        return None;
+    }
+    let missing = expected.iter().filter(|item| !items.contains(item));
+    let missing: Vec<_> = missing.collect();
+    let more = items.iter().filter(|item| !expected.contains(item));
+    let more: Vec<_> = more.collect();
+    Some(format!(
+        "missing: {missing:?}, too many: {more:?}, all: {items:?}"
+    ))
+}
+
+/// Wait until exactly these items are there. A failure names each soldier whose item
+/// is wrong, and the point of the test.
+#[track_caller]
+fn wait_for_the_items(world: &World, point: &str, expected: &[(String, String)]) {
+    let mut changes = None;
+    let _ = look_until(SOON, || {
+        changes = changes_of_the_items(world, expected);
+        changes.is_none().then_some(())
     });
-    agent.kill();
-    wait_for_no_item(&world);
+    assert_eq!(changes, None, "{point}");
 }
 
 /// What the history of the items tells about each version, from the first one on.
