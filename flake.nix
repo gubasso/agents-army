@@ -11,7 +11,7 @@
     # each other. The empty follows cuts the older release that each tool pins
     # of itself.
     spec-driven-docs = {
-      url = "github:gubasso/spec-driven-docs/v0.20.2";
+      url = "github:gubasso/spec-driven-docs/v0.20.4";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         rust-overlay.follows = "rust-overlay";

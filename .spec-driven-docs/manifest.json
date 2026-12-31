@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "canon_version": "0.20.2",
+  "canon_version": "0.20.4",
   "canon_source": "https://github.com/gubasso/spec-driven-docs",
   "profile": "codebase",
   "docs_root": "docs",
@@ -34,7 +34,7 @@
     {
       "source": "skill-shared/plan-gate.md",
       "destination": ".claude/skills/sdd-setup/references/plan-gate.md",
-      "sha256": "0c2c27e08b5e254e58d9a289893c53dd48d9a3c3cb29124961d71a931ee08318"
+      "sha256": "5ce9cbd017438f32dc101119b2dde960df5d42c8310f1ee0cd2c7b2e3e2e2e85"
     },
     {
       "source": "skill-shared/pre-flight-gate.md",
@@ -69,7 +69,7 @@
     {
       "source": "skill-shared/plan-gate.md",
       "destination": ".claude/skills/sdd-write-docs/references/plan-gate.md",
-      "sha256": "0c2c27e08b5e254e58d9a289893c53dd48d9a3c3cb29124961d71a931ee08318"
+      "sha256": "5ce9cbd017438f32dc101119b2dde960df5d42c8310f1ee0cd2c7b2e3e2e2e85"
     },
     {
       "source": "skill-shared/pre-flight-gate.md",
@@ -99,7 +99,7 @@
     {
       "source": "skill-shared/plan-gate.md",
       "destination": ".agents/skills/sdd-setup/references/plan-gate.md",
-      "sha256": "0c2c27e08b5e254e58d9a289893c53dd48d9a3c3cb29124961d71a931ee08318"
+      "sha256": "5ce9cbd017438f32dc101119b2dde960df5d42c8310f1ee0cd2c7b2e3e2e2e85"
     },
     {
       "source": "skill-shared/pre-flight-gate.md",
@@ -134,7 +134,7 @@
     {
       "source": "skill-shared/plan-gate.md",
       "destination": ".agents/skills/sdd-write-docs/references/plan-gate.md",
-      "sha256": "0c2c27e08b5e254e58d9a289893c53dd48d9a3c3cb29124961d71a931ee08318"
+      "sha256": "5ce9cbd017438f32dc101119b2dde960df5d42c8310f1ee0cd2c7b2e3e2e2e85"
     },
     {
       "source": "skill-shared/pre-flight-gate.md",
@@ -206,8 +206,8 @@
     {
       "source": "instance/payload/_docs/specs/SPEC-spec-to-code.md",
       "destination": "docs/specs/SPEC-spec-to-code.md",
-      "sha256": "bce4a01bbf5c65b661c8b7e413ff6d101f7457470db0aac2b25e8039d31bf8b4",
-      "baseline_sha256": "bce4a01bbf5c65b661c8b7e413ff6d101f7457470db0aac2b25e8039d31bf8b4"
+      "sha256": "31c5cd139ffb8d50a3833d6bc83b87962b59a2866485ba11455f8793e27a6592",
+      "baseline_sha256": "31c5cd139ffb8d50a3833d6bc83b87962b59a2866485ba11455f8793e27a6592"
     },
     {
       "source": "instance/payload/_docs/specs/SPEC-guides.md",
@@ -236,7 +236,7 @@
     {
       "source": "templates/TEMPLATE-tracking.yaml",
       "destination": "docs/reference/tracking.yaml",
-      "sha256": "f93a2954aa23cd8b491ee797409a051e919f9d79e29ef23f5a635158db2155e0",
+      "sha256": "a99f8e5a0fd8783eb4aa774db3a5aff1c17cf4759467e51e0ed2c92407b3f271",
       "baseline_sha256": "f93a2954aa23cd8b491ee797409a051e919f9d79e29ef23f5a635158db2155e0"
     },
     {

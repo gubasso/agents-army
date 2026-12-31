@@ -1,6 +1,6 @@
 # Contributing
 
-This guide tells you how to set up the repository, check a change, and bring it to the trunk. [`AGENTS.md`](./AGENTS.md) holds the conventions of the code, the tests, and the tools. They bind each contributor, a person or a coding agent.
+This guide tells you how to set up the repository, check a change, and bring it to the trunk. [`AGENTS.md`](./AGENTS.md) holds the conventions of the code, the tests, and the tools. They bind each contributor, a person or a coding agent. To add a test, follow [Write a test](./docs/guides/write-a-test.md). Its rules are in [`SPEC-tests.md`](./docs/specs/SPEC-tests.md) and [`SPEC-spec-to-code.md`](./docs/specs/SPEC-spec-to-code.md).
 
 ## Setup
 
@@ -28,7 +28,7 @@ CI runs the two hook stages and holds no check of its own. Its job `gate` gives 
 
 - `lychee-system` checks the links at the push stage and stays out of CI, because an outside site can block a CI runner.
 - `just host-test` runs the tests that need systemd, a desktop, and paid agents. Only a person starts it, and without this recipe, each of these tests ends with an error.
-- The workflow `mutants` is a weekly report on the unit tests of `src/domain/`. It runs no other test, so a fault that only an acceptance test finds stands there as not noticed. It blocks nothing, because a mutant that no test notices is a finding to read and no fault of a change. No push starts it.
+- The workflow `mutants` is a weekly report on the unit tests of `src/domain/`. It runs no other test, so a fault that only an acceptance test finds stands there as not noticed. It blocks nothing, because a mutant that no test notices is a finding to read and no fault of a change. No push starts it. Before a release, read the latest report, and add a test for each finding that matters.
 
 ### Marked tests
 

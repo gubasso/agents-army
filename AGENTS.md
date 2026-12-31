@@ -25,9 +25,10 @@
 
 ## Tests
 
+- Before you write or change a test, load `docs/specs/SPEC-tests.md` and `docs/specs/SPEC-spec-to-code.md`, and follow `docs/guides/write-a-test.md`.
 - A test covers what the program promises, so a refactoring that keeps the promise breaks no test. No test covers a third-party tool.
-- `tests/cmd_<name>.rs` tests one command of the real binary. `tests/acceptance/` holds one module for each spec area, `tests/host/` holds the tests that need a desktop, and `tests/support/` holds the shared mechanics.
-- Each test has its own temporary home and a cleared environment. It uses no network and no sleep, and it depends on no order.
+- `tests/host/` holds the tests that need a desktop, `tests/support/` holds the shared mechanics, and `tests/fakes/` holds the proof of each stand-in.
+- Each test has its own temporary home and a cleared environment. It uses no network, and it depends on no order. It has no sleep, except by `tests:real-time-only-for-a-promised-limit`.
 
 ## Tools
 
