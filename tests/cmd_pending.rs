@@ -751,6 +751,38 @@ fn a_failure_counts_once_after_the_repair_of_the_list() {
     a_failure_counts_once(true, |list, whole| fs::write(list, whole).unwrap());
 }
 
+/// Each line stays in its place, so each start reads it again.
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_once_while_the_list_is_damaged() {
+    a_failure_counts_once(true, |_, _| {});
+}
+
+/// The line tells no time, and the time of its file did not come yet.
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+fn a_file_of_a_later_time_gives_its_failure_the_present_one() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let _one = world.open("one", "worker", &shop.dir);
+    world.service.stop();
+    let own = world.state_dir().join("scratch/one/failures.log");
+    fs::write(&own, "of the session\n").unwrap();
+    let later = SystemTime::now() + Duration::from_hours(240);
+    let file = File::options().append(true).open(&own).unwrap();
+    file.set_modified(later).unwrap();
+    let now = || format!("{:.0}", Timestamp::now());
+    let start = now();
+    world.start_service();
+    let items = world.pending();
+    let end = now();
+    assert_eq!(items.len(), 1, "{items:?}");
+    for field in ["since", "last"] {
+        let time = items[0][field].as_str().unwrap();
+        assert!(*start <= *time && *time <= *end, "{field}: {time}");
+    }
+}
+
 /// The clock was ahead at an earlier failure, and it is right again.
 // VERIFIES sessions:list-shows-the-real-state
 #[test]
