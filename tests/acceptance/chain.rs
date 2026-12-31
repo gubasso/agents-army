@@ -59,6 +59,7 @@ fn by_hand(world: &World, dir: &Path) -> (Agent, String) {
 
 // VERIFIES chain:coordinators-delegate
 #[test]
+#[ignore = "A captain and a lieutenant only coordinate: needs the denial of an edit by `tools.edit` and `ranks.<rank>.edits`"]
 fn coordinators_delegate() {
     let world = World::new();
     let shop = world.project("shop");
@@ -259,16 +260,10 @@ fn places(world: &World) -> Vec<[String; 3]> {
         .collect()
 }
 
-// VERIFIES chain:rank-has-allowed-superiors
-#[test]
-fn rank_has_allowed_superiors() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let blog = world.project("blog");
-    let general = world.open("general", "general", &shop.dir);
-    let captain = world.open("captain-one", "captain", &shop.dir);
-    let lieutenant = world.open_under(&captain, "lieutenant-one", "lieutenant", &shop.dir);
-    let folder = shop.dir.display().to_string();
+/// A lieutenant opens no soldier of its own rank.
+#[track_caller]
+fn an_opening_obeys_the_table(world: &World, dir: &Path, lieutenant: &Agent) {
+    let folder = dir.display().to_string();
     let words = [
         "open",
         "lieutenant",
@@ -283,6 +278,50 @@ fn rank_has_allowed_superiors() {
     let output = lieutenant.run_with_stdin(&words, BRIEF).refused();
     names_the_superiors(&output, &["captain", "user"], &["lieutenant-one"]);
     assert_eq!(world.soldiers().len(), before.len());
+}
+
+#[track_caller]
+fn a_colonel_leads_no_worker(world: &World, dir: &Path, colonel: &str) {
+    let words = [
+        "open",
+        "worker",
+        "--new",
+        "--name",
+        "late",
+        "--superior",
+        colonel,
+    ];
+    let output = world.user_in(dir, &words).refused();
+    let allowed = ["captain", "lieutenant", "general", "user"];
+    names_the_superiors(&output, &allowed, &[colonel]);
+}
+
+// VERIFIES chain:rank-has-allowed-superiors
+#[test]
+fn an_opening_has_an_allowed_superior() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open("captain-one", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-one", "lieutenant", &shop.dir);
+    let _ = world.open_under(&general, "colonel-one", "colonel", &shop.dir);
+    an_opening_obeys_the_table(&world, &shop.dir, &lieutenant);
+    let before = places(&world);
+    a_colonel_leads_no_worker(&world, &shop.dir, "colonel-one");
+    assert_eq!(places(&world), before);
+}
+
+// VERIFIES chain:rank-has-allowed-superiors
+#[test]
+#[ignore = "A rank stands only under an allowed superior: needs `agents-army adopt`, `agents-army promote`, and `agents-army move`"]
+fn rank_has_allowed_superiors() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open("captain-one", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-one", "lieutenant", &shop.dir);
+    an_opening_obeys_the_table(&world, &shop.dir, &lieutenant);
 
     // One soldier of each rank moves to one of each rank, by the table.
     let _ = world.open_under(&general, "colonel-one", "colonel", &shop.dir);
@@ -345,18 +384,7 @@ fn rank_has_allowed_superiors() {
         &["captain", "user"],
         &["worker-one", "lieutenant-two"],
     );
-    let words = [
-        "open",
-        "worker",
-        "--new",
-        "--name",
-        "late",
-        "--superior",
-        "colonel-two",
-    ];
-    let output = world.user_in(&shop.dir, &words).refused();
-    let allowed = ["captain", "lieutenant", "general", "user"];
-    names_the_superiors(&output, &allowed, &["colonel-two"]);
+    a_colonel_leads_no_worker(&world, &shop.dir, "colonel-two");
     assert_eq!(places(&world), before);
     let wiki = world.project("wiki");
     let (agent, name) = by_hand(&world, &wiki.dir);
@@ -369,6 +397,15 @@ fn rank_has_allowed_superiors() {
 
 // VERIFIES chain:tree-stays-valid
 #[test]
+fn an_ended_captain_is_still_a_superior() {
+    let world = World::new();
+    let wiki = world.project("wiki");
+    a_worker_opens_under_an_ended_captain(&world, &wiki.dir);
+}
+
+// VERIFIES chain:tree-stays-valid
+#[test]
+#[ignore = "The tree stays valid: needs `agents-army retire`, `agents-army resume`, `agents-army adopt`, and `agents-army move`"]
 fn tree_stays_valid() {
     let world = World::new();
     let shop = world.project("shop");
@@ -412,22 +449,31 @@ fn tree_stays_valid() {
     ended_soldier_is_a_superior(&world);
 }
 
+/// The user opens a worker under the captain `captain-wiki`.
+#[track_caller]
+fn opens_below(world: &World, dir: &Path, name: &str) -> Output {
+    let words = ["open", "worker", "--new", "--name", name];
+    let words = [&words[..], &["--superior", "captain-wiki"]].concat();
+    world.user_in(dir, &words)
+}
+
+#[track_caller]
+fn a_worker_opens_under_an_ended_captain(world: &World, dir: &Path) {
+    let captain = world.open("captain-wiki", "captain", dir);
+    captain.kill();
+    world.wait_for_soldier("captain-wiki", "state", "ended");
+    let _ = opens_below(world, dir, "worker-wiki").ok();
+    world.wait_for_soldier("worker-wiki", "state", "idle");
+    assert_eq!(superior(world, "worker-wiki"), "captain-wiki");
+}
+
 /// The world has a general, and `worker-shop` runs under another captain. An
 /// ended soldier can come back, and a retired one cannot.
 #[track_caller]
 fn ended_soldier_is_a_superior(world: &World) {
     let wiki = world.project("wiki");
-    let captain = world.open("captain-wiki", "captain", &wiki.dir);
-    captain.kill();
-    world.wait_for_soldier("captain-wiki", "state", "ended");
-    let open = |name: &str| {
-        let words = ["open", "worker", "--new", "--name", name];
-        let words = [&words[..], &["--superior", "captain-wiki"]].concat();
-        world.user_in(&wiki.dir, &words)
-    };
-    let _ = open("worker-wiki").ok();
-    world.wait_for_soldier("worker-wiki", "state", "idle");
-    assert_eq!(superior(world, "worker-wiki"), "captain-wiki");
+    a_worker_opens_under_an_ended_captain(world, &wiki.dir);
+    let open = |name: &str| opens_below(world, &wiki.dir, name);
     let move_it = ["move", "worker-shop", "captain-wiki"];
     let _ = world.user(&move_it).ok();
     assert_eq!(superior(world, "worker-shop"), "captain-wiki");
@@ -459,6 +505,7 @@ fn ended_soldier_is_a_superior(world: &World) {
 
 // VERIFIES chain:orphan-moves-to-allowed-superior
 #[test]
+#[ignore = "A soldier without its superior moves up to an allowed one: needs `agents-army retire`"]
 fn an_ended_soldier_moves_when_its_superior_retires() {
     let world = World::new();
     let shop = world.project("shop");
@@ -490,6 +537,7 @@ fn an_ended_soldier_moves_when_its_superior_retires() {
 
 // VERIFIES chain:orphan-moves-to-allowed-superior
 #[test]
+#[ignore = "A soldier without its superior moves up to an allowed one: needs `agents-army prune`"]
 fn orphan_moves_to_allowed_superior() {
     let world = World::new();
     let shop = world.project("shop");
@@ -559,8 +607,27 @@ fn orphan_moves_to_allowed_superior() {
     assert!(general.runs());
 }
 
+/// The general opens no worker under the captain, also with its name.
+#[track_caller]
+fn nobody_opens_below_another_superior(general: &Agent, dir: &Path) {
+    let folder = dir.display().to_string();
+    let words = [
+        "open",
+        "worker",
+        &folder,
+        "--new",
+        "--superior",
+        "captain-shop",
+        "--brief",
+        "-",
+    ];
+    let output = general.run_with_stdin(&words, BRIEF).refused();
+    assert!(output.stderr.contains("captain-shop"), "{output}");
+}
+
 // VERIFIES chain:direct-superior-commands
 #[test]
+#[ignore = "Only the user and the direct superior command a soldier: needs `agents-army restart`, `agents-army retire`, `agents-army resume`, `agents-army promote`, and the refusal of `--superior` with the name of the superior that can do it"]
 fn direct_superior_commands() {
     let world = World::new();
     let shop = world.project("shop");
@@ -571,7 +638,6 @@ fn direct_superior_commands() {
     let ended = world.open_under(&captain, "worker-ended", "worker", &shop.dir);
     ended.end();
     world.wait_for_soldier("worker-ended", "state", "ended");
-    let folder = shop.dir.display().to_string();
     let before = world.soldiers();
 
     for caller in [&general, &other] {
@@ -588,18 +654,7 @@ fn direct_superior_commands() {
             assert!(worker.runs());
         }
     }
-    let words = [
-        "open",
-        "worker",
-        &folder,
-        "--new",
-        "--superior",
-        "captain-shop",
-        "--brief",
-        "-",
-    ];
-    let output = general.run_with_stdin(&words, BRIEF).refused();
-    assert!(output.stderr.contains("captain-shop"), "{output}");
+    nobody_opens_below_another_superior(&general, &shop.dir);
     assert_eq!(world.soldiers(), before);
 
     // The direct superior and the user can do it.
@@ -621,6 +676,7 @@ fn direct_superior_commands() {
 
 // VERIFIES chain:user-decides-a-move
 #[test]
+#[ignore = "A move needs the decision of the user: needs `agents-army adopt`, `agents-army promote`, and `agents-army move`"]
 fn user_decides_a_move() {
     let world = World::new();
     let shop = world.project("shop");
@@ -702,17 +758,10 @@ fn user_decides_a_move() {
     assert_eq!(soldier["superior"], "captain-blog");
 }
 
-// VERIFIES chain:one-captain-per-project
-#[test]
-fn one_captain_per_project() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let fix = shop.worktree("fix");
-    let general = world.open("general", "general", &shop.dir);
-    let first = world.open_under(&general, "captain-shop", "captain", &shop.dir);
-    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
-    let worker = world.open_under(&general, "worker-shop", "worker", &shop.dir);
-    let folder = fix.display().to_string();
+/// The captain `captain-shop` leads the project of this folder, under the general.
+#[track_caller]
+fn no_second_captain_opens(world: &World, dir: &Path, callers: &[&Agent]) {
+    let folder = dir.display().to_string();
     let open = ["open", "captain", &folder, "--brief", "-", "--new"];
     let before = world.soldiers();
 
@@ -722,17 +771,43 @@ fn one_captain_per_project() {
         let _ = output.error_says("captain-shop").error_says("general");
         assert_eq!(world.soldiers(), before);
     };
-    for caller in [&general, &colonel] {
+    for caller in callers {
         names_both(caller.run_with_stdin(&open, BRIEF));
     }
     for superior in ["general", "colonel-move"] {
         let words = ["open", "captain", "--superior", superior, "--new"];
-        names_both(world.user_in(&fix, &words));
+        names_both(world.user_in(dir, &words));
     }
     // With no `--new`, the user sees the captain that fits.
     let words = ["open", "captain", "--superior", "general"];
-    let _ = world.user_in(&fix, &words).ok().says("captain-shop");
+    let _ = world.user_in(dir, &words).ok().says("captain-shop");
     assert_eq!(world.soldiers(), before);
+}
+
+// VERIFIES chain:one-captain-per-project
+#[test]
+fn a_second_captain_does_not_open() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let general = world.open("general", "general", &shop.dir);
+    let _ = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    no_second_captain_opens(&world, &fix, &[&general, &colonel]);
+}
+
+// VERIFIES chain:one-captain-per-project
+#[test]
+#[ignore = "One captain leads a project in each chain: needs `agents-army promote` and `agents-army move`"]
+fn one_captain_per_project() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let general = world.open("general", "general", &shop.dir);
+    let first = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let worker = world.open_under(&general, "worker-shop", "worker", &shop.dir);
+    no_second_captain_opens(&world, &fix, &[&general, &colonel]);
     // A promotion and a move come to the same rule.
     let words = ["promote", "worker-shop", "captain", "--name", "second"];
     let _ = world.user(&words).refused().says("captain-shop");
@@ -754,8 +829,14 @@ fn one_captain_per_project() {
 
 // VERIFIES chain:captain-of-another-chain-warns
 #[test]
-fn captain_of_another_chain_warns() {
-    let world = World::new();
+fn an_opened_captain_of_another_chain_warns() {
+    openings_warn(&World::new());
+}
+
+/// Two captains of `shop` stand under the user and one under the general, and the
+/// same holds for `blog` with one captain each.
+#[track_caller]
+fn openings_warn(world: &World) {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let first = world.open("captain-first", "captain", &shop.dir);
@@ -771,7 +852,7 @@ fn captain_of_another_chain_warns() {
     ];
     let output = general.run_with_stdin(&words, BRIEF).ok();
     let _ = output.says("captain-first");
-    assert_eq!(superior(&world, "captain-second"), "general");
+    assert_eq!(superior(world, "captain-second"), "general");
     assert!(world.agent("captain-second").runs());
     assert!(first.runs());
 
@@ -782,7 +863,7 @@ fn captain_of_another_chain_warns() {
     let warning = text.lines().find(|line| line.contains("captain-second"));
     let warning = warning.unwrap_or_else(|| panic!("no warning in {output}"));
     assert!(warning.contains("general"), "{output}");
-    assert_eq!(superior(&world, "captain-third"), "user");
+    assert_eq!(superior(world, "captain-third"), "user");
 
     // The captain of another chain takes no place for the user either.
     let blog = world.project("blog");
@@ -797,13 +878,85 @@ fn captain_of_another_chain_warns() {
     ];
     let output = world.user_in(&blog.dir, &words).ok();
     let _ = output.error_says("captain-blog");
-    assert_eq!(superior(&world, "captain-fourth"), "general");
+    assert_eq!(superior(world, "captain-fourth"), "general");
+}
+
+// VERIFIES chain:captain-of-another-chain-warns
+#[test]
+#[ignore = "A captain in another chain is only a warning: needs `agents-army restart`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, and `agents-army move`"]
+fn captain_of_another_chain_warns() {
+    let world = World::new();
+    openings_warn(&world);
+    let warns = |words: &[&str], other: &str| {
+        let output = world.user(words).ok();
+        let text = output.text();
+        let warning = text.lines().find(|line| line.contains(other));
+        let warning = warning.unwrap_or_else(|| panic!("no warning in {output}"));
+        assert!(warning.contains("user"), "no chain in {output}");
+    };
+    warns(&["restart", "captain-fourth"], "captain-blog");
+    let fourth = world.agent("captain-fourth");
+    world.wait_for_soldier("captain-fourth", "state", "idle");
+    fourth.end();
+    world.wait_for_soldier("captain-fourth", "state", "ended");
+    warns(&["resume", "captain-fourth"], "captain-blog");
+    assert!(world.agent("captain-blog").runs());
+
+    // Each other one comes into a chain of its own.
+    for (project, name, change) in [
+        ("tea", "captain-new", "adopt"),
+        ("farm", "captain-late", "promote"),
+        ("wiki", "captain-far", "move"),
+    ] {
+        let project = world.project(project);
+        let known = format!("{name}-before");
+        let _ = world.open(&known, "captain", &project.dir);
+        match change {
+            "adopt" => {
+                let (_, by_hand) = by_hand(&world, &project.dir);
+                warns(&["adopt", &by_hand, "captain", "--name", name], &known);
+            }
+            "promote" => {
+                let _ = world.open("worker-late", "worker", &project.dir);
+                world.wait_for_soldier("worker-late", "state", "idle");
+                warns(
+                    &["promote", "worker-late", "captain", "--name", name],
+                    &known,
+                );
+            }
+            _ => {
+                let _ = world.open(name, "captain", &project.dir);
+                warns(&["move", name, "general"], &known);
+                assert_eq!(superior(&world, name), "general");
+            }
+        }
+        assert_eq!(world.soldier(name)["rank"], "captain");
+        assert!(world.agent(&known).runs());
+    }
 }
 
 // VERIFIES chain:unknown-soldier-stands-under-user
 #[test]
+fn an_agent_by_hand_is_in_the_list() {
+    agents_by_hand_are_listed(&World::new(), |_, _, _| {});
+}
+
+// VERIFIES chain:unknown-soldier-stands-under-user
+#[test]
+#[ignore = "A soldier that the program did not start stands under the user: needs `agents-army retire`"]
 fn unknown_soldier_stands_under_user() {
-    let world = World::new();
+    agents_by_hand_are_listed(&World::new(), |general, agent, name| {
+        for words in [&["retire", name][..], &["retire", name, "--now"]] {
+            let _ = general.run(words).refused();
+            assert!(agent.runs());
+        }
+    });
+}
+
+/// The user starts two agents by hand. `then` gets the general, each of them, and
+/// its name.
+#[track_caller]
+fn agents_by_hand_are_listed(world: &World, then: impl Fn(&Agent, &Agent, &str)) {
     // Without its settings, the agent tells nothing, and only its process shows.
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
     let shop = world.project("shop");
@@ -833,10 +986,7 @@ fn unknown_soldier_stands_under_user() {
         assert!(soldier["task"].is_null(), "{soldier}");
         let name = soldier["name"].as_str().unwrap();
         let _ = general.run(&["list"]).ok().says(name);
-        for words in [&["retire", name][..], &["retire", name, "--now"]] {
-            let _ = general.run(words).refused();
-            assert!(agent.runs());
-        }
+        then(&general, agent, name);
     }
 }
 
@@ -888,6 +1038,7 @@ fn a_call_of_nobody_changes_nothing() {
 
 // VERIFIES chain:caller-is-soldier-or-user
 #[test]
+#[ignore = "A caller is a soldier or the user: needs `agents-army script` and `agents-army run`"]
 fn a_call_of_nobody_starts_no_script() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -913,6 +1064,7 @@ fn a_call_of_nobody_starts_no_script() {
 
 // VERIFIES chain:caller-is-soldier-or-user
 #[test]
+#[ignore = "A caller is a soldier or the user: needs the dashboard"]
 fn an_open_dashboard_stays_the_one_of_the_user() {
     let world = World::new();
     let shop = world.project("shop");
@@ -932,6 +1084,7 @@ fn an_open_dashboard_stays_the_one_of_the_user() {
 
 // VERIFIES chain:caller-is-soldier-or-user
 #[test]
+#[ignore = "A caller is a soldier or the user: needs `agents-army service restart`"]
 fn a_restart_looks_at_its_caller_itself() {
     let world = World::new();
     let blog = world.project("blog");
@@ -949,6 +1102,64 @@ fn a_restart_looks_at_its_caller_itself() {
 
 // VERIFIES chain:caller-is-soldier-or-user
 #[test]
+fn no_agent_answers() {
+    let world = World::new();
+    world.install_cage(&[]);
+    let shop = world.project("shop");
+    let blog = world.project("blog");
+    world.configure(&format!(
+        "[projects.\"{}\"]\nagent = \"caged\"\n",
+        blog.dir.display()
+    ));
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let question = worker.ask("Which way?");
+    let waits = || assert_eq!(world.pending()[0]["box"], "inbox");
+    let (outside, _) = by_hand(&world, &shop.dir);
+    let caged = world.open("worker-blog", "worker", &blog.dir);
+    assert_eq!(world.cage_starts().len(), 1);
+    for agent in [&outside, &caged] {
+        let _ = agent.run(&["answer", &question, "1"]).refused();
+        waits();
+    }
+    let answer = ["agents-army", "answer", &question, "1"];
+    let _ = worker
+        .run_program(&[&WITHOUT_THE_SOCKET[..], &answer].concat())
+        .refused();
+    waits();
+    let _ = world.user(&["answer", &question, "1"]).ok();
+    let _ = worker.wait_for_message("the first way");
+}
+
+/// A command that gets no socket of the soldier.
+const WITHOUT_THE_SOCKET: [&str; 3] = ["env", "-u", "AGENTS_ARMY_SOCKET"];
+
+/// A soldier starts a command that leaves the agent first, so nothing shows who
+/// started it. The result is its exit code.
+#[track_caller]
+fn hidden(world: &World, worker: &Agent, words: &[&str]) -> String {
+    let end = world.path("~/end");
+    let _ = fs::remove_file(&end);
+    let text = format!(
+        "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
+         [ \"$parent\" = $$ ]; do :; done; \"$@\"; echo $? > {0}.new; \
+         mv {0}.new {0} ) < /dev/null > /dev/null 2>&1 &",
+        end.display()
+    );
+    let start = [
+        &WITHOUT_THE_SOCKET[..],
+        &["bash", "-c", &text, "bash"],
+        words,
+    ]
+    .concat();
+    let _ = worker.run_program(&start).ok();
+    wait_for("end of the hidden command", || {
+        fs::read_to_string(&end).ok()
+    })
+}
+
+// VERIFIES chain:caller-is-soldier-or-user
+#[test]
+#[ignore = "A caller is a soldier or the user: needs `agents-army script` and `agents-army run`"]
 fn caller_is_soldier_or_user() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -984,38 +1195,26 @@ fn caller_is_soldier_or_user() {
 
     // Without its socket, a process inside the agent is still the soldier.
     let answer = ["agents-army", "answer", &question, "1"];
-    let without = ["env", "-u", "AGENTS_ARMY_SOCKET"];
     let _ = worker
-        .run_program(&[&without[..], &answer].concat())
+        .run_program(&[&WITHOUT_THE_SOCKET[..], &answer].concat())
         .refused();
     waits();
 
     // This process leaves the agent first, so nothing shows who started it. It
     // gives no sign of the user, which an answer needs.
-    let end = world.path("~/end");
-    let hidden = |words: &[&str]| {
-        let _ = fs::remove_file(&end);
-        let text = format!(
-            "( while read -r _ _ _ parent _ < /proc/$BASHPID/stat && \
-             [ \"$parent\" = $$ ]; do :; done; \"$@\"; echo $? > {0}.new; \
-             mv {0}.new {0} ) < /dev/null > /dev/null 2>&1 &",
-            end.display()
-        );
-        let start = [&without[..], &["bash", "-c", &text, "bash"], words].concat();
-        let _ = worker.run_program(&start).ok();
-        wait_for("end of the hidden command", || {
-            fs::read_to_string(&end).ok()
-        })
-    };
-    assert_eq!(hidden(&answer), "1\n");
+    assert_eq!(hidden(&world, &worker, &answer), "1\n");
     waits();
     // Each other command of it still counts as one of the user.
-    assert_eq!(hidden(&["agents-army", "run", "--yes"]), "0\n");
+    assert_eq!(
+        hidden(&world, &worker, &["agents-army", "run", "--yes"]),
+        "0\n"
+    );
     assert_eq!(world.command_starts("push").len(), 1);
 }
 
 // VERIFIES chain:open-questions-follow-the-soldier
 #[test]
+#[ignore = "Open questions stay with a moved soldier: needs `agents-army move`"]
 fn open_questions_follow_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");

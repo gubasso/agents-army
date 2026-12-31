@@ -23,7 +23,7 @@ fmt:
 test:
     cargo nextest run --all-features --profile pre-commit
 
-# Run the tests of the real binary, without the acceptance tests.
+# Run the tests of the push stage: the tests of the real binary, with each acceptance test that has no mark.
 integration:
     cargo nextest run --all-features --profile pre-push
 
@@ -31,10 +31,10 @@ integration:
 schema:
     WRITE_SCHEMA=1 cargo nextest run --all-features --profile pre-commit schema_is_current
 
-# Run the acceptance tests against AGENTS_ARMY_BIN.
+# Run the acceptance tests against AGENTS_ARMY_BIN, also the marked ones. It fails while a mark is left.
 acceptance *args:
     cargo build
-    cargo nextest run --test acceptance {{ args }}
+    cargo nextest run --test acceptance --run-ignored all {{ args }}
 
 # Run the tests with a real desktop. They open windows, use paid agents, and leave a trust entry of a temporary folder in the file of the agent.
 host-test *args:

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::places::{ended_after, slow, slow_commands_ended};
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Output, Project, WIDE, World, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Output, Project, Snapshot, WIDE, World, wait_for, wait_up_to,
 };
 
 const CONFIG: &str = "~/.config/agents-army/config.toml";
@@ -235,8 +235,14 @@ fn highest_level_wins() {
 
 // VERIFIES config:user-file-replaces-a-shipped-one
 #[test]
-fn user_file_replaces_a_shipped_one() {
+fn a_profile_of_the_user_replaces_a_shipped_one() {
     let world = World::new();
+    let (_, _, before) = the_profile_of_the_user_counts(&world);
+    assert_eq!(world.snapshot("~/.config/agents-army"), before);
+}
+
+#[track_caller]
+fn the_profile_of_the_user_counts(world: &World) -> (Agent, &'static str, Snapshot) {
     let shop = world.project("shop");
     // The program ships `codex`, and only the profile of the user has a
     // `--name=` that tells the soldier.
@@ -254,6 +260,15 @@ fn user_file_replaces_a_shipped_one() {
     let worker = world.open("worker-shop", "worker", &shop.dir);
     assert_eq!(worker.program(), "codex");
     assert_eq!(worker.soldier(), Some("worker-shop"));
+    (worker, own, before)
+}
+
+// VERIFIES config:user-file-replaces-a-shipped-one
+#[test]
+#[ignore = "A file of the user replaces the shipped one: needs `agents-army script`"]
+fn user_file_replaces_a_shipped_one() {
+    let world = World::new();
+    let (worker, own, before) = the_profile_of_the_user_counts(&world);
     let _ = worker.run(&["script", "template", "push-it"]).ok();
     let written = fs::read_to_string(worker.dir().join("push-it.yaml")).unwrap();
     assert_eq!(written, own.replace("SCRIPT_NAME", "push-it"));
@@ -309,6 +324,7 @@ fn each_path_starts_at_a_root(world: &World, nothing_starts: &dyn Fn(u32, &str, 
         world.configure(&format!("{above}{table}\n{line}\n"));
         nothing_starts(38, CONFIG, "~/");
     }
+    fs::create_dir(world.path("~/agents")).unwrap();
     world.configure(
         "[general]\nhome = \"~/agents\"\n[places.projects]\n\"/srv/*\" = \"2\"\n\"*/shop\" = \"3\"\n\
          [run]\nwatch = [\"src/\", \"*.nix\", \"!flake.nix\"]\n",
@@ -336,14 +352,9 @@ fn scripts_work_with_the_defaults(world: &World, worker: &Agent) {
     }
 }
 
-// VERIFIES config:mistake-is-found-before-the-start
-#[test]
-fn mistake_is_found_before_the_start() {
-    let world = World::new();
-    world.install_command("serve");
-    let shop = world.project("shop");
-    let worker = world.open("worker-shop", "worker", &shop.dir);
-    worker.send_script("start-the-shop", &["serve"]);
+/// The user runs each one of `calls`, which can start something.
+#[track_caller]
+fn each_mistake_stops_the_start(world: &World, worker: &Agent, dir: &Path, calls: &[&[&str]]) {
     let soldiers = world.soldier_names();
     let options = world
         .user(&["config", "options", "run.jobs", "--json"])
@@ -351,13 +362,11 @@ fn mistake_is_found_before_the_start() {
         .json();
     let accepted = options["options"][0]["accepted"].as_str().unwrap();
     let nothing_starts = |line: u32, file: &str, word: &str| {
-        let open = ["open", "worker", "--new", "--name", "late"];
         let file = world.path(file);
-        for words in [&["run", "--yes"][..], &open] {
-            let output = world.user_in(&shop.dir, words).ends_with(78).says(word);
+        for words in calls {
+            let output = world.user_in(dir, words).ends_with(78).says(word);
             names_the_line(&output, &file, line);
         }
-        assert_eq!(world.command_starts("serve").len(), 0);
         assert_eq!(world.soldier_names(), soldiers);
     };
 
@@ -389,15 +398,12 @@ fn mistake_is_found_before_the_start() {
     // What runs goes on, and so does each command that starts nothing.
     assert!(worker.runs());
     let _ = worker.run(&["list"]).ok();
-    scripts_work_with_the_defaults(&world, &worker);
 
     world.configure(&format!("{above}[run]\njobs = 0\n"));
     nothing_starts(38, CONFIG, accepted);
     world.configure(&format!("{above}[run]\njobs = = 8\n"));
     nothing_starts(38, CONFIG, "");
-    let output = worker.run(&["script", "show", "start-the-shop"]).ok();
-    names_the_line(&output, &world.path(CONFIG), 38);
-    each_path_starts_at_a_root(&world, &nothing_starts);
+    each_path_starts_at_a_root(world, &nothing_starts);
     let rule = "~/.config/agents-army/rules/mine.toml";
     let above = "\n".repeat(36);
     world.write(
@@ -414,7 +420,7 @@ fn mistake_is_found_before_the_start() {
     let robin = [
         "open", "worker", "--new", "--name", "late", "--agent", "robin",
     ];
-    let _ = world.user_in(&shop.dir, &robin).ends_with(78);
+    let _ = world.user_in(dir, &robin).ends_with(78);
     assert_eq!(world.soldier_names(), soldiers);
     let _ = world
         .user(&["doctor", "config"])
@@ -426,13 +432,45 @@ fn mistake_is_found_before_the_start() {
         assert_eq!(problem["origin"], file, "{doctor}");
         assert_eq!(problem["stops"], file, "{doctor}");
     }
-    let _ = world.open("other", "worker", &shop.dir);
-    each_profile_of_a_soldier_counts(&world, &shop.dir);
+    let _ = world.open("other", "worker", dir);
+    each_profile_of_a_soldier_counts(world, dir);
     each_entry_of_the_agents_is_right();
     listing_refuses_each_mistake();
     missing_agent_stops_only_its_own_openings();
     missing_default_agent_has_no_stand_in();
     missing_place_stops_each_opening_in_a_tab();
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+fn a_mistake_stops_each_opening() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    let open = ["open", "worker", "--new", "--name", "late"];
+    each_mistake_stops_the_start(&world, &worker, &shop.dir, &[&open]);
+}
+
+// VERIFIES config:mistake-is-found-before-the-start
+#[test]
+#[ignore = "A mistake stops what depends on it: needs `agents-army script` and `agents-army run`"]
+fn mistake_is_found_before_the_start() {
+    let world = World::new();
+    world.install_command("serve");
+    let shop = world.project("shop");
+    let worker = world.open("worker-shop", "worker", &shop.dir);
+    worker.send_script("start-the-shop", &["serve"]);
+    let open = ["open", "worker", "--new", "--name", "late"];
+    each_mistake_stops_the_start(&world, &worker, &shop.dir, &[&["run", "--yes"], &open]);
+    assert_eq!(world.command_starts("serve").len(), 0);
+
+    let above = "\n".repeat(36);
+    world.configure(&format!("{above}[run]\njob = 8\n"));
+    scripts_work_with_the_defaults(&world, &worker);
+    world.configure(&format!("{above}[run]\njobs = = 8\n"));
+    let output = worker.run(&["script", "show", "start-the-shop"]).ok();
+    names_the_line(&output, &world.path(CONFIG), 38);
+    world.configure("");
     missing_profile_stops_no_script();
 }
 
@@ -468,7 +506,8 @@ fn each_entry_of_the_agents_is_right() {
         assert_eq!(doctor.code, 78, "{wrong}: {doctor}");
         let _ = doctor.says("config.toml");
         let _ = world.user_in(&shop.dir, &open).ends_with(78);
-        assert_eq!(world.soldier_names(), Vec::<String>::new());
+        // The list also holds the agents of the other worlds of this test.
+        assert!(!world.soldier_names().contains(&"late".to_owned()));
     }
 }
 
@@ -720,6 +759,7 @@ fn each_profile_of_a_soldier_counts(world: &World, dir: &Path) {
 
 // VERIFIES config:change-needs-no-restart
 #[test]
+#[ignore = "A change counts at once: needs `agents-army script` and `agents-army run`"]
 fn change_needs_no_restart() {
     let world = World::new();
     world.install_command("serve");
@@ -1343,8 +1383,43 @@ fn writable(folder: &Path, yes: bool) {
     }
 }
 
+#[track_caller]
+fn everything_is_shown(world: &World, dir: &Path, captain: &Agent) {
+    for words in [
+        &["config", "list"][..],
+        &["config", "list", "--json", "--general"],
+        &["config", "get", "run.jobs", "--all-levels"],
+        &["config", "options"],
+        &["doctor", "config"],
+        &["rules", "show", "worker"],
+        &["agent", "list"],
+        &["agent", "settings", "claude"],
+        &["list"],
+    ] {
+        let _ = world.user_in(dir, words).ok();
+        let _ = captain.run(words).ok();
+    }
+}
+
 // VERIFIES config:show-commands-change-nothing
 #[test]
+fn a_command_that_shows_changes_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    world.configure("[run]\njobs = 2\n");
+    let _folder = ReadOnly::new(world.path("~/.config/agents-army"));
+    let before = world.snapshot("~/.config/agents-army");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    everything_is_shown(&world, &shop.dir, &captain);
+    world.service.stop();
+    world.start_service();
+    everything_is_shown(&world, &shop.dir, &captain);
+    assert_eq!(world.snapshot("~/.config/agents-army"), before);
+}
+
+// VERIFIES config:show-commands-change-nothing
+#[test]
+#[ignore = "The program never edits the configuration: needs `agents-army restart`, `agents-army retire`, `agents-army resume`, `agents-army promote`, `agents-army script`, and `agents-army run`"]
 fn show_commands_change_nothing() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -1357,20 +1432,7 @@ fn show_commands_change_nothing() {
     let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     // Half a day, in which the worker gets another rank.
     let work = |slug: &str, rank: &str| {
-        for words in [
-            &["config", "list"][..],
-            &["config", "list", "--json", "--general"],
-            &["config", "get", "run.jobs", "--all-levels"],
-            &["config", "options"],
-            &["doctor", "config"],
-            &["rules", "show", "worker"],
-            &["agent", "list"],
-            &["agent", "settings", "claude"],
-            &["list"],
-        ] {
-            let _ = world.user_in(&shop.dir, words).ok();
-            let _ = captain.run(words).ok();
-        }
+        everything_is_shown(&world, &shop.dir, &captain);
         world.agent("worker-shop").send_script(slug, &["push"]);
         let question = captain.ask("Which way?");
         for words in [

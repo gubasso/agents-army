@@ -67,6 +67,7 @@ fn place(lines: &[String], text: &str) -> usize {
 
 // VERIFIES board:start-is-one-key
 #[test]
+#[ignore = "One key starts a script: needs the dashboard and `agents-army script`"]
 fn start_is_one_key() {
     let world = World::new();
     let shop = world.project("shop");
@@ -143,6 +144,7 @@ fn start_is_one_key() {
 
 // VERIFIES board:queue-shows-the-order
 #[test]
+#[ignore = "The queue shows what runs and what comes next: needs `agents-army script` and the dashboard"]
 fn queue_shows_the_order() {
     let world = World::new();
     world.configure("[run]\njobs = 2\n");
@@ -241,6 +243,7 @@ fn holds_a_length(text: &str) -> bool {
 
 // VERIFIES board:queue-shows-the-order
 #[test]
+#[ignore = "The queue shows what runs and what comes next: needs the dashboard and `agents-army script`"]
 fn an_ended_script_keeps_its_output() {
     let world = World::new();
     world.configure("[run]\njobs = 3\n");
@@ -292,6 +295,7 @@ fn an_ended_script_keeps_its_output() {
 
 // VERIFIES board:queue-shows-the-order
 #[test]
+#[ignore = "The queue shows what runs and what comes next: needs the dashboard and `agents-army script`"]
 fn a_new_version_keeps_the_earlier_output() {
     let world = World::new();
     world.configure("[run]\njobs = 2\n");
@@ -323,6 +327,7 @@ fn a_new_version_keeps_the_earlier_output() {
 
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn screen_never_moves_while_typing() {
     let world = World::new();
     for command in ["deploy", "prepare", "rotate", "hold"] {
@@ -496,6 +501,7 @@ fn hold_and_idle(world: &World) -> Agent {
 /// starts to need input waits for its turn on the screen.
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn what_is_open_keeps_the_selection() {
     let world = World::new();
     let worker = hold_and_idle(&world);
@@ -592,6 +598,7 @@ fn three_askers<'a>(world: &'a World, worker: &Agent, slugs: [&str; 3]) -> [Aske
 /// asked before it. One that needs nothing any more does not come at all.
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn the_first_of_the_list_comes_first() {
     let world = World::new();
     let worker = hold_and_idle(&world);
@@ -635,6 +642,7 @@ fn selects_only(inbox: &Pty, asker: &Asker, others: &[&Asker]) {
 /// moves the selection again only when something changes.
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn the_user_looks_at_another_script() {
     let world = World::new();
     let worker = hold_and_idle(&world);
@@ -667,6 +675,7 @@ fn the_user_looks_at_another_script() {
 /// input.
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn a_summary_keeps_the_selection() {
     let world = World::new();
     let worker = hold_and_idle(&world);
@@ -694,6 +703,7 @@ fn a_summary_keeps_the_selection() {
 /// focus.
 // VERIFIES board:screen-never-moves-while-typing
 #[test]
+#[ignore = "The screen never moves while the user types: needs the dashboard and `agents-army script`"]
 fn the_selected_script_rings_too() {
     let world = World::new();
     let worker = hold_and_idle(&world);
@@ -1004,6 +1014,7 @@ fn configured_keys_count(world: &World, name: &CommandRun) {
 
 // VERIFIES board:keys-reach-only-one-target
 #[test]
+#[ignore = "Keys go either to the script or to the dashboard: needs the dashboard and `agents-army script`"]
 fn keys_reach_only_one_target() {
     let world = World::new();
     for command in ["name", "build"] {
@@ -1126,6 +1137,7 @@ fn asks_to_leave_with(inbox: &Pty, keys: &str) {
 
 // VERIFIES board:leaving-asks-about-running-scripts
 #[test]
+#[ignore = "Leaving asks what happens to running scripts: needs the dashboard and `agents-army script`"]
 fn leaving_asks_about_running_scripts() {
     let world = World::new();
     world.configure("[run]\njobs = 2\n");
@@ -1191,6 +1203,7 @@ fn leaving_asks_about_running_scripts() {
 
 // VERIFIES board:summary-names-each-result
 #[test]
+#[ignore = "A summary names each result: needs the dashboard and `agents-army script`"]
 fn summary_names_each_result() {
     let world = World::new();
     world.configure("[run]\njobs = 6\n\n[scripts.checks]\n\"command/left-behind\" = \"off\"\n");

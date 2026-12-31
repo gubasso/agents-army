@@ -128,6 +128,7 @@ fn new_text(before: &str, after: &str) -> String {
 
 // VERIFIES queue:start-moves-to-the-queue
 #[test]
+#[ignore = "A start moves a script to the execution queue: needs `agents-army script` and `agents-army run`"]
 fn start_moves_to_the_queue() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -165,6 +166,7 @@ fn start_moves_to_the_queue() {
 
 // VERIFIES board:summary-names-each-result
 #[test]
+#[ignore = "A summary names each result: needs `agents-army script` and `agents-army run`"]
 fn a_run_counts_the_scripts_that_arrive() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -186,6 +188,7 @@ fn a_run_counts_the_scripts_that_arrive() {
 
 // VERIFIES queue:start-takes-the-needs-along
 #[test]
+#[ignore = "A start takes the needs along: needs the dashboard, `agents-army script`, and `agents-army run`"]
 fn start_takes_the_needs_along() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -243,6 +246,7 @@ fn start_takes_the_needs_along() {
 
 // VERIFIES queue:queued-script-can-go-back
 #[test]
+#[ignore = "A queued script can go back: needs the dashboard, `agents-army script`, and `agents-army run`"]
 fn queued_script_can_go_back() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -285,6 +289,7 @@ fn queued_script_can_go_back() {
 
 // VERIFIES queue:yes-holds-the-unclear-scripts
 #[test]
+#[ignore = "A run with no question holds what needs a look: needs `agents-army script` and `agents-army run`"]
 fn yes_holds_the_unclear_scripts() {
     let world = World::new();
     let (shop, worker) = shop(&world);
@@ -379,6 +384,7 @@ fn each_line_carries_the_name(terminal: &Pty, text: &str, slug: &str) {
 
 // VERIFIES queue:plain-terminal-runs-the-queue
 #[test]
+#[ignore = "A plain terminal can run the queue: needs `agents-army script` and `agents-army run`"]
 fn plain_terminal_runs_the_queue() {
     let world = World::new();
     let (shop, worker) = shop(&world);
@@ -603,6 +609,7 @@ fn ctrl_c_leaves_the_view(world: &World, worker: &Agent) {
 
 // VERIFIES queue:needs-run-first
 #[test]
+#[ignore = "A script runs only after each need ended well: needs `agents-army script`, `agents-army run`, and `agents-army docs`"]
 fn needs_run_first() {
     let world = World::new();
     let (shop, worker) = shop(&world);
@@ -711,6 +718,7 @@ fn two_failed_needs_block_a_script(world: &World, worker: &Agent) {
 
 // VERIFIES queue:failed-need-blocks-only-its-chain
 #[test]
+#[ignore = "A failure stops only what depends on it: needs `agents-army script` and `agents-army run`"]
 fn failed_need_blocks_only_its_chain() {
     let world = World::new();
     let (shop, worker) = shop(&world);
@@ -787,6 +795,7 @@ fn failed_need_blocks_only_its_chain() {
 
 // VERIFIES queue:free-place-takes-the-next
 #[test]
+#[ignore = "A free place takes the next script by itself: needs `agents-army script` and `agents-army run`"]
 fn one_start_keeps_the_order_of_the_soldiers() {
     let world = World::new();
     world.configure("[run]\njobs = 1\n");
@@ -821,6 +830,7 @@ fn one_start_keeps_the_order_of_the_soldiers() {
 
 // VERIFIES queue:free-place-takes-the-next
 #[test]
+#[ignore = "A free place takes the next script by itself: needs `agents-army script` and `agents-army run`"]
 fn free_place_takes_the_next() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -862,6 +872,7 @@ fn free_place_takes_the_next() {
 
 // VERIFIES queue:queue-outlives-the-screen
 #[test]
+#[ignore = "The queue goes on without its screen: needs the dashboard, `agents-army script`, and `agents-army run`"]
 fn queue_outlives_the_screen() {
     let world = World::new();
     let (_shop, worker) = shop(&world);
@@ -922,6 +933,7 @@ fn queue_outlives_the_screen() {
 
 // VERIFIES queue:restart-empties-the-queue
 #[test]
+#[ignore = "A restart of the host starts nothing by itself: needs `agents-army script`, `agents-army run`, and `agents-army service restart`"]
 fn restart_empties_the_queue() {
     let mut world = World::new();
     let (_shop, worker) = shop(&world);

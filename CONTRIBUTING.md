@@ -18,7 +18,7 @@ The devshell of `flake.nix` supplies the tools. It exists for x86-64 only, becau
 The git hooks run every check, in two stages:
 
 - The commit stage runs the cheap checks, such as the formatters, the linters, and the unit tests.
-- The push stage runs the costly checks, such as the tests of the real binary and the package for Nix.
+- The push stage runs the costly checks, such as the tests of the real binary, the acceptance tests with no mark, and the package for Nix.
 
 `just check` runs both stages on all files. Run it before you hand a change over.
 
@@ -30,9 +30,11 @@ CI runs the two hook stages and holds no check of its own. Its job `gate` gives 
 - `just host-test` runs the tests that need systemd, a desktop, and paid agents. Only a person starts it, and without this recipe, each of these tests ends with an error.
 - The workflow `mutants` is a weekly report on the tests of `src/domain/`. It blocks nothing, because a mutant that no test notices is a finding to read and no fault of a change. No push starts it.
 
-### Tests that no hook runs
+### Marked tests
 
-`just acceptance` runs the acceptance tests, and no hook and no CI job runs them. If you change what the program does, run the tests of that area yourself. For example, `just acceptance chain::` runs the tests of the chain.
+An acceptance test of unbuilt work carries a mark, `#[ignore]` with its promise and the missing work. The push stage and CI run each acceptance test with no mark, and they pass over the marked ones. The change that builds the work removes the mark. The rule is `spec-to-code:a-test-of-unbuilt-work-carries-a-mark`.
+
+`just acceptance` runs every acceptance test, also the marked ones, so it fails while a mark is left. For one area, add its name. For example, `just acceptance chain::` runs the tests of the chain.
 
 ## The way of a change
 

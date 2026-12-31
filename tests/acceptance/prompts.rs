@@ -250,6 +250,7 @@ fn run_in_the_dashboard(world: &World, slug: &str) -> Pty {
 
 // VERIFIES prompts:secret-stays-hidden
 #[test]
+#[ignore = "A secret stays hidden: needs `agents-army script` and `agents-army run`"]
 fn secret_stays_hidden() {
     let (world, worker) = python_world();
     world.install_command("gh");
@@ -380,6 +381,7 @@ fn holds(content: &[u8], text: &str) -> bool {
 
 // VERIFIES prompts:secret-goes-to-one-command
 #[test]
+#[ignore = "A secret goes to the input of one command: needs `agents-army script` and `agents-army run`"]
 fn secret_goes_to_one_command() {
     let (world, worker) = python_world();
     world.install_shell_program("store", "cat > \"$HOME/stored-$1\"\n");
@@ -430,6 +432,7 @@ fn secret_goes_to_one_command() {
 
 // VERIFIES prompts:enter-is-the-safe-answer
 #[test]
+#[ignore = "Enter gives the safe answer: needs `agents-army script` and `agents-army run`"]
 fn enter_is_the_safe_answer() {
     let (world, worker) = python_world();
     world.install_command_that_ends("delete", 0);
@@ -502,6 +505,7 @@ fn enter_is_the_safe_answer() {
 
 // VERIFIES prompts:only-yes-confirms
 #[test]
+#[ignore = "Only y and yes confirm: needs `agents-army script` and `agents-army run`"]
 fn only_yes_confirms() {
     let (world, worker) = python_world();
     let yes = ["y", "Y", "yes", "YES", "Yes", " y", "yes  ", "  Y "];
@@ -583,6 +587,7 @@ fn a_script_in_python_takes_the_answer(world: &World, worker: &Agent) {
 
 // VERIFIES prompts:three-wrong-answers-end-a-prompt
 #[test]
+#[ignore = "Three wrong answers end a prompt safely: needs `agents-army script` and `agents-army run`"]
 fn three_wrong_answers_end_a_prompt() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -643,6 +648,7 @@ fn three_wrong_answers_end_a_prompt() {
 
 // VERIFIES prompts:three-wrong-answers-end-a-prompt
 #[test]
+#[ignore = "Three wrong answers end a prompt safely: needs `agents-army script` and `agents-army run`"]
 fn the_end_of_the_input_ends_a_pause() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -660,6 +666,7 @@ fn the_end_of_the_input_ends_a_pause() {
 
 // VERIFIES prompts:choice-shows-every-option
 #[test]
+#[ignore = "A choice shows every option: needs `agents-army script` and `agents-army run`"]
 fn choice_shows_every_option() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -728,6 +735,7 @@ const EACH_FORM: [(&str, &str, &[&str], &str); 5] = [
 
 // VERIFIES prompts:each-kind-is-clear
 #[test]
+#[ignore = "Each kind of prompt says what to do: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn each_kind_is_clear() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -804,6 +812,7 @@ fn is_clear(screen: &str, kind: &str, words: &[&str]) -> bool {
 
 // VERIFIES prompts:script-that-waits-is-marked
 #[test]
+#[ignore = "A script that waits is marked: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn script_that_waits_is_marked() {
     let (world, worker) = python_world();
     send(&worker, "copy", &["run: [work]"]);
@@ -869,6 +878,7 @@ fn script_that_waits_is_marked() {
 
 // VERIFIES prompts:foreign-prompt-works
 #[test]
+#[ignore = "A prompt of another program works: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn foreign_prompt_works() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -954,6 +964,7 @@ fn foreign_prompt_works() {
 
 // VERIFIES prompts:stop-restores-the-terminal
 #[test]
+#[ignore = "A stop at a prompt restores the terminal: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn stop_restores_the_terminal() {
     let world = World::new();
     let worker = worker_in_shop(&world);
@@ -1020,6 +1031,7 @@ fn stop_restores_the_terminal() {
 
 // VERIFIES prompts:prompt-waits-for-the-dashboard
 #[test]
+#[ignore = "A prompt waits for the user: needs the desktop notification, `agents-army script`, `agents-army run`, and the dashboard"]
 fn prompt_waits_for_the_dashboard() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -1134,6 +1146,7 @@ fn is_recorded(worker: &Agent, slug: &str, kind: &str, question: &str, answer: &
 
 // VERIFIES prompts:answers-are-recorded
 #[test]
+#[ignore = "Each answer is recorded: needs `agents-army script` and `agents-army run`"]
 fn answers_are_recorded() {
     let (world, worker) = python_world();
     world.install_command_that_ends("gh", 0);

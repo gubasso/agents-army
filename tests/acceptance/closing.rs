@@ -73,6 +73,7 @@ fn ends(world: &World, agent: &Agent) {
 
 // VERIFIES closing:retirement-waits-for-the-report
 #[test]
+#[ignore = "A soldier retires after its final report: needs `agents-army retire`, `agents-army task start`, and `agents-army task show`"]
 fn retirement_waits_for_the_report() {
     let world = World::new();
     let shop = world.project("shop");
@@ -143,6 +144,7 @@ fn retirement_waits_for_the_report() {
 
 // VERIFIES closing:retirement-waits-for-the-report
 #[test]
+#[ignore = "A soldier retires after its final report: needs `agents-army retire` and `agents-army message user`"]
 fn a_terminal_out_of_reach_keeps_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");
@@ -176,6 +178,7 @@ fn a_terminal_out_of_reach_keeps_the_soldier() {
 
 // VERIFIES closing:report-carries-the-work
 #[test]
+#[ignore = "The final report says where the work is: needs `agents-army retire`"]
 fn report_carries_the_work() {
     let world = World::new();
     let shop = world.project("shop");
@@ -233,6 +236,7 @@ fn report_carries_the_work() {
 
 // VERIFIES closing:open-work-stops-a-retirement
 #[test]
+#[ignore = "Open work stops a retirement: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army retire`, `agents-army handoff`, `agents-army script`, and `agents-army run`"]
 fn open_work_stops_a_retirement() {
     let world = World::new();
     world.install_command("push");
@@ -311,6 +315,7 @@ fn open_work_stops_a_retirement() {
 
 // VERIFIES closing:go-before-a-close
 #[test]
+#[ignore = "The user agrees before a soldier that they work with closes: needs `agents-army restart`, `agents-army retire`, `agents-army adopt`, and `agents-army promote`"]
 fn go_before_a_close() {
     let world = World::new();
     let shop = world.project("shop");
@@ -454,6 +459,7 @@ pub fn clears_the_line(world: &World, soldier: &str) {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army retire`"]
 fn a_refused_close_keeps_no_copy_of_the_text() {
     let world = World::new();
     let shop = world.project("shop");
@@ -494,6 +500,7 @@ fn a_refused_close_keeps_no_copy_of_the_text() {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army restart` and the desktop notification"]
 fn a_notification_shows_no_unsent_text() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -513,6 +520,7 @@ fn a_notification_shows_no_unsent_text() {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army restart`, `agents-army retire`, `agents-army adopt`, `agents-army promote`, `agents-army handoff`, `agents-army refresh`, and the dashboard"]
 fn unsent_text_stops_a_close() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without("input_line"));
@@ -591,6 +599,7 @@ fn the_program_asks_first(world: &World, agent: &Agent, words: &[&str]) {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army restart`"]
 fn a_screen_with_no_answer_asks_the_user() {
     let world = World::new();
     world.script_the_actions();
@@ -601,6 +610,7 @@ fn a_screen_with_no_answer_asks_the_user() {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army promote` and `agents-army adopt`"]
 fn a_screen_with_no_answer_asks_before_a_new_rank() {
     let world = World::new();
     world.script_the_actions();
@@ -620,6 +630,7 @@ fn a_screen_with_no_answer_asks_before_a_new_rank() {
 
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Text that the user did not send stops a close: needs `agents-army refresh` and `agents-army handoff`"]
 fn a_screen_with_no_answer_asks_before_a_refresh() {
     let world = World::new();
     world.script_the_actions();
@@ -762,6 +773,7 @@ fn a_refresh_asks_too(world: &World, worker: &Agent) {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army restart` and `agents-army retire`"]
 fn close_waits_for_the_turn() {
     let world = World::new();
     let shop = world.project("shop");
@@ -816,6 +828,7 @@ fn close_waits_for_the_turn() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army restart`"]
 fn a_restart_waits_for_the_first_turn() {
     let world = World::new();
     let (_, worker) = in_its_first_turn(&world);
@@ -834,6 +847,7 @@ fn a_restart_waits_for_the_first_turn() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army retire`"]
 fn a_retirement_waits_for_the_first_turn() {
     let world = World::new();
     let (captain, worker) = in_its_first_turn(&world);
@@ -882,6 +896,7 @@ fn runs_on_with(program: &Pty, text: &str) {
 
 // VERIFIES closing:restart-keeps-the-place
 #[test]
+#[ignore = "A restart keeps the conversation and the place: needs `agents-army restart`"]
 fn restart_keeps_the_place() {
     let world = World::new();
     world.configure("[places]\ndesktop = \"roost\"\n");
@@ -1018,6 +1033,7 @@ fn texts(agent: &Agent) -> Vec<String> {
 
 // VERIFIES closing:restart-keeps-the-place
 #[test]
+#[ignore = "A restart keeps the conversation and the place: needs the report of a start, the rules in the answer at the event `started`, and `agents-army restart`"]
 fn a_conversation_with_no_report_starts_anew() {
     // The user went on with no trust in the hook, which gives the rules.
     let robin = || AgentProfile::new("robin").with_rules_from_its_hook();
@@ -1039,6 +1055,7 @@ fn a_conversation_with_no_report_starts_anew() {
 
 // VERIFIES closing:restart-keeps-the-place
 #[test]
+#[ignore = "A restart keeps the conversation and the place: needs the field `message.own_words`, `agents-army restart`, and the value `plugin` of `message.way`"]
 fn a_conversation_with_no_turn_starts_anew() {
     // The plugin did not load, and it gives the first message.
     let robin = || AgentProfile::new("robin").with_an_id_and_a_plugin();
@@ -1068,6 +1085,7 @@ fn names_the_way(output: &Output, commands: &[&str]) {
 
 // VERIFIES closing:restart-keeps-the-place
 #[test]
+#[ignore = "A restart keeps the conversation and the place: needs `agents-army task start`, `agents-army restart`, `agents-army resume`, and `agents-army handoff`"]
 fn an_unknown_conversation_stops_the_restart() {
     for ability in ["fields.conversation", "resume"] {
         let mut world = World::new();
@@ -1118,6 +1136,7 @@ fn an_unknown_conversation_stops_the_restart() {
 
 // VERIFIES closing:restart-keeps-the-place
 #[test]
+#[ignore = "A restart keeps the conversation and the place: needs `agents-army resume`"]
 fn an_unclear_turn_keeps_the_conversation() {
     let world = World::new();
     let robin = AgentProfile::new("robin").without("conversation");
@@ -1154,6 +1173,7 @@ fn an_unclear_turn_keeps_the_conversation() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army restart`"]
 fn the_help_tells_the_end_of_a_command_in_the_background() {
     let world = World::new();
     for command in ["restart", "retire"] {
@@ -1164,6 +1184,7 @@ fn the_help_tells_the_end_of_a_command_in_the_background() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army restart`"]
 fn an_interrupt_ends_the_turn_too() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("claude").with_stops(false));
@@ -1184,6 +1205,7 @@ fn an_interrupt_ends_the_turn_too() {
 
 // VERIFIES closing:close-waits-for-the-turn
 #[test]
+#[ignore = "A close waits for the turn: needs `agents-army restart`"]
 fn a_command_in_the_background_holds_no_restart() {
     let world = World::new();
     world.install_command("copy");
@@ -1214,6 +1236,7 @@ fn recorded(world: &World, output: &Output, soldier: &str) -> String {
 
 // VERIFIES closing:each-close-is-recorded
 #[test]
+#[ignore = "Each close leaves one line: needs `agents-army restart` and `agents-army retire`"]
 fn each_close_is_recorded() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1253,6 +1276,7 @@ fn each_close_is_recorded() {
 
 // VERIFIES closing:each-close-is-recorded
 #[test]
+#[ignore = "Each close leaves one line: needs `agents-army refresh` and `agents-army handoff`"]
 fn the_next_generation_gets_the_line_of_its_refresh() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1291,6 +1315,7 @@ fn script_state(world: &World, script: &str) -> Value {
 
 // VERIFIES closing:prune-archives-ended-soldiers
 #[test]
+#[ignore = "A prune archives the soldiers that ended: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army close`, `agents-army resume`, `agents-army prune`, `agents-army script`, `agents-army run`, and `agents-army handoff`"]
 fn prune_archives_ended_soldiers() {
     let world = World::new();
     world.install_command("copy");
@@ -1424,6 +1449,7 @@ fn has_session(world: &World, session: &str) -> bool {
 
 // VERIFIES closing:empty-session-is-kept
 #[test]
+#[ignore = "An empty session closes only on a choice of the user: needs `agents-army retire`"]
 fn empty_session_is_kept() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1503,6 +1529,7 @@ fn asks_nothing(world: &World) {
 
 // VERIFIES closing:retirement-waits-for-the-report
 #[test]
+#[ignore = "A soldier retires after its final report: needs `agents-army retire`"]
 fn a_process_that_runs_on_stops_a_retirement() {
     let world = World::new();
     world.script_the_actions();
@@ -1525,6 +1552,7 @@ fn a_process_that_runs_on_stops_a_retirement() {
 
 // VERIFIES closing:empty-session-is-kept
 #[test]
+#[ignore = "An empty session closes only on a choice of the user: needs `agents-army prune`"]
 fn a_prune_of_the_last_soldier_asks_about_the_session() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1550,6 +1578,7 @@ fn a_prune_of_the_last_soldier_asks_about_the_session() {
 
 // VERIFIES closing:empty-session-is-kept
 #[test]
+#[ignore = "An empty session closes only on a choice of the user: needs `agents-army retire` and `agents-army session close`"]
 fn a_session_with_no_known_screen_stays() {
     let world = World::new();
     world.script_the_actions();
@@ -1572,6 +1601,7 @@ fn a_session_with_no_known_screen_stays() {
 
 // VERIFIES closing:empty-session-is-kept
 #[test]
+#[ignore = "An empty session closes only on a choice of the user: needs `agents-army retire`, `agents-army session close`, and `agents-army message user`"]
 fn the_user_closes_an_empty_session_by_a_command() {
     let world = World::new();
     let closes = |session: &str| {
@@ -1625,6 +1655,7 @@ fn the_user_closes_an_empty_session_by_a_command() {
 
 // VERIFIES closing:empty-session-is-kept
 #[test]
+#[ignore = "An empty session closes only on a choice of the user: needs `agents-army retire` and `agents-army session close`"]
 fn no_superior_closes_a_session() {
     let world = World::new();
     let shop = world.project("shop");

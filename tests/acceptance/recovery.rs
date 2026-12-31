@@ -96,6 +96,7 @@ fn line(output: &Output, start: &str) -> Vec<String> {
 
 // VERIFIES recovery:restart-is-detected
 #[test]
+#[ignore = "The program notices a restart of the host: needs `agents-army recover`, `agents-army handoff`, the item for work after a reboot, and the dashboard"]
 fn restart_is_detected() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -150,6 +151,7 @@ fn restart_is_detected() {
 
 // VERIFIES recovery:user-starts-the-recovery
 #[test]
+#[ignore = "Soldiers come back when the user says so: needs `agents-army resume`, `agents-army recover`, `agents-army handoff`, the item for work after a reboot, and the dashboard"]
 fn user_starts_the_recovery() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -191,6 +193,7 @@ fn user_starts_the_recovery() {
 
 // VERIFIES recovery:user-starts-the-recovery
 #[test]
+#[ignore = "Soldiers come back when the user says so: needs `agents-army prune`, `agents-army recover`, `agents-army handoff`, and the item for work after a reboot"]
 fn archived_soldiers_come_back() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -221,6 +224,7 @@ fn archived_soldiers_come_back() {
 
 // VERIFIES recovery:superior-comes-first
 #[test]
+#[ignore = "A superior comes back before its subordinates: needs `agents-army recover` and `agents-army handoff`"]
 fn superior_comes_first() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -303,6 +307,7 @@ fn mistake_stops_only_what_needs_it() {
 
 // VERIFIES recovery:owner-continues-from-the-handoff
 #[test]
+#[ignore = "The owner continues from its handoff: needs `agents-army handoff` and `agents-army recover`"]
 fn owner_continues_from_the_handoff() {
     let mut world = World::new();
     world.install_command_that_ends("try-the-driver", 0);
@@ -349,6 +354,7 @@ fn owner_continues_from_the_handoff() {
 
 // VERIFIES recovery:owner-continues-from-the-handoff
 #[test]
+#[ignore = "The owner continues from its handoff: needs `agents-army refresh`, `agents-army recover`, and `agents-army handoff`"]
 fn an_owner_that_refreshes_keeps_its_handoff() {
     const PAGE: &str = "The page is green.";
     let mut world = World::new();
@@ -376,6 +382,7 @@ fn an_owner_that_refreshes_keeps_its_handoff() {
 
 // VERIFIES recovery:owner-continues-from-the-handoff
 #[test]
+#[ignore = "The owner continues from its handoff: needs `agents-army recover` and `agents-army handoff`"]
 fn an_owner_with_no_known_conversation_continues() {
     let mut world = World::new();
     // This agent never gives the id of its conversation.
@@ -407,6 +414,7 @@ fn an_owner_with_no_known_conversation_continues() {
 
 // VERIFIES recovery:superior-learns-only-its-part
 #[test]
+#[ignore = "A superior learns only who comes back below it: needs `agents-army recover` and `agents-army handoff`"]
 fn superior_learns_only_its_part() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -441,6 +449,7 @@ fn superior_learns_only_its_part() {
 
 // VERIFIES recovery:running-owner-gets-a-message
 #[test]
+#[ignore = "An owner that runs already gets a message: needs `agents-army resume`, `agents-army recover`, and `agents-army handoff`"]
 fn running_owner_gets_a_message() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -467,6 +476,7 @@ fn running_owner_gets_a_message() {
 
 // VERIFIES recovery:unplanned-restart-is-offered
 #[test]
+#[ignore = "Work without a handoff is offered too: needs `agents-army task start`, `agents-army task report`, and the item for work after a reboot"]
 fn a_damaged_task_file_hides_no_work() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -497,6 +507,7 @@ fn a_damaged_task_file_hides_no_work() {
 
 // VERIFIES recovery:unplanned-restart-is-offered
 #[test]
+#[ignore = "Work without a handoff is offered too: needs `agents-army task start`, `agents-army task report`, `agents-army recover`, the item for work after a reboot, and the dashboard"]
 fn unplanned_restart_is_offered() {
     let mut world = World::new();
     let shop = world.project("shop");

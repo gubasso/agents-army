@@ -1,6 +1,7 @@
 //! The acceptance tests of `SPEC-program.md`.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -157,6 +158,37 @@ fn words_of(text: &str) -> Vec<&str> {
 
 // VERIFIES program:exit-code-says-what-happened
 #[test]
+fn the_exit_code_of_an_opening_says_what_happened() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    openings_give_their_codes(&world, &shop.dir, &captain);
+}
+
+#[track_caller]
+fn openings_give_their_codes(world: &World, dir: &Path, captain: &Agent) {
+    let folder = dir.display().to_string();
+    let open = ["open", "worker", &folder, "--new", "--brief", "-"];
+    let no_end = "## Order\n\nDo the work.\n";
+    let _ = captain.run_with_stdin(&open, no_end).ends_with(1);
+    let home = world.path("~/").display().to_string();
+    let _ = world.user(&["open", "captain", &home]).ends_with(1);
+    for words in [
+        &["open", "worker", &folder, "--new", "--name"][..],
+        &["open", "sergeant", &folder],
+        &["open", "worker", &folder, "--new", "--name", "Worker Login"],
+        &["sing"],
+    ] {
+        let _ = world.user(words).ends_with(2);
+    }
+    let _ = captain.run(&["list", "--sideways"]).ends_with(2);
+    let _ = captain.run_with_stdin(&open, BRIEF).ends_with(0);
+    only_a_profile_stops_the_focus();
+}
+
+// VERIFIES program:exit-code-says-what-happened
+#[test]
+#[ignore = "The exit code says what happened: needs `agents-army task start`, `agents-army restart`, `agents-army retire`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army recover`, `agents-army script`, `agents-army run`, and `agents-army agent test`"]
 fn exit_code_says_what_happened() {
     let world = World::new();
     let shop = world.project("shop");
@@ -167,26 +199,12 @@ fn exit_code_says_what_happened() {
     let _ = world.user(&retire).ends_with(1);
     let _ = world.user(&["retire"]).ends_with(2);
 
-    let folder = shop.dir.display().to_string();
-    let open = ["open", "worker", &folder, "--new", "--brief", "-"];
-    let no_end = "## Order\n\nDo the work.\n";
-    let _ = captain.run_with_stdin(&open, no_end).ends_with(1);
-    let home = world.path("~/").display().to_string();
-    let _ = world.user(&["open", "captain", &home]).ends_with(1);
-    for words in [
-        &["retire", "captain-shop", "--sideways"][..],
-        &["open", "worker", &folder, "--new", "--name"],
-        &["open", "sergeant", &folder],
-        &["open", "worker", &folder, "--new", "--name", "Worker Login"],
-        &["sing"],
-    ] {
-        let _ = world.user(words).ends_with(2);
-    }
-    let _ = captain.run(&["list", "--sideways"]).ends_with(2);
+    let _ = world
+        .user(&["retire", "captain-shop", "--sideways"])
+        .ends_with(2);
     let slug = ["script", "new", "The Script", "-"];
     let _ = captain.run_with_stdin(&slug, STEPS).ends_with(2);
-    let _ = captain.run_with_stdin(&open, BRIEF).ends_with(0);
-    only_a_profile_stops_the_focus();
+    openings_give_their_codes(&world, &shop.dir, &captain);
     a_mistake_has_its_own_code(&world, &shop.dir, &captain);
 }
 
@@ -325,6 +343,7 @@ fn a_mistake_has_its_own_code(world: &World, dir: &Path, captain: &Agent) {
 
 // VERIFIES program:refused-command-changes-nothing
 #[test]
+#[ignore = "A refused command changes nothing: needs `agents-army restart`, `agents-army retire`, `agents-army promote`, `agents-army move`, and `agents-army script`"]
 fn refused_command_changes_nothing() {
     let world = World::new();
     let shop = world.project("shop");
@@ -401,6 +420,7 @@ fn refused_command_changes_nothing() {
 
 // VERIFIES program:error-names-the-next-step
 #[test]
+#[ignore = "An error names the cause and the next step: needs `agents-army retire`, `agents-army resume`, and `agents-army move`"]
 fn error_names_the_next_step() {
     let world = World::new();
     let shop = world.project("shop");
@@ -444,26 +464,27 @@ fn object(output: &Output) -> Value {
 /// An error is one JSON value too, and stderr still tells it.
 #[track_caller]
 fn errors_are_objects(world: &World) {
-    let owner = ["--owner", "captain-shop", "--json"];
-    let calls = [
-        (2, vec!["list", "--json", "--sideways"]),
-        (1, [&["task", "show", "nothing"], &owner[..]].concat()),
-        (1, vec!["script", "show", "captain-shop/nothing", "--json"]),
-    ];
-    for (code, words) in calls {
-        let output = world.user(&words).ends_with(code);
-        let error = object(&output)["error"].clone();
-        for field in ["code", "what", "why"] {
-            let text = error[field].as_str();
-            assert!(text.is_some_and(|text| !text.is_empty()), "{output}");
-        }
-        let next = error.get("next");
-        assert!(
-            next.is_some_and(|next| next.is_string() || next.is_null()),
-            "{output}"
-        );
-        assert!(!output.stderr.is_empty(), "{output}");
+    for (code, words) in [
+        (2, ["list", "--json", "--sideways"].as_slice()),
+        (1, &["task", "list", "--owner", "captain-nobody", "--json"]),
+    ] {
+        error_is_an_object(&world.user(words).ends_with(code));
     }
+}
+
+#[track_caller]
+fn error_is_an_object(output: &Output) {
+    let error = object(output)["error"].clone();
+    for field in ["code", "what", "why"] {
+        let text = error[field].as_str();
+        assert!(text.is_some_and(|text| !text.is_empty()), "{output}");
+    }
+    let next = error.get("next");
+    assert!(
+        next.is_some_and(|next| next.is_string() || next.is_null()),
+        "{output}"
+    );
+    assert!(!output.stderr.is_empty(), "{output}");
 }
 
 /// Add an entry of each kind that only its owner makes.
@@ -479,77 +500,70 @@ fn fill_the_lists(captain: &Agent) {
         .ok();
 }
 
-// VERIFIES program:machine-output-is-clean
-#[test]
-fn machine_output_is_clean() {
-    let world = World::new();
-    world.install_command("push");
-    let shop = world.project("shop");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    add_task(&captain, "add-login");
-    let _ = captain.run(&["task", "start", "add-login"]).ok();
-    let worker = world.agent("worker-add-login");
-    let text = "info: the form is red.";
-    let _ = worker.run(&["message", "captain-shop", text]).ok();
-    let _ = captain.wait_for_message("the form is red.");
-    let _ = captain.ask("Which way?");
-    fill_the_lists(&captain);
+const OF_SOLDIER: &str = "name rank superior task agent state dir scope generation context_tokens \
+                  chain older_rules";
+const OF_TASK: &str = "id domain summary order done_when status depends_on touches soldier dir ready \
+               blocked_by";
+const OF_CHECK: &str = "category check result text next";
 
-    // The commands of a soldier, each with its member and the fields there.
-    let of_soldier = "name rank superior task agent state dir scope generation context_tokens \
-                      chain older_rules";
-    let of_task = "id domain summary order done_when status depends_on touches soldier dir ready \
-                   blocked_by";
-    let of_check = "category check result text next";
-    let table = [
-        ("list", "soldiers", of_soldier),
-        ("whoami", "soldier", of_soldier),
-        ("pending", "items", "id kind box soldier title mark since"),
-        ("task list", "tasks", of_task),
-        ("task list", "domains", "id summary open"),
-        (
-            "task show add-login",
-            "task",
-            "id domain summary order done_when status depends_on touches soldier dir report history",
-        ),
-        ("task graph", "tasks", "id status soldier depends_on"),
-        ("task validate", "problems", "file line text"),
-        (
-            "message list",
-            "messages",
-            "id from to at state first_line delivered",
-        ),
-        (
-            "handoff list",
-            "handoffs",
-            "id soldier generation for state at",
-        ),
-        (
-            "agent list",
-            "agents",
-            "name command profile file in_use cannot",
-        ),
-        ("agent list", "profiles", "name file cannot"),
-        ("rules show worker", "rules", "name text source"),
-        ("skill list", "skills", "name summary"),
-        ("doctor", "checks", of_check),
-        ("doctor agents", "checks", of_check),
-        ("sandbox needs", "needs", "kind value write why only_for"),
-        (
-            "config list",
-            "settings",
-            "key value secret level origin line",
-        ),
-        (
-            "config options",
-            "options",
-            "key type accepted default description secret",
-        ),
-        ("task ready", "tracks", ""),
-        ("script show push-it", "state", ""),
-        ("script show push-it", "id", ""),
-    ];
-    for (command, member, fields) in table {
+/// A command, a member of its object, and the fields of each entry there.
+type Fields = (&'static str, &'static str, &'static str);
+
+const LISTS: [Fields; 13] = [
+    ("agent list", "profiles", "name file cannot"),
+    ("rules show worker", "rules", "name text source"),
+    (
+        "config list",
+        "settings",
+        "key value secret level origin line",
+    ),
+    ("list", "soldiers", OF_SOLDIER),
+    ("whoami", "soldier", OF_SOLDIER),
+    ("pending", "items", "id kind box soldier title mark since"),
+    ("task list", "tasks", OF_TASK),
+    ("task list", "domains", "id summary open"),
+    ("task validate", "problems", "file line text"),
+    (
+        "message list",
+        "messages",
+        "id from to at state first_line delivered",
+    ),
+    (
+        "agent list",
+        "agents",
+        "name command profile file in_use cannot",
+    ),
+    (
+        "config options",
+        "options",
+        "key type accepted default description secret",
+    ),
+    ("task ready", "tracks", ""),
+];
+
+const MORE_LISTS: [Fields; 9] = [
+    ("task graph", "tasks", "id status soldier depends_on"),
+    (
+        "task show add-login",
+        "task",
+        "id domain summary order done_when status depends_on touches soldier dir report history",
+    ),
+    (
+        "handoff list",
+        "handoffs",
+        "id soldier generation for state at",
+    ),
+    ("skill list", "skills", "name summary"),
+    ("doctor", "checks", OF_CHECK),
+    ("doctor agents", "checks", OF_CHECK),
+    ("sandbox needs", "needs", "kind value write why only_for"),
+    ("script show push-it", "state", ""),
+    ("script show push-it", "id", ""),
+];
+
+#[track_caller]
+fn fields_are_there(captain: &Agent, table: &[Fields]) {
+    for &(command, member, fields) in table {
         let mut words: Vec<&str> = command.split(' ').collect();
         words.push("--json");
         let output = captain.run(&words);
@@ -569,6 +583,46 @@ fn machine_output_is_clean() {
             }
         }
     }
+}
+
+// VERIFIES program:machine-output-is-clean
+#[test]
+fn each_list_is_clean_for_a_machine() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_task(&captain, "add-login");
+    let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
+    let text = "info: the form is red.";
+    let _ = worker.run(&["message", "captain-shop", text]).ok();
+    let _ = captain.wait_for_message("the form is red.");
+    let _ = captain.ask("Which way?");
+    let _ = captain
+        .run(&["domain", "add", "cart", "--summary", "The cart."])
+        .ok();
+    fields_are_there(&captain, &LISTS);
+    errors_are_objects(&world);
+}
+
+// VERIFIES program:machine-output-is-clean
+#[test]
+#[ignore = "The machine output is only data: needs `agents-army task start`, `agents-army task show`, `agents-army handoff`, and `agents-army script`"]
+fn machine_output_is_clean() {
+    let world = World::new();
+    world.install_command("push");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_task(&captain, "add-login");
+    let _ = captain.run(&["task", "start", "add-login"]).ok();
+    let worker = world.agent("worker-add-login");
+    let text = "info: the form is red.";
+    let _ = worker.run(&["message", "captain-shop", text]).ok();
+    let _ = captain.wait_for_message("the form is red.");
+    let _ = captain.ask("Which way?");
+    fill_the_lists(&captain);
+
+    fields_are_there(&captain, &LISTS);
+    fields_are_there(&captain, &MORE_LISTS);
 
     // The task is in `doing`, and these fields hold a value there.
     let task = captain.run(&["task", "show", "add-login", "--json"]).ok();
@@ -582,7 +636,18 @@ fn machine_output_is_clean() {
     }
 
     a_warning_goes_to_stderr(&world);
+    let missing = ["script", "show", "captain-shop/nothing", "--json"];
+    error_is_an_object(&world.user(&missing).ends_with(1));
     errors_are_objects(&world);
+    let unknown = [
+        "task",
+        "show",
+        "nothing",
+        "--owner",
+        "captain-shop",
+        "--json",
+    ];
+    error_is_an_object(&world.user(&unknown).ends_with(1));
 }
 
 /// The world has the captain of `shop`.
@@ -605,8 +670,14 @@ fn is_plain(output: &Output) {
 
 // VERIFIES program:output-fits-its-reader
 #[test]
-fn output_fits_its_reader() {
+fn a_list_fits_its_reader() {
     let world = World::new();
+    lists_fit_their_reader(&world);
+    let _ = facts_of_an_opening_are_lines();
+}
+
+#[track_caller]
+fn lists_fit_their_reader(world: &World) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let _ = world.open_under(&captain, "worker-login", "worker", &shop.dir);
@@ -624,14 +695,8 @@ fn output_fits_its_reader() {
         assert_eq!(lines.iter().filter(own).count(), 1, "{list}");
     }
     let _ = captain.ask("Which way?");
-    for words in [
-        &["pending"][..],
-        &["doctor"],
-        &["help"],
-        &["docs", "refresh"],
-        &["rules", "show", "worker"],
-    ] {
-        is_plain(&world.user(words));
+    for words in [&["pending"][..], &["rules", "show", "worker"]] {
+        is_plain(&world.user(words).ok());
     }
 
     let shown = |variables: &[(&str, &str)]| {
@@ -644,6 +709,17 @@ fn output_fits_its_reader() {
     };
     assert!(shown(&[]), "a terminal gets color");
     assert!(!shown(&[("NO_COLOR", "1")]), "`NO_COLOR` turns it off");
+}
+
+// VERIFIES program:output-fits-its-reader
+#[test]
+#[ignore = "The output fits its reader: needs `agents-army task start`, `agents-army docs`, `agents-army help`, and `agents-army doctor` with no category"]
+fn output_fits_its_reader() {
+    let world = World::new();
+    lists_fit_their_reader(&world);
+    for words in [&["doctor"][..], &["help"], &["docs", "refresh"]] {
+        is_plain(&world.user(words));
+    }
     facts_of_a_change_are_lines();
 }
 
@@ -664,40 +740,7 @@ fn facts(output: &Output) -> Vec<(&str, &str)> {
 /// to a program as lines.
 #[track_caller]
 fn facts_of_a_change_are_lines() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let fix = shop.worktree("fix");
-    let main = shop.dir.display().to_string();
-    let tells = |output: Output, home: Option<&str>, name: &str| {
-        let output = output.ok();
-        let conversation = world.agent(name).conversation();
-        let facts = facts(&output);
-        let mut keys = vec!["name", "conversation", "desktop"];
-        if home.is_some() {
-            keys.insert(0, "home");
-        }
-        let own: Vec<&str> = facts.iter().map(|(key, _)| *key).collect();
-        assert_eq!(own, keys, "{output}");
-        let value = |key: &str| facts.iter().find(|fact| fact.0 == key).map(|fact| fact.1);
-        assert_eq!(value("home"), home, "{output}");
-        assert_eq!(value("name"), Some(name), "{output}");
-        // The agent can tell its conversation later.
-        let told = value("conversation").unwrap();
-        assert!(told.is_empty() || told == conversation, "{output}");
-        // No desktop is set.
-        assert_eq!(value("desktop"), Some(""), "{output}");
-    };
-    // The captain works in the main checkout, and not in the given folder.
-    let output = world.user_in(&fix, &["open", "captain", "--name", "captain-shop"]);
-    tells(output, Some(&main), "captain-shop");
-    let output = world.user_in(&fix, &["open", "captain"]).ok();
-    assert_eq!(facts(&output), [], "nothing opened: {output}");
-
-    let captain = world.agent("captain-shop");
-    let open = ["open", "worker", &main, "--new", "--brief", "-"];
-    for name in ["worker-shop", "worker-shop-2"] {
-        tells(captain.run_with_stdin(&open, BRIEF), None, name);
-    }
+    let (world, captain) = facts_of_an_opening_are_lines();
     let words = [
         "task",
         "add",
@@ -711,7 +754,48 @@ fn facts_of_a_change_are_lines() {
     ];
     let _ = captain.run(&words).ok();
     let output = captain.run(&["task", "start", "add-login"]);
-    tells(output, None, "worker-add-login");
+    tells(&world, output, None, "worker-add-login");
+}
+
+#[track_caller]
+fn tells(world: &World, output: Output, home: Option<&str>, name: &str) {
+    let output = output.ok();
+    let conversation = world.agent(name).conversation();
+    let facts = facts(&output);
+    let mut keys = vec!["name", "conversation", "desktop"];
+    if home.is_some() {
+        keys.insert(0, "home");
+    }
+    let own: Vec<&str> = facts.iter().map(|(key, _)| *key).collect();
+    assert_eq!(own, keys, "{output}");
+    let value = |key: &str| facts.iter().find(|fact| fact.0 == key).map(|fact| fact.1);
+    assert_eq!(value("home"), home, "{output}");
+    assert_eq!(value("name"), Some(name), "{output}");
+    // The agent can tell its conversation later.
+    let told = value("conversation").unwrap();
+    assert!(told.is_empty() || told == conversation, "{output}");
+    // No desktop is set.
+    assert_eq!(value("desktop"), Some(""), "{output}");
+}
+
+#[track_caller]
+fn facts_of_an_opening_are_lines() -> (World, Agent) {
+    let world = World::new();
+    let shop = world.project("shop");
+    let fix = shop.worktree("fix");
+    let main = shop.dir.display().to_string();
+    // The captain works in the main checkout, and not in the given folder.
+    let output = world.user_in(&fix, &["open", "captain", "--name", "captain-shop"]);
+    tells(&world, output, Some(&main), "captain-shop");
+    let output = world.user_in(&fix, &["open", "captain"]).ok();
+    assert_eq!(facts(&output), [], "nothing opened: {output}");
+
+    let captain = world.agent("captain-shop");
+    let open = ["open", "worker", &main, "--new", "--brief", "-"];
+    for name in ["worker-shop", "worker-shop-2"] {
+        tells(&world, captain.run_with_stdin(&open, BRIEF), None, name);
+    }
+    (world, captain)
 }
 
 /// The help of a command holds its use, one example, and its exit codes.
@@ -781,6 +865,7 @@ fn lists_the_codes(output: &Output, codes: &[&str]) {
 
 // VERIFIES program:help-is-at-every-level
 #[test]
+#[ignore = "Help is at every level: needs each command of the contracts and `agents-army help`"]
 fn help_is_at_every_level() {
     let world = World::new();
     let shop = world.project("shop");
@@ -901,6 +986,7 @@ pub fn as_one_line(text: &str) -> String {
 
 // VERIFIES program:manual-is-inside
 #[test]
+#[ignore = "The manual is in the program: needs `agents-army docs`"]
 fn manual_is_inside() {
     let world = World::new();
     world.install_cage(&["--no-network"]);
@@ -1238,6 +1324,7 @@ fn codex_gets_only_hooks_and_its_title(world: &World, agent: &str) {
 
 // VERIFIES program:agent-stays-as-configured
 #[test]
+#[ignore = "An agent stays as the user configured it: needs `agents-army retire` and `agents-army resume`"]
 fn agent_stays_as_configured() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1286,6 +1373,7 @@ fn agent_stays_as_configured() {
 
 // VERIFIES program:shell-completes-names
 #[test]
+#[ignore = "The shell completes commands and names: needs `agents-army completion`"]
 fn shell_completes_names() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1338,6 +1426,7 @@ fn shell_completes_names() {
 // VERIFIES program:missing-tool-is-named-first
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "A missing tool is named before the work starts: needs the history of the items in git"]
 fn a_missing_git_stops_no_question() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1353,54 +1442,87 @@ fn a_missing_git_stops_no_question() {
     let _ = captain.wait_for_message("the first way");
 }
 
-// VERIFIES program:missing-tool-is-named-first
-#[test]
-fn missing_tool_is_named_first() {
-    let world = World::new();
+/// The captain of a project, and the agents `caged` and `robin`.
+#[track_caller]
+fn captain_with_two_more_agents(world: &World) -> (PathBuf, Agent) {
     world.install_cage(&[]);
     world.install_agent(&AgentProfile::new("robin"));
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
+    (shop.dir, captain)
+}
+
+// VERIFIES program:missing-tool-is-named-first
+#[test]
+fn an_opening_names_each_missing_tool() {
+    let world = World::new();
+    let (dir, captain) = captain_with_two_more_agents(&world);
+    openings_name_each_missing_tool(&world, &dir, &captain);
+}
+
+#[track_caller]
+fn openings_name_each_missing_tool(world: &World, dir: &Path, captain: &Agent) {
+    world.configure("[ranks.worker]\nagent = \"caged\"\n");
+    opens_nothing_without(world, dir, captain, &["cage"], &[]);
+    world.configure("[places]\nterminal = \"lark\"\n");
+    opens_nothing_without(world, dir, captain, &["robin"], &["--agent", "robin"]);
+    opens_nothing_without(world, dir, captain, &["lark"], &[]);
+}
+
+/// An opening with no such programs starts nothing, and its error holds the
+/// name of each one.
+#[track_caller]
+fn opens_nothing_without(
+    world: &World,
+    dir: &Path,
+    captain: &Agent,
+    missing: &[&str],
+    more: &[&str],
+) {
+    let folder = dir.display().to_string();
+    let soldiers = world.soldiers();
+    let agents = world.agents().len();
+    for tool in missing {
+        world.uninstall(tool);
+    }
+    let words = [
+        "open", "worker", &folder, "--new", "--name", "late", "--brief", "-",
+    ];
+    let words = [&words[..], more].concat();
+    let mut output = captain.run_with_stdin(&words, BRIEF).refused();
+    for tool in missing {
+        output = output.error_says(tool);
+    }
+    // The list can need it too.
+    if missing == ["git"] {
+        world.install_host_tool("git");
+    }
+    assert_eq!(world.soldiers(), soldiers);
+    assert_eq!(world.agents().len(), agents);
+}
+
+// VERIFIES program:missing-tool-is-named-first
+#[test]
+#[ignore = "A missing tool is named before the work starts: needs the look for each missing tool, `git` included, before a change, `agents-army script`, `agents-army service restart`, and `agents-army setup`"]
+fn missing_tool_is_named_first() {
+    let world = World::new();
+    let (dir, captain) = captain_with_two_more_agents(&world);
     let script = "# /// script\n# requires-python = \">=3.12\"\n# ///\n\
         from agents_army import run, script\n\n\n\
         @script(reason=\"Move the pages.\")\ndef main() -> None:\n    run([\"true\"])\n";
-    let file = shop.dir.join("move.py");
+    let file = dir.join("move.py");
     fs::write(&file, script).unwrap();
     let words = ["script", "new", "move-it", "move.py"];
     let output = captain.run(&words).refused().error_says("uv");
     assert!(output.stderr.to_lowercase().contains("python"), "{output}");
     assert!(world.pending().is_empty());
-
-    let folder = shop.dir.display().to_string();
-    let soldiers = world.soldiers();
-    let agents = world.agents().len();
-    let opens_nothing = |missing: &[&str], more: &[&str]| {
-        for tool in missing {
-            world.uninstall(tool);
-        }
-        let words = [
-            "open", "worker", &folder, "--new", "--name", "late", "--brief", "-",
-        ];
-        let words = [&words[..], more].concat();
-        let mut output = captain.run_with_stdin(&words, BRIEF).refused();
-        for tool in missing {
-            output = output.error_says(tool);
-        }
-        // The list can need it too.
-        if missing == ["git"] {
-            world.install_host_tool("git");
-        }
-        assert_eq!(world.soldiers(), soldiers);
-        assert_eq!(world.agents().len(), agents);
-    };
+    opens_nothing_without(&world, &dir, &captain, &["git"], &[]);
     // Each one that is missing has its name in the error.
-    world.configure("[ranks.worker]\nagent = \"caged\"\n");
-    opens_nothing(&["cage"], &[]);
-    world.configure("[places]\nterminal = \"lark\"\ndesktop = \"roost\"\n");
-    opens_nothing(&["robin", "roost"], &["--agent", "robin"]);
-    opens_nothing(&["lark"], &[]);
-    world.configure("");
-    opens_nothing(&["git"], &[]);
+    world.configure("[places]\ndesktop = \"roost\"\n");
+    let two = ["robin", "roost"];
+    opens_nothing_without(&world, &dir, &captain, &two, &["--agent", "robin"]);
+    world.install_agent(&AgentProfile::new("robin"));
+    openings_name_each_missing_tool(&world, &dir, &captain);
 
     world.uninstall("systemctl");
     let service = world.service.pid();
@@ -1418,8 +1540,22 @@ fn missing_tool_is_named_first() {
 
 // VERIFIES program:files-follow-the-xdg-folders
 #[test]
+#[ignore = "The files follow the XDG folders: needs `agents-army retire`, `agents-army completion`, `agents-army docs`, `agents-army help`, and `agents-army doctor` with no category"]
 fn files_follow_the_xdg_folders() {
     let world = World::without_service();
+    files_stand_in_the_folders(&world);
+    some_commands_need_no_runtime_folder(&world);
+}
+
+// VERIFIES program:files-follow-the-xdg-folders
+#[test]
+fn each_file_stands_in_its_xdg_folder() {
+    files_stand_in_the_folders(&World::without_service());
+}
+
+/// The world has no service that runs.
+#[track_caller]
+fn files_stand_in_the_folders(world: &World) {
     let shop = world.project("shop");
     let folders = [
         ("XDG_CONFIG_HOME", "conf"),
@@ -1451,6 +1587,16 @@ fn files_follow_the_xdg_folders() {
                 command.env(name, &path.display().to_string())
             })
     };
+    // The login of the user sets the folders, also for each new login shell.
+    let login = ["~/.bash_profile", "~/.profile", "~/.zprofile"];
+    let before = world.read(login[0]);
+    let mut text = before.clone();
+    for (name, path) in &folders {
+        let _ = writeln!(text, "export {name}='{}'", path.display());
+    }
+    for file in login {
+        world.write(file, &text);
+    }
     let service = there(&["service", "run"]).start();
     let socket = folders[3].1.join("agents-army/user.sock");
     wait_for("socket", || socket.exists().then_some(()));
@@ -1482,6 +1628,10 @@ fn files_follow_the_xdg_folders() {
                 command.without_env(name)
             })
     };
+    let unset = "unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME\n";
+    for file in login {
+        world.write(file, &format!("{before}{unset}"));
+    }
     let service = plain(&["service", "run"]).start();
     let socket = world.runtime_dir().join("user.sock");
     wait_for("socket", || socket.exists().then_some(()));
@@ -1502,7 +1652,6 @@ fn files_follow_the_xdg_folders() {
         let command = world.command(words).without_env("XDG_RUNTIME_DIR");
         let _ = command.run().failed().error_says("XDG_RUNTIME_DIR");
     }
-    some_commands_need_no_runtime_folder(&world);
 }
 
 #[track_caller]
@@ -1573,6 +1722,7 @@ fn the_user_works_on_with_no_service() {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs `agents-army handoff`, `agents-army refresh`, and the dashboard"]
 fn failure_without_a_screen_is_seen() {
     works_on_with_no_service();
     let world = World::new();
@@ -1683,6 +1833,7 @@ const MISTAKE: &str = "[run]\njobs = \"many\"\n";
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the dashboard and the desktop notification"]
 fn a_failure_from_the_menu_is_seen() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -1754,6 +1905,7 @@ fn came_again(world: &World, first: &Value) {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the desktop notification"]
 fn a_hook_that_fails_again_is_one_item() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -1805,6 +1957,7 @@ fn stand_in_this_order(world: &World, item: &Value, texts: &[&str]) {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the dashboard"]
 fn the_user_ends_the_item_of_a_hook() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1867,6 +2020,7 @@ fn whole_item(world: &World, item: &Value) -> (Vec<String>, String) {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the desktop notification"]
 fn failures_of_a_hook_share_one_item() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -1933,6 +2087,7 @@ fn holds_a_cause(text: &str, output: &Output) -> bool {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the dashboard and the desktop notification"]
 fn a_failure_with_no_service_is_seen() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -2143,6 +2298,7 @@ fn an_earlier_failure_becomes_the_first_one() {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the desktop notification"]
 fn an_earlier_failure_shows_no_notification() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -2158,6 +2314,7 @@ fn an_earlier_failure_shows_no_notification() {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the dashboard"]
 fn an_earlier_failure_shows_in_full() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2212,26 +2369,34 @@ fn a_cut_log_makes_one_failure() {
     }
 }
 
+/// The open items, which are all failures of `worker-login`.
+#[track_caller]
+fn failures_of_the_worker(world: &World) -> Vec<Value> {
+    let items = world.pending();
+    for item in &items {
+        assert_eq!(item["soldier"], "worker-login", "{item}");
+        let title = item["title"].as_str().unwrap();
+        assert!(title.starts_with("failure: "), "{item}");
+        assert!(!title.contains(char::is_control), "{item}");
+    }
+    items
+}
+
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
-fn a_failure_behind_a_sandbox_is_seen() {
+fn a_failure_behind_a_sandbox_becomes_an_item() {
     let world = World::new();
+    let _ = failures_behind_a_sandbox_become_an_item(&world);
+}
+
+#[track_caller]
+fn failures_behind_a_sandbox_become_an_item(world: &World) -> (Agent, PathBuf, String, Value) {
     world.install_cage(&[]);
     let shop = world.project("shop");
     world.configure("[agents]\ndefault = \"caged\"\n");
     let worker = world.open("worker-login", "worker", &shop.dir);
     assert_eq!(world.cage_starts().len(), 1);
-    let failures = || {
-        let items = world.pending();
-        for item in &items {
-            assert_eq!(item["soldier"], "worker-login", "{item}");
-            let title = item["title"].as_str().unwrap();
-            assert!(title.starts_with("failure: "), "{item}");
-            assert!(!title.contains(char::is_control), "{item}");
-        }
-        items
-    };
-    let file = fail_behind_a_sandbox(&world, &worker);
+    let file = fail_behind_a_sandbox(world, &worker);
     let line = fs::read_to_string(&file).unwrap();
     assert_eq!(line.lines().count(), 1, "{line}");
     assert!(line.contains("event turn_ended"), "{line}");
@@ -2240,8 +2405,17 @@ fn a_failure_behind_a_sandbox_is_seen() {
     let forged = line.replace("turn_ended", "turn_ended \u{1b}[2Jnew");
     fs::write(&file, format!("{line}{forged}")).unwrap();
     world.start_service();
-    let item = wait_for("item", || failures().pop());
+    let item = wait_for("item", || failures_of_the_worker(world).pop());
     assert!(!file.exists());
+    (worker, file, line, item)
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the dashboard"]
+fn a_failure_behind_a_sandbox_is_seen() {
+    let world = World::new();
+    let (worker, file, line, item) = failures_behind_a_sandbox_become_an_item(&world);
     end_the_item(&world, &item, &["worker-login", "Failures: 2"]);
 
     // A wait in the settings of an agent with a wrong code comes this way too.
@@ -2251,7 +2425,7 @@ fn a_failure_behind_a_sandbox_is_seen() {
     assert_eq!(wrong.lines().count(), 1, "{wrong}");
     assert!(wrong.contains(&WRONG_WAIT.join(" ")), "{wrong}");
     world.start_service();
-    let item = wait_for("item", || failures().pop());
+    let item = wait_for("item", || failures_of_the_worker(&world).pop());
     end_the_item(&world, &item, &["worker-login"]);
 
     // More than 64 KiB: the item also says that later failures are missing. A line
@@ -2263,9 +2437,9 @@ fn a_failure_behind_a_sandbox_is_seen() {
         let _ = fail_behind_a_sandbox(&world, &worker);
         fs::write(&file, text).unwrap();
         world.start_service();
-        let item = wait_for("item", || failures().pop());
+        let item = wait_for("item", || failures_of_the_worker(&world).pop());
         never_within(A_MOMENT, "second item", || {
-            Some(failures()).filter(|items| items.len() != 1)
+            Some(failures_of_the_worker(&world)).filter(|items| items.len() != 1)
         });
         let shown = whole_item(&world, &item);
         // The first case has two failures, and the last one only the cut line.
@@ -2308,7 +2482,7 @@ fn a_failure_behind_a_sandbox_is_seen() {
             rustix::fs::mknodat(rustix::fs::CWD, &file, kind, mode, 0).unwrap();
         }
         world.start_service();
-        never_within(ONE_SECOND, "item", || failures().pop());
+        never_within(ONE_SECOND, "item", || failures_of_the_worker(&world).pop());
         assert_eq!(fs::read_to_string(&other).unwrap(), line);
         let _ = fs::remove_file(&file);
     }
@@ -2324,6 +2498,7 @@ pub fn names_its_wait(terminal: &Pty, soldier: &str, reason: &str) {
 
 // VERIFIES program:wait-says-what-it-waits-for
 #[test]
+#[ignore = "A command that waits says why: needs `agents-army adopt`"]
 fn an_adoption_says_what_it_waits_for() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
@@ -2373,6 +2548,7 @@ fn an_adoption_says_what_it_waits_for() {
 
 // VERIFIES program:wait-says-what-it-waits-for
 #[test]
+#[ignore = "A command that waits says why: needs `agents-army retire`"]
 fn wait_says_what_it_waits_for() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2438,6 +2614,7 @@ fn tries(text: &str) -> u64 {
 
 // VERIFIES program:no-data-leaves-the-host
 #[test]
+#[ignore = "The program sends no data away: needs `agents-army script`"]
 fn no_data_leaves_the_host() {
     let world = World::without_service();
     world.install_cage(&[]);

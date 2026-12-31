@@ -45,6 +45,7 @@ fn folders_of(agent: &Agent) -> (PathBuf, PathBuf) {
 
 // VERIFIES sandbox:commands-work-the-same-inside
 #[test]
+#[ignore = "The commands are the same inside and outside: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army handoff`, `agents-army script`, `agents-army run`, and `agents-army skill`"]
 fn commands_work_the_same_inside() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);
@@ -136,6 +137,7 @@ fn of_kind<'a>(needs: &'a [Value], kind: &str) -> Vec<&'a Value> {
 
 // VERIFIES sandbox:needs-are-few-and-printed
 #[test]
+#[ignore = "The program states what a sandbox must open: needs `agents-army sandbox needs`"]
 fn needs_are_few_and_printed() {
     let world = World::new();
     let shop = world.project("shop");
@@ -239,6 +241,7 @@ fn is_a_folder_to_read(world: &World, need: &Value) {
 
 // VERIFIES sandbox:needs-are-few-and-printed
 #[test]
+#[ignore = "The program states what a sandbox must open: needs `agents-army retire` and `agents-army sandbox needs`"]
 fn rules_in_a_file_are_a_need() {
     let world = World::new();
     let robin = AgentProfile::new("robin").with_rules_from_its_hook();
@@ -289,10 +292,33 @@ fn rules_in_a_file_are_a_need() {
     assert!(!file.exists(), "{}", file.display());
 }
 
+/// The tool of the test saw the folders of the soldier, and they are there.
+#[track_caller]
+fn fits(world: &World, worker: &Agent) -> PathBuf {
+    let seen = world.read("~/seen");
+    let seen: Vec<&Path> = seen.lines().map(Path::new).collect();
+    assert_eq!(seen[2].parent(), Some(seen[0]));
+    assert_eq!(seen[3], seen[1]);
+    assert_eq!(seen[4], seen[0]);
+    for path in &seen {
+        let real = path.canonicalize().unwrap();
+        assert_eq!(real.as_os_str(), path.as_os_str());
+    }
+    let (socket_dir, scratch) = folders_of(worker);
+    assert_eq!(seen[..2], [socket_dir.as_path(), &scratch]);
+    assert!(socket_dir.is_dir() && scratch.is_dir());
+    scratch
+}
+
 // VERIFIES sandbox:folders-exist-before-the-start
 #[test]
-fn folders_exist_before_the_start() {
+fn an_opening_makes_the_folders_first() {
     let world = World::new();
+    openings_make_the_folders_first(&world);
+}
+
+#[track_caller]
+fn openings_make_the_folders_first(world: &World) {
     let shop = world.project("shop");
     world.install_shell_program(
         "strict",
@@ -306,30 +332,22 @@ fn folders_exist_before_the_start() {
     let words = ["strict", "{socket_dir}", "{scratch}", "--", "claude"];
     world.enable_agent("limited", &words, "claude");
     world.configure("[agents]\ndefault = \"limited\"\n");
-    let fits = |worker: &Agent| {
-        let seen = world.read("~/seen");
-        let seen: Vec<&Path> = seen.lines().map(Path::new).collect();
-        assert_eq!(seen[2].parent(), Some(seen[0]));
-        assert_eq!(seen[3], seen[1]);
-        assert_eq!(seen[4], seen[0]);
-        for path in &seen {
-            let real = path.canonicalize().unwrap();
-            assert_eq!(real.as_os_str(), path.as_os_str());
-        }
-        let (socket_dir, scratch) = folders_of(worker);
-        assert_eq!(seen[..2], [socket_dir.as_path(), &scratch]);
-        assert!(socket_dir.is_dir() && scratch.is_dir());
-        scratch
-    };
     let worker = world.open("worker-shop", "worker", &shop.dir);
-    let first = fits(&worker);
+    let first = fits(world, &worker);
     let other = world.open("worker-other", "worker", &shop.dir);
-    assert_ne!(fits(&other), first);
+    assert_ne!(fits(world, &other), first);
+}
 
+// VERIFIES sandbox:folders-exist-before-the-start
+#[test]
+#[ignore = "The folders exist before the agent starts: needs `agents-army retire` and `agents-army resume`"]
+fn folders_exist_before_the_start() {
+    let world = World::new();
+    openings_make_the_folders_first(&world);
     // The scratch folder of a retired soldier is gone, and comes back.
     let _ = world.user(&["retire", "worker-shop", "--now"]).ok();
     let _ = world.user(&["resume", "worker-shop"]).ok();
-    let _ = fits(&world.agent("worker-shop"));
+    let _ = fits(&world, &world.agent("worker-shop"));
     folders_stay_the_same();
 }
 
@@ -362,6 +380,7 @@ fn folders_stay_the_same() {
 
 // VERIFIES sandbox:sandbox-is-checked-from-inside
 #[test]
+#[ignore = "A check from the inside names what is closed: needs `agents-army doctor sandbox`"]
 fn sandbox_is_checked_from_inside() {
     let world = World::new();
     let shop = world.project("shop");
@@ -467,6 +486,7 @@ fn folder_of_the_rules(agent: &Agent) -> PathBuf {
 
 // VERIFIES sandbox:sandbox-is-checked-from-inside
 #[test]
+#[ignore = "A check from the inside names what is closed: needs `agents-army doctor sandbox`"]
 fn closed_rules_fail_only_for_an_agent_that_reads_them() {
     let world = World::new();
     let robin = AgentProfile::new("robin").with_rules_from_its_hook();
@@ -570,6 +590,7 @@ fn a_hidden_agent_gets_its_message() {
 
 // VERIFIES sandbox:commands-work-the-same-inside
 #[test]
+#[ignore = "The commands are the same inside and outside: needs `agents-army resume`"]
 fn a_hidden_command_ends_with_its_agent() {
     let world = World::new();
     let (captain, worker, wait) = waits_unseen(&world);

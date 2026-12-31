@@ -118,6 +118,7 @@ fn is_a_time(value: &Value) -> bool {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs `agents-army close`, `agents-army script`, `agents-army message user`, and the dashboard"]
 fn one_place_for_everything() {
     let world = World::new();
     let shop = world.project("shop");
@@ -289,6 +290,7 @@ fn a_number_of_a_stuck_item_never_comes_back() {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs the dashboard"]
 fn a_named_item_is_open_at_the_start() {
     let world = World::new();
     let shop = world.project("shop");
@@ -333,6 +335,7 @@ fn shows_only(world: &World, words: &[&str], shown: &[&str], hidden: &[&str]) {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs `agents-army close`, the dashboard, and `agents-army script`"]
 fn a_named_item_opens_its_box_and_its_tab() {
     let world = World::new();
     let shop = world.project("shop");
@@ -367,6 +370,7 @@ fn a_named_item_opens_its_box_and_its_tab() {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs `agents-army handoff` and the dashboard"]
 fn an_id_of_no_item_opens_nothing() {
     let world = World::new();
     let shop = world.project("shop");
@@ -400,6 +404,7 @@ fn an_id_of_no_item_opens_nothing() {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs the dashboard"]
 fn a_named_draft_opens_its_box() {
     let world = World::new();
     let shop = world.project("shop");
@@ -419,6 +424,7 @@ fn a_named_draft_opens_its_box() {
 
 // VERIFIES inbox:one-place-for-everything
 #[test]
+#[ignore = "Everything that waits is in one place: needs the dashboard and `agents-army script`"]
 fn a_named_script_opens_its_box() {
     let world = World::new();
     world.install_command("build");
@@ -438,6 +444,7 @@ fn a_named_script_opens_its_box() {
 
 // VERIFIES inbox:tabs-split-the-kinds
 #[test]
+#[ignore = "A tab shows one kind of item: needs `agents-army script`, `agents-army message user`, and the dashboard"]
 fn tabs_split_the_kinds() {
     let world = World::new();
     let shop = world.project("shop");
@@ -579,6 +586,7 @@ fn fill_the_boxes(
 
 // VERIFIES inbox:boxes-follow-the-state
 #[test]
+#[ignore = "An item is in one of five boxes: needs `agents-army close`, `agents-army reply`, `agents-army script`, `agents-army message user`, `agents-army handoff`, the item for work after a reboot, and the dashboard"]
 fn boxes_follow_the_state() {
     let world = World::new();
     for command in ["build", "fail"] {
@@ -666,6 +674,7 @@ fn boxes_follow_the_state() {
 
 // VERIFIES inbox:item-opens-beside-the-list
 #[test]
+#[ignore = "The selected item shows in full: needs `agents-army reply` and the dashboard"]
 fn item_opens_beside_the_list() {
     let world = World::new();
     let shop = world.project("shop");
@@ -736,6 +745,7 @@ fn item_opens_beside_the_list() {
 
 // VERIFIES inbox:filter-narrows-the-list
 #[test]
+#[ignore = "A filter narrows the list: needs the dashboard"]
 fn filter_narrows_the_list() {
     let world = World::new();
     let shop = world.project("shop");
@@ -816,6 +826,7 @@ fn has_a_connection(socket: &Path) -> bool {
 
 // VERIFIES inbox:item-opens-in-the-editor
 #[test]
+#[ignore = "An item opens in the editor of the user: needs `agents-army reply` and the dashboard"]
 fn item_opens_in_the_editor() {
     let world = World::new();
     let shop = world.project("shop");
@@ -920,6 +931,7 @@ fn adds_a_text(world: &World, inbox: &Pty, after: &str, text: &str) {
 
 // VERIFIES inbox:item-opens-in-the-editor
 #[test]
+#[ignore = "An item opens in the editor of the user: needs the dashboard and `agents-army script`"]
 fn the_next_key_after_an_edit_counts_for_the_item() {
     let world = World::new();
     let shop = world.project("shop");
@@ -961,6 +973,7 @@ fn the_next_key_after_an_edit_counts_for_the_item() {
 
 // VERIFIES inbox:item-opens-in-the-editor
 #[test]
+#[ignore = "An item opens in the editor of the user: needs the dashboard"]
 fn an_edited_item_stays_open_under_a_filter() {
     let world = World::new();
     let shop = world.project("shop");
@@ -990,6 +1003,7 @@ fn an_edited_item_stays_open_under_a_filter() {
 
 // VERIFIES inbox:item-opens-in-the-editor
 #[test]
+#[ignore = "An item opens in the editor of the user: needs the dashboard"]
 fn the_next_draft_is_open_after_an_answer() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1033,6 +1047,7 @@ fn the_next_draft_is_open_after_an_answer() {
 
 // VERIFIES inbox:edit-can-be-the-answer
 #[test]
+#[ignore = "An edit of the file is an answer: needs the dashboard"]
 fn edit_can_be_the_answer() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1119,6 +1134,7 @@ fn edit_can_be_the_answer() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs the dashboard"]
 fn message_keeps_the_item_open() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1192,6 +1208,7 @@ fn message_keeps_the_item_open() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs the dashboard"]
 fn a_message_reaches_the_soldier_of_an_item() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1227,6 +1244,7 @@ fn a_message_reaches_the_soldier_of_an_item() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs the dashboard"]
 fn a_message_of_an_item_with_no_soldier_goes_nowhere() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1259,6 +1277,7 @@ fn goes_away(world: &World, agent: &Agent, name: &str) {
 // VERIFIES inbox:message-keeps-the-item-open
 // VERIFIES inbox:boxes-follow-the-state
 #[test]
+#[ignore = "A message keeps the item open: needs `agents-army prune` and the dashboard"]
 fn an_edit_stays_when_the_soldier_is_gone() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1329,6 +1348,7 @@ fn no_message_to_the_archive(inbox: &Pty, text: &str) -> String {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs `agents-army message user`, `agents-army prune`, `agents-army resume`, and the dashboard"]
 fn a_message_to_the_archive_waits_for_a_resume() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1373,6 +1393,7 @@ fn a_message_to_the_archive_waits_for_a_resume() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs `agents-army prune` and the dashboard"]
 fn a_message_reaches_no_other_soldier_with_the_name() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1400,6 +1421,7 @@ fn a_message_reaches_no_other_soldier_with_the_name() {
 
 // VERIFIES inbox:message-keeps-the-item-open
 #[test]
+#[ignore = "A message keeps the item open: needs `agents-army resume` and the dashboard"]
 fn a_message_waits_for_a_soldier_that_ended() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1545,6 +1567,7 @@ fn let_git_fail_on_order(world: &World) -> PathBuf {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army reply` and the dashboard"]
 fn a_git_that_fails_loses_no_change() {
     let world = World::new();
     let broken = let_git_fail_on_order(&world);
@@ -1608,6 +1631,7 @@ fn a_git_that_fails_loses_no_change() {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs the history of the items in git, the dashboard, and `agents-army reply`"]
 fn a_change_brings_the_waiting_commits() {
     let world = World::new();
     let broken = let_git_fail_on_order(&world);
@@ -1634,6 +1658,7 @@ fn a_change_brings_the_waiting_commits() {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army reply` and the dashboard"]
 fn a_killed_service_keeps_the_history() {
     let world = World::new();
     let broken = let_git_fail_on_order(&world);
@@ -1673,6 +1698,7 @@ fn a_killed_service_keeps_the_history() {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army reply` and the dashboard"]
 fn a_change_that_reaches_no_disk_fails() {
     let world = World::with_service_under_env("--ignore-signal=XFSZ");
     let shop = world.project("shop");
@@ -1722,6 +1748,7 @@ fn a_change_that_reaches_no_disk_fails() {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army restart` and the dashboard"]
 fn the_item_of_an_unsent_text_ends() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1750,6 +1777,7 @@ fn the_item_of_an_unsent_text_ends() {
 // VERIFIES inbox:history-is-kept
 // VERIFIES closing:unsent-text-stops-a-close
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army restart` and the dashboard"]
 fn an_unsent_text_shows_only_in_its_open_item() {
     let world = World::new();
     world.script_the_actions();
@@ -1787,6 +1815,7 @@ fn an_unsent_text_shows_only_in_its_open_item() {
 // VERIFIES inbox:history-is-kept
 // VERIFIES inbox:item-opens-in-the-editor
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army restart` and the dashboard"]
 fn the_editor_shows_no_unsent_text() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1807,6 +1836,7 @@ fn the_editor_shows_no_unsent_text() {
 
 // VERIFIES inbox:history-is-kept
 #[test]
+#[ignore = "Each change of an item is kept: needs `agents-army reply` and the dashboard"]
 fn history_is_kept() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1879,6 +1909,7 @@ fn history_is_kept() {
 
 // VERIFIES inbox:go-to-a-stuck-soldier
 #[test]
+#[ignore = "One key goes to a stuck soldier: needs `agents-army restart` and the dashboard"]
 fn go_to_a_stuck_soldier() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("claude").way(Way::EventOrCommand));
@@ -1927,6 +1958,7 @@ fn go_to_a_stuck_soldier() {
 
 // VERIFIES inbox:help-finds-and-runs
 #[test]
+#[ignore = "The help finds an action and runs it: needs `agents-army reply` and the dashboard"]
 fn help_finds_and_runs() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1981,6 +2013,7 @@ fn help_finds_and_runs() {
 
 // VERIFIES inbox:main-keys-stay-visible
 #[test]
+#[ignore = "The main keys stay visible: needs the dashboard and `agents-army script`"]
 fn main_keys_stay_visible() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2050,6 +2083,7 @@ fn names_its_keys(world: &World, id: &str, keys: &[&str], others: &[&str]) {
 
 // VERIFIES inbox:main-keys-stay-visible
 #[test]
+#[ignore = "The main keys stay visible: needs `agents-army script`, `agents-army message user`, and the dashboard"]
 fn each_kind_of_item_has_its_keys() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2093,6 +2127,7 @@ fn each_kind_of_item_has_its_keys() {
 
 // VERIFIES inbox:main-keys-stay-visible
 #[test]
+#[ignore = "The main keys stay visible: needs `agents-army handoff`, the item for work after a reboot, and the dashboard"]
 fn work_after_a_reboot_has_its_key() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -2104,6 +2139,7 @@ fn work_after_a_reboot_has_its_key() {
 
 // VERIFIES inbox:main-keys-stay-visible
 #[test]
+#[ignore = "The main keys stay visible: needs the dashboard"]
 fn a_narrow_line_leaves_out_whole_keys() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2136,6 +2172,7 @@ fn a_narrow_line_leaves_out_whole_keys() {
 
 // VERIFIES inbox:one-notification-for-all
 #[test]
+#[ignore = "One notification covers everything: needs the dashboard and the desktop notification"]
 fn one_notification_for_all() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -2234,6 +2271,7 @@ fn one_notification_for_all() {
 
 // VERIFIES inbox:one-notification-for-all
 #[test]
+#[ignore = "One notification covers everything: needs the desktop notification"]
 fn a_notification_names_each_item_until_the_user_closes_it() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -2269,6 +2307,7 @@ fn a_notification_names_each_item_until_the_user_closes_it() {
 
 // VERIFIES inbox:focus-stays-with-the-user
 #[test]
+#[ignore = "The focus stays where the user left it: needs `agents-army restart`, `agents-army script`, `agents-army message user`, and the dashboard"]
 fn focus_stays_with_the_user() {
     let world = World::new();
     world.configure("[places]\ndesktop = \"roost\"\ndefault = \"3\"\n");
@@ -2319,6 +2358,7 @@ fn focus_stays_with_the_user() {
 
 // VERIFIES inbox:text-is-shown-safely
 #[test]
+#[ignore = "Text of a soldier cannot disturb the screen: needs `agents-army script`, `agents-army message user`, and the dashboard"]
 fn text_is_shown_safely() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2358,6 +2398,7 @@ fn text_is_shown_safely() {
 
 // VERIFIES inbox:marks-work-without-color
 #[test]
+#[ignore = "Each mark is readable with no color: needs the dashboard and `agents-army script`"]
 fn marks_work_without_color() {
     let world = World::new();
     for command in ["fail", "build"] {

@@ -53,11 +53,12 @@ status-level = "fail"
 final-status-level = "fail"
 failure-output = "immediate-final"
 
-# The tests of the real binary, at the push stage. The acceptance tests and the
-# host tests are test binaries too, and each has its own recipe. The tests of
-# `real_places` need no desktop.
+# The tests of the real binary, at the push stage. The acceptance tests are a part
+# of them. An acceptance test of unbuilt work carries the mark `#[ignore]`, and
+# nextest passes over it. `just acceptance` runs it too. The host tests have a recipe
+# of their own, but the tests of `real_places` need no desktop.
 [profile.pre-push]
-default-filter = "kind(test) - binary(acceptance) - (binary(host) - test(/^real_places::tests::/))"
+default-filter = "kind(test) - (binary(host) - test(/^real_places::tests::/))"
 fail-fast = false
 status-level = "fail"
 final-status-level = "fail"

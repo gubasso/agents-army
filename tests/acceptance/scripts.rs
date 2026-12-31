@@ -129,6 +129,7 @@ fn dashboard(world: &World, item: &str) -> Pty {
 
 // VERIFIES scripts:runs-exactly-as-checked
 #[test]
+#[ignore = "A script runs exactly as it was checked: needs `agents-army script`, `agents-army run`, and `agents-army docs`"]
 fn runs_exactly_as_checked() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -238,6 +239,7 @@ fn a_changed_copy_is_held(world: &World, worker: &Agent) {
 
 // VERIFIES scripts:script-environment-is-stated
 #[test]
+#[ignore = "A script runs in the environment of the user: needs `agents-army script` and `agents-army run`"]
 fn script_environment_is_stated() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -312,6 +314,7 @@ fn no_ignored_signal_reaches_a_script() {
 
 // VERIFIES scripts:only-the-user-starts-a-script
 #[test]
+#[ignore = "Only the user starts a script: needs `agents-army script` and `agents-army run`"]
 fn only_the_user_starts_a_script() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -369,6 +372,7 @@ fn a_script_with_sudo_can_ask(world: &World, worker: &Agent) {
 
 // VERIFIES scripts:script-is-shown-before-the-start
 #[test]
+#[ignore = "The user sees a script before its start: needs `agents-army script` and `agents-army run`"]
 fn script_is_shown_before_the_start() {
     let world = World::without_service();
     let _packages = world.install_python_scripts();
@@ -508,6 +512,7 @@ fn list_of_one(world: &World, slug: &str) -> String {
 
 // VERIFIES scripts:changed-tools-show-first
 #[test]
+#[ignore = "Changes of the project tools show before the start: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn changed_tools_show_first() {
     let world = World::new();
     world.install_command_that_ends("deploy", 0);
@@ -810,6 +815,7 @@ fn a_folder_with_no_possible_check_says_so(world: &World, shop: &Project, worker
 
 // VERIFIES scripts:each-script-runs-once
 #[test]
+#[ignore = "Each script runs once: needs `agents-army resume`, `agents-army script`, and `agents-army run`"]
 fn each_script_runs_once() {
     let mut world = World::new();
     world.install_command("copy");
@@ -858,6 +864,7 @@ fn each_script_runs_once() {
 
 // VERIFIES scripts:each-script-runs-once
 #[test]
+#[ignore = "Each script runs once: needs `agents-army script` and `agents-army run`"]
 fn what_a_failed_service_left_behind_ends_first() {
     let world = World::without_service();
     let run_it = || {
@@ -916,6 +923,7 @@ fn running_with(word: &str) -> usize {
 
 // VERIFIES scripts:stop-ends-only-one-script
 #[test]
+#[ignore = "A stop ends only the script that it names: needs `agents-army script`, `agents-army run`, and the dashboard"]
 fn stop_ends_only_one_script() {
     let world = World::new();
     world.install_command("serve");
@@ -1005,6 +1013,7 @@ fn the_limit_ends_a_stubborn_script(world: &World, worker: &Agent) {
 
 // VERIFIES scripts:time-limit-ends-a-script
 #[test]
+#[ignore = "A time limit ends a script: needs `agents-army script` and `agents-army run`"]
 fn time_limit_ends_a_script() {
     let world = World::new();
     world.install_command("wait");
@@ -1076,6 +1085,7 @@ fn time_limit_ends_a_script() {
 
 // VERIFIES scripts:result-reaches-its-soldier-once
 #[test]
+#[ignore = "A result reaches its soldier once: needs `agents-army restart`, `agents-army resume`, `agents-army script`, and `agents-army run`"]
 fn result_reaches_its_soldier_once() {
     let world = World::new();
     world.install_command("push");
@@ -1221,6 +1231,7 @@ fn one_of_each_state(world: &World, worker: &Agent, number: u32) {
 
 // VERIFIES scripts:withdrawn-script-is-skipped
 #[test]
+#[ignore = "A soldier replaces or withdraws only what did not start: needs `agents-army script` and `agents-army run`"]
 fn withdrawn_script_is_skipped() {
     let world = World::new();
     world.install_command("wait");
@@ -1299,6 +1310,7 @@ fn withdrawn_script_is_skipped() {
 
 // VERIFIES scripts:withdrawn-script-is-skipped
 #[test]
+#[ignore = "A soldier replaces or withdraws only what did not start: needs `agents-army script` and `agents-army run`"]
 fn a_script_of_another_soldier_stays() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);
@@ -1341,6 +1353,7 @@ fn a_new_version_keeps_the_scripts_that_need_it(world: &World, worker: &Agent) {
 
 // VERIFIES scripts:done-keeps-a-needed-script
 #[test]
+#[ignore = "A clean-up keeps what another script needs: needs `agents-army script` and `agents-army run`"]
 fn done_keeps_a_needed_script() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);

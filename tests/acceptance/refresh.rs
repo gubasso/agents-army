@@ -102,6 +102,7 @@ fn stuck_items(world: &World, soldier: &str) -> Vec<Value> {
 
 // VERIFIES refresh:soldier-or-user-decides
 #[test]
+#[ignore = "The soldier or the user decides on a refresh: needs `agents-army handoff` and `agents-army refresh`"]
 fn soldier_or_user_decides() {
     let world = World::new();
     let shop = world.project("shop");
@@ -142,6 +143,7 @@ fn soldier_or_user_decides() {
 
 // VERIFIES refresh:soldier-or-user-decides
 #[test]
+#[ignore = "The soldier or the user decides on a refresh: needs `agents-army handoff` and `agents-army refresh`"]
 fn an_accepted_refresh_takes_no_second_request() {
     let world = World::new();
     let shop = world.project("shop");
@@ -177,6 +179,7 @@ fn an_accepted_refresh_takes_no_second_request() {
 
 // VERIFIES refresh:soldier-or-user-decides
 #[test]
+#[ignore = "The soldier or the user decides on a refresh: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_second_request_keeps_the_count_of_the_failures() {
     let world = World::new();
     let shop = world.project("shop");
@@ -200,6 +203,7 @@ fn a_second_request_keeps_the_count_of_the_failures() {
 
 // VERIFIES refresh:work-is-never-cut
 #[test]
+#[ignore = "A refresh never stops work in the middle: needs `agents-army handoff` and `agents-army refresh`"]
 fn work_is_never_cut() {
     let world = World::new();
     let shop = world.project("shop");
@@ -238,6 +242,7 @@ fn work_is_never_cut() {
 
 // VERIFIES refresh:work-is-never-cut
 #[test]
+#[ignore = "A refresh never stops work in the middle: needs `agents-army refresh`"]
 fn request_shows_the_next_scope() {
     let world = World::new();
     let shop = world.project("shop");
@@ -271,6 +276,7 @@ fn request_shows_the_next_scope() {
 
 // VERIFIES refresh:size-gives-one-notice
 #[test]
+#[ignore = "A large context gives one notice: needs the value of `context_tokens` in `agents-army list` and the notice by `refresh.notice_at`"]
 fn size_gives_one_notice() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without("conversation"));
@@ -346,6 +352,7 @@ fn size_gives_one_notice() {
 
 // VERIFIES refresh:refresh-needs-a-passed-handoff
 #[test]
+#[ignore = "A refresh starts only from a passed handoff: needs `agents-army handoff` and `agents-army refresh`"]
 fn refresh_needs_a_passed_handoff() {
     let world = World::new();
     let shop = world.project("shop");
@@ -425,6 +432,7 @@ fn refuses_the_refresh(world: &World, soldier: &str, agent: &Agent) {
 
 // VERIFIES refresh:refresh-needs-the-end-of-a-turn
 #[test]
+#[ignore = "A refresh needs a known end of the turn: needs `agents-army restart`, `agents-army handoff`, and `agents-army refresh`"]
 fn an_event_of_an_earlier_process_ends_no_turn() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin"));
@@ -442,6 +450,7 @@ fn an_event_of_an_earlier_process_ends_no_turn() {
 
 // VERIFIES refresh:refresh-needs-the-end-of-a-turn
 #[test]
+#[ignore = "A refresh needs a known end of the turn: needs `agents-army handoff` and `agents-army refresh`"]
 fn refresh_needs_the_end_of_a_turn() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
@@ -468,6 +477,7 @@ fn refresh_needs_the_end_of_a_turn() {
 
 // VERIFIES refresh:next-generation-takes-over
 #[test]
+#[ignore = "The next generation takes over the same seat: needs `agents-army handoff`, `agents-army refresh`, and `agents-army script`"]
 fn next_generation_takes_over() {
     let world = World::new();
     let shop = world.project("shop");
@@ -544,6 +554,7 @@ fn next_generation_takes_over() {
 
 // VERIFIES refresh:messages-wait-for-the-next-generation
 #[test]
+#[ignore = "A message during a refresh is not lost: needs `agents-army handoff` and `agents-army refresh`"]
 fn messages_wait_for_the_next_generation() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").way(Way::Event));
@@ -614,6 +625,7 @@ fn asks_for_the_story(agent: &Agent, after: &str) {
 
 // VERIFIES refresh:superior-sees-the-generation
 #[test]
+#[ignore = "The superior sees a refresh without a turn: needs `agents-army handoff` and `agents-army refresh`"]
 fn superior_sees_the_generation() {
     let world = World::new();
     let shop = world.project("shop");
@@ -651,6 +663,7 @@ fn superior_sees_the_generation() {
 
 // VERIFIES refresh:stopped-refresh-waits
 #[test]
+#[ignore = "A refresh that cannot finish waits: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_sent_text_makes_the_story_old() {
     const WISH: &str = "use the blue design";
     let world = World::new();
@@ -692,6 +705,7 @@ fn a_sent_text_makes_the_story_old() {
 
 // VERIFIES refresh:stopped-refresh-waits
 #[test]
+#[ignore = "A refresh that cannot finish waits: needs `agents-army restart`, `agents-army resume`, `agents-army handoff`, and `agents-army refresh`"]
 fn stopped_refresh_waits() {
     let world = World::new();
     let shop = world.project("shop");
@@ -750,6 +764,7 @@ fn stopped_refresh_waits() {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs the field `sandbox.args`, `agents-army restart`, `agents-army handoff`, and `agents-army refresh`"]
 fn a_refresh_waits_for_a_correct_entry() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
@@ -802,6 +817,7 @@ fn a_refresh_waits_for_a_correct_entry() {
 
 // VERIFIES refresh:compaction-gives-the-story-back
 #[test]
+#[ignore = "A compaction by the agent gives the story back: needs `agents-army task start`, `agents-army task show`, `agents-army handoff`, and `agents-army refresh`"]
 fn compaction_gives_the_story_back() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").without("compacted"));
@@ -882,6 +898,7 @@ fn text_after_the_compaction(agent: &Agent, part: &str) -> String {
 
 // VERIFIES refresh:compaction-gives-the-story-back
 #[test]
+#[ignore = "A compaction by the agent gives the story back: needs `agents-army handoff` and `agents-army refresh`"]
 fn words_after_the_handoff_come_back_too() {
     let world = World::new();
     let shop = world.project("shop");
@@ -898,6 +915,7 @@ fn words_after_the_handoff_come_back_too() {
 
 // VERIFIES refresh:compaction-gives-the-story-back
 #[test]
+#[ignore = "A compaction by the agent gives the story back: needs `agents-army handoff` and `agents-army refresh`"]
 fn rules_from_a_hook_are_read_again() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
@@ -918,6 +936,7 @@ fn rules_from_a_hook_are_read_again() {
 
 // VERIFIES refresh:compaction-gives-the-story-back
 #[test]
+#[ignore = "A compaction by the agent gives the story back: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_missing_part_comes_before_the_request() {
     const LONGEST: u32 = 40_000;
     let world = World::new();
@@ -967,6 +986,7 @@ fn a_missing_part_comes_before_the_request() {
 
 // VERIFIES refresh:earlier-generations-stay
 #[test]
+#[ignore = "The earlier handoffs stay: needs `agents-army handoff` and `agents-army refresh`"]
 fn earlier_generations_stay() {
     let world = World::new();
     let shop = world.project("shop");

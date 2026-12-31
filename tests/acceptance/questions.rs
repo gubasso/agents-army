@@ -1,6 +1,6 @@
 //! The rules of `docs/specs/SPEC-questions.md`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -46,8 +46,13 @@ fn ask_openly(agent: &Agent, question: &str) -> String {
 
 // VERIFIES questions:answer-goes-to-the-asker
 #[test]
-fn answer_goes_to_the_asker() {
+fn a_typed_answer_goes_to_the_asker() {
     let world = World::new();
+    let _ = typed_answers_go_to_the_asker(&world);
+}
+
+#[track_caller]
+fn typed_answers_go_to_the_asker(world: &World) -> Agent {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
@@ -75,7 +80,15 @@ fn answer_goes_to_the_asker() {
     let _ = world.user(&["answer", &openly, &text]).ok();
     let message = times::without_the_time(&worker.wait_for_message("at the pond"));
     assert_eq!(message.trim_end(), form(&openly, "Which bird?", &text));
+    worker
+}
 
+// VERIFIES questions:answer-goes-to-the-asker
+#[test]
+#[ignore = "An answer goes only to the soldier that asked: needs the dashboard"]
+fn answer_goes_to_the_asker() {
+    let world = World::new();
+    let worker = typed_answers_go_to_the_asker(&world);
     // An edit is an answer too.
     let edited = worker.ask("Which door?");
     let inbox = dashboard::open_item(&world, &edited, "Which door?");
@@ -97,8 +110,13 @@ fn answer_goes_to_the_asker() {
 
 // VERIFIES questions:only-the-user-answers
 #[test]
-fn only_the_user_answers() {
+fn no_soldier_answers_a_question() {
     let world = World::new();
+    let _ = soldiers_answer_no_question(&world);
+}
+
+#[track_caller]
+fn soldiers_answer_no_question(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
@@ -106,7 +124,7 @@ fn only_the_user_answers() {
 
     let _ = captain.run(&["answer", &question, "a swan"]).refused();
     let _ = worker.run(&["answer", &question, "a swan"]).refused();
-    assert_eq!(box_of(&world, &question), "inbox");
+    assert_eq!(box_of(world, &question), "inbox");
 
     let _ = world.user(&["answer", &question, "a heron"]).ok();
     let second = world
@@ -120,12 +138,36 @@ fn only_the_user_answers() {
         let refused = count(&captain, "a swan") + count(&captain, "a robin");
         (refused > 0 || count(&captain, "a heron") != 1).then_some(())
     });
+    captain
 }
 
 // VERIFIES questions:only-the-user-answers
 #[test]
-fn an_answer_comes_from_stdin() {
+#[ignore = "Only the user answers: needs the refusal of an answer with no sign of the user"]
+fn only_the_user_answers() {
     let world = World::new();
+    let captain = soldiers_answer_no_question(&world);
+    // A call with no sign of the user is no answer of the user.
+    let open = ask_openly(&captain, "Which tree?");
+    let hidden = world
+        .command(&["answer", &open, "an oak"])
+        .with_no_terminal();
+    let _ = hidden.run().refused().error_says("agents-army inbox");
+    assert_eq!(box_of(&world, &open), "inbox");
+    let _ = world.user(&["answer", &open, "a lime"]).ok();
+    let _ = captain.wait_for_message("a lime");
+    assert_eq!(count(&captain, "an oak"), 0);
+}
+
+// VERIFIES questions:only-the-user-answers
+#[test]
+fn the_user_answers_from_stdin() {
+    let world = World::new();
+    let _ = answers_come_from_stdin(&world);
+}
+
+#[track_caller]
+fn answers_come_from_stdin(world: &World) -> (Agent, String) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let answer = |id: &str, text: &str| world.command(&["answer", id, "-"]).stdin(text).run();
@@ -136,11 +178,19 @@ fn an_answer_comes_from_stdin() {
     let _ = captain.wait_for_message("the second way");
     let open = ask_openly(&captain, "Which bird?");
     let _ = answer(&open, "").refused();
-    assert_eq!(box_of(&world, &open), "inbox");
+    assert_eq!(box_of(world, &open), "inbox");
     let _ = answer(&open, "a heron\nand a swan\n").ok();
     let message = captain.wait_for_message("a heron");
     assert!(message.contains("and a swan"), "{message}");
+    (captain, way)
+}
 
+// VERIFIES questions:only-the-user-answers
+#[test]
+#[ignore = "Only the user answers: needs `agents-army close` and the dashboard"]
+fn an_answer_comes_from_stdin() {
+    let world = World::new();
+    let (captain, way) = answers_come_from_stdin(&world);
     // The result of a question comes in the same way.
     let words = ["close", &way, "--result", "-"];
     let _ = captain.run_with_stdin(&words, "The bridge stands.\n").ok();
@@ -171,16 +221,21 @@ fn only_a_ranked_soldier_asks(world: &World, dir: &Path) {
     agent.kill();
 }
 
+const DOORS: [&str; 2] = ["--context", "The shop has two doors."];
+const LEFT: [&str; 2] = ["--option", "the left one"];
+const RIGHT: [&str; 2] = ["--option", "the right one"];
+
 // VERIFIES questions:question-carries-its-context
 #[test]
-fn question_carries_its_context() {
+fn a_question_with_a_missing_part_is_refused() {
     let world = World::new();
+    let _ = each_missing_part_is_named(&world);
+}
+
+#[track_caller]
+fn each_missing_part_is_named(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let context = ["--context", "The shop has two doors."];
-    let left = ["--option", "the left one"];
-    let right = ["--option", "the right one"];
-
     let refused = |words: &[&[&str]], missing: &str| {
         let output = captain.run(&[&["ask"], &words.concat()[..]].concat());
         let output = output.failed();
@@ -189,26 +244,31 @@ fn question_carries_its_context() {
         assert!(world.pending().is_empty(), "after {output}");
     };
     refused(&[&["Which one?"]], "context");
-    refused(&[&["Which one?"], &left, &right], "context");
-    refused(&[&["Which one?"], &context], "option");
-    refused(&[&["Which one?"], &context, &left], "option");
+    refused(&[&["Which one?"], &LEFT, &RIGHT], "context");
+    refused(&[&["Which one?"], &DOORS], "option");
+    refused(&[&["Which one?"], &DOORS, &LEFT], "option");
     let third = ["--recommend", "3"];
-    refused(&[&["Which one?"], &context, &left, &right, &third], "3");
-    refused(&[&context, &left, &right], "question");
+    refused(&[&["Which one?"], &DOORS, &LEFT, &RIGHT, &third], "3");
+    refused(&[&DOORS, &LEFT, &RIGHT], "question");
     // The question and each option have one line.
-    refused(
-        &[&["Which one?\nThis one?"], &context, &left, &right],
-        "line",
-    );
+    refused(&[&["Which one?\nThis one?"], &DOORS, &LEFT, &RIGHT], "line");
     let two_lines = ["--option", "the left one\nor the right one"];
-    refused(&[&["Which one?"], &context, &left, &two_lines], "line");
-    only_a_ranked_soldier_asks(&world, &shop.dir);
+    refused(&[&["Which one?"], &DOORS, &LEFT, &two_lines], "line");
+    only_a_ranked_soldier_asks(world, &shop.dir);
+    captain
+}
 
+// VERIFIES questions:question-carries-its-context
+#[test]
+#[ignore = "A question carries its context: needs the dashboard"]
+fn question_carries_its_context() {
+    let world = World::new();
+    let captain = each_missing_part_is_named(&world);
     let words = [
         &["ask", "Which one?"][..],
-        &context,
-        &left,
-        &right,
+        &DOORS,
+        &LEFT,
+        &RIGHT,
         &["--recommend", "2"],
     ];
     let with_options = id_of(&captain.run(&words.concat()).ok());
@@ -232,6 +292,7 @@ fn question_carries_its_context() {
 
 // VERIFIES questions:soldier-corrects-its-question
 #[test]
+#[ignore = "A soldier corrects its open question: needs `agents-army reply` and the dashboard"]
 fn soldier_corrects_its_question() {
     let world = World::new();
     let shop = world.project("shop");
@@ -316,6 +377,7 @@ fn task(owner: &Agent, id: &str) -> Value {
 
 // VERIFIES questions:waiting-task-is-blocked
 #[test]
+#[ignore = "A question can block a task: needs `agents-army task start` and `agents-army task show`"]
 fn waiting_task_is_blocked() {
     let world = World::new();
     let shop = world.project("shop");
@@ -391,13 +453,14 @@ fn waiting_task_is_blocked() {
 #[track_caller]
 fn only_a_reason_stands_beside_the_action(world: &World, general: &Agent) {
     let action = ["ask", "--authorize", "retire captain-shop"];
+    let before = world.pending();
     for wrong in [
         &["--option", "the left one"][..],
         &["--recommend", "1"],
         &["--open"],
     ] {
         let _ = general.run(&[&action[..], wrong].concat()).ends_with(2);
-        assert!(world.pending().is_empty(), "after {wrong:?}");
+        assert_eq!(world.pending(), before, "after {wrong:?}");
     }
     let reason = ["Can the captain go?", "--context", "The shop is closed."];
     let order = id_of(&general.run(&[&action[..], &reason].concat()).ok());
@@ -439,30 +502,38 @@ fn an_adoption_names_its_agent(world: &World, general: &Agent, unknown: &str, di
     world.disable_agent("claude-safe");
 }
 
+/// The general asks for an action, and the title of the item holds the words.
+#[track_caller]
+fn authorize(world: &World, general: &Agent, action: &str, words: &[&str]) -> String {
+    let order = id_of(&general.run(&["ask", "--authorize", action]).ok());
+    let title = item(world, &order).unwrap()["title"].clone();
+    for word in words {
+        assert!(title.as_str().unwrap().contains(word), "{title}");
+    }
+    order
+}
+
 // VERIFIES questions:authorization-names-one-action
 #[test]
-fn authorization_names_one_action() {
+fn the_item_names_the_action() {
     let world = World::new();
+    let _ = items_name_their_action(&world);
+}
+
+#[track_caller]
+fn items_name_their_action(world: &World) -> (PathBuf, Agent, Agent, String, String) {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let _ = world.open("colonel-move", "colonel", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let blog = world.project("blog");
     let _ = world.open_under(&general, "captain-blog", "captain", &blog.dir);
-    let authorize = |action: &str, words: &[&str]| {
-        let order = id_of(&general.run(&["ask", "--authorize", action]).ok());
-        let title = item(&world, &order).unwrap()["title"].clone();
-        for word in words {
-            assert!(title.as_str().unwrap().contains(word), "{title}");
-        }
-        order
-    };
     let _ = general
         .run(&["ask", "--authorize", "praise captain-shop"])
         .ends_with(2);
-    only_a_reason_stands_beside_the_action(&world, &general);
-
     let retire = authorize(
+        world,
+        &general,
         "retire captain-shop",
         &["retire", "captain-shop", "general"],
     );
@@ -472,18 +543,19 @@ fn authorization_names_one_action() {
         for choice in ["1", "yes", "2", "no"] {
             assert!(text.contains(choice), "no `{choice}` in {output}");
         }
-        assert_eq!(box_of(&world, &retire), "inbox");
+        assert_eq!(box_of(world, &retire), "inbox");
     }
     let _ = world.user(&["answer", &retire, "2"]).ok();
-    let words = ["retire", "captain-shop", "--order", &retire];
-    let _ = general.run(&words).refused();
-    assert!(captain.runs());
     let _ = authorize(
+        world,
+        &general,
         "move captain-shop colonel-move",
         &["move", "captain-shop", "colonel-move"],
     );
 
     let _ = authorize(
+        world,
+        &general,
         "promote captain-shop lieutenant captain-blog",
         &["promote", "captain-shop", "lieutenant", "captain-blog"],
     );
@@ -493,13 +565,30 @@ fn authorization_names_one_action() {
     by_hand.end_turn();
     let unknown = world.unknown_soldier(&shop.dir);
     let _ = authorize(
+        world,
+        &general,
         &format!("adopt {unknown} worker captain-blog"),
         &["adopt", &unknown, "worker", "captain-blog"],
     );
-    an_adoption_names_its_agent(&world, &general, &unknown, &shop.dir);
+    (shop.dir, general, captain, unknown, retire)
+}
+
+// VERIFIES questions:authorization-names-one-action
+#[test]
+#[ignore = "An authorization is for one action: needs `agents-army restart`, `agents-army retire`, `agents-army close`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army move`, and the dashboard"]
+fn authorization_names_one_action() {
+    let world = World::new();
+    let (shop, general, captain, unknown, retire) = items_name_their_action(&world);
+    only_a_reason_stands_beside_the_action(&world, &general);
+    let words = ["retire", "captain-shop", "--order", &retire];
+    let _ = general.run(&words).refused();
+    assert!(captain.runs());
+    an_adoption_names_its_agent(&world, &general, &unknown, &shop);
 
     // An action that failed does not use the authorization up.
     let order = authorize(
+        &world,
+        &general,
         "restart captain-shop",
         &["restart", "captain-shop", "general"],
     );
@@ -519,6 +608,7 @@ fn authorization_names_one_action() {
 
 // VERIFIES questions:asker-closes-its-question
 #[test]
+#[ignore = "The soldier closes its question after its work: needs `agents-army close` and the dashboard"]
 fn asker_closes_its_question() {
     let world = World::new();
     let shop = world.project("shop");
@@ -560,6 +650,7 @@ fn asker_closes_its_question() {
 
 // VERIFIES questions:asker-closes-its-question
 #[test]
+#[ignore = "The soldier closes its question after its work: needs `agents-army close` and the dashboard"]
 fn a_superior_or_the_user_closes_an_answered_question() {
     let world = World::new();
     let shop = world.project("shop");
@@ -598,10 +689,53 @@ fn a_superior_or_the_user_closes_an_answered_question() {
     }
 }
 
+/// The whole question reaches the aide.
+#[track_caller]
+fn whole_item(aide: &Agent, title: &str) {
+    let text = aide.wait_for_message(title);
+    for part in ["Both ways work.", "the first way", "the second way"] {
+        assert!(text.contains(part), "no `{part}` in {text}");
+    }
+}
+
+#[track_caller]
+fn the_answers_go_to_the_asker(
+    world: &World,
+    worker: &Agent,
+    aides: [&Agent; 2],
+    [first, second, third]: [&str; 3],
+) {
+    let of_the_aides = aides.map(|aide| aide.messages().len());
+    let _ = world.user(&["answer", first, "1"]).ok();
+    let _ = worker.wait_for_message("the first way");
+    let _ = world.user(&["answer", second, "2"]).ok();
+    let _ = worker.wait_for_message("the second way");
+    let answers = count(worker, "the first way");
+    let _ = world.user(&["answer", third, "1"]).ok();
+    wait_for("answer to the last question", || {
+        (count(worker, "the first way") > answers).then_some(())
+    });
+    never_within(A_MOMENT, "an answer for an aide", || {
+        let now = aides.map(|aide| aide.messages().len());
+        (now != of_the_aides).then_some(())
+    });
+}
+
 // VERIFIES questions:helper-takes-a-question
 #[test]
-fn helper_takes_a_question() {
+fn an_aide_takes_a_question() {
     let world = World::new();
+    let (worker, aide, of_the_general, [first, second, third]) = aides_take_the_questions(&world);
+    the_answers_go_to_the_asker(
+        &world,
+        &worker,
+        [&aide, &of_the_general],
+        [&first, &second, &third],
+    );
+}
+
+#[track_caller]
+fn aides_take_the_questions(world: &World) -> (Agent, Agent, Agent, [String; 3]) {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
@@ -609,13 +743,6 @@ fn helper_takes_a_question() {
     let _ = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
     let aide = world.open_under(&captain, "aide-captain-shop-login", "aide", &shop.dir);
     let of_the_general = world.open_under(&general, "aide-news", "aide", &shop.dir);
-    let whole_item = |aide: &Agent, title: &str| {
-        let text = aide.wait_for_message(title);
-        for part in ["Both ways work.", "the first way", "the second way"] {
-            assert!(text.contains(part), "no `{part}` in {text}");
-        }
-    };
-
     let first = worker.ask("Which way to the shop?");
     let words = ["assign", &first, "aide-captain-shop-login"];
     // The user and each soldier give it, and only to an aide.
@@ -659,24 +786,25 @@ fn helper_takes_a_question() {
         text.contains("not run") || text.contains("ended"),
         "{output}"
     );
+    (worker, aide, of_the_general, [first, second, third])
+}
+
+// VERIFIES questions:helper-takes-a-question
+#[test]
+#[ignore = "An aide can take over a question: needs `agents-army resume`"]
+fn helper_takes_a_question() {
+    let world = World::new();
+    let (worker, aide, of_the_general, [first, second, third]) = aides_take_the_questions(&world);
     let _ = world.user(&["resume", "aide-captain-shop-cart"]).ok();
     let other = world.agent("aide-captain-shop-cart");
     whole_item(&other, "Which way to the sea?");
 
-    let of_the_aides = [&aide, &of_the_general].map(|aide| aide.messages().len());
-    let _ = world.user(&["answer", &first, "1"]).ok();
-    let _ = worker.wait_for_message("the first way");
-    let _ = world.user(&["answer", &second, "2"]).ok();
-    let _ = worker.wait_for_message("the second way");
-    let answers = count(&worker, "the first way");
-    let _ = world.user(&["answer", &third, "1"]).ok();
-    wait_for("answer to the last question", || {
-        (count(&worker, "the first way") > answers).then_some(())
-    });
-    never_within(A_MOMENT, "an answer for an aide", || {
-        let now = [&aide, &of_the_general].map(|aide| aide.messages().len());
-        (now != of_the_aides).then_some(())
-    });
+    the_answers_go_to_the_asker(
+        &world,
+        &worker,
+        [&aide, &of_the_general],
+        [&first, &second, &third],
+    );
 }
 
 // VERIFIES questions:menus-only-where-the-user-works

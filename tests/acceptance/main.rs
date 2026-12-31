@@ -1,4 +1,5 @@
-//! The acceptance tests, with one module for each spec area. `just acceptance` runs them.
+//! The acceptance tests, with one module for each spec area. The push stage runs the
+//! tests with no mark, and `just acceptance` runs all of them.
 
 // The functions beside the tests belong to them, but clippy knows only `#[test]`.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

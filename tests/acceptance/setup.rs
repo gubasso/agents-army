@@ -120,6 +120,7 @@ fn files_of_a_setup() -> [(String, String); 3] {
 
 // VERIFIES setup:setup-shows-before-it-writes
 #[test]
+#[ignore = "Nothing is written before it was shown: needs `agents-army setup` and `agents-army doctor` with no category"]
 fn setup_shows_before_it_writes() {
     let world = World::before_setup();
     let before = world.snapshot("~");
@@ -204,6 +205,7 @@ fn setup_shows_before_it_writes() {
 
 // VERIFIES setup:existing-file-stays
 #[test]
+#[ignore = "An existing file stays: needs `agents-army setup`"]
 fn existing_file_stays() {
     let files = files_of_a_setup();
     for (number, (path, text)) in files.iter().enumerate() {
@@ -273,6 +275,7 @@ fn has_the_key(starter: &str, option: &Value) {
 
 // VERIFIES setup:setup-can-only-print
 #[test]
+#[ignore = "The setup can only print: needs `agents-army setup`"]
 fn setup_can_only_print() {
     let world = World::before_setup();
     let before = world.snapshot("~");
@@ -313,6 +316,7 @@ fn setup_can_only_print() {
 
 // VERIFIES setup:setup-ends-with-a-running-service
 #[test]
+#[ignore = "The setup ends with a check: needs the desktop notification, `agents-army setup`, and `agents-army doctor` with no category"]
 fn setup_ends_with_a_running_service() {
     let (world, _notifications) = new_host();
     let terminal = ask(&world, &[]);
@@ -342,6 +346,7 @@ fn setup_ends_with_a_running_service() {
 
 // VERIFIES setup:second-setup-changes-nothing
 #[test]
+#[ignore = "A second setup changes nothing: needs the desktop notification and `agents-army setup`"]
 fn second_setup_changes_nothing() {
     let (world, _notifications) = new_host();
     let _ = world.user(&["setup", "--yes"]).ok();
@@ -367,6 +372,7 @@ fn second_setup_changes_nothing() {
 
 // VERIFIES setup:removal-keeps-the-work
 #[test]
+#[ignore = "A removal keeps the files of the user: needs `agents-army retire`, `agents-army resume`, `agents-army script`, `agents-army run`, and `agents-army setup`"]
 fn removal_keeps_the_work() {
     let world = World::before_setup();
     world.install_command("tell");

@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use crate::{program, refresh, service};
 
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, Output, Project, Wait, Way, World, never_within, wait_for,
+    wait_up_to,
 };
 
 const PROFILE: &str = "~/.config/agents-army/agents/robin.toml";
@@ -55,22 +56,27 @@ fn listed(world: &World, name: &str) -> Option<Value> {
 
 // VERIFIES agents:profile-adds-an-agent
 #[test]
-fn profile_adds_an_agent() {
+fn an_opening_uses_a_new_profile() {
     let world = World::new();
+    let _ = openings_use_the_profile(&world);
+}
+
+#[track_caller]
+fn openings_use_the_profile(world: &World) -> AgentProfile {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     // Only `claude` has an entry. Each other shipped profile waits for one.
-    let entry = listed(&world, "claude").unwrap();
+    let entry = listed(world, "claude").unwrap();
     assert_eq!(entry["command"], json!(["claude"]), "{entry}");
-    assert_eq!(in_list(&world, "profiles", "claude"), None);
+    assert_eq!(in_list(world, "profiles", "claude"), None);
     for shipped in ["claude-session", "codex", "codex-session", "pi"] {
-        assert_eq!(listed(&world, shipped), None);
-        let profile = in_list(&world, "profiles", shipped);
+        assert_eq!(listed(world, shipped), None);
+        let profile = in_list(world, "profiles", shipped);
         let profile = profile.unwrap_or_else(|| panic!("no `{shipped}`"));
         assert_eq!(profile["file"], Value::Null, "{profile}");
     }
     for list in ["agents", "profiles"] {
-        assert_eq!(in_list(&world, list, "robin"), None);
+        assert_eq!(in_list(world, list, "robin"), None);
     }
     let dir = shop.dir.display().to_string();
     let words = open_words(&dir, "worker-late", &["--agent", "codex"]);
@@ -83,17 +89,17 @@ fn profile_adds_an_agent() {
     let robin = AgentProfile::new("robin");
     world.write(PROFILE, &robin.toml());
     let file = world.path(PROFILE).display().to_string();
-    let profile = in_list(&world, "profiles", "robin").unwrap();
+    let profile = in_list(world, "profiles", "robin").unwrap();
     assert_eq!(profile["file"], file, "{profile}");
-    assert_eq!(listed(&world, "robin"), None);
+    assert_eq!(listed(world, "robin"), None);
     world.install_agent(&robin);
-    assert_eq!(in_list(&world, "profiles", "robin"), None);
-    let entry = listed(&world, "robin").unwrap();
+    assert_eq!(in_list(world, "profiles", "robin"), None);
+    let entry = listed(world, "robin").unwrap();
     assert_eq!(entry["file"], file, "{entry}");
     assert_eq!(entry["command"], json!(["robin"]), "{entry}");
     assert_eq!(entry["profile"], "robin", "{entry}");
     let worker = open_with(
-        &world,
+        world,
         &captain,
         "worker-login",
         &shop.dir,
@@ -104,7 +110,7 @@ fn profile_adds_an_agent() {
     assert_eq!(soldier["agent"], "robin");
     assert_eq!(soldier["superior"], "captain-shop");
     assert!(worker.first_message().contains("Do the work."));
-    assert_eq!(listed(&world, "robin").unwrap()["in_use"], true);
+    assert_eq!(listed(world, "robin").unwrap()["in_use"], true);
 
     // Another text of the same file replaces the profile.
     let with_model = |profile: &AgentProfile, model: &str| {
@@ -114,7 +120,7 @@ fn profile_adds_an_agent() {
     let text = with_model(&robin, "blue");
     world.write(PROFILE, &text);
     let next = open_with(
-        &world,
+        world,
         &captain,
         "worker-cart",
         &shop.dir,
@@ -125,8 +131,47 @@ fn profile_adds_an_agent() {
     // The same for a profile of the program.
     let text = with_model(&AgentProfile::new("claude"), "green");
     world.write("~/.config/agents-army/agents/claude.toml", &text);
-    let last = open_with(&world, &captain, "worker-form", &shop.dir, &[]);
+    let last = open_with(world, &captain, "worker-form", &shop.dir, &[]);
     assert!(last.argv().iter().any(|word| word == "--model=green"));
+    robin
+}
+
+// VERIFIES agents:profile-adds-an-agent
+#[test]
+#[ignore = "An entry and a file add an agent: needs `agents-army resume`, `agents-army skill`, and `agents-army docs`"]
+fn profile_adds_an_agent() {
+    let world = World::new();
+    let robin = openings_use_the_profile(&world);
+    // The next commands use the changed fields too.
+    let text = robin
+        .toml()
+        .replacen("resume = [", "resume = [\"--model=red\", ", 1)
+        .replace("~/.robin/skills", "~/.robin/guides");
+    world.write(PROFILE, &text);
+    let worker = world.agent("worker-login");
+    worker.start_turn("Look at the door.");
+    worker.end_turn();
+    world.wait_for_soldier("worker-login", "state", "idle");
+    worker.end();
+    world.wait_for_soldier("worker-login", "state", "ended");
+    let _ = world.user(&["resume", "worker-login"]).ok();
+    let worker = world.agent("worker-login");
+    assert!(worker.argv().iter().any(|word| word == "--model=red"));
+    let _ = world.user(&["skill", "land", "--agent", "robin"]).ok();
+    let guides = world.snapshot("~/.robin/guides");
+    assert!(guides.keys().any(|path| path.ends_with("SKILL.md")));
+
+    // The program tells what a profile holds.
+    let only = "Put into a profile only what a feature of agents-army needs.";
+    let _ = world
+        .user(&["skill", "show", "agents-army-setup"])
+        .says(only);
+    let topics = world.user(&["docs"]).ok().stdout;
+    let mut topics = topics.split_whitespace();
+    assert!(
+        topics.any(|topic| world.user(&["docs", topic]).stdout.contains(only)),
+        "no page says how to write a profile"
+    );
 }
 
 /// The words of the agent `codex-safe`: Codex in a tool of the user.
@@ -289,27 +334,42 @@ fn missing_entry_starts_nothing(world: &World, captain: &Agent, name: &str, ende
 
 // VERIFIES agents:command-comes-only-from-the-list
 #[test]
-fn command_comes_only_from_the_list() {
+fn an_opening_takes_its_command_from_the_list() {
     let world = World::new();
+    let (shop, captain) = the_list_gives_the_command(&world);
+    world.configure("");
+    no_opening_without_an_entry(&world, &captain, &shop.dir);
+}
+
+#[track_caller]
+fn the_list_gives_the_command(world: &World) -> (Project, Agent) {
     world.install_cage(&[]);
     world.install_disabled_agent(&AgentProfile::new("codex"));
     world.enable_agent("codex-safe", &SAFE, "codex");
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let more = ["--agent", "codex-safe"];
-    let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
-    runs_in_the_tool(&world, &worker, "worker-login");
+    let worker = open_with(world, &captain, "worker-login", &shop.dir, &more);
+    runs_in_the_tool(world, &worker, "worker-login");
     assert!(worker.first_message().contains("Do the work."));
     let _ = captain
         .run(&["message", "worker-login", "order: look at the lamp"])
         .ok();
     let _ = worker.wait_for_message("order: look at the lamp");
 
-    caller_changes_no_command(&world, &captain, &shop.dir);
+    caller_changes_no_command(world, &captain, &shop.dir);
+    (shop, captain)
+}
+
+// VERIFIES agents:command-comes-only-from-the-list
+#[test]
+#[ignore = "Only the list says what starts: needs `agents-army task start`, `agents-army restart`, `agents-army resume`, `agents-army handoff`, and `agents-army refresh`"]
+fn command_comes_only_from_the_list() {
+    let world = World::new();
+    let (shop, captain) = the_list_gives_the_command(&world);
     present_entry_counts(&world, &captain, "worker-login");
     missing_entry_starts_nothing(&world, &captain, "worker-login", "of-the-captain");
 
-    // The list has only one entry, and `claude` is not enabled.
     let task = [
         "task",
         "add",
@@ -325,33 +385,89 @@ fn command_comes_only_from_the_list() {
     ];
     world.configure("");
     let _ = captain.run(&task).ok();
+    let soldiers = world.soldiers().len();
+    no_opening_without_an_entry(&world, &captain, &shop.dir);
+    let started = captain.run(&["task", "start", "fix-cart", "--new-worker"]);
+    let _ = started.refused().error_says("codex-safe");
+    assert_eq!(world.soldiers().len(), soldiers);
+}
+
+/// The list then has only one entry, and `claude` is not enabled.
+#[track_caller]
+fn no_opening_without_an_entry(world: &World, captain: &Agent, dir: &Path) {
     for id in ["claude", "caged"] {
         world.disable_agent(id);
     }
     let soldiers = world.soldiers().len();
-    let dir = shop.dir.display().to_string();
+    let dir = dir.display().to_string();
     let words = open_words(&dir, "worker-cart", &["--agent", "claude"]);
     let opened = captain.run_with_stdin(&words, BRIEF);
-    let started = captain.run(&["task", "start", "fix-cart", "--new-worker"]);
-    for output in [opened, started] {
-        let _ = output.refused().error_says("codex-safe");
-    }
+    let _ = opened.refused().error_says("codex-safe");
     assert_eq!(world.soldiers().len(), soldiers);
 }
 
-// VERIFIES agents:agents-mix-in-one-chain
-#[test]
-fn agents_mix_in_one_chain() {
-    let world = World::new();
+const OF_THE_SHOP: &str = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"codex\"\n";
+
+/// The projects `shop` and `blog`, and the captain of `shop`.
+#[track_caller]
+fn a_chain_with_five_agents(world: &World) -> (Project, Project, Agent) {
     for name in ["codex", "pi", "robin", "heron", "finch"] {
         world.install_agent(&AgentProfile::new(name));
     }
     let shop = world.project("shop");
     let blog = world.project("blog");
-    let shop_part = "[projects.\"~/Projects/shop\".ranks.worker]\nagent = \"codex\"\n";
-    world.configure(shop_part);
+    world.configure(OF_THE_SHOP);
     let captain = world.open("captain-shop", "captain", &shop.dir);
     assert_eq!(captain.program(), "claude");
+    (shop, blog, captain)
+}
+
+// VERIFIES agents:agents-mix-in-one-chain
+#[test]
+fn the_nearest_level_names_the_agent() {
+    let world = World::new();
+    let (shop, blog, captain) = a_chain_with_five_agents(&world);
+    each_level_counts(&world, &captain, &shop.dir, &blog.dir);
+}
+
+#[track_caller]
+fn each_level_counts(world: &World, captain: &Agent, shop: &Path, blog: &Path) {
+    // Each level counts where no higher one names an agent.
+    let levels = [
+        OF_THE_SHOP,
+        "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n",
+        "[ranks.worker]\nagent = \"robin\"\n",
+        "[agents]\ndefault = \"heron\"\n",
+    ];
+    let general = levels[2..].join("\n");
+    let opens = |name: &str, dir: &Path, more: &[&str], program: &str| {
+        let agent = open_with(world, captain, name, dir, more);
+        assert_eq!(agent.program(), program, "{name}");
+        assert_eq!(world.soldier(name)["agent"], program);
+        agent
+    };
+    world.configure(&levels.join("\n"));
+    opens("by-option", shop, &["--agent", "finch"], "finch");
+    opens("by-rank-here", shop, &[], "codex");
+    opens("by-rank", blog, &[], "robin");
+    world.configure(&format!("{}\n{general}", levels[1]));
+    opens("by-project", shop, &[], "pi");
+    world.configure(levels[3]);
+    world.enable_agent_with("heron", &["heron"], "heron", &["--model=blue"]);
+    let last = opens("by-default", shop, &[], "heron");
+    assert!(last.argv().iter().any(|word| word == "--model=blue"));
+    for soldier in world.soldiers() {
+        let chain = &soldier["chain"];
+        assert_eq!(chain, "captain-shop", "{soldier}");
+    }
+}
+
+// VERIFIES agents:agents-mix-in-one-chain
+#[test]
+#[ignore = "One chain can hold several agents: needs `agents-army task start` and `agents-army task show`"]
+fn agents_mix_in_one_chain() {
+    let world = World::new();
+    let (shop, blog, captain) = a_chain_with_five_agents(&world);
     let try_add = |id: &str, more: &[&str]| {
         let words = [
             "task",
@@ -383,35 +499,7 @@ fn agents_mix_in_one_chain() {
     assert_eq!(start("add-login", &[]), "claude");
     assert_eq!(start("fix-cart", &[]), "codex");
     assert_eq!(start("fix-form", &["--agent", "pi"]), "pi");
-
-    // Each level counts where no higher one names an agent.
-    let levels = [
-        shop_part,
-        "[projects.\"~/Projects/shop\"]\nagent = \"pi\"\n",
-        "[ranks.worker]\nagent = \"robin\"\n",
-        "[agents]\ndefault = \"heron\"\n",
-    ];
-    let general = levels[2..].join("\n");
-    let opens = |name: &str, dir: &Path, more: &[&str], program: &str| {
-        let agent = open_with(&world, &captain, name, dir, more);
-        assert_eq!(agent.program(), program, "{name}");
-        assert_eq!(world.soldier(name)["agent"], program);
-        agent
-    };
-    world.configure(&levels.join("\n"));
-    opens("by-option", &shop.dir, &["--agent", "finch"], "finch");
-    opens("by-rank-here", &shop.dir, &[], "codex");
-    opens("by-rank", &blog.dir, &[], "robin");
-    world.configure(&format!("{}\n{general}", levels[1]));
-    opens("by-project", &shop.dir, &[], "pi");
-    world.configure(levels[3]);
-    world.enable_agent_with("heron", &["heron"], "heron", &["--model=blue"]);
-    let last = opens("by-default", &shop.dir, &[], "heron");
-    assert!(last.argv().iter().any(|word| word == "--model=blue"));
-    for soldier in world.soldiers() {
-        let chain = &soldier["chain"];
-        assert_eq!(chain, "captain-shop", "{soldier}");
-    }
+    each_level_counts(&world, &captain, &shop.dir, &blog.dir);
 }
 
 /// The rules of `whoami --rules --json`, one of them from the file `mine.toml`.
@@ -436,69 +524,79 @@ fn rules_have_their_source(world: &World, agent: &Agent, name: &str, text: &str)
     assert!(rules.iter().any(|rule| shipped(&rule)), "{me}");
 }
 
+const COMMON: &str = "Drink some water.";
+const OF_WORKER: &str = "Paint the button blue.";
+const OF_LIEUTENANT: &str = "Count the buttons.";
+
+#[track_caller]
+fn has_the_rules(agent: &Agent, own: &str, other: &str) -> String {
+    let printed = agent.run(&["whoami", "--rules"]).ok().stdout;
+    for text in [&printed, &agent.rules()] {
+        assert!(text.contains(COMMON), "no common rule in {text}");
+        assert!(text.contains(own), "no rule of the rank in {text}");
+        assert!(!text.contains(other), "a rule of another rank in {text}");
+    }
+    // The rules came before each text of this conversation.
+    assert_eq!(agent.context()[0].role, "rules");
+    printed
+}
+
 // VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
-fn soldier_gets_the_rules_of_its_rank() {
+fn an_opened_soldier_has_the_rules_of_its_rank() {
     let world = World::new();
+    let _ = workers_have_their_rules(&world);
+}
+
+#[track_caller]
+fn workers_have_their_rules(world: &World) -> (Agent, Agent, String) {
     world.install_agent(&AgentProfile::new("pi"));
-    let common = "Drink some water.";
-    let of_worker = "Paint the button blue.";
-    let of_lieutenant = "Count the buttons.";
     world.write(
         "~/.config/agents-army/rules/mine.toml",
         &format!(
-            "[drink-water]\ntext = \"{common}\"\n\n\
-             [paint-it]\ntext = \"{of_worker}\"\nranks = [\"worker\"]\n\n\
-             [count-them]\ntext = \"{of_lieutenant}\"\nranks = [\"lieutenant\"]\n"
+            "[drink-water]\ntext = \"{COMMON}\"\n\n\
+             [paint-it]\ntext = \"{OF_WORKER}\"\nranks = [\"worker\"]\n\n\
+             [count-them]\ntext = \"{OF_LIEUTENANT}\"\nranks = [\"lieutenant\"]\n"
         ),
     );
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let has_the_rules = |agent: &Agent, own: &str, other: &str| -> String {
-        let printed = agent.run(&["whoami", "--rules"]).ok().stdout;
-        for text in [&printed, &agent.rules()] {
-            assert!(text.contains(common), "no common rule in {text}");
-            assert!(text.contains(own), "no rule of the rank in {text}");
-            assert!(!text.contains(other), "a rule of another rank in {text}");
-        }
-        // The rules came before each text of this conversation.
-        assert_eq!(agent.context()[0].role, "rules");
-        printed
-    };
     let first = open_with(
-        &world,
+        world,
         &captain,
         "worker-one",
         &shop.dir,
         &["--agent", "claude"],
     );
-    let second = open_with(
-        &world,
-        &captain,
-        "worker-two",
-        &shop.dir,
-        &["--agent", "pi"],
-    );
-    let rules = has_the_rules(&first, of_worker, of_lieutenant);
-    rules_have_their_source(&world, &first, "paint-it", of_worker);
-    assert_eq!(has_the_rules(&second, of_worker, of_lieutenant), rules);
+    let second = open_with(world, &captain, "worker-two", &shop.dir, &["--agent", "pi"]);
+    let rules = has_the_rules(&first, OF_WORKER, OF_LIEUTENANT);
+    rules_have_their_source(world, &first, "paint-it", OF_WORKER);
+    assert_eq!(has_the_rules(&second, OF_WORKER, OF_LIEUTENANT), rules);
+    (first, second, rules)
+}
 
+// VERIFIES agents:soldier-gets-the-rules-of-its-rank
+#[test]
+#[ignore = "Each agent gets the rules of the rank: needs `agents-army resume` and `agents-army promote`"]
+fn soldier_gets_the_rules_of_its_rank() {
+    let world = World::new();
+    let (first, second, rules) = workers_have_their_rules(&world);
     // A resume gives the rules of now.
     second.kill();
     world.wait_for_soldier("worker-two", "state", "ended");
     let later = "Paint the button green.";
     let file = "~/.config/agents-army/rules/mine.toml";
-    world.write(file, &world.read(file).replace(of_worker, later));
+    world.write(file, &world.read(file).replace(OF_WORKER, later));
     // A soldier prints the rules that it got, and not the ones of now.
-    assert_eq!(has_the_rules(&first, of_worker, later), rules);
-    rules_have_their_source(&world, &first, "paint-it", of_worker);
+    assert_eq!(has_the_rules(&first, OF_WORKER, later), rules);
+    rules_have_their_source(&world, &first, "paint-it", OF_WORKER);
     let _ = world.user(&["resume", "worker-two"]).ok();
     world.wait_for_soldier("worker-two", "state", "idle");
-    let _ = has_the_rules(&world.agent("worker-two"), later, of_worker);
+    let _ = has_the_rules(&world.agent("worker-two"), later, OF_WORKER);
 
     let _ = world.user(&["promote", "worker-one", "lieutenant"]).ok();
     world.wait_for_soldier("worker-one", "state", "idle");
-    let _ = has_the_rules(&world.agent("worker-one"), of_lieutenant, later);
+    let _ = has_the_rules(&world.agent("worker-one"), OF_LIEUTENANT, later);
 }
 
 const ONLY_THESE: &str = "Only these rules of `agents-army` count now. Its earlier ones in this \
@@ -519,6 +617,7 @@ fn rules_of_the_hook(agent: &Agent) -> String {
 
 // VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
+#[ignore = "Each agent gets the rules of the rank: needs the rules in the answer at the event `started` and `agents-army restart`"]
 fn a_hook_gives_the_present_rules() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_rules_from_its_hook());
@@ -571,6 +670,7 @@ const LAST_WORDS: &str = "Then paint the last one.";
 
 // VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
+#[ignore = "Each agent gets the rules of the rank: needs the rules in the answer at the event `started`"]
 fn long_rules_come_before_the_first_message() {
     let world = with_a_long_rule(AgentProfile::new("robin").with_rules_from_its_hook());
     let shop = world.project("shop");
@@ -612,6 +712,7 @@ fn long_rules_come_before_the_first_message() {
 
 // VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
+#[ignore = "Each agent gets the rules of the rank: needs the field `message.own_words`"]
 fn a_plugin_waits_for_long_rules() {
     let robin = AgentProfile::new("robin").with_rules_from_its_hook_and_a_plugin();
     let world = with_a_long_rule(robin);
@@ -635,6 +736,7 @@ fn a_plugin_waits_for_long_rules() {
 
 // VERIFIES agents:soldier-gets-the-rules-of-its-rank
 #[test]
+#[ignore = "Each agent gets the rules of the rank: needs `agents-army resume`"]
 fn a_resumed_agent_gets_only_the_fixed_text() {
     let world = World::new();
     let robin = AgentProfile::new("robin").with_a_first_turn();
@@ -653,6 +755,7 @@ fn a_resumed_agent_gets_only_the_fixed_text() {
 
 // VERIFIES agents:command-works-without-an-event
 #[test]
+#[ignore = "Every feature has a command: needs `agents-army handoff` and `agents-army refresh`"]
 fn command_works_without_an_event() {
     let world = World::new();
     let robin = AgentProfile::new("robin")
@@ -778,6 +881,7 @@ fn gap_is_stated() {
 
 // VERIFIES agents:gap-is-stated
 #[test]
+#[ignore = "A missing ability is stated: needs the value `plugin` of `message.way` and the gaps of `message.cut` and `message.own_words` in `agents-army doctor agents`"]
 fn a_gap_of_a_field_is_stated() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin"));
@@ -810,8 +914,15 @@ fn a_gap_of_a_field_is_stated() {
 
 // VERIFIES agents:event-counts-for-its-own-soldier
 #[test]
-fn event_counts_for_its_own_soldier() {
+fn an_event_of_an_inner_agent_does_not_count() {
     let world = World::new();
+    let _ = events_of_the_soldier_count(&world);
+    let _ = events_with_no_begin_count(None);
+    event_below_a_launcher_counts(None);
+}
+
+#[track_caller]
+fn events_of_the_soldier_count(world: &World) -> (Agent, String) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-login", "worker", &shop.dir);
@@ -831,15 +942,25 @@ fn event_counts_for_its_own_soldier() {
     // Its own event counts, and its own conversation comes back.
     worker.end_turn();
     world.wait_for_soldier("worker-login", "state", "idle");
-    let _ = captain.run(&["restart", "worker-login"]).ok();
-    let again = world.agent("worker-login");
-    assert_eq!(again.conversation(), conversation);
-    event_of_another_agent_never_counts();
-    event_below_a_launcher_counts();
+    (captain, conversation)
 }
 
 // VERIFIES agents:event-counts-for-its-own-soldier
 #[test]
+#[ignore = "An event counts only for its own soldier: needs `agents-army restart`"]
+fn event_counts_for_its_own_soldier() {
+    let world = World::new();
+    let (captain, conversation) = events_of_the_soldier_count(&world);
+    let _ = captain.run(&["restart", "worker-login"]).ok();
+    let again = world.agent("worker-login");
+    assert_eq!(again.conversation(), conversation);
+    event_of_another_agent_never_counts();
+    event_below_a_launcher_counts(Some(1234));
+}
+
+// VERIFIES agents:event-counts-for-its-own-soldier
+#[test]
+#[ignore = "An event counts only for its own soldier: needs the field `message.variables`"]
 fn a_second_start_changes_no_variable() {
     let world = World::new();
     let robin = AgentProfile::new("robin").way(Way::EventOrCommand);
@@ -892,7 +1013,7 @@ fn a_second_start_changes_no_variable() {
 /// A launcher starts a script, the script starts the agent, and both stay. They
 /// send no event, and the profile names all three programs.
 #[track_caller]
-fn event_below_a_launcher_counts() {
+fn event_below_a_launcher_counts(size: Option<u64>) {
     let world = World::new();
     let swan = AgentProfile::new("swan").process(&["swan-start", "swan.js", "swan"]);
     world.install_agent(&swan);
@@ -906,7 +1027,9 @@ fn event_below_a_launcher_counts() {
     let worker = open_with(&world, &captain, "worker-login", &shop.dir, &more);
     assert_eq!(worker.program(), "swan");
     world.wait_for_soldier("worker-login", "state", "idle");
-    worker.set_context_tokens(1234);
+    if let Some(tokens) = size {
+        worker.set_context_tokens(tokens);
+    }
     worker.start_turn("Look for the cause.");
     world.wait_for_soldier("worker-login", "state", "working");
 
@@ -919,13 +1042,13 @@ fn event_below_a_launcher_counts() {
     });
     worker.end_turn();
     world.wait_for_soldier("worker-login", "state", "idle");
-    assert_eq!(world.soldier("worker-login")["context_tokens"], 1234);
+    assert_eq!(world.soldier("worker-login")["context_tokens"], json!(size));
 }
 
 /// A soldier of one agent asks another agent a small question, before and after
 /// its own first event. No profile names both programs.
 #[track_caller]
-fn event_of_another_agent_never_counts() {
+fn events_with_no_begin_count(size: Option<u64>) -> (World, Agent, String) {
     let world = World::new();
     // Its first event is the end of its first turn.
     let heron = AgentProfile::new("heron")
@@ -941,7 +1064,7 @@ fn event_of_another_agent_never_counts() {
     let worker = world.agent("worker-login");
     let _ = worker.wait_until(Doing::Working);
     let conversation = worker.conversation();
-    let ask_another = |is_wrong: fn(&Value) -> bool| {
+    let ask_another = |is_wrong: &dyn Fn(&Value) -> bool| {
         let words = ["claude", "--once", "--", "A small question."];
         let _ = worker.run_program(&words).ok();
         never_within(Duration::from_secs(1), "event of the inner agent", || {
@@ -950,13 +1073,22 @@ fn event_of_another_agent_never_counts() {
         });
     };
     // The first turn still runs.
-    ask_another(|soldier| soldier["state"] == "idle");
+    ask_another(&|soldier| soldier["state"] == "idle");
 
-    worker.set_context_tokens(1234);
+    if let Some(tokens) = size {
+        worker.set_context_tokens(tokens);
+    }
     worker.end_turn();
     world.wait_for_soldier("worker-login", "state", "idle");
-    assert_eq!(world.soldier("worker-login")["context_tokens"], 1234);
-    ask_another(|soldier| soldier["state"] != "idle" || soldier["context_tokens"] != 1234);
+    let shown = json!(size);
+    assert_eq!(world.soldier("worker-login")["context_tokens"], shown);
+    ask_another(&|soldier| soldier["state"] != "idle" || soldier["context_tokens"] != shown);
+    (world, captain, conversation)
+}
+
+#[track_caller]
+fn event_of_another_agent_never_counts() {
+    let (world, captain, conversation) = events_with_no_begin_count(Some(1234));
     let _ = captain.run(&["restart", "worker-login"]).ok();
     let again = world.agent("worker-login");
     assert_eq!(again.program(), "heron");
@@ -976,10 +1108,8 @@ fn names_the_settings(world: &World, agent: &str, soldier: &str) {
     );
 }
 
-// VERIFIES agents:missing-events-are-found
-#[test]
-fn missing_events_are_found() {
-    let world = World::new();
+#[track_caller]
+fn the_first_turn_shows_the_missing_events(world: &World) -> (Project, Agent) {
     // The rules are in a file, and the start command holds the first message. So
     // no part has to report, and only the turn shows that the events are missing.
     world.install_agent(&AgentProfile::new("robin").without_its_settings());
@@ -1000,13 +1130,28 @@ fn missing_events_are_found() {
     no_item_comes();
     worker.says_to_the_user("The door is open.");
     worker.end_turn();
-    names_the_settings(&world, "robin", "worker-login");
+    names_the_settings(world, "robin", "worker-login");
     let others = world.pending();
     assert!(
         others.iter().all(|item| item["soldier"] == "worker-login"),
         "{others:?}"
     );
+    (shop, captain)
+}
 
+// VERIFIES agents:missing-events-are-found
+#[test]
+fn missing_events_of_a_new_soldier_are_found() {
+    let world = World::new();
+    let _ = the_first_turn_shows_the_missing_events(&world);
+}
+
+// VERIFIES agents:missing-events-are-found
+#[test]
+#[ignore = "A soldier without its events is found: needs `agents-army resume`"]
+fn missing_events_are_found() {
+    let world = World::new();
+    let (shop, captain) = the_first_turn_shows_the_missing_events(&world);
     // The events of the first process arrived, and those of the next one not.
     world.install_agent(&AgentProfile::new("owl"));
     let more = ["--agent", "owl"];
@@ -1098,6 +1243,7 @@ fn results(output: &Output) -> Vec<(String, String)> {
 
 // VERIFIES agents:agent-is-tested
 #[test]
+#[ignore = "A test shows what an agent can do here: needs `agents-army agent test`"]
 fn agent_is_tested() {
     let world = World::new();
     let codex = AgentProfile::new("codex").without("quiet");
@@ -1579,24 +1725,28 @@ fn asks_before_the_end(words: &[&str], more: &[&str]) {
 
 // VERIFIES agents:stuck-soldier-is-noticed
 #[test]
+#[ignore = "A soldier that waits for the user is noticed: needs `agents-army restart`"]
 fn a_restart_asks_an_agent_with_an_old_state() {
     asks_before_the_end(&["restart"], &[]);
 }
 
 // VERIFIES agents:stuck-soldier-is-noticed
 #[test]
+#[ignore = "A soldier that waits for the user is noticed: needs `agents-army retire`"]
 fn a_retirement_asks_an_agent_with_an_old_state() {
     asks_before_the_end(&["retire"], &["--now"]);
 }
 
 // VERIFIES agents:stuck-soldier-is-noticed
 #[test]
+#[ignore = "A soldier that waits for the user is noticed: needs `agents-army promote`"]
 fn a_promotion_asks_an_agent_with_an_old_state() {
     asks_before_the_end(&["promote"], &["lieutenant"]);
 }
 
 // VERIFIES agents:stuck-soldier-is-noticed
 #[test]
+#[ignore = "A soldier that waits for the user is noticed: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_refresh_asks_an_agent_with_an_old_state() {
     let world = World::new();
     // The last event that arrived is the begin of the turn with the refresh.
@@ -1629,6 +1779,7 @@ fn a_refresh_asks_an_agent_with_an_old_state() {
 
 // VERIFIES agents:stuck-soldier-is-noticed
 #[test]
+#[ignore = "A soldier that waits for the user is noticed: needs `agents-army adopt`"]
 fn an_adoption_asks_an_agent_with_an_old_state() {
     let world = World::new();
     agents_that_tell_their_state(&world);
@@ -1682,10 +1833,25 @@ fn an_adoption_asks_an_agent_with_an_old_state() {
     }
 }
 
+/// The notifications of the agent until the end of one more turn.
+#[track_caller]
+fn after_a_turn(agent: &Agent) -> u32 {
+    let turns = agent.turns();
+    agent.start_turn("Go on.");
+    agent.end_turn();
+    assert!(agent.turns() > turns);
+    agent.notifications()
+}
+
 // VERIFIES agents:agents-stay-quiet
 #[test]
-fn agents_stay_quiet() {
+fn opened_agents_stay_quiet() {
     let world = World::new();
+    only_some_ranks_notify(&world);
+}
+
+#[track_caller]
+fn only_some_ranks_notify(world: &World) {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
@@ -1693,26 +1859,27 @@ fn agents_stay_quiet() {
     let workers: Vec<Agent> = (1..=10)
         .map(|part| world.open_under(&captain, &format!("worker-{part}"), "worker", &shop.dir))
         .collect();
-    let turn = |agent: &Agent| {
-        let turns = agent.turns();
-        agent.start_turn("Go on.");
-        agent.end_turn();
-        assert!(agent.turns() > turns);
-        agent.notifications()
-    };
     for agent in workers.iter().chain([&captain, &lieutenant]) {
-        assert_eq!(turn(agent), 0, "{:?}", agent.soldier());
+        assert_eq!(after_a_turn(agent), 0, "{:?}", agent.soldier());
     }
     // The rule names three ranks, and the general is not one of them.
-    assert!(turn(&general) > 0);
+    assert!(after_a_turn(&general) > 0);
 
     world.configure("[ranks.worker]\nquiet = false\n\n[ranks.general]\nquiet = true\n");
     let loud = world.open_under(&captain, "worker-loud", "worker", &shop.dir);
-    assert!(turn(&loud) > 0);
+    assert!(after_a_turn(&loud) > 0);
+}
+
+// VERIFIES agents:agents-stay-quiet
+#[test]
+#[ignore = "The dashboard is the only one that notifies: needs `agents-army restart` and the desktop notification"]
+fn agents_stay_quiet() {
+    let world = World::new();
+    only_some_ranks_notify(&world);
     let _ = world.user(&["restart", "general"]).ok();
     let general = world.agent("general");
     let _ = general.wait_until_idle();
-    assert_eq!(turn(&general), 0);
+    assert_eq!(after_a_turn(&general), 0);
 }
 
 /// An opening refuses this wrong `message.way`, and its error names each of these.
@@ -1755,6 +1922,7 @@ fn a_wrong_value_names_the_allowed_ones() {
 
 // VERIFIES agents:broken-profile-stops-only-itself
 #[test]
+#[ignore = "A broken profile stops only its own agent: needs the value `plugin` of `message.way`"]
 fn a_wrong_way_names_the_plugin_too() {
     a_wrong_way_names(&["event", "command", "plugin"]);
 }
@@ -1864,6 +2032,7 @@ fn tested_like(world: &World, agent: &Agent) {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs `agents-army task start`, `agents-army task show`, `agents-army restart`, `agents-army resume`, `agents-army adopt`, and `agents-army promote`"]
 fn own_sandbox_is_tested() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
@@ -1947,6 +2116,7 @@ fn own_sandbox_is_tested() {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs the field `sandbox.args`"]
 fn a_test_with_no_answer_is_no_yes() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").with_own_sandbox());
@@ -2010,6 +2180,7 @@ const CODEX_SETTINGS: [&str; 4] = [
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs the test of an own sandbox by `sandbox.args`"]
 fn codex_gets_a_setting_for_its_sandbox() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2046,6 +2217,7 @@ fn codex_gets_a_setting_for_its_sandbox() {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs the field `sandbox.args`"]
 fn an_old_agent_with_a_sandbox_still_opens() {
     let world = World::new();
     let robin = AgentProfile::new("robin").with_own_sandbox();
@@ -2094,6 +2266,7 @@ fn reads_its_brief(agent: &Agent) {
 
 // VERIFIES agents:own-sandbox-is-tested
 #[test]
+#[ignore = "An agent starts only when its commands reach the service: needs the field `sandbox.args` and `agents-army adopt`"]
 fn a_brief_that_nobody_read_is_seen() {
     let world = World::new();
     let robin = AgentProfile::new("robin").with_own_sandbox();

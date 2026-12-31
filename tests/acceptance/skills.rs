@@ -153,6 +153,7 @@ fn landed(world: &World, folder: &str) -> BTreeMap<&'static str, PathBuf> {
 
 // VERIFIES skills:skill-is-read-by-any-agent
 #[test]
+#[ignore = "Any agent can read a skill: needs `agents-army skill`"]
 fn skill_is_read_by_any_agent() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("claude").without("skills"));
@@ -189,6 +190,7 @@ fn skill_is_read_by_any_agent() {
 
 // VERIFIES skills:skill-lands-where-the-agent-looks
 #[test]
+#[ignore = "A skill lands where the agent looks: needs `agents-army skill`"]
 fn skill_lands_where_the_agent_looks() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin"));
@@ -364,6 +366,7 @@ const ON_NOTIFICATIONS: &str = "Turn off the desktop notifications of the captai
 
 // VERIFIES skills:each-skill-covers-its-job
 #[test]
+#[ignore = "Each skill covers its whole job: needs `agents-army skill`"]
 fn each_skill_covers_its_job() {
     let world = World::new();
     assert_eq!(PARTS.map(|(name, _)| name), SKILLS);
@@ -487,6 +490,7 @@ fn has_known_files(code: &str, place: &str) {
 
 // VERIFIES skills:skill-commands-exist
 #[test]
+#[ignore = "A skill names only commands that exist: needs each command of the contracts and `agents-army skill`"]
 fn skill_commands_exist() {
     let world = World::new();
     // The help tells a command that does not exist.

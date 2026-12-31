@@ -308,6 +308,7 @@ fn rules_show_their_source() {
 
 // VERIFIES rules:text-changes-no-guard
 #[test]
+#[ignore = "A changed text changes no refusal: needs `agents-army retire`, `agents-army script`, and `agents-army run`"]
 fn text_changes_no_guard() {
     let world = World::new();
     let shop = world.project("shop");
@@ -362,6 +363,7 @@ fn commands(text: &str) -> Vec<&str> {
 
 // VERIFIES rules:named-commands-exist
 #[test]
+#[ignore = "A rule names only commands that exist: needs `agents-army script` and `agents-army help`"]
 fn named_commands_exist() {
     let world = World::new();
     let help = |words: &[&str]| world.user(&[&["help"][..], words].concat());
@@ -408,6 +410,7 @@ const STORY: &str = "## Goal\n\nThe shop works.\n\n## Done\n\nNone\n\n## Finding
 
 // VERIFIES rules:running-soldier-shows-old-rules
 #[test]
+#[ignore = "A soldier with older rules is shown: needs the value of `older_rules` in `agents-army list`, `agents-army restart`, `agents-army resume`, `agents-army handoff`, and `agents-army refresh`"]
 fn running_soldier_shows_old_rules() {
     let world = World::new();
     let captains = ["shop", "blog", "wiki"].map(|name| {

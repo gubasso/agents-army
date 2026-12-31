@@ -111,11 +111,14 @@ repos:
         language: system
         files: '^(src|assets)/|(^|/)Cargo\.(toml|lock)$|^(rust-toolchain|\.config/nextest)\.toml$'
         pass_filenames: false
-      # A test can read any file of the repository, so each push runs them.
+      # A test can read any file of the repository, so each push runs them. nextest
+      # passes over an acceptance test with a mark, which waits for unbuilt work.
+      # AGENTS_ARMY_BIN names another program for the tests, so the hook takes it out,
+      # and the tests run the program that cargo builds here.
       # owner: devshell (project-environment) cargo nextest runs the tests of the real binary.
       - id: integration-tests
         name: tests of the real binary
-        entry: cargo nextest run --all-features --profile pre-push
+        entry: env -u AGENTS_ARMY_BIN cargo nextest run --all-features --profile pre-push
         language: system
         always_run: true
         pass_filenames: false

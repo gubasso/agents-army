@@ -344,6 +344,7 @@ fn a_closed_folder_is_a_failure() {
 
 // VERIFIES doctor:each-problem-has-a-next-step
 #[test]
+#[ignore = "Each problem names its next step: needs `agents-army doctor` with no category, `agents-army doctor sandbox`, `agents-army doctor places`, `agents-army doctor scripts`, and `agents-army prune`"]
 fn each_problem_has_a_next_step() {
     an_agent_in_use_needs_its_settings();
     a_login_shell_finds_the_program();
@@ -417,6 +418,7 @@ fn a_missing_git_is_a_failure_of_the_service() {
 
 // VERIFIES doctor:category-runs-alone
 #[test]
+#[ignore = "One category runs alone: needs `agents-army doctor` with no category, `agents-army doctor sandbox`, `agents-army doctor places`, and `agents-army doctor scripts`"]
 fn category_runs_alone() {
     a_missing_git_is_a_failure_of_the_service();
     let (world, _notifications) = healthy_host();
@@ -509,6 +511,7 @@ fn the_test_of_a_sandbox_leaves_nothing() {
 
 // VERIFIES doctor:doctor-changes-nothing
 #[test]
+#[ignore = "A check changes nothing: needs `agents-army doctor` with no category, `agents-army doctor sandbox`, `agents-army doctor places`, and `agents-army doctor scripts`"]
 fn doctor_changes_nothing() {
     the_test_of_a_sandbox_leaves_nothing();
     let (world, _notifications) = healthy_host();
@@ -563,6 +566,7 @@ fn doctor_changes_nothing() {
 
 // VERIFIES doctor:doctor-runs-on-a-broken-host
 #[test]
+#[ignore = "The checks run when nothing else does: needs `agents-army doctor` with no category, `agents-army doctor sandbox`, `agents-army doctor places`, and `agents-army doctor scripts`"]
 fn doctor_runs_on_a_broken_host() {
     let (world, _notifications) = healthy_host();
     let healthy = checks(&world);
@@ -712,6 +716,7 @@ fn a_sandbox_that_closes_the_service_is_a_failure() {
 
 // VERIFIES doctor:failure-shows-in-the-exit-code
 #[test]
+#[ignore = "The exit code tells whether all is well: needs `agents-army doctor` with no category, `agents-army doctor sandbox`, `agents-army doctor places`, and `agents-army doctor scripts`"]
 fn failure_shows_in_the_exit_code() {
     a_sandbox_that_closes_the_service_is_a_failure();
     let (world, _notifications) = healthy_host();

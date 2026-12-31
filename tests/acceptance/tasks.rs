@@ -81,6 +81,31 @@ fn tasks(owner: &Agent, more: &[&str]) -> Vec<Value> {
     list["tasks"].as_array().unwrap().clone()
 }
 
+/// One task of the list, which holds each field of `tasks.yaml` too.
+#[track_caller]
+fn entry(owner: &Agent, id: &str) -> Value {
+    let mut tasks = tasks(owner, &[]);
+    tasks.retain(|task| task["id"] == id);
+    tasks
+        .pop()
+        .unwrap_or_else(|| panic!("no `{id}` in the list"))
+}
+
+/// How a test reads one task.
+type Look = fn(&Agent, &str) -> Value;
+
+/// The task of `task show`, which also holds the report and the history. The
+/// list shows the same status and the same track.
+#[track_caller]
+fn in_both_views(owner: &Agent, id: &str) -> Value {
+    let shown = task(owner, id);
+    let listed = entry(owner, id);
+    for field in ["status", "track"] {
+        assert_eq!(listed[field], shown[field], "`{field}` of `{id}`");
+    }
+    shown
+}
+
 fn ids(tasks: &[Value]) -> Vec<&str> {
     let mut ids: Vec<&str> = tasks
         .iter()
@@ -140,8 +165,52 @@ fn lines_of<'a>(text: &'a str, id: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The file of the lieutenant holds only the task `split-the-cart`.
+#[track_caller]
+fn nobody_else_changes_the_file(captain: &Agent, lieutenant: &Agent, worker: &Agent) {
+    let name = lieutenant.soldier().unwrap();
+    let below = ["--owner", name];
+    assert_eq!(ids(&tasks(captain, &below)), ["split-the-cart"]);
+    for agent in [captain, worker] {
+        let _ = try_add(|words| agent.run(words), "a-late-idea", &below)
+            .refused()
+            .says(name);
+    }
+    let words = ["task", "edit", "split-the-cart", "--summary", "Less."];
+    let _ = worker
+        .run(&[&words[..], &below].concat())
+        .refused()
+        .says(name);
+    // Only a superior reads the file of another soldier.
+    let read = ["task", "list", "--owner", name];
+    let _ = worker.run(&read).refused();
+    assert_eq!(ids(&tasks(lieutenant, &[])), ["split-the-cart"]);
+}
+
 // VERIFIES tasks:one-owner-per-file
 #[test]
+fn only_the_owner_changes_its_file() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let worker = world.open_under(&lieutenant, "worker-shop", "worker", &shop.dir);
+    add(&captain, "rebuild-checkout", &[]);
+    add(&lieutenant, "split-the-cart", &[]);
+    assert_eq!(ids(&tasks(&captain, &[])), ["rebuild-checkout"]);
+    nobody_else_changes_the_file(&captain, &lieutenant, &worker);
+    // The user changes every file.
+    let owner = ["--owner", "lieutenant-shop"];
+    let _ = try_add(|words| world.user(words), "of-the-user", &owner).ok();
+    let below = tasks(&lieutenant, &[]);
+    assert_eq!(ids(&below), ["of-the-user", "split-the-cart"]);
+    assert_eq!(ids(&tasks(&captain, &[])), ["rebuild-checkout"]);
+    each_caller_with_no_owner(&[&["task", "list"], &["task", "ready"], &["task", "validate"]]);
+}
+
+// VERIFIES tasks:one-owner-per-file
+#[test]
+#[ignore = "A task file has one owner: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn one_owner_per_file() {
     let world = World::new();
     let shop = world.project("shop");
@@ -159,25 +228,9 @@ fn one_owner_per_file() {
     // The superior reads the file below it, and changes nothing there.
     let below = ["--owner", &name];
     assert_eq!(ids(&tasks(&captain, &below)), ["split-the-cart"]);
-    let late = |agent: &Agent| {
-        let _ = try_add(|words| agent.run(words), "a-late-idea", &below)
-            .refused()
-            .says(&name);
-    };
-    late(&captain);
-
     // The worker does not change its own task in this way either.
     let worker = start(&world, &lieutenant, "split-the-cart", &[]);
-    let words = ["task", "edit", "split-the-cart", "--summary", "Less."];
-    let _ = worker
-        .run(&[&words[..], &below].concat())
-        .refused()
-        .says(&name);
-    late(&worker);
-    // Only a superior reads the file of another soldier.
-    let read = ["task", "list", "--owner", &name];
-    let _ = worker.run(&read).refused();
-    assert_eq!(ids(&tasks(&lieutenant, &[])), ["split-the-cart"]);
+    nobody_else_changes_the_file(&captain, &lieutenant, &worker);
     let summary = field(&lieutenant, "split-the-cart", "summary");
     assert_eq!(summary, "The part split-the-cart.");
     report(&worker);
@@ -194,20 +247,19 @@ fn one_owner_per_file() {
     let below = ids(&tasks(&lieutenant, &[])).join(" ");
     assert_eq!(below, "of-the-user-too split-the-cart");
 
-    each_caller_with_no_owner();
+    each_caller_with_no_owner(&[
+        &["task", "list"],
+        &["task", "ready"],
+        &["task", "graph"],
+        &["task", "validate"],
+    ]);
 }
 
 /// With no `--owner`, only a captain and a lieutenant have a file of their own.
 #[track_caller]
-fn each_caller_with_no_owner() {
+fn each_caller_with_no_owner(views: &[&[&str]]) {
     let world = World::new();
     let shop = world.project("shop");
-    let views = [
-        &["task", "list"][..],
-        &["task", "ready"],
-        &["task", "graph"],
-        &["task", "validate"],
-    ];
     for view in views {
         let _ = world.user(view).ends_with(2);
     }
@@ -291,10 +343,21 @@ fn each_condition_counts(world: &World, owner: &Agent) {
 
 // VERIFIES tasks:readiness-is-computed
 #[test]
-fn readiness_is_computed() {
-    let mut world = World::new();
-    world.install_command_that_ends("push", 0);
-    world.install_command_that_ends("deploy", 1);
+fn a_dependency_and_an_answer_hold_a_task_back() {
+    let world = World::new();
+    let captain = an_open_dependency_holds_a_task_back(&world);
+    let question = captain.ask("Which way?");
+    let decision = format!("decision:{question}");
+    let waits = ["--waits-for", &decision];
+    add(&captain, "after-the-answer", &waits);
+    let by = waits_for(&ready(&captain), "after-the-answer");
+    assert_eq!(by.unwrap(), [decision]);
+    let _ = world.user(&["answer", &question, "2"]).ok();
+    assert_eq!(waits_for(&ready(&captain), "after-the-answer"), None);
+}
+
+#[track_caller]
+fn an_open_dependency_holds_a_task_back(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "store-the-tokens", &[]);
@@ -309,7 +372,17 @@ fn readiness_is_computed() {
     let text = captain.run(&["task", "ready"]).ok().stdout;
     let line = lines_of(&text, "store-the-tokens").join("\n");
     assert!(line.contains("cut"), "{text}");
+    captain
+}
 
+// VERIFIES tasks:readiness-is-computed
+#[test]
+#[ignore = "Ready and blocked are computed: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army script`, and `agents-army run`"]
+fn readiness_is_computed() {
+    let mut world = World::new();
+    world.install_command_that_ends("push", 0);
+    world.install_command_that_ends("deploy", 1);
+    let captain = an_open_dependency_holds_a_task_back(&world);
     // Only a dependency that is closed as `done` counts.
     add(&captain, "draw-the-form", &[]);
     add(
@@ -484,26 +557,8 @@ fn an_entry_waits_for_its_item(world: &World, owner: &Agent) {
     assert_eq!(waits(), None);
 }
 
-// VERIFIES tasks:track-is-optional
-#[test]
-fn track_is_optional() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let login = shop.worktree("login");
-    let cart = shop.worktree("cart");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    let no_problem = || {
-        let _ = captain.run(&["task", "validate"]).ok();
-        let result = captain.run(&["task", "validate", "--json"]).ok().json();
-        assert_eq!(result["problems"], json!([]));
-    };
-    add_track(&captain, "login", &login);
-    add(&captain, "fix-a-typo", &[]);
-    let main = shop.dir.display().to_string();
-    let worker = start(&world, &captain, "fix-a-typo", &["--dir", &main]);
-    assert_eq!(worker.dir(), shop.dir);
-    no_problem();
-
+#[track_caller]
+fn two_tracks_in_one_worktree(captain: &Agent, login: &Path) {
     // Two tracks in one worktree, one of them with a branch.
     let folder = login.display().to_string();
     let summary = "The words of the login.";
@@ -519,9 +574,63 @@ fn track_is_optional() {
         &folder,
     ];
     let _ = captain.run(&words).ok();
-    add(&captain, "draw-the-form", &["--track", "login"]);
-    add(&captain, "name-the-form", &["--track", "words"]);
-    no_problem();
+    add(captain, "draw-the-form", &["--track", "login"]);
+    add(captain, "name-the-form", &["--track", "words"]);
+    has_no_problem(captain);
+}
+
+#[track_caller]
+fn a_track_changes_and_goes(world: &World, captain: &Agent, cart: &Path, look: Look) {
+    // A track changes, and goes away when it has no open task.
+    let folder = cart.display().to_string();
+    let _ = captain
+        .run(&["track", "edit", "words", "--dir", &folder])
+        .ok();
+    edits_of_a_track(world, captain, look);
+    let ready = ready(captain);
+    let mut tracks = ready["tracks"].as_array().unwrap().iter();
+    let words = tracks.find(|track| track["id"] == "words").unwrap();
+    assert_eq!(words["dir"], folder);
+    let _ = captain.run(&["track", "remove", "words"]).refused();
+    let cut = ["task", "close", "name-the-form", "--outcome", "cut"];
+    let _ = captain.run(&cut).ok();
+    let _ = captain.run(&["track", "remove", "words"]).ok();
+    has_no_problem(captain);
+    // The closed task keeps the name of its track until it opens again.
+    assert_eq!(look(captain, "name-the-form")["track"], "words");
+}
+
+// VERIFIES tasks:track-is-optional
+#[test]
+fn a_track_changes_until_it_goes() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let login = shop.worktree("login");
+    add(&captain, "fix-a-typo", &[]);
+    has_no_problem(&captain);
+    add_track(&captain, "login", &login);
+    two_tracks_in_one_worktree(&captain, &login);
+    a_track_changes_and_goes(&world, &captain, &shop.worktree("cart"), entry);
+}
+
+// VERIFIES tasks:track-is-optional
+#[test]
+#[ignore = "A track is offered and never required: needs `agents-army task start`, `agents-army task show`, and `agents-army task reopen`"]
+fn track_is_optional() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let cart = shop.worktree("cart");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_track(&captain, "login", &login);
+    add(&captain, "fix-a-typo", &[]);
+    let main = shop.dir.display().to_string();
+    let worker = start(&world, &captain, "fix-a-typo", &["--dir", &main]);
+    assert_eq!(worker.dir(), shop.dir);
+    has_no_problem(&captain);
+
+    two_tracks_in_one_worktree(&captain, &login);
     let worker = start(&world, &captain, "draw-the-form", &[]);
     assert_eq!(worker.dir(), login);
     // With no track and no folder, a task starts in the main checkout.
@@ -529,38 +638,26 @@ fn track_is_optional() {
     let worker = start(&world, &captain, "fix-a-link", &[]);
     assert_eq!(worker.dir(), shop.dir);
 
-    // A track changes, and goes away when it has no open task.
-    let folder = cart.display().to_string();
-    let _ = captain
-        .run(&["track", "edit", "words", "--dir", &folder])
-        .ok();
-    edits_of_a_track(&world, &captain);
-    let ready = ready(&captain);
-    assert_eq!(ready["tracks"][0]["id"], "words");
-    assert_eq!(ready["tracks"][0]["dir"], folder);
-    let _ = captain.run(&["track", "remove", "words"]).refused();
-    let cut = ["task", "close", "name-the-form", "--outcome", "cut"];
-    let _ = captain.run(&cut).ok();
-    let _ = captain.run(&["track", "remove", "words"]).ok();
-    no_problem();
-    // The closed task keeps the name of its track until it opens again.
-    assert_eq!(field(&captain, "name-the-form", "track"), "words");
+    a_track_changes_and_goes(&world, &captain, &cart, in_both_views);
     let reopen = ["task", "reopen", "name-the-form", "--reason", "A new name."];
     let _ = captain.run(&reopen).ok().error_says("words");
-    assert_eq!(task(&captain, "name-the-form")["track"], Value::Null);
-    no_problem();
+    assert_eq!(
+        in_both_views(&captain, "name-the-form")["track"],
+        Value::Null
+    );
+    has_no_problem(&captain);
 }
 
 /// An empty value takes the branch away from the track `words`, and the track
 /// away from a task. No other field can be empty.
 #[track_caller]
-fn edits_of_a_track(world: &World, owner: &Agent) {
+fn edits_of_a_track(world: &World, owner: &Agent, look: Look) {
     add(owner, "spell-the-form", &["--track", "words"]);
-    assert_eq!(field(owner, "spell-the-form", "track"), "words");
+    assert_eq!(look(owner, "spell-the-form")["track"], "words");
     let _ = owner
         .run(&["task", "edit", "spell-the-form", "--track", ""])
         .ok();
-    assert_eq!(task(owner, "spell-the-form")["track"], Value::Null);
+    assert_eq!(look(owner, "spell-the-form")["track"], Value::Null);
     assert_eq!(waits_for(&ready(owner), "spell-the-form"), None);
 
     let file = file_with(world, "spell-the-form");
@@ -658,10 +755,31 @@ fn shows_domains(run: impl Fn(&[&str]) -> Output, more: &[&str], domains: &[(&st
     }
 }
 
+/// The number of the open tasks of `checkout`, beside `search` with none.
+#[track_caller]
+fn counts_the_tasks(captain: &Agent, checkout: usize) {
+    let domains = [
+        ("checkout", OF_CHECKOUT, checkout),
+        ("search", OF_SEARCH, 0),
+    ];
+    shows_domains(|words| captain.run(words), &[], &domains);
+}
+
 // VERIFIES tasks:domain-says-what-belongs
 #[test]
-fn domain_says_what_belongs() {
+fn a_domain_counts_its_open_tasks() {
     let world = World::new();
+    let captain = domains_count_their_open_tasks(&world);
+    for (id, open) in [("draw-the-cart", 1), ("send-the-mail", 0)] {
+        let _ = captain.run(&["task", "close", id, "--outcome", "cut"]).ok();
+        counts_the_tasks(&captain, open);
+    }
+    domain_changes_are_checked_first(&world);
+    validate_names_the_problems_of_domains(&world);
+}
+
+#[track_caller]
+fn domains_count_their_open_tasks(world: &World) -> Agent {
     let shop = world.project("shop");
     let general = world.open("general", "general", &shop.dir);
     let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
@@ -671,7 +789,7 @@ fn domain_says_what_belongs() {
     has_no_problem(&captain);
     let list = captain.run(&["task", "list", "--json"]).ok().json();
     assert_eq!(list["domains"], json!([]));
-    assert_eq!(task(&captain, "fix-a-typo")["domain"], Value::Null);
+    assert_eq!(entry(&captain, "fix-a-typo")["domain"], Value::Null);
 
     // The general sees what belongs to the work of the captain.
     add_domain(&captain, "checkout", OF_CHECKOUT);
@@ -685,25 +803,27 @@ fn domain_says_what_belongs() {
     shows_domains(|words| captain.run(words), &[], &one);
 
     // A task counts until it is closed.
-    let shows = |checkout: usize| {
-        let domains = [
-            ("checkout", OF_CHECKOUT, checkout),
-            ("search", OF_SEARCH, 0),
-        ];
-        shows_domains(|words| captain.run(words), &[], &domains);
-    };
     add_domain(&captain, "search", OF_SEARCH);
-    shows(2);
+    counts_the_tasks(&captain, 2);
+    captain
+}
+
+// VERIFIES tasks:domain-says-what-belongs
+#[test]
+#[ignore = "A domain says which work belongs to it: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
+fn domain_says_what_belongs() {
+    let world = World::new();
+    let captain = domains_count_their_open_tasks(&world);
     let worker = start(&world, &captain, "draw-the-cart", &[]);
-    shows(2);
+    counts_the_tasks(&captain, 2);
     report(&worker);
     assert_eq!(field(&captain, "draw-the-cart", "status"), "review");
-    shows(2);
+    counts_the_tasks(&captain, 2);
     let _ = captain.run(&["task", "close", "draw-the-cart"]).ok();
-    shows(1);
+    counts_the_tasks(&captain, 1);
     let cut = ["task", "close", "send-the-mail", "--outcome", "cut"];
     let _ = captain.run(&cut).ok();
-    shows(0);
+    counts_the_tasks(&captain, 0);
 
     the_domain_of_the_task_counts_first(&world);
     domain_changes_are_checked_first(&world);
@@ -981,6 +1101,7 @@ fn validate_names_the_problems_of_domains(world: &World) {
 
 // VERIFIES tasks:worker-stays-in-its-track
 #[test]
+#[ignore = "A worker keeps its track by default: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn worker_stays_in_its_track() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1056,13 +1177,52 @@ fn worker_stays_in_its_track() {
     assert!(third.first_message().contains("Do the-link."));
 }
 
+/// A path that a task of two tracks names.
+const SHARED: &str = "src/http/mod.rs";
+
+fn track_of(id: &str, dir: &str, worker: Option<&str>, ready: &[&str]) -> Value {
+    json!({ "id": id, "dir": dir, "worker": worker, "ready": ready })
+}
+
+#[track_caller]
+fn shows_the_tracks(now: &Value, expected: &[Value]) {
+    let tracks = now["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), expected.len(), "{now}");
+    for track in expected {
+        assert!(tracks.contains(track), "no {track} in {now}");
+    }
+    assert_eq!(now["no_track"], json!(["fix-a-typo"]), "{now}");
+    let paths = now["shared_paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 1, "{now}");
+    assert_eq!(paths[0]["path"], SHARED);
+    let tracks = paths[0]["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2, "{now}");
+    assert!(tracks.contains(&json!("login")), "{now}");
+    assert!(tracks.contains(&json!("search")), "{now}");
+}
+
+/// The lines that name the shared path with both tracks.
+fn warnings(output: &Output) -> usize {
+    let text = output.text();
+    let both = |line: &&str| {
+        line.contains(SHARED)
+            && !places(line, "login").is_empty()
+            && !places(line, "search").is_empty()
+    };
+    text.lines().filter(both).count()
+}
+
 // VERIFIES tasks:ready-tasks-by-track
 #[test]
-fn ready_tasks_by_track() {
+fn each_track_shows_its_ready_tasks() {
     let world = World::new();
+    let _ = tracks_show_their_ready_tasks(&world);
+}
+
+#[track_caller]
+fn tracks_show_their_ready_tasks(world: &World) -> (Agent, String, Vec<Value>) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let shared = "src/http/mod.rs";
     let folders = ["login", "search", "docs"].map(|track| {
         let dir = shop.worktree(track);
         add_track(&captain, track, &dir);
@@ -1072,41 +1232,25 @@ fn ready_tasks_by_track() {
     add(
         &captain,
         "send-a-link",
-        &["--track", "login", "--touches", shared],
+        &["--track", "login", "--touches", SHARED],
     );
     add(
         &captain,
         "find-a-word",
-        &["--track", "search", "--touches", shared],
+        &["--track", "search", "--touches", SHARED],
     );
     let own = ["--track", "docs", "--touches", "docs/start.md"];
     add(&captain, "write-a-page", &own);
     // The second task of `login`, after the tasks of the other tracks.
     add(&captain, "send-a-mail", &["--track", "login"]);
 
-    let track = |id: &str, dir: &str, worker: Value, ready: &[&str]| json!({ "id": id, "dir": dir, "worker": worker, "ready": ready });
     let [login, search, docs] = &folders;
-    let mut expected = vec![
-        track("login", login, Value::Null, &["send-a-link", "send-a-mail"]),
-        track("search", search, Value::Null, &["find-a-word"]),
-        track("docs", docs, Value::Null, &["write-a-page"]),
+    let expected = vec![
+        track_of("login", login, None, &["send-a-link", "send-a-mail"]),
+        track_of("search", search, None, &["find-a-word"]),
+        track_of("docs", docs, None, &["write-a-page"]),
     ];
-    let same = |now: &Value, expected: &[Value]| {
-        let tracks = now["tracks"].as_array().unwrap();
-        assert_eq!(tracks.len(), expected.len(), "{now}");
-        for track in expected {
-            assert!(tracks.contains(track), "no {track} in {now}");
-        }
-        assert_eq!(now["no_track"], json!(["fix-a-typo"]), "{now}");
-        let paths = now["shared_paths"].as_array().unwrap();
-        assert_eq!(paths.len(), 1, "{now}");
-        assert_eq!(paths[0]["path"], shared);
-        let tracks = paths[0]["tracks"].as_array().unwrap();
-        assert_eq!(tracks.len(), 2, "{now}");
-        assert!(tracks.contains(&json!("login")), "{now}");
-        assert!(tracks.contains(&json!("search")), "{now}");
-    };
-    same(&ready(&captain), &expected);
+    shows_the_tracks(&ready(&captain), &expected);
     let output = captain.run(&["task", "ready"]).ok();
     let place = |word: &str| {
         let place = output.stdout.find(word);
@@ -1128,23 +1272,22 @@ fn ready_tasks_by_track() {
     assert!(parts[0].1 < parts[1].0, "{output}");
     assert!(parts[1].1 < parts[2].0, "{output}");
     assert!(parts[2].1 < place("fix-a-typo"), "{output}");
-    let warnings = |output: &Output| {
-        let text = output.text();
-        let both = |line: &&str| {
-            line.contains(shared)
-                && !places(line, "login").is_empty()
-                && !places(line, "search").is_empty()
-        };
-        text.lines().filter(both).count()
-    };
     assert_eq!(warnings(&output), 1, "{output}");
+    (captain, login.clone(), expected)
+}
 
+// VERIFIES tasks:ready-tasks-by-track
+#[test]
+#[ignore = "The ready tasks show by track: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
+fn ready_tasks_by_track() {
+    let world = World::new();
+    let (captain, login, mut expected) = tracks_show_their_ready_tasks(&world);
     // The task of `login` runs, and the next one of the track is ready.
     add(&captain, "send-a-code", &["--track", "login"]);
     let worker = start(&world, &captain, "send-a-link", &[]);
     let name = worker.soldier().unwrap();
-    expected[0] = track("login", login, json!(name), &["send-a-mail", "send-a-code"]);
-    same(&ready(&captain), &expected);
+    expected[0] = track_of("login", &login, Some(name), &["send-a-mail", "send-a-code"]);
+    shows_the_tracks(&ready(&captain), &expected);
     let output = captain.run(&["task", "ready"]).ok().says(name);
     assert_eq!(warnings(&output), 1, "{output}");
     the_worker_of_a_track(&world, &captain, &worker);
@@ -1174,8 +1317,71 @@ fn the_worker_of_a_track(world: &World, owner: &Agent, first: &Agent) {
     }
 }
 
+/// Both forms of the list keep the tasks of one status together. The result is
+/// the text.
+#[track_caller]
+fn goes_from_status_to_status(captain: &Agent, all: &Vec<Value>, count: usize) -> String {
+    let text = captain.run(&["task", "list"]).ok().stdout;
+    let mut in_the_text = all.clone();
+    in_the_text.sort_by_key(|task| {
+        let id = task["id"].as_str().unwrap();
+        let line = text.lines().position(|line| !places(line, id).is_empty());
+        line.unwrap_or_else(|| panic!("no `{id}` in {text}"))
+    });
+    for order in [all, &in_the_text] {
+        let mut statuses: Vec<&str> = order
+            .iter()
+            .map(|task| task["status"].as_str().unwrap())
+            .collect();
+        statuses.dedup();
+        assert_eq!(statuses.len(), count, "{statuses:?} in {text}");
+        for status in statuses {
+            assert!(text.contains(status), "no `{status}` in {text}");
+        }
+    }
+    text
+}
+
+#[track_caller]
+fn says_what_gamma_waits_for(all: &[Value], text: &str) {
+    let gamma = all.iter().find(|task| task["id"] == "gamma").unwrap();
+    assert_eq!(gamma["ready"], false);
+    assert_eq!(gamma["blocked_by"], json!(["alpha"]));
+    let line = lines_of(text, "gamma").join("\n");
+    assert!(line.contains("alpha"), "{text}");
+}
+
 // VERIFIES tasks:list-shows-by-status
 #[test]
+fn the_list_groups_open_and_closed_tasks() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_track(&captain, "login", &shop.worktree("login"));
+    add(&captain, "alpha", &[]);
+    add(&captain, "kappa", &["--track", "login"]);
+    add(&captain, "bravo", &["--track", "login"]);
+    add(&captain, "gamma", &["--depends-on", "alpha"]);
+    let _ = captain
+        .run(&["task", "close", "kappa", "--outcome", "cut"])
+        .ok();
+    let all = tasks(&captain, &[]);
+    assert_eq!(all.len(), 4);
+    let text = goes_from_status_to_status(&captain, &all, 2);
+    says_what_gamma_waits_for(&all, &text);
+    let of_the_track = tasks(&captain, &["--track", "login"]);
+    assert_eq!(ids(&of_the_track), ["bravo", "kappa"]);
+    let closed = tasks(&captain, &["--status", "closed"]);
+    assert_eq!(ids(&closed), ["kappa"]);
+    let _ = captain
+        .run(&["task", "list", "--track", "nowhere"])
+        .refused()
+        .says("nowhere");
+}
+
+// VERIFIES tasks:list-shows-by-status
+#[test]
+#[ignore = "The list shows the tasks by status: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn list_shows_by_status() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1214,29 +1420,8 @@ fn list_shows_by_status() {
     // The whole list goes from one status to the next one, in both forms.
     let all = tasks(&captain, &[]);
     assert_eq!(all.len(), 6);
-    let text = captain.run(&["task", "list"]).ok().stdout;
-    let mut in_the_text = all.clone();
-    in_the_text.sort_by_key(|task| {
-        let id = task["id"].as_str().unwrap();
-        let line = text.lines().position(|line| !places(line, id).is_empty());
-        line.unwrap_or_else(|| panic!("no `{id}` in {text}"))
-    });
-    for order in [&all, &in_the_text] {
-        let mut statuses: Vec<&str> = order
-            .iter()
-            .map(|task| task["status"].as_str().unwrap())
-            .collect();
-        statuses.dedup();
-        assert_eq!(statuses.len(), 4, "{statuses:?} in {text}");
-        for status in statuses {
-            assert!(text.contains(status), "no `{status}` in {text}");
-        }
-    }
-    let gamma = all.iter().find(|task| task["id"] == "gamma").unwrap();
-    assert_eq!(gamma["ready"], false);
-    assert_eq!(gamma["blocked_by"], json!(["alpha"]));
-    let line = lines_of(&text, "gamma").join("\n");
-    assert!(line.contains("alpha"), "{text}");
+    let text = goes_from_status_to_status(&captain, &all, 4);
+    says_what_gamma_waits_for(&all, &text);
     let line = lines_of(&text, "bravo").join("\n");
     assert!(
         line.contains("login") && line.contains("worker-bravo"),
@@ -1255,6 +1440,7 @@ fn list_shows_by_status() {
 
 // VERIFIES tasks:start-is-atomic
 #[test]
+#[ignore = "A start takes one task once: needs `agents-army task start` and `agents-army task show`"]
 fn start_is_atomic() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1298,6 +1484,7 @@ fn start_is_atomic() {
 
 // VERIFIES tasks:start-refuses-an-overlap
 #[test]
+#[ignore = "Two running tasks never change one file in one worktree: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn start_refuses_an_overlap() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1410,6 +1597,7 @@ fn two_forms_are_one_path(world: &World, owner: &Agent, shop: &Project, worker: 
 
 // VERIFIES tasks:report-moves-to-review
 #[test]
+#[ignore = "A report of the worker sets the review: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn report_moves_to_review() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1444,6 +1632,7 @@ fn report_moves_to_review() {
 
 // VERIFIES tasks:only-the-owner-closes
 #[test]
+#[ignore = "Only the owner closes a task: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn only_the_owner_closes() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1470,9 +1659,9 @@ fn only_the_owner_closes() {
 /// refused, names the status, and writes nothing. A removal, and a return while
 /// the worker runs, are refused for another reason than the table.
 #[track_caller]
-fn refuses_each(world: &World, owner: &Agent, status: &str, commands: &[&[&str]]) {
+fn refuses_each(world: &World, owner: &Agent, status: &str, commands: &[&[&str]], look: Look) {
     let file = file_with(world, "the-task");
-    let before = (fs::read_to_string(&file).unwrap(), task(owner, "the-task"));
+    let before = (fs::read_to_string(&file).unwrap(), look(owner, "the-task"));
     assert_eq!(before.1["status"], status);
     for words in commands {
         let output = owner.run(words).refused();
@@ -1482,57 +1671,89 @@ fn refuses_each(world: &World, owner: &Agent, status: &str, commands: &[&[&str]]
             !by_the_table || without_the_name.contains(status),
             "{output}"
         );
-        let after = (fs::read_to_string(&file).unwrap(), task(owner, "the-task"));
+        let after = (fs::read_to_string(&file).unwrap(), look(owner, "the-task"));
         assert_eq!(after, before, "after {output}");
     }
 }
 
+const START_IT: &[&str] = &["task", "start", "the-task"];
+const GIVE_BACK: &[&str] = &[
+    "task",
+    "return",
+    "the-task",
+    "--reason",
+    "The form is cold.",
+];
+const DONE: &[&str] = &["task", "close", "the-task", "--outcome", "done"];
+const CUT: &[&str] = &["task", "close", "the-task", "--outcome", "cut"];
+const REOPEN: &[&str] = &[
+    "task",
+    "reopen",
+    "the-task",
+    "--reason",
+    "A part is missing.",
+];
+const REMOVE: &[&str] = &["task", "remove", "the-task"];
+
 // VERIFIES tasks:status-changes-follow-the-table
 #[test]
+fn a_task_with_no_worker_follows_the_table() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add(&captain, "the-task", &[]);
+    refuses_each(&world, &captain, "todo", &[DONE], entry);
+
+    // A task that another one needs stays.
+    add(&captain, "the-next-one", &["--depends-on", "the-task"]);
+    let _ = captain.run(REMOVE).refused().says("the-next-one");
+    let _ = captain.run(&["task", "remove", "the-next-one"]).ok();
+    assert_eq!(ids(&tasks(&captain, &[])), ["the-task"]);
+    let _ = captain.run(CUT).ok();
+    refuses_each(&world, &captain, "closed", &[DONE, CUT, REMOVE], entry);
+}
+
+// VERIFIES tasks:status-changes-follow-the-table
+#[test]
+#[ignore = "A status changes only along the table: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army task return`, `agents-army retire`, `agents-army prune`, and `agents-army task reopen`"]
 fn status_changes_follow_the_table() {
     let world = World::new();
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let start_it = &["task", "start", "the-task"][..];
-    let give_back = &[
-        "task",
-        "return",
-        "the-task",
-        "--reason",
-        "The form is cold.",
-    ][..];
-    let done = &["task", "close", "the-task", "--outcome", "done"][..];
-    let cut = &["task", "close", "the-task", "--outcome", "cut"][..];
-    let reopen = &[
-        "task",
-        "reopen",
-        "the-task",
-        "--reason",
-        "A part is missing.",
-    ][..];
-    let remove = &["task", "remove", "the-task"][..];
     let status = |status: &str| assert_eq!(field(&captain, "the-task", "status"), status);
     add(&captain, "the-task", &[]);
-    refuses_each(&world, &captain, "todo", &[done, give_back, reopen]);
+    refuses_each(
+        &world,
+        &captain,
+        "todo",
+        &[DONE, GIVE_BACK, REOPEN],
+        in_both_views,
+    );
 
     let worker = start(&world, &captain, "the-task", &[]);
     // The scenario: a task in `doing` closes as `done`. The worker runs, so no
     // return works either.
-    let not_now = [done, cut, start_it, give_back, reopen, remove];
-    refuses_each(&world, &captain, "doing", &not_now);
+    let not_now = [DONE, CUT, START_IT, GIVE_BACK, REOPEN, REMOVE];
+    refuses_each(&world, &captain, "doing", &not_now, in_both_views);
 
     report(&worker);
-    refuses_each(&world, &captain, "review", &[start_it, reopen, remove]);
+    refuses_each(
+        &world,
+        &captain,
+        "review",
+        &[START_IT, REOPEN, REMOVE],
+        in_both_views,
+    );
     let again = ["task", "report", "--result", "It still works."];
     let _ = worker.run(&again).refused().says("review");
-    let _ = captain.run(give_back).ok();
+    let _ = captain.run(GIVE_BACK).ok();
     status("doing");
     let _ = worker.wait_for_message("The form is cold.");
     report(&worker);
-    let _ = captain.run(done).ok();
-    let not_now = [start_it, done, cut, give_back, remove];
-    refuses_each(&world, &captain, "closed", &not_now);
-    let _ = captain.run(reopen).ok();
+    let _ = captain.run(DONE).ok();
+    let not_now = [START_IT, DONE, CUT, GIVE_BACK, REMOVE];
+    refuses_each(&world, &captain, "closed", &not_now, in_both_views);
+    let _ = captain.run(REOPEN).ok();
     status("todo");
 
     // The worker ended, so its task is free again.
@@ -1540,7 +1761,7 @@ fn status_changes_follow_the_table() {
     let name = worker.soldier().unwrap().to_owned();
     worker.kill();
     world.wait_for_soldier(&name, "state", "ended");
-    let _ = captain.run(give_back).ok();
+    let _ = captain.run(GIVE_BACK).ok();
     status("todo");
     let _ = world.user(&["prune"]).ok();
 
@@ -1560,27 +1781,34 @@ fn status_changes_follow_the_table() {
 
     // A task that another one needs stays.
     add(&captain, "the-next-one", &["--depends-on", "the-task"]);
-    let _ = captain.run(remove).refused().says("the-next-one");
+    let _ = captain.run(REMOVE).refused().says("the-next-one");
     status("todo");
     let _ = captain.run(&["task", "remove", "the-next-one"]).ok();
-    let _ = captain.run(cut).ok();
+    let _ = captain.run(CUT).ok();
     status("closed");
-    let _ = captain.run(reopen).ok();
+    let _ = captain.run(REOPEN).ok();
 
     // A task in `review` can be cut too.
     report(&start(&world, &captain, "the-task", &[]));
     status("review");
-    let _ = captain.run(cut).ok();
+    let _ = captain.run(CUT).ok();
     status("closed");
-    let _ = captain.run(reopen).ok();
-    let _ = captain.run(remove).ok();
+    let _ = captain.run(REOPEN).ok();
+    let _ = captain.run(REMOVE).ok();
     assert!(tasks(&captain, &[]).is_empty());
 }
 
 // VERIFIES tasks:reshaped-names-its-successor
 #[test]
-fn reshaped_names_its_successor() {
+fn a_successor_takes_the_dependencies() {
     let world = World::new();
+    let captain = the_successor_is_named_first(&world);
+    let needs = &entry(&captain, "add-login")["depends_on"];
+    assert_eq!(*needs, json!(["use-the-keyring"]));
+}
+
+#[track_caller]
+fn the_successor_is_named_first(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "draw-the-form", &[]);
@@ -1603,6 +1831,15 @@ fn reshaped_names_its_successor() {
     let _ = captain
         .run(&[&close[..], &["--successor", "use-the-keyring"]].concat())
         .ok();
+    captain
+}
+
+// VERIFIES tasks:reshaped-names-its-successor
+#[test]
+#[ignore = "A reshaped task names its successor: needs `agents-army task show`"]
+fn reshaped_names_its_successor() {
+    let world = World::new();
+    let captain = the_successor_is_named_first(&world);
     let closed = task(&captain, "store-the-tokens");
     assert_eq!(closed["status"], "closed");
     assert_eq!(closed["outcome"], "reshaped");
@@ -1614,60 +1851,81 @@ fn reshaped_names_its_successor() {
     assert_eq!(both, ["draw-the-form", "use-the-keyring"]);
 }
 
+const TWO_LINES: &str = "The first line.\n\nThe last line.";
+
+/// A new task `add-login` with these texts, where `-` is stdin.
+fn login_with(order: &'static str, done: &'static str, note: &'static str) -> Vec<&'static str> {
+    let more = ["--order", order, "--done-when", done, "--note", note];
+    let words = ["task", "add", "add-login", "--summary", "A part."];
+    [&words[..], &more].concat()
+}
+
 // VERIFIES tasks:writes-are-checked-first
 #[test]
-fn one_text_comes_from_stdin() {
+fn one_text_of_a_task_comes_from_stdin() {
     let world = World::new();
+    let _ = a_task_takes_one_text_from_stdin(&world);
+}
+
+#[track_caller]
+fn a_task_takes_one_text_from_stdin(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
-    let text = "The first line.\n\nThe last line.";
-    let words = |order: &'static str, done: &'static str, note: &'static str| {
-        let more = ["--order", order, "--done-when", done, "--note", note];
-        [
-            &["task", "add", "add-login", "--summary", "A part."],
-            &more[..],
-        ]
-        .concat()
-    };
     // Stdin holds one text.
-    for two in [words("-", "-", "A note."), words("Do it.", "-", "-")] {
-        let _ = captain.run_with_stdin(&two, text).ends_with(2);
+    for two in [
+        login_with("-", "-", "A note."),
+        login_with("Do it.", "-", "-"),
+    ] {
+        let _ = captain.run_with_stdin(&two, TWO_LINES).ends_with(2);
     }
     assert!(tasks(&captain, &[]).is_empty());
     for (words, field) in [
-        (words("-", "It works.", "A note."), "order"),
-        (words("Do it.", "-", "A note."), "done_when"),
-        (words("Do it.", "It works.", "-"), "note"),
+        (login_with("-", "It works.", "A note."), "order"),
+        (login_with("Do it.", "-", "A note."), "done_when"),
+        (login_with("Do it.", "It works.", "-"), "note"),
     ] {
-        let _ = captain.run_with_stdin(&words, text).ok();
-        let task = task(&captain, "add-login");
+        let _ = captain.run_with_stdin(&words, TWO_LINES).ok();
+        let task = entry(&captain, "add-login");
         assert_eq!(
             task[field].as_str().map(str::trim_end),
-            Some(text),
+            Some(TWO_LINES),
             "{task}"
         );
         let _ = captain.run(&["task", "remove", "add-login"]).ok();
     }
+    captain
+}
 
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+#[ignore = "A change is checked before it is written: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, and `agents-army task return`"]
+fn one_text_comes_from_stdin() {
+    let world = World::new();
+    let captain = a_task_takes_one_text_from_stdin(&world);
     // The worker gets the whole reason of a return.
     add(&captain, "add-door", &[]);
     let worker = start(&world, &captain, "add-door", &[]);
     report(&worker);
     let back = ["task", "return", "add-door", "--reason", "-"];
-    let _ = captain.run_with_stdin(&back, text).ok();
+    let _ = captain.run_with_stdin(&back, TWO_LINES).ok();
     let message = worker.wait_for_message("The first line.");
     assert!(message.contains("The last line."), "{message}");
 }
 
 // VERIFIES tasks:writes-are-checked-first
 #[test]
-fn writes_are_checked_first() {
+fn a_wrong_write_changes_nothing() {
     let world = World::new();
+    let _ = wrong_writes_change_nothing(&world);
+}
+
+#[track_caller]
+fn wrong_writes_change_nothing(world: &World) -> (Agent, PathBuf, String) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "north", &[]);
     add(&captain, "south", &["--depends-on", "north"]);
-    let file = file_with(&world, "south");
+    let file = file_with(world, "south");
     let before = fs::read_to_string(&file).unwrap();
     let unchanged = |output: &Output| {
         assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
@@ -1684,9 +1942,7 @@ fn writes_are_checked_first() {
         rest = &rest[place + id.len()..];
     }
 
-    // An unknown and a repeated id, a wrong form, and a status that a
-    // dependency does not allow.
-    unchanged(&captain.run(&["task", "start", "south"]).failed());
+    // An unknown and a repeated id, and a wrong form.
     let two_lines = ["task", "edit", "north", "--summary", "One.\nTwo."];
     unchanged(&captain.run(&two_lines).failed());
     for (id, more) in [
@@ -1705,6 +1961,23 @@ fn writes_are_checked_first() {
         };
         unchanged(&try_add(all, "west", &[]).failed());
     }
+    assert_eq!(world.soldier_names(), ["captain-shop"]);
+    (captain, file, before)
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+#[ignore = "A change is checked before it is written: needs `agents-army task start` and `agents-army task show`"]
+fn writes_are_checked_first() {
+    let world = World::new();
+    let (captain, file, before) = wrong_writes_change_nothing(&world);
+    // The dependency of `south` is open.
+    let started = captain.run(&["task", "start", "south"]).failed();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before,
+        "after {started}"
+    );
     assert_eq!(world.soldier_names(), ["captain-shop"]);
 
     // A change that passes the checks lands, and touches only what it names.
@@ -1958,19 +2231,24 @@ fn line_with(text: &str, part: &str, nth: usize) -> u64 {
     found.unwrap_or_else(|| panic!("no `{part}` in {text}")).0
 }
 
+/// The two views that show what can start.
+const LISTS: &[&[&str]] = &[&["task", "list"], &["task", "ready"]];
+
+const VIEWS: &[&[&str]] = &[
+    &["task", "list"],
+    &["task", "ready"],
+    &["task", "show", "north"],
+    &["task", "graph"],
+    &["task", "graph", "--tree"],
+];
+
 /// A file that a person edited gives no list while it holds a problem. Each view
 /// names every problem as the validation does, and only this file stops.
 #[track_caller]
-fn no_view_reads(owner: &Agent, path: &str, problems: &Value, other: &Agent) {
+fn no_view_reads(owner: &Agent, path: &str, problems: &Value, other: &Agent, views: &[&[&str]]) {
     let problems = problems.as_array().unwrap();
     assert!(!problems.is_empty());
-    for view in [
-        &["task", "list"][..],
-        &["task", "ready"],
-        &["task", "show", "north"],
-        &["task", "graph"],
-        &["task", "graph", "--tree"],
-    ] {
+    for &view in views {
         let output = owner.run(view).refused();
         assert!(output.stdout.trim().is_empty(), "{output}");
         for problem in problems {
@@ -1996,33 +2274,70 @@ fn no_view_reads(owner: &Agent, path: &str, problems: &Value, other: &Agent) {
     assert_eq!(ids(&tasks(other, &[])), ["west"]);
 }
 
+/// The text of the file, and the two answers of the check. It changes no file.
+#[track_caller]
+fn validated(owner: &Agent, file: &Path, tasks: &str) -> (String, Output, Output) {
+    let text = format!("version: 1\ntracks: []\ntasks:\n{tasks}");
+    fs::write(file, &text).unwrap();
+    let lines = owner.run(&["task", "validate"]);
+    let json = owner.run(&["task", "validate", "--json"]);
+    assert_eq!(fs::read_to_string(file).unwrap(), text);
+    (text, lines, json)
+}
+
+#[track_caller]
+fn each_mistake_is_a_problem(
+    captain: &Agent,
+    other: &Agent,
+    file: &Path,
+    dir: &Path,
+    views: &[&[&str]],
+) {
+    let path = file.display().to_string();
+    each_kind_of_problem(captain, &path, other, views, |tasks| {
+        validated(captain, file, tasks)
+    });
+
+    let (_, output, problems) = validated(captain, file, &by_hand("north", "todo", "", ""));
+    let _ = output.ok();
+    assert_eq!(problems.ok().json()["problems"], json!([]));
+    assert_eq!(ids(&tasks(captain, &[])), ["north"]);
+
+    // The file holds no agent, no soldier, and no item, so none is unknown.
+    let more = "    soldier: worker-nobody\n    dir: /tmp\n    agent: nobody\n    \
+                waits_for: [\"decision:d999\", \"script:s999\"]\n";
+    let (_, output, problems) = validated(captain, file, &by_hand("north", "doing", "", more));
+    let _ = output.ok();
+    assert_eq!(problems.ok().json()["problems"], json!([]));
+
+    each_path_stands_in_its_place(captain, file, |tasks| validated(captain, file, tasks));
+    the_summary_of_a_track_is_one_line(captain, file, dir);
+}
+
 // VERIFIES tasks:validate-names-each-problem
 #[test]
-fn validate_names_each_problem() {
+fn the_check_names_each_problem() {
     let world = World::new();
+    let (shop, captain, other, file, _) = the_check_names_two_problems(&world);
+    each_mistake_is_a_problem(&captain, &other, &file, &shop.dir, LISTS);
+}
+
+#[track_caller]
+fn the_check_names_two_problems(world: &World) -> (Project, Agent, Agent, PathBuf, Value) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     add(&captain, "north", &[]);
     let blog = world.project("blog");
     let other = world.open("captain-blog", "captain", &blog.dir);
     add(&other, "west", &[]);
-    let file = file_with(&world, "north");
+    let file = file_with(world, "north");
     let path = file.display().to_string();
-    let validate = |tasks: &str| {
-        let text = format!("version: 1\ntracks: []\ntasks:\n{tasks}");
-        fs::write(&file, &text).unwrap();
-        let lines = captain.run(&["task", "validate"]);
-        let json = captain.run(&["task", "validate", "--json"]);
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        (text, lines, json)
-    };
-
     let twice = [
         by_hand("north", "todo", "", ""),
         by_hand("south", "todo", "nowhere", ""),
         by_hand("north", "todo", "", ""),
     ];
-    let (text, output, problems) = validate(&twice.concat());
+    let (text, output, problems) = validated(&captain, &file, &twice.concat());
     let output = output.refused();
     let lines: Vec<&str> = output.stdout.lines().collect();
     assert_eq!(lines.len(), 2, "{output}");
@@ -2051,27 +2366,21 @@ fn validate_names_each_problem() {
         };
         assert_eq!(lines.iter().filter(has_it).count(), 1, "{output}");
     }
-    no_view_reads(&captain, &path, &problems, &other);
     // The user checks the file of a soldier in the same way.
     let words = ["task", "validate", "--owner", "captain-shop"];
     assert_eq!(world.user(&words).refused().stdout, output.stdout);
+    (shop, captain, other, file, problems)
+}
 
-    each_kind_of_problem(&captain, &path, &other, validate);
-
-    let (_, output, problems) = validate(&by_hand("north", "todo", "", ""));
-    let _ = output.ok();
-    assert_eq!(problems.ok().json()["problems"], json!([]));
-    assert_eq!(ids(&tasks(&captain, &[])), ["north"]);
-
-    // The file holds no agent, no soldier, and no item, so none is unknown.
-    let more = "    soldier: worker-nobody\n    dir: /tmp\n    agent: nobody\n    \
-                waits_for: [\"decision:d999\", \"script:s999\"]\n";
-    let (_, output, problems) = validate(&by_hand("north", "doing", "", more));
-    let _ = output.ok();
-    assert_eq!(problems.ok().json()["problems"], json!([]));
-
-    each_path_stands_in_its_place(&captain, &file, validate);
-    the_summary_of_a_track_is_one_line(&captain, &file, &shop.dir);
+// VERIFIES tasks:validate-names-each-problem
+#[test]
+#[ignore = "The validation names each problem with its line: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, and `agents-army task reopen`"]
+fn validate_names_each_problem() {
+    let world = World::new();
+    let (shop, captain, other, file, problems) = the_check_names_two_problems(&world);
+    let path = file.display().to_string();
+    no_view_reads(&captain, &path, &problems, &other, VIEWS);
+    each_mistake_is_a_problem(&captain, &other, &file, &shop.dir, VIEWS);
     a_dependency_opens_again(&world);
 }
 
@@ -2206,16 +2515,38 @@ fn leaves(file: &Path, run: impl FnOnce() -> Output) -> Output {
     output
 }
 
+/// The file holds the tasks `north`, `east`, and `south`, and it is over the limit.
+#[track_caller]
+fn a_large_file_still_takes_a_question(captain: &Agent, file: &Path) {
+    let context = "The house has two doors.";
+    let words = ["ask", "Which door?", "--context", context, "--open"];
+    let _ = captain
+        .run(&[&words[..], &["--task", "south"]].concat())
+        .ok();
+    let waits = waits_for(&ready(captain), "south").unwrap();
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    let size = fs::metadata(file).unwrap().len();
+    assert!(size > 1 << 20, "{size} bytes");
+    let _ = captain.run(&["task", "remove", "east"]).ok();
+    assert_eq!(ids(&tasks(captain, &[])), ["north", "south"]);
+}
+
 // VERIFIES tasks:writes-are-checked-first
 #[test]
-fn a_large_file_takes_no_new_entry() {
+fn a_task_does_not_grow_a_large_file() {
     let world = World::new();
+    let (captain, file) = no_task_grows_a_large_file(&world);
+    a_large_file_still_takes_a_question(&captain, &file);
+}
+
+#[track_caller]
+fn no_task_grows_a_large_file(world: &World) -> (Agent, PathBuf) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     for id in ["north", "east", "south"] {
         add(&captain, id, &[]);
     }
-    let file = file_with(&world, "north");
+    let file = file_with(world, "north");
     let limit = 1 << 20;
     let orders = |id: &str, count: usize| {
         let order = "Look at it. ".repeat(count);
@@ -2243,26 +2574,61 @@ fn a_large_file_takes_no_new_entry() {
     // Above it, each change works that adds no text of an entry.
     grow(&file, limit + limit / 2);
     let _ = orders("north", 2).ok();
+    (captain, file)
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+#[ignore = "A change is checked before it is written: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, and `agents-army task reopen`"]
+fn a_large_file_takes_no_new_entry() {
+    let world = World::new();
+    let (captain, file) = no_task_grows_a_large_file(&world);
     let worker = start(&world, &captain, "north", &[]);
     report(&worker);
     let _ = captain.run(&["task", "close", "north"]).ok();
     let words = ["task", "reopen", "north", "--reason", "It is open."];
     let _ = captain.run(&words).ok();
-    let context = "The house has two doors.";
-    let words = ["ask", "Which door?", "--context", context, "--open"];
-    let _ = captain
-        .run(&[&words[..], &["--task", "south"]].concat())
-        .ok();
-    let waits = waits_for(&ready(&captain), "south").unwrap();
-    assert_eq!(waits.len(), 1, "{waits:?}");
-    let size = fs::metadata(&file).unwrap().len();
-    assert!(size > 1 << 20, "{size} bytes");
-    let _ = captain.run(&["task", "remove", "east"]).ok();
-    assert_eq!(ids(&tasks(&captain, &[])), ["north", "south"]);
+    a_large_file_still_takes_a_question(&captain, &file);
+}
+
+/// The longest file that the program reads.
+const LONGEST: usize = 2 << 20;
+
+/// The file holds the tasks `north` and `south`.
+#[track_caller]
+fn a_file_over_the_limit_is_named(captain: &Agent, file: &Path) {
+    let path = file.display().to_string();
+    grow(file, LONGEST);
+    has_no_problem(captain);
+    assert_eq!(tasks(captain, &[]).len(), 2);
+    grow(file, LONGEST + 1);
+    for words in [
+        &["task", "validate"][..],
+        &["task", "list"],
+        &["task", "edit", "south", "--summary", "A."],
+    ] {
+        let _ = leaves(file, || captain.run(words)).says(&path);
+    }
+    // An edit by hand helps.
+    grow(file, LONGEST);
+    has_no_problem(captain);
 }
 
 // VERIFIES tasks:writes-are-checked-first
 #[test]
+fn a_file_that_nobody_reads_is_named() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for id in ["north", "south"] {
+        add(&captain, id, &[]);
+    }
+    a_file_over_the_limit_is_named(&captain, &file_with(&world, "north"));
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+#[ignore = "A change is checked before it is written: needs `agents-army task start`, `agents-army task show`, and `agents-army task report`"]
 fn no_change_makes_a_file_that_nobody_reads() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2271,11 +2637,9 @@ fn no_change_makes_a_file_that_nobody_reads() {
         add(&captain, id, &[]);
     }
     let file = file_with(&world, "north");
-    let path = file.display().to_string();
     let worker = start(&world, &captain, "north", &[]);
-    let limit = 2 << 20;
 
-    grow(&file, limit - 10);
+    grow(&file, LONGEST - 10);
     let names = world.soldier_names();
     let output = leaves(&file, || captain.run(&["task", "start", "south"]));
     let output = output.says("2 MiB");
@@ -2293,20 +2657,7 @@ fn no_change_makes_a_file_that_nobody_reads() {
         .fold(output, |output, text| output.never_says(text));
     assert_eq!(field(&captain, "north", "status"), "doing");
 
-    grow(&file, limit);
-    has_no_problem(&captain);
-    assert_eq!(tasks(&captain, &[]).len(), 2);
-    grow(&file, limit + 1);
-    for words in [
-        &["task", "validate"][..],
-        &["task", "list"],
-        &["task", "edit", "south", "--summary", "A."],
-    ] {
-        let _ = leaves(&file, || captain.run(words)).says(&path);
-    }
-    // An edit by hand helps.
-    grow(&file, limit);
-    has_no_problem(&captain);
+    a_file_over_the_limit_is_named(&captain, &file);
 }
 
 /// `validate` writes the tasks into the file at `path`, and gives the text and
@@ -2316,6 +2667,7 @@ fn each_kind_of_problem(
     owner: &Agent,
     path: &str,
     other: &Agent,
+    views: &[&[&str]],
     validate: impl Fn(&str) -> (String, Output, Output),
 ) {
     let circle = [
@@ -2360,7 +2712,7 @@ fn each_kind_of_problem(
         assert!((first..=last).contains(&line), "{problems} for {text}");
         // The last file is no YAML, so nobody can read it.
         if tasks.contains("depends_on") {
-            no_view_reads(owner, path, &problems, other);
+            no_view_reads(owner, path, &problems, other, views);
         }
         if tasks == circle.concat() {
             let output = owner.run(&["task", "ready"]).refused();
@@ -2496,6 +2848,7 @@ fn a_dependency_opens_again(world: &World) {
 
 // VERIFIES tasks:history-keeps-each-change
 #[test]
+#[ignore = "Each status change is recorded: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army retire`, `agents-army prune`, and `agents-army task reopen`"]
 fn history_keeps_each_change() {
     let world = times::far_from_utc();
     let shop = world.project("shop");
@@ -2562,6 +2915,7 @@ fn above<'a>(shown: &'a str, marked: &str) -> &'a str {
 // VERIFIES tasks:start-is-atomic
 // VERIFIES tasks:history-keeps-each-change
 #[test]
+#[ignore = "A start takes one task once: needs `agents-army task start`, `agents-army task show`, `agents-army task report`, `agents-army task return`, `agents-army retire`, and `agents-army task reopen`"]
 fn a_reason_reaches_each_later_start() {
     let world = World::new();
     let shop = world.project("shop");
@@ -2774,32 +3128,31 @@ fn a_damaged_history_stops_only_its_part(world: &World) {
     assert_eq!(fs::read(&history).unwrap(), damaged);
 }
 
-// VERIFIES tasks:views-show-the-order
-#[test]
-fn views_show_the_order() {
-    let world = World::new();
-    let shop = world.project("shop");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
-    let open: [(&str, &[&str]); 6] = [
-        ("alpha", &[]),
-        ("bravo", &[]),
-        ("delta", &["alpha"]),
-        ("gamma", &["delta"]),
-        ("kappa", &["alpha", "bravo"]),
-        ("sigma", &["bravo"]),
-    ];
-    for (id, needs) in open {
+/// Each open task, and the tasks that it needs.
+const ORDER: [(&str, &[&str]); 6] = [
+    ("alpha", &[]),
+    ("bravo", &[]),
+    ("delta", &["alpha"]),
+    ("gamma", &["delta"]),
+    ("kappa", &["alpha", "bravo"]),
+    ("sigma", &["bravo"]),
+];
+
+#[track_caller]
+fn add_the_order(captain: &Agent) {
+    for (id, needs) in ORDER {
         let needs: Vec<&str> = needs.iter().flat_map(|id| ["--depends-on", id]).collect();
-        add(&captain, id, &needs);
+        add(captain, id, &needs);
     }
-    add(&captain, "omega", &[]);
+    add(captain, "omega", &[]);
     let _ = captain
         .run(&["task", "close", "omega", "--outcome", "cut"])
         .ok();
-    for id in ["alpha", "bravo"] {
-        let _ = start(&world, &captain, id, &[]);
-    }
+}
 
+/// A worker runs each task that needs no other one.
+#[track_caller]
+fn the_views_show_the_order(captain: &Agent) {
     let tree = captain.run(&["task", "graph", "--tree"]).ok();
     let tree = tree.never_says("omega").stdout;
     // The place of each line that stands for a task: its line and its column.
@@ -2809,7 +3162,7 @@ fn views_show_the_order() {
             .filter_map(|(line, text)| Some((line, *places(text, id).first()?)))
             .collect()
     };
-    for (id, needs) in open {
+    for (id, needs) in ORDER {
         for need in needs {
             let below = spots(id).iter().any(|(line, column)| {
                 spots(need)
@@ -2821,16 +3174,17 @@ fn views_show_the_order() {
     }
     let list = captain.run(&["task", "graph"]).ok().never_says("omega");
     for text in [&tree, &list.stdout] {
-        for (id, needs) in open {
+        for (id, needs) in ORDER {
             let lines = lines_of(text, id).join("\n");
-            let status = if needs.is_empty() { "doing" } else { "todo" };
+            let runs = needs.is_empty();
+            let status = if runs { "doing" } else { "todo" };
             assert!(lines.contains(status), "`{id}` in\n{text}");
-            if needs.is_empty() {
+            if runs {
                 assert!(lines.contains(&format!("worker-{id}")), "`{id}` in\n{text}");
             }
         }
     }
-    for (id, needs) in open {
+    for (id, needs) in ORDER {
         for need in needs {
             let lines = lines_of(&list.stdout, id);
             let named = lines.iter().any(|line| !places(line, need).is_empty());
@@ -2841,7 +3195,7 @@ fn views_show_the_order() {
     let json = captain.run(&["task", "graph", "--json"]).ok().json();
     let mut shown = json["tasks"].as_array().unwrap().clone();
     shown.sort_by_key(|task| task["id"].as_str().unwrap().to_owned());
-    let expected = open.map(|(id, needs)| {
+    let expected = ORDER.map(|(id, needs)| {
         let runs = needs.is_empty();
         json!({
             "id": id,
@@ -2851,4 +3205,19 @@ fn views_show_the_order() {
         })
     });
     assert_eq!(shown, expected);
+}
+
+// VERIFIES tasks:views-show-the-order
+#[test]
+#[ignore = "The graph and the tree show the order: needs `agents-army task start` and `agents-army task show`"]
+fn views_show_the_order() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    add_the_order(&captain);
+    for id in ["alpha", "bravo"] {
+        let _ = start(&world, &captain, id, &[]);
+    }
+
+    the_views_show_the_order(&captain);
 }

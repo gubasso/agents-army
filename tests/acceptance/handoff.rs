@@ -108,7 +108,7 @@ pub fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
 
 /// The next generation of a soldier whose refresh is accepted.
 #[track_caller]
-fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
+pub fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
     old.end_turn();
     let next = wait_for("next generation", || {
         let agent = world.agent(name);
@@ -120,6 +120,7 @@ fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
 
 // VERIFIES handoff:story-is-complete
 #[test]
+#[ignore = "A handoff tells the whole story: needs `agents-army handoff`"]
 fn story_is_complete() {
     let world = World::new();
     let shop = world.project("shop");
@@ -180,6 +181,7 @@ fn story_is_complete() {
 
 // VERIFIES handoff:handoff-is-used-by-command
 #[test]
+#[ignore = "A soldier uses its handoff by commands: needs `agents-army handoff` and `agents-army refresh`"]
 fn handoff_is_used_by_command() {
     let world = World::new();
     world.install_cage(&["--no-network"]);
@@ -225,6 +227,7 @@ fn handoff_is_used_by_command() {
 
 // VERIFIES handoff:each-handoff-has-an-id
 #[test]
+#[ignore = "A soldier can hold several handoffs: needs `agents-army handoff`"]
 fn each_handoff_has_an_id() {
     let world = World::new();
     let shop = world.project("shop");
@@ -282,6 +285,7 @@ fn each_handoff_has_an_id() {
 
 // VERIFIES handoff:evidence-is-copied
 #[test]
+#[ignore = "The evidence is in the handoff: needs `agents-army handoff` and `agents-army recover`"]
 fn evidence_is_copied() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -428,6 +432,7 @@ fn each_rank_has_its_worktrees(
 
 // VERIFIES handoff:state-is-recorded
 #[test]
+#[ignore = "The program records the state itself: needs `agents-army handoff` and `agents-army script`"]
 fn state_is_recorded() {
     let world = World::new();
     world.install_command("push");
@@ -565,6 +570,7 @@ fn starts_with_the_seat(message: &str) {
 
 // VERIFIES handoff:first-read-is-short
 #[test]
+#[ignore = "A soldier that starts from a handoff reads the story and the changes first: needs `agents-army handoff` and `agents-army refresh`"]
 fn first_read_is_short() {
     let world = World::new();
     let shop = world.project("shop");
@@ -747,6 +753,7 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
 
 // VERIFIES handoff:first-read-is-short
 #[test]
+#[ignore = "A soldier that starts from a handoff reads the story and the changes first: needs `agents-army handoff` and `agents-army refresh`"]
 fn an_unread_worktree_stands_in_the_first_message() {
     let world = World::new();
     let shop = world.project("shop");
@@ -779,6 +786,7 @@ fn an_unread_worktree_stands_in_the_first_message() {
 
 // VERIFIES handoff:first-read-is-short
 #[test]
+#[ignore = "A soldier that starts from a handoff reads the story and the changes first: needs `agents-army promote`, `agents-army handoff`, and `agents-army refresh`"]
 fn next_generation_reads_its_scope() {
     let world = World::new();
     let shop = world.project("shop");
@@ -946,6 +954,7 @@ const TABLE: &str = "info: the user wants the old table gone";
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs the field `message.own_words`, `agents-army promote`, `agents-army handoff`, and `agents-army refresh`"]
 fn words_of_the_user_are_kept() {
     let world = World::new();
     world.install_agent(&with_words(AgentProfile::new("claude")));
@@ -1056,6 +1065,7 @@ fn words_of_the_user_are_kept() {
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs the field `conversation.time` and `agents-army handoff`"]
 fn words_behind_a_notice_are_kept() {
     let world = World::new();
     // The conversation of this agent holds the notice as a text of the user, and
@@ -1085,6 +1095,7 @@ fn words_behind_a_notice_are_kept() {
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs the field `message.own_words`, `agents-army handoff`, and `agents-army refresh`"]
 fn a_text_of_an_uncertain_author_stands_apart() {
     const STARTS: &[&str] = &["<note", "The * plugin said:"];
     let world = World::new();
@@ -1142,6 +1153,7 @@ fn a_text_of_an_uncertain_author_stands_apart() {
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs the field `message.own_words`, `agents-army retire`, `agents-army adopt`, `agents-army handoff`, and `agents-army refresh`"]
 fn words_of_an_adopted_conversation_are_kept() {
     let world = World::new();
     world.install_agent(&with_words(AgentProfile::new("claude")));
@@ -1203,6 +1215,7 @@ fn words_of_an_adopted_conversation_are_kept() {
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs the field `message.own_words`, `agents-army handoff`, and `agents-army refresh`"]
 fn words_in_another_conversation_are_not_kept() {
     let world = World::new();
     world.install_agent(&with_words(AgentProfile::new("claude")));
@@ -1228,6 +1241,7 @@ fn words_in_another_conversation_are_not_kept() {
 
 // VERIFIES handoff:words-of-the-user-are-kept
 #[test]
+#[ignore = "Every word of the user stays readable: needs `agents-army handoff`"]
 fn words_stand_without_a_field_of_the_profile() {
     const FIRST: &str = "The agent does not give its conversation, so this file holds only \
                          the answers, the messages, and the brief of the user.";
@@ -1281,6 +1295,7 @@ fn words_stand_without_a_field_of_the_profile() {
 
 // VERIFIES handoff:first-read-is-short
 #[test]
+#[ignore = "A soldier that starts from a handoff reads the story and the changes first: needs the field `message.own_words`, `agents-army handoff`, and `agents-army refresh`"]
 fn a_text_in_a_turn_can_be_the_last_message() {
     let world = World::new();
     let profile = AgentProfile::new("claude").with_foreign_texts(&["<note"]);
@@ -1312,6 +1327,7 @@ fn a_text_in_a_turn_can_be_the_last_message() {
 
 // VERIFIES handoff:log-only-grows
 #[test]
+#[ignore = "The log of a handoff only grows: needs `agents-army handoff` and `agents-army refresh`"]
 fn log_only_grows() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1370,6 +1386,7 @@ fn names_the_line(output: &Output, path: &str, line: usize) -> bool {
 
 // VERIFIES handoff:secret-is-refused
 #[test]
+#[ignore = "A handoff holds no secret: needs `agents-army handoff`"]
 fn secret_is_refused() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1416,6 +1433,7 @@ fn secret_is_refused() {
 
 // VERIFIES handoff:handoff-closes-with-a-result
 #[test]
+#[ignore = "A handoff for a restart closes with a result: needs `agents-army resume`, `agents-army handoff`, `agents-army recover`, and the item for work after a reboot"]
 fn handoff_closes_with_a_result() {
     let mut world = World::new();
     let shop = world.project("shop");
@@ -1489,6 +1507,7 @@ fn handoff_closes_with_a_result() {
 
 // VERIFIES handoff:handoff-is-used-by-command
 #[test]
+#[ignore = "A soldier uses its handoff by commands: needs `agents-army handoff`"]
 fn a_handoff_is_only_for_its_soldier() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1565,6 +1584,7 @@ fn a_handoff_is_only_for_its_soldier() {
 
 // VERIFIES handoff:evidence-is-copied
 #[test]
+#[ignore = "The evidence is in the handoff: needs `agents-army handoff`"]
 fn a_copy_replaces_no_other_one() {
     let world = World::new();
     let shop = world.project("shop");

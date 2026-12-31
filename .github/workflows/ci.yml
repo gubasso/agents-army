@@ -49,6 +49,10 @@ jobs:
       # Each test runs in a user namespace of its own, and Ubuntu denies one to a
       # program without a profile.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The tests take these two tools from the runner and each other one from the
+      # devshell. This step is no check: it only shows which copy the tests find.
+      - name: Show the git and the uv of the tests
+        run: nix develop --command bash -c 'for tool in git uv; do command -v "$tool"; "$tool" --version; done' || true
       # Each step names its stage, because a group filter alone also runs the
       # manual hooks.
       - run: nix develop --command prek run --all-files --stage pre-commit --no-group local-only

