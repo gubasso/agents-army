@@ -17,6 +17,7 @@ The public interface of `SPEC-setup.md`. Each entry serves the rule that its `Ru
 | `$XDG_CONFIG_HOME/systemd/user/agents-army.service`          | the unit of the service, which starts with the login session of the user | `setup:setup-ends-with-a-running-service`  |
 | `$XDG_CONFIG_HOME/agents-army/config.toml`                   | each key with its default and its meaning, as comments                   | `setup:existing-file-stays`                |
 | the completion file of the shell of the user                 | the completion                                                           | `setup:setup-shows-before-it-writes`       |
+| `$XDG_DATA_HOME/agents-army/uninstall.sh`                    | the script that removes everything                                       | `setup:removal-works-without-the-program`  |
 | `<skills>/<skill>/`, with the folder `skills` of the profile | each skill of the contract of `SPEC-skills.md`                           | `skills:skill-lands-where-the-agent-looks` |
 
 The setup installs no agent and no settings of an agent. It names the commands that print them.
@@ -24,15 +25,85 @@ The setup installs no agent and no settings of an agent. It names the commands t
 ## The run of the setup
 
 - The question is `Write these files and start the service? [y/N]`. Only `y` and `yes` go on. A no, and a run with no terminal and no `--yes`, write nothing and end with 1.
-- Before the question, the program shows each new file whole, with two exceptions. The completion file shows as its path and `agents-army completion <shell>`, and each file of a skill as its path and `agents-army skill show <skill>`. `--print` prints them whole.
+- Before the question, the program shows each new file whole, with three exceptions. The completion file shows as its path and `agents-army completion <shell>`, each file of a skill as its path and `agents-army skill show <skill>`, and the uninstall script as its path and `agents-army setup --print`. `--print` prints them whole.
 - The skills go to each entry of `agents.list` whose profile has `skills` and whose program is on the host. With no list, the entry is `claude`. A folder that two entries share gets one copy. The program records each file that it writes, as `agents-army skill land` does. A file that is there already with the same content gets no record.
 - Before the question, the program names each skill, and says: `The skills are guides for your agents. A later version replaces each one that you did not change. If you do not want them, delete their folders after the setup, and they stay away.`
 - If only Claude Code got the skills, one line at the end says: `The skills are installed for Claude Code only. For another agent, add it to agents.list, and run agents-army skill land --agent <id>.` If no agent got them, the line begins with `The skills are installed for no agent.` The last line still names the first command.
 - In the starter `config.toml`, each key is one comment line `# <key> = <default>` in the form of TOML, below comment lines with its meaning. A key with no default stands as `# <key> =`. Where a part of the key varies or the default is no fixed value, the line holds the texts of `agents-army config options`, such as `# ranks.<rank>.agent = agents.default`.
 - It names `agents-army agent settings <agent>` for the settings of an agent, and `agents-army sandbox needs` for a sandbox.
 - If a check fails at the end, the files stay, and the exit code is the one of `agents-army doctor`.
+- The setup records each file that it writes, except `config.toml`, in the file `created-files` of the contract of `SPEC-service.md`. The record does not name the program. At its start, the service also renews the uninstall script when nobody edited it, by the table of the contract of `SPEC-skills.md`.
 
-`agents-army uninstall` stops the service and switches its unit off. It deletes the unit and the completion file, each only when nobody changed it. It deletes each recorded file of a skill that has the checksum of the record, and the folder of a skill that is then empty. It names each other file of a skill that it keeps, also a link in place of the file or of the folder of the skill. The record then holds only the files that stay, so a new setup installs the skills again. If the record is damaged, the removal deletes no skill, says so, and ends with 1. The units come before each delete. The removal tries each unit. If `systemctl` is on the host and a unit whose file is there does not stop, the removal deletes no file, leaves the record as it is, and ends with 1. It names each such unit with its file, the error of `systemctl`, and two ways out: `Stop the unit, and run this again. Where systemd does not run, delete the file of the unit, and run this again.` A later run begins again from the start. A file, a unit, or a service that is gone already counts as removed. If the file of a unit is gone, the removal still tries to stop it, and goes on also when this fails. With `--yes`, it asks nothing. A mistake in `config.toml` does not stop it. After a yes to its question, each running script ends as `interrupted`. Each agent runs on in its tab, and its commands work again after a new setup. The question is `Remove the service now? [y/N]`. With no terminal and no `--yes`, the removal ends with 1 and removes nothing. It ends with 0 also when an edited file stays, and when nothing is left to remove. A no removes nothing and ends with 1.
+## The path of the program in the unit
+
+Rule: `setup:setup-ends-with-a-running-service`
+
+The unit names the absolute path at which a new login shell of the user finds `agents-army`. The program does not follow the links in it, so the path stays right when an update changes a link. This holds for a profile of Nix too. Without the program, each start fails, and systemd gives up after some of them.
+
+| What a new login shell finds                                                   | What the setup does                                                                                                                                                                            |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the running program, after each link, at a path outside the Nix store          | it writes this path into the unit                                                                                                                                                              |
+| the running program, at a path in the Nix store itself, such as with `nix run` | it writes nothing, because the path can go away. The next step is to install the program                                                                                                       |
+| no `agents-army`                                                               | it writes nothing, and names the path of the running program. The next step is to put the program into a folder of `PATH`, or its folder into `PATH` in the files of the shell                 |
+| another file than the running program, after each link                         | it writes nothing, and names both paths. The next step is to run the setup of the other one, to remove one of them, or to put the folder of the running program before the other one in `PATH` |
+
+In the last three cases, the setup asks nothing and ends with 1. It does not matter how the user started it: with the full path of the program, the same table holds. `--print` works in each case. In the last three, its unit holds the path of the running program, and a warning on stderr says so.
+
+The error for a shell that finds none:
+
+```text
+The setup wrote nothing, because a new login shell finds no agents-army. This program is <path>.
+Put it into a folder of PATH, or add its folder to PATH in the files of your shell. Then open a new terminal, and run: agents-army setup
+To see the files without this check, run: <path> setup --print
+```
+
+The error for a shell that finds another file:
+
+```text
+The setup wrote nothing, because a new login shell finds <other path>, and this program is <path>.
+Remove the one that you do not want, or put the folder of the other first in PATH. Then open a new terminal, and run: agents-army setup
+To see the files without this check, run: <path> setup --print
+```
+
+For a path in the Nix store, the first two lines say that the path can go away, and that the user has to install the program.
+
+An existing unit stays, by `setup:existing-file-stays`, also when its path is gone or leads to another file. This holds with and without a change by the user. With the difference, the setup then says in one line: `The unit <file> starts <path>, which is gone. Correct it to <right path>, or delete the file and run agents-army setup again.` For another file, the line says `which is another program`. The setup does not say then that all is in place, and the check at its end fails.
+
+`agents-army uninstall` stops the service and switches its unit off. It deletes the unit and the completion file, each only when nobody changed it. It deletes each recorded file of a skill that has the checksum of the record, and the folder of a skill that is then empty. It names each other file of a skill that it keeps, also a link in place of the file or of the folder of the skill. The record then holds only the files that stay, so a new setup installs the skills again. If the record is damaged, the removal stops the service, deletes no file, says so, and ends with 1. If the record is gone, it stops the service and deletes no file too. It then ends with 0 when no unit and no completion file is there, and no skill of the program in a folder where the setup puts them. Otherwise it names what is there and ends with 1. It leaves the program, the uninstall script, and the record, and its last lines name the program and the command that runs the script. It also says that the settings of an agent that the user pasted still call `agents-army`, and that the user takes them out. The units come before each delete. The removal tries each unit. If `systemctl` is on the host and a unit whose file is there does not stop, the removal deletes no file, leaves the record as it is, and ends with 1. It names each such unit with its file, the error of `systemctl`, and two ways out: `Stop the unit, and run this again. Where systemd does not run, delete the file of the unit, and run this again.` A later run begins again from the start. A file, a unit, or a service that is gone already counts as removed. If the file of a unit is gone, the removal still tries to stop it, and goes on also when this fails. With `--yes`, it asks nothing. A mistake in `config.toml` does not stop it. After a yes to its question, each running script ends as `interrupted`. Each agent runs on in its tab, and its commands work again after a new setup. The question is `Remove the service now? [y/N]`. With no terminal and no `--yes`, the removal ends with 1 and removes nothing. It ends with 0 also when an edited file stays, and when nothing is left to remove. A no removes nothing and ends with 1.
+
+## The uninstall script
+
+Rule: `setup:removal-works-without-the-program`
+
+The user runs `bash "${XDG_DATA_HOME:-$HOME/.local/share}/agents-army/uninstall.sh"`. The script is a Bash script with a fixed text, and only its line `name=` holds the name of the program. It needs no part of the program, and works in this order:
+
+1. It reads the record. If the record is missing, empty, damaged, or not readable, it deletes nothing, names the record, the script, and the program, and ends with 1.
+2. It shows each unit that it stops, each file that it will delete, each other file with the reason, and how it removes the program. While the program is there, the plan calls such an other file `open`, because step 3 comes first and decides. Else it calls the file `keep`. It says that what the program runs in the background ends too. While the program is there, it also says that the command of the program can remove what no list names, such as stored login tokens. `agents-army uninstall` removes no such thing. It then asks `Uninstall agents-army? [y/N]`. Only `y` and `yes` go on. A no and an end of the input change nothing and end with 1.
+3. It runs `agents-army uninstall --yes` with the first `agents-army` on `PATH`. If there is none, or if it fails, the script goes on, also when a unit did not stop there.
+4. It stops each unit of the record that is still there and switches it off, also where it cannot delete the file: one that the user edited, one that really stands outside the home folder, and a link in place of the file. `systemctl` then removes such a link itself, and its target stays. The services come last. The script tries each unit. If `systemctl` is on the host and one or more of them do not stop, the script deletes nothing more, names each of these with its file, and ends with 1. The record and the script stay. It names two ways out: stop these units and run the script again, or, where systemd does not run, delete their files and run the script again. On a host with no `systemctl`, the script names each unit in one line and goes on.
+5. It deletes each recorded file that has the checksum of the record, and each folder with the name of the program that is then empty. If a unit file is gone, systemd then reads its units again.
+6. It removes the program by the table below. If the command of another tool fails, the record and the script stay, the script names the command and ends with 1, and the user can run it again.
+7. It deletes the record and itself.
+8. It names each file that is still there, the program when it stays, and the folders of the configuration, the state, and the data.
+
+The script resolves the folder of each recorded file once, shows the real path, and looks again directly before the delete. The real path must then be the one that it showed. It deletes a file only when all of these hold. Otherwise, the script leaves it there:
+
+- The real folder is below the real home folder.
+- No link stands in place of the file, or of a folder with the name of the program, such as `agents-army` or `agents-army-tasks`. A link above these folders is no reason to stop.
+- It is a plain file, and nobody edited it.
+
+| How the program was installed            | What the script does                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------- |
+| a profile of Nix, by `nix profile`       | it runs `nix profile remove` for this entry                                  |
+| `cargo install`                          | it runs `cargo uninstall` with the folder of this installation               |
+| the shell installer, by its receipt      | it deletes the program and the receipt                                       |
+| a profile of `nix-env`                   | the program stays. The script names the command `nix-env --uninstall` for it |
+| a configuration of NixOS or home-manager | the program stays. The script names the entry to delete there                |
+| each other way, such as by hand          | the program stays, and the script names its path                             |
+
+The shell installer leaves its receipt at `$XDG_CONFIG_HOME/agents-army/agents-army-receipt.json`. It belongs to the installer. The program never reads or changes it, also with `agents-army uninstall`. The script deletes it only together with the program that it names, and only when `agents-army` is the one program in it. Otherwise, both stay. The receipt has no checksum, so the script deletes this program without one. Files of the installer that set `PATH`, such as `env.sh` and `env.fish`, stay, because a line in a file of the shell can read them. The script names each of them that is there, and says so.
+
+The topic `setup` of `agents-army docs` states the update and the removal for each way: a release binary, `cargo install`, and a package of another tool, with a profile of Nix as its example. For a package of another tool, it says that the package belongs to the user.
 
 ## What the program needs
 

@@ -215,7 +215,7 @@ Verify: `cargo nextest run --test acceptance -E 'test(=service::values_stay_valu
 
 If the service ends without a stop, then the program MUST start again within five seconds with every change that a command reported as done.
 
-No end of the service ends a session (the group of tabs of a project) or anything in it, and none ends a soldier. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a session with no soldier. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the sessions end with it. If that systemd does not answer, an opening in a tab opens nothing, ends with 1, and names it as the cause, also when the user started the service by hand.
+While the program file of the unit is gone, the service does not run. Systemd gives up after some tries, and the unit counts as failed. When the file is back, `agents-army service restart` or the next login starts the service. No end of the service ends a session (the group of tabs of a project) or anything in it, and none ends a soldier. That covers a stop, a restart, an update, a crash, and the removal of the service, also for a session with no soldier. This holds for each terminal profile, also where its command starts a new terminal, and the profile needs nothing for it. Only when the systemd of the user ends, such as at a logout, do the sessions end with it. If that systemd does not answer, an opening in a tab opens nothing, ends with 1, and names it as the cause, also when the user started the service by hand.
 
 #### Scenario: An editor in a session of the program
 

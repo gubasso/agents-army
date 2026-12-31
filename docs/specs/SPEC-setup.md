@@ -10,6 +10,7 @@
   - [`setup:setup-ends-with-a-running-service` — The setup ends with a check](#setupsetup-ends-with-a-running-service--the-setup-ends-with-a-check)
   - [`setup:second-setup-changes-nothing` — A second setup changes nothing](#setupsecond-setup-changes-nothing--a-second-setup-changes-nothing)
   - [`setup:removal-keeps-the-work` — A removal keeps the files of the user](#setupremoval-keeps-the-work--a-removal-keeps-the-files-of-the-user)
+  - [`setup:removal-works-without-the-program` — A script removes everything](#setupremoval-works-without-the-program--a-script-removes-everything)
 
 <!--TOC-->
 
@@ -63,6 +64,8 @@ Verify: `cargo nextest run --test acceptance -E 'test(=setup::setup_can_only_pri
 
 When the setup wrote its files, the program MUST start the service, run every check, and print the first command for the user.
 
+The unit names the program by the path at which a new login shell of the user finds it, by the interface contract. If that shell does not find the running program at a path that stays, the setup writes nothing, ends with 1, and names the paths and the next step.
+
 #### Scenario: A first day
 
 - GIVEN a host with an agent that is logged in
@@ -74,6 +77,12 @@ When the setup wrote its files, the program MUST start the service, run every ch
 - GIVEN a host with Codex, no Claude Code, and no `agents.list`
 - WHEN the user runs the setup and answers yes
 - THEN no skill is installed, and one line says so and names `agents-army skill land --agent <id>`
+
+#### Scenario: The program is not in the PATH
+
+- GIVEN the program in a folder for downloads, and a new login shell that finds no `agents-army`
+- WHEN the user runs it there with `setup --yes`
+- THEN it ends with 1, names its own path and the missing folder in `PATH`, and no file and no unit exists
 
 Verify: `cargo nextest run --test acceptance -E 'test(=setup::setup_ends_with_a_running_service)'`
 
@@ -130,3 +139,35 @@ The program first names what it stops and deletes, and each soldier and script t
 - THEN it ends with 1 and names the unit, and each file is still there
 
 Verify: `cargo nextest run --test acceptance -E 'test(=setup::removal_keeps_the_work)'`
+
+### `setup:removal-works-without-the-program` — A script removes everything
+
+When the user runs the uninstall script, the script MUST stop and remove the service, delete each file that the program wrote and nobody edited, and remove the program where it can tell how it was installed, also when the program is gone.
+
+The setup writes the script. It shows what it will do, says that each running script ends, and asks once. The agents and what runs in their tabs go on. It keeps the configuration, the state, and each edited file, and names them. Where a configuration of Nix or the user put the program there, or no sign tells the way, the program stays, and the script names its path. It uses no `sudo`.
+
+#### Scenario: The program is gone
+
+- GIVEN a finished setup, an edited skill `agents-army-tasks`, and a program that the user deleted
+- WHEN the user runs the script and answers yes
+- THEN the unit, each other skill, and the script are gone, and the output names `agents-army-tasks` and the folders of the configuration and the state, which are still there
+
+#### Scenario: The program belongs to another tool
+
+- GIVEN a finished setup with the program from the configuration of NixOS
+- WHEN the user runs the script and answers yes
+- THEN the service is gone, the program is still there, and the output names its path and says to remove it in that configuration
+
+#### Scenario: The user put the program there by hand
+
+- GIVEN a finished setup with a program that the user copied into a folder of `PATH`
+- WHEN the user runs the script and answers yes
+- THEN the service and the script are gone, the program is still there, and the output names its path
+
+#### Scenario: A unit does not stop in the script
+
+- GIVEN a finished setup, and a service that systemd does not stop
+- WHEN the user runs the script and answers yes
+- THEN it ends with 1 and names the unit, and the unit, the skills, the program, the record, and the script are still there
+
+Verify: `cargo nextest run --test acceptance -E 'test(=setup::removal_works_without_the_program)'`
