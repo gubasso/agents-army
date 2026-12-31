@@ -22,8 +22,12 @@
           "nixpkgs"
         ],
         "release-kit": [],
-        "rust-overlay": "rust-overlay",
-        "spec-driven-docs": "spec-driven-docs"
+        "rust-overlay": [
+          "rust-overlay"
+        ],
+        "spec-driven-docs": [
+          "spec-driven-docs"
+        ]
       },
       "locked": {
         "lastModified": 1798342315,
@@ -40,68 +44,15 @@
         "type": "github"
       }
     },
-    "release-kit_2": {
-      "inputs": {
-        "nixpkgs": [
-          "spec-driven-docs",
-          "nixpkgs"
-        ],
-        "release-kit": [
-          "spec-driven-docs"
-        ],
-        "rust-overlay": [
-          "spec-driven-docs",
-          "rust-overlay"
-        ],
-        "spec-driven-docs": [
-          "spec-driven-docs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797297985,
-        "narHash": "sha256-Jsn4YQ/XHnOasezJAWj5HgbIZMwae8KIzf+FlF0Nl44=",
-        "owner": "gubasso",
-        "repo": "release-kit",
-        "rev": "5bc5055f62886a64521bed88e41da5dba230a45e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "gubasso",
-        "ref": "v0.12.6",
-        "repo": "release-kit",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
         "release-kit": "release-kit",
-        "rust-overlay": "rust-overlay_2",
-        "spec-driven-docs": "spec-driven-docs_2"
+        "rust-overlay": "rust-overlay",
+        "spec-driven-docs": "spec-driven-docs"
       }
     },
     "rust-overlay": {
-      "inputs": {
-        "nixpkgs": [
-          "release-kit",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1787834454,
-        "narHash": "sha256-jXSvqn04IOecJCvSvl8+g3PsbDVNP6qKs6dKUs/b16k=",
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "rev": "dc2fd1acc537f3583744e1373597a5731ff7a6e3",
-        "type": "github"
-      },
-      "original": {
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "type": "github"
-      }
-    },
-    "rust-overlay_2": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
@@ -121,67 +72,17 @@
         "type": "github"
       }
     },
-    "rust-overlay_3": {
-      "inputs": {
-        "nixpkgs": [
-          "spec-driven-docs",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1787627053,
-        "narHash": "sha256-QdVaU2WSCKsxZ0sBDIRnaaukp6Z5IMUE0gDEDoSRJd0=",
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "rev": "132a10336af9ae819bdf640c0dd1c789b12d7107",
-        "type": "github"
-      },
-      "original": {
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "type": "github"
-      }
-    },
     "spec-driven-docs": {
       "inputs": {
         "nixpkgs": [
-          "release-kit",
           "nixpkgs"
         ],
         "release-kit": [
-          "release-kit",
           "release-kit"
         ],
         "rust-overlay": [
-          "release-kit",
           "rust-overlay"
         ],
-        "spec-driven-docs": [
-          "release-kit"
-        ]
-      },
-      "locked": {
-        "lastModified": 1795753452,
-        "narHash": "sha256-jddtT91zsJrx643EU3ebLKx1AOrMJCze0TnOfKqdL8Y=",
-        "owner": "gubasso",
-        "repo": "spec-driven-docs",
-        "rev": "33ad9e255a4887e79fc6c3681792683b08fd69f9",
-        "type": "github"
-      },
-      "original": {
-        "owner": "gubasso",
-        "ref": "v0.20.1",
-        "repo": "spec-driven-docs",
-        "type": "github"
-      }
-    },
-    "spec-driven-docs_2": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "release-kit": "release-kit_2",
-        "rust-overlay": "rust-overlay_3",
         "spec-driven-docs": []
       },
       "locked": {

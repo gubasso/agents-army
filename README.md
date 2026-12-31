@@ -24,6 +24,8 @@ The program is in development, and it has no release yet.
 
 ## Build and run
 
+The devshell exists for x86-64 only. On ARM64, use the package of the section [With Nix](#with-nix).
+
 ```bash
 nix develop --command cargo build
 ```
@@ -155,27 +157,15 @@ For a tag of the repository, `github:gubasso/agents-army/<tag>` takes the place 
 
 ## Development
 
-The devshell of `flake.nix` supplies the tools. [`host-requirements.toml`](./host-requirements.toml) lists each tool of the host that a recipe, a hook, or `.envrc` calls. The host also supplies the coreutils and the standard ELF loader.
-
-1. Run `direnv allow`, or put `nix develop --command` before each command.
-2. Run `prek install`, which installs the git hooks.
-3. Run `just check`, which runs every check.
-
-`just` lists the other commands.
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) holds the setup, the checks, and the way of a change. [`host-requirements.toml`](./host-requirements.toml) lists the tools that your host needs.
 
 ## Where to look
 
 - [`docs/specs/`](./docs/specs/): what the program does, one spec for each area.
 - [`docs/decisions/`](./docs/decisions/): why it is built this way.
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md): how to set up the repository and bring in a change.
 - [`AGENTS.md`](./AGENTS.md): the conventions of the code, the tests, and the tools.
 - [`SECURITY.md`](./SECURITY.md): how to report a vulnerability.
-
-## Checks outside the hooks
-
-- The job `gate` of CI is the one check that the trunk requires. CI runs the two hook stages and holds no check of its own.
-- `lychee-system` checks the links at the push stage and stays out of CI, because an outside site can block a CI runner.
-- `just host-test` runs the tests that need systemd, a desktop, and paid agents. Only a person starts it, and without this recipe, each of these tests ends with an error.
-- The workflow `mutants` is a weekly report on the tests of `src/domain/`. It blocks nothing.
 
 ## License
 

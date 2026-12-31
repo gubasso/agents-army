@@ -10,9 +10,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends its earlier run. Each push to the trunk has
+# a group of its own, because GitHub also drops a waiting run of a group when a
+# newer one arrives.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   hooks:
@@ -51,7 +54,8 @@ jobs:
       - run: nix develop --command prek run --all-files --stage pre-commit --no-group local-only
       - run: nix develop --command prek run --all-files --stage pre-push --no-group local-only
 
-  # The one check that the protection of the trunk names.
+  # The one result of all jobs. It blocks no push, so a person reads it after
+  # each push.
   gate:
     if: always()
     needs: [hooks]

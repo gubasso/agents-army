@@ -1,6 +1,6 @@
 # The commands of the project. `just` with no argument lists them.
 
-_host := shell("exobrain host-check exobrain git prek")
+_host := shell("exobrain host-check exobrain git nix prek")
 
 # The program that the black-box tests run.
 export AGENTS_ARMY_BIN := env("AGENTS_ARMY_BIN", justfile_directory() / "target/debug/agents-army")
@@ -21,11 +21,11 @@ fmt:
 
 # Run the unit tests.
 test:
-    cargo nextest run --all-features --profile pre-commit --no-tests=pass
+    cargo nextest run --all-features --profile pre-commit
 
 # Run the tests of the real binary, without the acceptance tests.
 integration:
-    cargo nextest run --all-features --profile pre-push --no-tests=pass
+    cargo nextest run --all-features --profile pre-push
 
 # Write the schema of the configuration from its types, after a change of a key.
 schema:

@@ -20,6 +20,8 @@
   "ignores": [
     // It only imports AGENTS.md.
     "CLAUDE.md",
+    // release-kit renders it.
+    "SECURITY.md",
     ".claude/skills/rk-*/**",
     ".agents/skills/rk-*/**",
     ".claude/skills/sdd-setup/**",

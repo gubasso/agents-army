@@ -111,6 +111,10 @@ fn window(root: &Path, name: &str, argv: &[String]) -> io::Result<i32> {
                 waits = true;
                 thread::spawn(|| {
                     while rustix::process::wait(WaitOptions::empty()).is_ok() {}
+                    #[expect(
+                        clippy::exit,
+                        reason = "the window ends with its last program, while the main thread still waits for orders"
+                    )]
                     std::process::exit(0);
                 });
             }

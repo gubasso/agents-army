@@ -2,6 +2,8 @@
   "Exclude": [
     "^Cargo\\.lock$",
     "^flake\\.lock$",
+    "^SECURITY\\.md$",
+    "^docs/\\.markdownlint-cli2\\.jsonc$",
     "^\\.release-kit/manifest\\.json$",
     "^\\.spec-driven-docs/manifest\\.json$",
     "^\\.(agents|claude)/skills/(rk|sdd)-"

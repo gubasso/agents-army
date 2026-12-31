@@ -7,17 +7,26 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # The empty follows cuts the older release that each tool pins for its own
-    # development.
+    # Each tool takes the shared inputs of this flake, and the two tools take
+    # each other. The empty follows cuts the older release that each tool pins
+    # of itself.
     spec-driven-docs = {
       url = "github:gubasso/spec-driven-docs/v0.20.2";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.spec-driven-docs.follows = "";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        rust-overlay.follows = "rust-overlay";
+        release-kit.follows = "release-kit";
+        spec-driven-docs.follows = "";
+      };
     };
     release-kit = {
       url = "github:gubasso/release-kit/v0.12.7";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.release-kit.follows = "";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        rust-overlay.follows = "rust-overlay";
+        spec-driven-docs.follows = "spec-driven-docs";
+        release-kit.follows = "";
+      };
     };
   };
 
@@ -35,9 +44,9 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forEachSystem =
-        f:
-        lib.genAttrs systems (
+      forSystems =
+        names: f:
+        lib.genAttrs names (
           system:
           f (
             import nixpkgs {
@@ -46,6 +55,7 @@
             }
           )
         );
+      forEachSystem = forSystems systems;
     in
     {
       packages = forEachSystem (pkgs: {
@@ -56,7 +66,9 @@
         package = pkgs.callPackage ./nix/package.nix { };
       });
 
-      devShells = forEachSystem (
+      # The hooks need `rk` and `sdd`, and both tools ship a package for x86_64
+      # only.
+      devShells = forSystems [ "x86_64-linux" ] (
         pkgs:
         let
           inherit (pkgs.stdenv.hostPlatform) system;
@@ -69,11 +81,10 @@
               pkgs.bashInteractive
               pkgs.fish
               pkgs.zsh
-              # The version, the components, and the targets come from the file
-              # that cargo and the editors read too.
+              # The version and the components come from the file that cargo and
+              # the editors read too.
               (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
               pkgs.cargo-deny
-              pkgs.cargo-dist
               pkgs.cargo-mutants
               pkgs.cargo-nextest
               # The session bus of the tests with a notification.
@@ -83,11 +94,7 @@
               pkgs.nixfmt
               # The runtime of the markdownlint hook.
               pkgs.nodejs
-              pkgs.release-plz
               pkgs.statix
-            ]
-            # Both tools ship a package for x86_64 only.
-            ++ lib.optionals (system == "x86_64-linux") [
               release-kit.packages.${system}.default
               spec-driven-docs.packages.${system}.default
             ];

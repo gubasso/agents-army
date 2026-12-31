@@ -19,6 +19,7 @@
 - `src/adapters/` is the only code that touches the file system, a process, systemd, a terminal, or a desktop.
 - `src/ui/` holds the output of the commands. No other folder prints.
 - An agent stays as the user configured it. Set, recommend, and check only what a feature needs and a list names: `program:agent-stays-as-configured`.
+- Write a decision record only for a choice that is hard to reverse, affects many parts, or rejects a plausible alternative. A small detail of the code needs none.
 - The crate forbids `unsafe`.
 - Add a crate with `cargo add`, and never edit its version by hand.
 

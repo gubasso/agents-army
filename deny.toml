@@ -1,6 +1,6 @@
 [graph]
 all-features = true
-targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 
 [advisories]
 unmaintained = "workspace"
@@ -23,7 +23,8 @@ allow = [
 
 [bans]
 multiple-versions = "warn"
-# A static binary links no OpenSSL of the host.
+# The released binary links glibc and runs on many hosts. With this crate, each
+# host would also need the OpenSSL version of the build.
 deny = [{ name = "openssl-sys" }]
 
 [sources]

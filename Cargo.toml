@@ -24,6 +24,9 @@ needless_pass_by_value = "warn"
 # The service runs on one thread, so none of its tasks moves to another one.
 future_not_send = "allow"
 dbg_macro = "deny"
+# A module is `foo.rs` with the folder `foo/`.
+mod_module_files = "deny"
+exit = "deny"
 panic = "deny"
 todo = "deny"
 unimplemented = "deny"

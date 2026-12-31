@@ -7,6 +7,11 @@ on:
     - cron: "0 4 * * 1"
   workflow_dispatch:
 
+# A second run waits for the first one.
+concurrency:
+  group: mutants
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

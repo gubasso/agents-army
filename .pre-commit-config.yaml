@@ -13,20 +13,20 @@ default_language_version:
 repos:
   # --- Files ---
   #
-  # The fixers skip the generated files: the locks, the two manifests, and the
-  # landed skill packages.
+  # The fixers skip the generated files: the locks, the two manifests, the
+  # landed skill packages, SECURITY.md, and the lint configuration of docs/.
   - repo: builtin
     hooks:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
         stages: [pre-commit, pre-merge-commit]
-        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-|^SECURITY\.md$|^docs/\.markdownlint-cli2\.jsonc$'
       - id: end-of-file-fixer
         stages: [pre-commit, pre-merge-commit]
-        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-|^SECURITY\.md$|^docs/\.markdownlint-cli2\.jsonc$'
       - id: mixed-line-ending
         args: [--fix=lf]
-        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-'
+        exclude: '(^|/)(flake|Cargo)\.lock$|^\.(release-kit|spec-driven-docs)/manifest\.json$|^\.(claude|agents)/skills/(rk|sdd)-|^SECURITY\.md$|^docs/\.markdownlint-cli2\.jsonc$'
       - id: check-added-large-files
         args: [--maxkb=2048]
         stages: [pre-commit, pre-merge-commit]
@@ -107,7 +107,7 @@ repos:
       # owner: devshell (project-environment) cargo nextest runs the unit tests of the crate.
       - id: unit-tests
         name: unit tests
-        entry: cargo nextest run --all-features --profile pre-commit --no-tests=pass
+        entry: cargo nextest run --all-features --profile pre-commit
         language: system
         files: '^(src|assets)/|(^|/)Cargo\.(toml|lock)$|^(rust-toolchain|\.config/nextest)\.toml$'
         pass_filenames: false
@@ -115,17 +115,18 @@ repos:
       # owner: devshell (project-environment) cargo nextest runs the tests of the real binary.
       - id: integration-tests
         name: tests of the real binary
-        entry: cargo nextest run --all-features --profile pre-push --no-tests=pass
+        entry: cargo nextest run --all-features --profile pre-push
         language: system
         always_run: true
         pass_filenames: false
         stages: [pre-push]
+      # A new advisory comes with no change of a file, so each push runs it.
       # owner: devshell (project-environment) cargo deny is a cargo subcommand that reads the lock file of the crate.
       - id: cargo-deny
         name: cargo deny
         entry: cargo deny check
         language: system
-        files: '((^|/)Cargo\.(toml|lock)|^deny\.toml)$'
+        always_run: true
         pass_filenames: false
         stages: [pre-push]
   - repo: https://github.com/bnjbvr/cargo-machete
@@ -198,6 +199,21 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+  # --- Workflows ---
+  #
+  # Both hooks stay small. actionlint runs no other program. zizmor uses no
+  # network, and reports only a finding of high severity and high confidence.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        args: [-shellcheck=, -pyflakes=]
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.29.0
+    hooks:
+      - id: zizmor
+        args: [--no-progress, --offline, --min-severity, high, --min-confidence, high]
+
   # --- Links ---
   - repo: https://github.com/lycheeverse/lychee
     rev: lychee-v0.24.2
@@ -219,10 +235,11 @@ repos:
 
   # --- This configuration ---
   - repo: https://github.com/gubasso/exobrain-tech
-    rev: v4.0.0
+    rev: v4.1.0
     hooks:
       - id: no-path-flake-reference
       - id: no-hook-runner-in-flake
+      - id: envrc-loads-no-secret
       # owner: host (host-tool) the host supplies `exobrain`.
       - id: host-requirements
       # owner: host (host-tool) the host supplies `exobrain`.
