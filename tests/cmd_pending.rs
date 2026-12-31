@@ -675,6 +675,112 @@ fn a_damaged_list_of_failures_hides_no_missing_event() {
     assert_eq!(fs::read_to_string(&list).unwrap(), "[{");
 }
 
+/// An event fails with no service, and a later one arrives. Then `change` gets the list and
+/// its content from before the failure, and the first failure counts no more.
+#[track_caller]
+fn a_failure_counts_once(is_damaged: bool, change: impl FnOnce(&Path, &[u8])) {
+    let world = World::new();
+    let shop = world.project("shop");
+    let [one, two] = ["one", "two"].map(|name| world.open(name, "worker", &shop.dir));
+    let states = || ["one", "two"].map(|name| world.session(name)["state"].clone());
+    let list = world.state_dir().join("failures.json");
+    let _ = one.run(&["event", "first"]).ok();
+    one.start_turn("Go on.");
+    two.start_turn("Go on.");
+    world.service.stop();
+    let whole = fs::read(&list).unwrap();
+    if is_damaged {
+        fs::write(&list, "[{").unwrap();
+    }
+    let _ = one.run(&["event", "turn_ended"]).ok();
+    // This line tells no time, so the file tells it.
+    let own = world.state_dir().join("scratch/two/failures.log");
+    fs::write(&own, "of the session\n").unwrap();
+    let before = SystemTime::now() - Duration::from_secs(60);
+    let file = File::options().append(true).open(&own).unwrap();
+    file.set_modified(before).unwrap();
+    world.start_service();
+    assert_eq!(states(), ["unknown", "unknown"]);
+    for agent in [&one, &two] {
+        let _ = agent.run(&["event", "tool"]).ok();
+    }
+    assert_eq!(states(), ["working", "working"]);
+
+    // Times have whole seconds, so only a later one tells a second look from the first.
+    let first = Timestamp::now().as_second();
+    wait_for("the next second", || {
+        (Timestamp::now().as_second() > first).then_some(())
+    });
+    world.service.stop();
+    change(&list, &whole);
+    world.start_service();
+    assert_eq!(states(), ["working", "working"]);
+
+    // A later failure counts.
+    world.service.stop();
+    let _ = one.run(&["event", "turn_ended"]).ok();
+    world.start_service();
+    assert_eq!(states(), ["unknown", "working"]);
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_once_with_the_same_list() {
+    a_failure_counts_once(false, |_, _| {});
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_once_after_the_list_moves_away() {
+    a_failure_counts_once(false, |list, _| {
+        fs::rename(list, list.with_extension("moved")).unwrap();
+    });
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_once_after_a_damaged_list_moves_away() {
+    a_failure_counts_once(true, |list, _| {
+        fs::rename(list, list.with_extension("moved")).unwrap();
+    });
+}
+
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_once_after_the_repair_of_the_list() {
+    a_failure_counts_once(true, |list, whole| fs::write(list, whole).unwrap());
+}
+
+/// The clock was ahead at an earlier failure, and it is right again.
+// VERIFIES sessions:list-shows-the-real-state
+#[test]
+fn a_failure_counts_after_one_of_a_later_time() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let state = || world.session("one")["state"].clone();
+    one.start_turn("Go on.");
+    world.service.stop();
+    let mut sessions = fs::read_dir(world.state_dir().join("sessions")).unwrap();
+    let record = sessions.next().unwrap().unwrap().path();
+    let record = record.join("session.json");
+    let mut kept: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert_eq!(kept["last_missed"], Value::Null);
+    kept["last_missed"] = "2999-01-01T00:00:00Z".into();
+    fs::write(&record, kept.to_string()).unwrap();
+    let _ = one.run(&["event", "turn_ended"]).ok();
+    world.start_service();
+    assert_eq!(state(), "unknown");
+    let _ = one.run(&["event", "tool"]).ok();
+    assert_eq!(state(), "working");
+
+    // With no list, the service reads the same line again.
+    world.service.stop();
+    fs::remove_file(world.state_dir().join("failures.json")).unwrap();
+    world.start_service();
+    assert_eq!(state(), "working");
+}
+
 /// The time of the login shell does not count for each question.
 // VERIFIES agents:stuck-session-is-noticed
 #[test]

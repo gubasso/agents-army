@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
@@ -337,14 +337,16 @@ impl Found {
     }
 }
 
-/// Mark the state of each session whose last event did not arrive. Where the lines stay in
-/// their places, each look finds them again, and one that counted before counts no more.
+/// Mark the state of each session whose last event did not arrive. A look can find a line
+/// again, because it stays in its place or the list of failures is another one now. A line
+/// that counted before counts no more.
 fn mark_the_old(
     service: &Service,
     missed: &BTreeMap<SessionId, String>,
 ) -> Result<Vec<Change>, StateError> {
     let mut changes = Vec::new();
     let heard = service.failures.heard.borrow();
+    let now = clock::now();
     for mut session in service.sessions.all()? {
         // Both times have whole seconds. In the same one, nobody knows the order. With no
         // event yet, each line comes from the time before this service.
@@ -352,13 +354,14 @@ fn mark_the_old(
         let Some(at) = missed.get(&session.id) else {
             continue;
         };
+        // A time after now comes from before a change of the clock, and it orders nothing.
         let counted = session.last_missed.as_ref();
-        if !service.failures.is_kept && counted.is_some_and(|counted| at <= counted) {
+        if counted.is_some_and(|counted| at <= counted && *counted <= now) {
             continue;
         }
         let before = session.clone();
         session.run.is_old |= last.is_none_or(|last| at >= last);
-        session.last_missed = counted.max(Some(at)).cloned();
+        session.last_missed = Some(at.clone());
         if session != before {
             changes.push(Sessions::change_of(&session)?);
         }
@@ -424,9 +427,7 @@ fn problems_in_place(service: &Service) -> BTreeSet<String> {
         for (folder, file, name) in moved.chain(own) {
             match failure_files::read_in_place(&folder, &file) {
                 Ok(Some((start, changed))) => {
-                    // A line with no time of its own is not newer at the next look.
-                    let changed = clock::of(changed).unwrap_or_else(clock::now);
-                    for new in lines_of_a_file(&sessions, &name, &start, &changed) {
+                    for new in lines_of_a_file(&sessions, &name, &start, &past(changed)) {
                         found.take(new, true);
                     }
                 }
@@ -510,8 +511,8 @@ fn read_a_file(
     let place = Path::new(MOVED).join(name);
     let file = service.folders.state.join(&place);
     let taken = match failure_files::read_moved(&file) {
-        Ok(Some(start)) => {
-            let new = lines_of_a_file(sessions, name, &start, &clock::now());
+        Ok(Some((start, changed))) => {
+            let new = lines_of_a_file(sessions, name, &start, &past(changed));
             let written: String = new.iter().map(|new| written_of(&new.failure)).collect();
             add_to_the_log(service, &written);
             for new in new {
@@ -528,6 +529,16 @@ fn read_a_file(
         Err(error) => Err(error),
     };
     taken.map_err(|error| format!("the failures in `{}` wait: {error}", place.display()))
+}
+
+/// The time of the last change of a file, or now for one that is not past. A line with no
+/// time of its own takes it, so that the line is not newer at a second look.
+fn past(changed: SystemTime) -> String {
+    let now = clock::now();
+    match clock::of(changed) {
+        Some(time) if time < now => time,
+        _ => now,
+    }
 }
 
 /// The failures in the start of the file of a session. `other` is the time of a line that

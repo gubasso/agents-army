@@ -61,9 +61,9 @@ pub fn move_out(scratch: &Path, session: &str, to: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The start of a moved file, with one byte more than the limit where it is larger. The
-/// result is `None` where it is no plain file.
-pub fn read_moved(file: &Path) -> io::Result<Option<Vec<u8>>> {
+/// The start of a moved file, with one byte more than the limit where it is larger, and the
+/// time of its last change. The result is `None` where it is no plain file.
+pub fn read_moved(file: &Path) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
     // Another thing can take the place between the look and the move.
     if !fs::symlink_metadata(file)?.is_file() {
         return Ok(None);
@@ -73,12 +73,12 @@ pub fn read_moved(file: &Path) -> io::Result<Option<Vec<u8>>> {
         .read(true)
         .custom_flags(flags)
         .open(file)?;
-    files::read_start(&open, LARGEST + 1).map(Some)
+    let start = files::read_start(&open, LARGEST + 1)?;
+    Ok(Some((start, open.metadata()?.modified()?)))
 }
 
-/// The start of a file that stays in its folder, as [`read_moved`] gives it, and the time
-/// of its last change. The result is `None` where no plain file is there. No step follows a
-/// link.
+/// The start of a file that stays in its folder, as [`read_moved`] gives it. The result is
+/// `None` where no plain file is there. No step follows a link.
 pub fn read_in_place(folder: &Path, name: &str) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
     let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let of_the_folder = flags | OFlags::PATH | OFlags::DIRECTORY;
@@ -189,7 +189,7 @@ mod tests {
 
         assert!(out("one").unwrap());
         assert!(!own.exists());
-        assert_eq!(read_moved(&to).unwrap().unwrap(), b"a\n");
+        assert_eq!(read_moved(&to).unwrap().unwrap().0, b"a\n");
         assert_eq!(fs::read(&secret).unwrap(), b"secret");
     }
 
@@ -221,7 +221,7 @@ mod tests {
         append_in_the_scratch(root.path(), "one\n").unwrap();
         append_in_the_scratch(root.path(), "two\n").unwrap();
         assert_eq!(fs::read(&own).unwrap().len(), largest + 4);
-        assert_eq!(read_moved(&own).unwrap().unwrap().len(), largest + 1);
+        assert_eq!(read_moved(&own).unwrap().unwrap().0.len(), largest + 1);
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen
