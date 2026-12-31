@@ -56,13 +56,21 @@ Verify: `cargo nextest run --test acceptance -E 'test(=scripts::script_environme
 
 ### `scripts:only-the-user-starts-a-script` — Only the user starts a script
 
-If a soldier asks to start a script, then the program MUST refuse and leave the script where it is.
+If a soldier or a running script asks to start a script, then the program MUST refuse and leave the script where it is.
+
+Each script comes from a soldier, and the user sees a script before its own start. The user saw the script that runs, and possibly not the one that it wants to start. A script that has to run after another one names it with `--needs`, and the error says so. The refusal holds for each program that the running script started, also in the background. This is no wall: a script has the rights of the user, and each other call of it counts as one of the user. A program of the user that is no script of the queue starts scripts as the user does.
 
 #### Scenario: A soldier in a sandbox asks for a start
 
 - GIVEN a waiting script
 - WHEN its soldier runs `agents-army run --yes` on its socket
 - THEN the command fails, and the script still waits
+
+#### Scenario: A running script asks for a start
+
+- GIVEN a script that the user started, and `deploy`, which waits
+- WHEN a command of the running script calls `agents-army run deploy --yes`
+- THEN that command ends with 1 and names `--needs`, and `deploy` still waits
 
 Verify: `cargo nextest run --test acceptance -E 'test(=scripts::only_the_user_starts_a_script)'`
 
