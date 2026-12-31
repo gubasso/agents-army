@@ -33,6 +33,16 @@ The dashboard of everything that waits for the user: decisions, scripts, stuck s
 
 While the dashboard is open, the program MUST show every item that waits for the user, and show each change within one second.
 
+When its connection to the service breaks, the dashboard shows `The connection to the service ended. What you sent last is possibly done. Open the dashboard again with agents-army inbox. esc closes this one.` It does not connect again. Only `esc` closes it, with no question, and each other key does nothing, so nothing that the user still types reaches the shell. The command then prints the same on stderr, except the last sentence, and ends with 1. A service that hangs breaks no connection: a key that it does not confirm in the time of `service:missing-service-is-named` fails with the cause and the next step, and the dashboard stays.
+
+No text of the user goes away with no sign. A line that the user typed as an answer, and that the service did not report as done, shows with the id of its item, such as `Your text for d12: <text>`, on the screen and on stderr. An open editor runs on. When it ends, the dashboard sends nothing and shows `Your text for d12 is in <file>.` in the same places. The same line shows beside the cause when a service that hangs does not confirm the text of an editor. The program does not delete this file, and only the user can read it. The dashboard prints no key that went to a script.
+
+#### Scenario: An update restarts the service while the user types
+
+- GIVEN the open dashboard, where the user pressed `a` on the open question `d12` and typed `Use the second one`
+- WHEN an update restarts the service, and the user then presses Enter and `esc`
+- THEN the command ends with 1, stderr names `agents-army inbox` and holds `d12` with that text, and `d12` is still open
+
 #### Scenario: A soldier asks while the dashboard is open
 
 - GIVEN the open dashboard with two items

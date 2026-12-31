@@ -10,7 +10,7 @@ The public interface of `SPEC-service.md`. Each entry serves the rule that its `
 | `agents-army service restart` | `--now`          | none  | off     | `service:update-waits-for-the-scripts`   |
 | `agents-army doctor service`  | `--json`         | none  | off     | `service:damaged-file-stops-only-itself` |
 
-With `--now`, the restart ends the running scripts as `interrupted`.
+With `--now`, the restart ends the running scripts as `interrupted`. When a service runs and nothing refuses the restart, the command first prints `When the service restarts, an open dashboard loses its connection. Then close it with esc, and open it again with agents-army inbox.` It does so before it waits for a script and before it ends the service.
 
 ## Sockets
 
@@ -32,7 +32,7 @@ No caller blocks another caller. No request ends the service or a running script
 | the time in which a caller takes nothing of an answer that waits for it | 30 seconds | the service closes the connection. The request still runs to its end, by `service:request-runs-to-its-end`                                                                                                                   |
 | the open connections of one soldier                                     | 32         | only this soldier gets the error, and its command ends with 1. The commands of each other soldier and of the user still work                                                                                                 |
 
-A command whose connection the service closed at a limit says so, and ends with 1. If the service accepted its request, it says that the request runs to its end. If the connection breaks after that and before the answer, such as when the service ends, a command that cannot know the result says so, and ends with 1. It never says that nothing happened, and it does not send the request again by itself. `agents-army message wait` does not end at a limit of time or of connections, or when its connection breaks. It tries again, as while it cannot reach the service, and a text that it did not take stays waiting. `agents-army event` ends with 0 at each limit and after such a break, and its error counts by `program:failure-without-a-screen-is-seen`. The time in which the host sleeps counts for no limit.
+A command whose connection the service closed at a limit says so, and ends with 1. If the service accepted its request, it says that the request runs to its end. If the connection breaks after that and before the answer, such as when the service ends, a command that cannot know the result says so, and ends with 1. It never says that nothing happened, and it does not send the request again by itself. An open dashboard ends only after a key of the user, by `inbox:one-place-for-everything`. `agents-army message wait` does not end at a limit of time or of connections, or when its connection breaks. It tries again, as while it cannot reach the service, and a text that it did not take stays waiting. `agents-army event` ends with 0 at each limit and after such a break, and its error counts by `program:failure-without-a-screen-is-seen`. The time in which the host sleeps counts for no limit.
 
 A command reads its own input to the end before it sends its request, and takes the answer also while its own output waits. So a slow pipe or a stopped terminal reaches no limit. No limit of time ends the wait for an answer that is not there yet, such as in `agents-army message wait`.
 
