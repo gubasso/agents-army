@@ -4,31 +4,35 @@ The public interface of `SPEC-setup.md`. Each entry serves the rule that its `Ru
 
 ## Commands and flags
 
-| Command             | Flag or argument | Value | Default   | Rule                                 |
-| ------------------- | ---------------- | ----- | --------- | ------------------------------------ |
-| `agents-army setup` | `--yes`          | none  | asks once | `setup:setup-shows-before-it-writes` |
-| `agents-army setup` | `--print`        | none  | off       | `setup:setup-can-only-print`         |
-| `agents-army setup` | `--remove`       | none  | off       | `setup:removal-keeps-the-work`       |
+| Command                 | Flag or argument | Value | Default   | Rule                                 |
+| ----------------------- | ---------------- | ----- | --------- | ------------------------------------ |
+| `agents-army setup`     | `--yes`          | none  | asks once | `setup:setup-shows-before-it-writes` |
+| `agents-army setup`     | `--print`        | none  | off       | `setup:setup-can-only-print`         |
+| `agents-army uninstall` | `--yes`          | none  | asks once | `setup:removal-keeps-the-work`       |
 
 ## Files
 
-| Path                                                | Holds                                                                    | Rule                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
-| `$XDG_CONFIG_HOME/systemd/user/agents-army.service` | the unit of the service, which starts with the login session of the user | `setup:setup-ends-with-a-running-service` |
-| `$XDG_CONFIG_HOME/agents-army/config.toml`          | each key with its default and its meaning, as comments                   | `setup:existing-file-stays`               |
-| the completion file of the shell of the user        | the completion                                                           | `setup:setup-shows-before-it-writes`      |
+| Path                                                         | Holds                                                                    | Rule                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------ |
+| `$XDG_CONFIG_HOME/systemd/user/agents-army.service`          | the unit of the service, which starts with the login session of the user | `setup:setup-ends-with-a-running-service`  |
+| `$XDG_CONFIG_HOME/agents-army/config.toml`                   | each key with its default and its meaning, as comments                   | `setup:existing-file-stays`                |
+| the completion file of the shell of the user                 | the completion                                                           | `setup:setup-shows-before-it-writes`       |
+| `<skills>/<skill>/`, with the folder `skills` of the profile | each skill of the contract of `SPEC-skills.md`                           | `skills:skill-lands-where-the-agent-looks` |
 
 The setup installs no agent and no settings of an agent. It names the commands that print them.
 
 ## The run of the setup
 
 - The question is `Write these files and start the service? [y/N]`. Only `y` and `yes` go on. A no, and a run with no terminal and no `--yes`, write nothing and end with 1.
-- Before the question, the program shows each new file whole, except the completion file, which shows as its path and `agents-army completion <shell>`. `--print` prints it whole.
+- Before the question, the program shows each new file whole, with two exceptions. The completion file shows as its path and `agents-army completion <shell>`, and each file of a skill as its path and `agents-army skill show <skill>`. `--print` prints them whole.
+- The skills go to each entry of `agents.list` whose profile has `skills` and whose program is on the host. With no list, the entry is `claude`. A folder that two entries share gets one copy. The program records each file that it writes, as `agents-army skill land` does. A file that is there already with the same content gets no record.
+- Before the question, the program names each skill, and says: `The skills are guides for your agents. A later version replaces each one that you did not change. If you do not want them, delete their folders after the setup, and they stay away.`
+- If only Claude Code got the skills, one line at the end says: `The skills are installed for Claude Code only. For another agent, add it to agents.list, and run agents-army skill land --agent <id>.` If no agent got them, the line begins with `The skills are installed for no agent.` The last line still names the first command.
 - In the starter `config.toml`, each key is one comment line `# <key> = <default>` in the form of TOML, below comment lines with its meaning. A key with no default stands as `# <key> =`. Where a part of the key varies or the default is no fixed value, the line holds the texts of `agents-army config options`, such as `# ranks.<rank>.agent = agents.default`.
 - It names `agents-army agent settings <agent>` for the settings of an agent, and `agents-army sandbox needs` for a sandbox.
 - If a check fails at the end, the files stay, and the exit code is the one of `agents-army doctor`.
 
-`--remove` deletes the unit, and the completion file when nobody changed it. After a yes to its question, each running script ends as `interrupted`. Each agent runs on in its tab, and its commands work again after a new setup. The question is `Remove the service now? [y/N]`. With no terminal and no `--yes`, a removal that has to ask ends with 1 and removes nothing. A no removes nothing and ends with 1.
+`agents-army uninstall` stops the service and switches its unit off. It deletes the unit and the completion file, each only when nobody changed it. It deletes each recorded file of a skill that has the checksum of the record, and the folder of a skill that is then empty. It names each other file of a skill that it keeps, also a link in place of the file or of the folder of the skill. The record then holds only the files that stay, so a new setup installs the skills again. If the record is damaged, the removal deletes no skill, says so, and ends with 1. The units come before each delete. The removal tries each unit. If `systemctl` is on the host and a unit whose file is there does not stop, the removal deletes no file, leaves the record as it is, and ends with 1. It names each such unit with its file, the error of `systemctl`, and two ways out: `Stop the unit, and run this again. Where systemd does not run, delete the file of the unit, and run this again.` A later run begins again from the start. A file, a unit, or a service that is gone already counts as removed. If the file of a unit is gone, the removal still tries to stop it, and goes on also when this fails. With `--yes`, it asks nothing. A mistake in `config.toml` does not stop it. After a yes to its question, each running script ends as `interrupted`. Each agent runs on in its tab, and its commands work again after a new setup. The question is `Remove the service now? [y/N]`. With no terminal and no `--yes`, the removal ends with 1 and removes nothing. It ends with 0 also when an edited file stays, and when nothing is left to remove. A no removes nothing and ends with 1.
 
 ## What the program needs
 
