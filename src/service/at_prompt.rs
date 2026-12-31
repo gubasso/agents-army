@@ -15,6 +15,7 @@ use super::Service;
 use super::agents::{beside_a_soldier, command_of, with_the_id};
 use super::focus::configuration_of;
 use super::people::People;
+use crate::adapters::clock;
 use crate::adapters::environment::{self, Variables};
 use crate::adapters::process;
 use crate::config::profile::{self, agent::Agent};
@@ -223,6 +224,7 @@ fn end(service: &Service, id: &PartyId, number: Option<u64>) {
                 {
                     soldier.wait = None;
                     soldier.run.end_a_wait();
+                    soldier.last_heard = Some(clock::now());
                 }
             });
             if let Err(failure) = kept {

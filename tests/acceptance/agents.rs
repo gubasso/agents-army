@@ -1428,7 +1428,7 @@ fn stuck_soldier_is_noticed() {
 }
 
 /// What `robin` prints as the states of its running sessions.
-fn report(world: &World, entries: &[(&str, &str, Value)]) {
+pub fn report(world: &World, entries: &[(&str, &str, Value)]) {
     report_of(world, "robin", entries);
 }
 
@@ -1484,7 +1484,7 @@ fn stays_stuck(world: &World, soldiers: &[&str]) {
 
 /// The user opens a soldier with `robin`, whose agent then waits at a prompt.
 #[track_caller]
-fn waits_at_a_prompt(world: &World, dir: &Path, name: &str) -> Agent {
+pub fn waits_at_a_prompt(world: &World, dir: &Path, name: &str) -> Agent {
     let words = [
         "open", "worker", "--new", "--name", name, "--agent", "robin",
     ];

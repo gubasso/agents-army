@@ -24,10 +24,11 @@ pub fn report(words: &[String], failure: &Failure) {
         command: command.clone(),
         error: error.clone(),
     };
-    // A service that hangs counts as missing, so nobody waits for it once more. An agent
-    // waits for the end of its event, so an event that nobody took asks no more either.
-    let is_missing = *failure.code == *client::HANGS
-        || is_an_event(&command) && *failure.code == *client::NOT_TAKEN;
+    // A service that hangs counts as missing, so nobody waits for it once more. An event
+    // that no service took leaves its line too: the service reads there that the state of
+    // the soldier can be old.
+    let is_missing =
+        *failure.code == *client::HANGS || is_an_event(&command) && client::took_nothing(failure);
     let socket = client::socket_of_the_caller(NOT_KEPT);
     let taken =
         !is_missing && socket.is_ok_and(|socket| client::is_taken(&socket, &request, LIMIT));
@@ -42,6 +43,10 @@ fn write_alone(command: String, error: String) {
         return;
     };
     let own = client::own_socket();
+    // An agent that is no soldier works without the program.
+    if own.is_none() && is_of_the_settings(&command) {
+        return;
+    }
     let soldier = own.as_deref().and_then(folders::soldier_of_a_socket);
     let line = Line {
         at: clock::now(),

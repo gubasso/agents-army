@@ -280,6 +280,7 @@ fn take_of_a_soldier(
     service.soldiers.change(id, |soldier| {
         soldier.run.sight = sight;
         soldier.run.take(event);
+        soldier.last_heard = Some(clock::now());
         started::mark(soldier);
         soldier.process = sender.or(soldier.process);
         soldier.wait = Wait::after(soldier.wait.as_ref(), event, told, |kind| Wait {
@@ -302,7 +303,6 @@ fn take_of_a_soldier(
             soldier.stray = None;
         }
     })?;
-    service.failures.heard(id);
     Ok(Some(Taken {
         from: PartyId::Soldier(id.clone()),
         denial,

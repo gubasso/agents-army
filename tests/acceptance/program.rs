@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 
 use crate::agents::QUESTION;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, Snapshot, UserCommand,
-    WIDE, Wait, World, never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Doing, Notification, Notifications, Output, Pty, Snapshot,
+    UserCommand, WIDE, Wait, Way, World, never_within, wait_for, wait_up_to,
 };
-use crate::{dashboard, service, soldiers, times};
+use crate::{agents, dashboard, service, soldiers, times};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -1723,9 +1723,13 @@ fn the_user_works_on_with_no_service() {
 
 // VERIFIES program:failure-without-a-screen-is-seen
 #[test]
-#[ignore = "A failure that nobody sees reaches the dashboard: needs `agents-army handoff`, `agents-army refresh`, the dashboard, and the failure of an opening whose agent ends at once"]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs `agents-army handoff`, `agents-army refresh`, the dashboard, the desktop notification, the failure of an opening whose agent ends at once, and the end of a turn by the state that the agent reports"]
 fn failure_without_a_screen_is_seen() {
     works_on_with_no_service();
+    each_lost_event_counts_once();
+    a_later_event_keeps_the_state("works", "working");
+    a_later_event_keeps_the_state("rests", "idle");
+    a_command_shows_its_failure_beside_a_hanging_service();
     let world = World::new();
     let shop = world.project("shop");
     let worker = world.open("worker-login", "worker", &shop.dir);
@@ -1990,6 +1994,265 @@ fn the_user_ends_the_item_of_a_hook() {
     end_the_item(&world, &second, &["worker-login"]);
 }
 
+/// The time in which the service finds a failure after it goes on: the minute of the
+/// rule, and three seconds for the commands that look.
+const A_MINUTE_WITH_ROOM: Duration = Duration::from_secs(63);
+
+// VERIFIES program:failure-without-a-screen-is-seen
+// VERIFIES agents:stuck-soldier-is-noticed
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn an_event_that_a_hanging_service_missed_is_found() {
+    let _ = lost_events_are_found();
+}
+
+/// Neither a second look nor a new start counts a failure again.
+#[track_caller]
+fn each_lost_event_counts_once() {
+    let (world, items) = lost_events_are_found();
+    for item in &items {
+        let name = item["soldier"].as_str().unwrap();
+        // The event of this one failed a second time.
+        let number = 1 + usize::from(name == "worker-works");
+        end_the_item(&world, item, &[name, &format!("Failures: {number}")]);
+    }
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn an_event_after_a_lost_one_keeps_the_state() {
+    a_later_event_keeps_the_state("works", "working");
+}
+
+// VERIFIES program:failure-without-a-screen-is-seen
+// VERIFIES agents:stuck-soldier-is-noticed
+#[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the end of a turn by the state that the agent reports"]
+fn a_turn_that_the_agent_ended_stays_ended_after_a_lost_event() {
+    a_later_event_keeps_the_state("rests", "idle");
+}
+
+/// A soldier has a failure that the service did not find yet. Then an event of one
+/// soldier arrives, and the agent of the other one gives this answer, which means this
+/// state. The service ends, and the next one finds both failures.
+#[track_caller]
+fn a_later_event_keeps_the_state(answer: &str, state: &str) {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let asks = agents::waits_at_a_prompt(&world, &shop.dir, "worker-asks");
+    let id = asks.conversation();
+    let report = |state: &str| agents::report(&world, &[(&id, "yes", json!(state))]);
+    report("asks");
+    world.service.stop();
+    let both = [&worker, &asks];
+    let lines = both.map(|agent| fails_with_no_service(&world, agent));
+    world.start_service();
+    let _ = failures_of(&world, Some("worker-login"));
+    world.wait_for_soldier("worker-login", "state", "unknown");
+    // An event after the service found the failure gives the state.
+    let _ = service::event(&worker, "prompt", &worker.conversation());
+    world.wait_for_soldier("worker-login", "state", "working");
+
+    // Each soldier has one more failure in this second.
+    let clock = worker.run_program(&["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"]);
+    let time = clock.ok().stdout.trim().to_owned();
+    wait_for_the_next_second();
+    let _ = service::event(&worker, "turn_ended", &worker.conversation());
+    world.wait_for_soldier("worker-login", "state", "idle");
+    // The user leaves the prompt, which sends no event.
+    world.terminal.tab_of("worker-asks").main().keys("\x1b");
+    let _ = asks.wait_until(Doing::Idle);
+    report(answer);
+    wait_up_to(Duration::from_secs(22), "answer of the agent", || {
+        (world.soldier("worker-asks")["state"] == state).then_some(())
+    });
+
+    world.service.stop();
+    for (agent, line) in both.into_iter().zip(&lines) {
+        leave_in_the_scratch_folder(agent, &[failed_at(line, &time, "wren")]);
+    }
+    world.start_service();
+    let states = [("worker-login", "idle"), ("worker-asks", state)];
+    for (name, _) in states {
+        wait_for("later failure in the item", || {
+            let items = world.pending();
+            let mut own = items.iter().filter(|item| item["soldier"] == name);
+            own.any(|item| item["last"] == *time).then_some(())
+        });
+    }
+    never_within(ONE_SECOND, "other state", || {
+        states
+            .iter()
+            .find(|(name, state)| world.soldier(name)["state"] != *state)
+    });
+}
+
+#[track_caller]
+fn idle_worker(world: &World, dir: &Path, name: &str, agent: &str) -> Agent {
+    let words = ["open", "worker", "--new", "--name", name, "--agent", agent];
+    let _ = world.user_in(dir, &words).ok();
+    world.wait_for_soldier(name, "state", "idle");
+    world.agent(name)
+}
+
+/// The event of each soldier gets lost while the service hangs. All of them wait
+/// for the same minute. Gives the item of each soldier.
+#[track_caller]
+fn lost_events_are_found() -> (World, Vec<Value>) {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
+    // The program sends this one a notice of a message only while no turn runs.
+    world.install_agent(&AgentProfile::new("wren").way(Way::EventOrCommand));
+    world.install_cage(&[]);
+    let [shop, blog] = ["shop", "blog"].map(|name| world.project(name));
+    let rests = idle_worker(&world, &shop.dir, "worker-rests", "wren");
+    let busy = idle_worker(&world, &shop.dir, "worker-works", "wren");
+    let later = world.open("worker-later", "worker", &shop.dir);
+    let slow = world.open("worker-slow", "worker", &shop.dir);
+    let caged = idle_worker(&world, &shop.dir, "worker-caged", "caged");
+    let asks = agents::waits_at_a_prompt(&world, &shop.dir, "worker-asks");
+    let state_of_asks = |state: &str| {
+        let id = asks.conversation();
+        agents::report(&world, &[(&id, "yes", json!(state))]);
+    };
+    state_of_asks("asks");
+    let by_hand = soldiers::by_hand(&world, &blog.dir);
+    let unknown = world.unknown_soldier(&blog.dir);
+    world.wait_for_soldier(&unknown, "state", "idle");
+    busy.start_turn("Go on.");
+    world.wait_for_soldier("worker-works", "state", "working");
+
+    let service = service::hangs(&world);
+    let lost = [
+        (&rests, "prompt"),
+        (&busy, "turn_ended"),
+        (&later, "prompt"),
+        (&caged, "prompt"),
+        (&asks, "tool"),
+    ]
+    .map(|(agent, kind)| {
+        let event = json!({ "hook": kind, "session_id": agent.conversation() });
+        agent.start(&["event", kind], &event.to_string())
+    });
+    let from_the_menu = world.command(&["heron"]).with_no_terminal().start();
+    let _ = service::event(&by_hand, "prompt", &by_hand.conversation());
+    for event in lost {
+        let _ = event.wait().ok().error_says("service");
+    }
+    // A command of the user writes its line too, and no item comes for it.
+    let error = from_the_menu.wait().ends_with(2);
+    let of_the_user = || log_lines(&world, "agents-army heron");
+    assert_eq!(of_the_user().len(), 1, "{:?}", of_the_user());
+    assert!(holds_a_cause(&of_the_user()[0], &error), "{error}");
+    // The sandbox closes the log to its soldier.
+    let lines = log_lines(&world, "agents-army event");
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    let own = Path::new(caged.env("AGENTS_ARMY_SCRATCH").unwrap()).join("failures.log");
+    assert_eq!(fs::read_to_string(&own).unwrap().lines().count(), 1);
+    // The user leaves the prompt, which sends no event.
+    world.terminal.tab_of("worker-asks").main().keys("\x1b");
+    let _ = asks.wait_until(Doing::Idle);
+    // An answer or an event of the same second leaves the state open.
+    wait_for_the_next_second();
+    state_of_asks("works");
+    service::goes_on(&world, service);
+    let _ = service::event(&later, "prompt", &later.conversation());
+
+    // The event of this one gave up only after the service went on.
+    let clock = slow.run_program(&["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"]);
+    let time = clock.ok().stdout;
+    leave_in_the_scratch_folder(&slow, &[failed_at(&lines[0], time.trim(), "")]);
+
+    let failures = || {
+        let mut items = world.pending();
+        items.retain(|item| item["title"].as_str().unwrap().starts_with("failure: "));
+        items
+    };
+    let items = wait_up_to(A_MINUTE_WITH_ROOM, "item of each soldier", || {
+        // An event arrived after the failure of this one.
+        assert_eq!(world.soldier("worker-later")["state"], "working");
+        let items = failures();
+        (items.len() >= 6).then_some(items)
+    });
+    let mut names: Vec<&str> = items
+        .iter()
+        .map(|item| item["soldier"].as_str().unwrap_or("nobody"))
+        .collect();
+    names.sort_unstable();
+    let all = ["asks", "caged", "later", "rests", "slow", "works"];
+    let all = all.map(|name| format!("worker-{name}"));
+    assert_eq!(names, all);
+    for item in &items {
+        assert_eq!(item["since"], item["last"], "{item}");
+    }
+    for name in [
+        "worker-rests",
+        "worker-works",
+        "worker-caged",
+        "worker-slow",
+    ] {
+        world.wait_for_soldier(name, "state", "unknown");
+    }
+    assert_eq!(world.soldier("worker-later")["state"], "working");
+    assert_eq!(world.soldier(&unknown)["state"], "idle");
+    assert!(!own.exists());
+    // The answer of the agent came after the failure.
+    wait_up_to(Duration::from_secs(22), "answer of the agent", || {
+        (world.soldier("worker-asks")["state"] == "working").then_some(())
+    });
+    assert_eq!(failures(), items);
+
+    the_last_event_tells_of_the_turn(&world, &rests, &busy);
+    a_start_finds_it_too(&world, &busy, &items);
+    assert_eq!(of_the_user().len(), 1, "{:?}", of_the_user());
+    (world, items)
+}
+
+/// Both states show as `unknown`. The last event of one soldier is the end of a turn,
+/// and the one of the other soldier is the begin of a turn.
+#[track_caller]
+fn the_last_event_tells_of_the_turn(world: &World, rests: &Agent, busy: &Agent) {
+    let text = "info: the bell is red";
+    for name in ["worker-works", "worker-rests"] {
+        let _ = world.user(&["message", name, text]).ok();
+    }
+    let _ = rests.wait_for_message(text);
+    // The next hang of the service takes no event of this turn.
+    let _ = rests.wait_until_idle();
+    world.wait_for_soldier("worker-rests", "state", "idle");
+    let has_it = || {
+        let context = busy.context();
+        let mut texts = context.iter().filter(|entry| entry.role == "message");
+        texts.any(|entry| entry.text.contains(text)).then_some(())
+    };
+    never_within(ONE_SECOND, "message in a turn", has_it);
+    busy.end_turn();
+    let _ = busy.wait_for_message(text);
+    world.wait_for_soldier("worker-works", "state", "idle");
+}
+
+/// The service ends while it hangs, and the next one finds the failure at its start.
+/// It counts no earlier failure again.
+#[track_caller]
+fn a_start_finds_it_too(world: &World, busy: &Agent, before: &[Value]) {
+    let _ = service::hangs(world);
+    let _ = service::event(busy, "prompt", &busy.conversation());
+    world.service.crash();
+    world.service.wait_until_ready();
+    world.wait_for_soldier("worker-works", "state", "unknown");
+    let has_it = |item: &Value| item["soldier"] == "worker-works";
+    for old in before {
+        let mut now = world.pending().into_iter();
+        let now = now.find(|item| item["id"] == old["id"]).unwrap();
+        assert_eq!(now["since"], old["since"], "{now}");
+        assert_eq!(now["last"] != old["last"], has_it(old), "{now}");
+    }
+    assert_eq!(world.pending().len(), before.len());
+}
+
 /// The item of a soldier for all failures of its hooks.
 #[track_caller]
 fn failures_of(world: &World, soldier: Option<&str>) -> Value {
@@ -2147,6 +2410,41 @@ fn a_failure_with_no_service_is_seen() {
     never_within(ONE_SECOND, "old failure", || of_the_event().pop());
 }
 
+// VERIFIES program:failure-without-a-screen-is-seen
+#[test]
+#[ignore = "A failure that nobody sees reaches the dashboard: needs the desktop notification"]
+fn a_command_that_a_hanging_service_missed_is_seen() {
+    a_command_shows_its_failure_beside_a_hanging_service();
+}
+
+/// The service gives no answer to the report of a command of the user. So the command
+/// does the same as with no service, and the service does nothing later.
+#[track_caller]
+fn a_command_shows_its_failure_beside_a_hanging_service() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let _ = world.user(&["list"]).ok();
+    let service = service::hangs(&world);
+    let error = from_the_menu(&world, &["heron"]).ends_with(2);
+    let shown = one_notification(&desktop, &["agents-army heron"]);
+    assert_eq!((shown.urgency, shown.expire_timeout), (1, -1), "{shown:?}");
+    assert!(holds_a_cause(&shown.text, &error), "{shown:?} for {error}");
+    assert_eq!(log_lines(&world, "agents-army heron").len(), 1);
+    desktop.close(shown.id);
+
+    service::goes_on(&world, service);
+    never_within(ONE_SECOND * 2, "item or notification", || {
+        (!world.pending().is_empty() || !desktop.shown().is_empty()).then_some(())
+    });
+    world.service.stop();
+    world.start_service();
+    never_within(ONE_SECOND, "item or notification", || {
+        (!world.pending().is_empty() || !desktop.shown().is_empty()).then_some(())
+    });
+    assert_eq!(log_lines(&world, "agents-army heron").len(), 1);
+}
+
 /// A command of the settings of an agent, with a code out of the range.
 const WRONG_WAIT: [&str; 4] = ["message", "wait", "--exit-code", "300"];
 
@@ -2169,6 +2467,19 @@ fn time_of(line: &str) -> String {
     let time = line.split_whitespace().next().unwrap().to_owned();
     times::is_utc(&Value::from(&*time));
     time
+}
+
+/// A line holds its time in whole seconds.
+#[track_caller]
+fn wait_for_the_next_second() {
+    let seconds = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let before = seconds();
+    wait_for("next second", || (seconds() > before).then_some(()));
 }
 
 /// The same failure at another time, with one more word at the end of its error.
@@ -2219,14 +2530,7 @@ fn failures_count_in_the_order_of_their_times() {
     // The failure of the captain is later than the one of the worker.
     let of_worker = fails_with_no_service(&world, &worker);
     let first = time_of(&of_worker);
-    let seconds = || {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-    };
-    let before = seconds();
-    wait_for("next second", || (seconds() > before).then_some(()));
+    wait_for_the_next_second();
     let of_captain = fails_with_no_service(&world, &captain);
     let last = time_of(&of_captain);
     assert!(last > first, "{last} after {first}");

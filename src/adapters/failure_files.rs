@@ -61,9 +61,42 @@ pub fn move_out(scratch: &Path, soldier: &str, to: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The start of a moved file, with one byte more than the limit where it is larger, and the
-/// time of its last change. The result is `None` where it is no plain file.
-pub fn read_moved(file: &Path) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
+/// The start of a file with failures.
+pub struct Start {
+    /// It has one byte more than the limit where the file is larger.
+    pub bytes: Vec<u8>,
+    /// The time of the last change.
+    pub changed: SystemTime,
+    /// The number of the file, which stays after a move.
+    pub file: u64,
+}
+
+impl Start {
+    fn of(file: &File) -> io::Result<Self> {
+        let data = file.metadata()?;
+        Ok(Self {
+            bytes: files::read_start(file, LARGEST + 1)?,
+            changed: data.modified()?,
+            file: number_of(&data),
+        })
+    }
+}
+
+/// A number that no other file gets. The file system gives the number of a removed file to
+/// a new one, so the time when the file was made is a part of it.
+fn number_of(data: &fs::Metadata) -> u64 {
+    let made = data.created().ok();
+    let made = made.and_then(|made| made.duration_since(SystemTime::UNIX_EPOCH).ok());
+    let made = made.map_or(0, |made| {
+        made.as_secs()
+            .wrapping_mul(1_000_000_000)
+            .wrapping_add(u64::from(made.subsec_nanos()))
+    });
+    data.ino().rotate_left(32) ^ made
+}
+
+/// The start of a moved file. The result is `None` where it is no plain file.
+pub fn read_moved(file: &Path) -> io::Result<Option<Start>> {
     // Another thing can take the place between the look and the move.
     if !fs::symlink_metadata(file)?.is_file() {
         return Ok(None);
@@ -73,13 +106,12 @@ pub fn read_moved(file: &Path) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
         .read(true)
         .custom_flags(flags)
         .open(file)?;
-    let start = files::read_start(&open, LARGEST + 1)?;
-    Ok(Some((start, open.metadata()?.modified()?)))
+    Start::of(&open).map(Some)
 }
 
 /// The start of a file that stays in its folder, as [`read_moved`] gives it. The result is
 /// `None` where no plain file is there. No step follows a link.
-pub fn read_in_place(folder: &Path, name: &str) -> io::Result<Option<(Vec<u8>, SystemTime)>> {
+pub fn read_in_place(folder: &Path, name: &str) -> io::Result<Option<Start>> {
     let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let of_the_folder = flags | OFlags::PATH | OFlags::DIRECTORY;
     let open = openat(CWD, folder, of_the_folder, Mode::empty()).and_then(|folder| {
@@ -96,8 +128,7 @@ pub fn read_in_place(folder: &Path, name: &str) -> io::Result<Option<(Vec<u8>, S
     if !data.is_file() || data.nlink() != 1 {
         return Ok(None);
     }
-    let start = files::read_start(&file, LARGEST + 1)?;
-    Ok(Some((start, data.modified()?)))
+    Start::of(&file).map(Some)
 }
 
 /// Remove what is no plain file, and nothing that a link leads to.
@@ -109,19 +140,23 @@ pub fn remove_moved(file: &Path) -> io::Result<()> {
     }
 }
 
-/// The whole lines after a place in the log that `counts` accepts, and the place after
-/// the last whole line. A log that is shorter than the place is a new one.
-pub fn read_log(
-    file: &Path,
-    place: u64,
-    counts: impl Fn(&str) -> bool,
-) -> io::Result<(Vec<String>, u64)> {
+/// The lines of one look at the log.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Log {
+    /// Each line with the place after it.
+    pub lines: Vec<(u64, String)>,
+    /// The place after the last whole line.
+    pub end: u64,
+    /// The number of the file.
+    pub file: u64,
+}
+
+/// The whole lines after a place in the log that `counts` accepts. A log that is shorter
+/// than the place is a new one.
+pub fn read_log(file: &Path, place: u64, counts: impl Fn(&str) -> bool) -> io::Result<Log> {
     let mut file = File::open(file)?;
-    let mut place = if file.metadata()?.len() < place {
-        0
-    } else {
-        place
-    };
+    let data = file.metadata()?;
+    let mut place = if data.len() < place { 0 } else { place };
     file.seek(SeekFrom::Start(place))?;
     let mut reader = BufReader::new(file);
     let mut found = Vec::new();
@@ -130,12 +165,16 @@ pub fn read_log(
         line.clear();
         let length = reader.read_until(b'\n', &mut line)?;
         if line.pop() != Some(b'\n') {
-            return Ok((found, place));
+            return Ok(Log {
+                lines: found,
+                end: place,
+                file: number_of(&data),
+            });
         }
         place += u64::try_from(length).unwrap_or(0);
         let text = String::from_utf8_lossy(&line);
         if counts(&text) {
-            found.push(text.into_owned());
+            found.push((place, text.into_owned()));
         }
     }
 }
@@ -143,6 +182,7 @@ pub fn read_log(
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -160,8 +200,8 @@ mod tests {
         let reads_nothing = || !matches!(read("one"), Ok(Some(_)));
         assert!(!out("one").unwrap());
         assert!(!out("none").unwrap());
-        assert_eq!(read("one").unwrap(), None);
-        assert_eq!(read("none").unwrap(), None);
+        assert!(read("one").unwrap().is_none());
+        assert!(read("none").unwrap().is_none());
 
         symlink(&secret, &own).unwrap();
         assert!(out("one").is_err());
@@ -185,11 +225,11 @@ mod tests {
         assert!(!out("two").unwrap_or(false));
         assert!(!to.exists());
         assert!(!matches!(read("two"), Ok(Some(_))));
-        assert_eq!(read("one").unwrap().unwrap().0, b"a\n");
+        assert_eq!(read("one").unwrap().unwrap().bytes, b"a\n");
 
         assert!(out("one").unwrap());
         assert!(!own.exists());
-        assert_eq!(read_moved(&to).unwrap().unwrap().0, b"a\n");
+        assert_eq!(read_moved(&to).unwrap().unwrap().bytes, b"a\n");
         assert_eq!(fs::read(&secret).unwrap(), b"secret");
     }
 
@@ -200,13 +240,13 @@ mod tests {
         let (secret, link) = (root.path().join("secret"), root.path().join("link"));
         fs::write(&secret, "secret").unwrap();
         symlink(&secret, &link).unwrap();
-        assert_eq!(read_moved(&link).unwrap(), None);
+        assert!(read_moved(&link).unwrap().is_none());
         remove_moved(&link).unwrap();
         assert!(!link.is_symlink());
         assert_eq!(fs::read(&secret).unwrap(), b"secret");
         let folder = root.path().join("folder");
         fs::create_dir(&folder).unwrap();
-        assert_eq!(read_moved(&folder).unwrap(), None);
+        assert!(read_moved(&folder).unwrap().is_none());
         remove_moved(&folder).unwrap();
         assert!(!folder.exists());
     }
@@ -221,7 +261,32 @@ mod tests {
         append_in_the_scratch(root.path(), "one\n").unwrap();
         append_in_the_scratch(root.path(), "two\n").unwrap();
         assert_eq!(fs::read(&own).unwrap().len(), largest + 4);
-        assert_eq!(read_moved(&own).unwrap().unwrap().0.len(), largest + 1);
+        assert_eq!(read_moved(&own).unwrap().unwrap().bytes.len(), largest + 1);
+    }
+
+    // VERIFIES soldiers:list-shows-the-real-state
+    #[test]
+    fn a_new_file_has_another_number() {
+        let root = tempfile::tempdir().unwrap();
+        let (own, moved) = (root.path().join(NAME), root.path().join("moved"));
+        let number = |file: &Path| number_of(&fs::metadata(file).unwrap());
+        fs::write(&own, "one\n").unwrap();
+        let first = number(&own);
+        append(&own, "two\n").unwrap();
+        fs::rename(&own, &moved).unwrap();
+        assert_eq!(number(&moved), first);
+        fs::remove_file(&moved).unwrap();
+        // The next file can get the place of the removed one. The clock of a file system
+        // has steps of some milliseconds.
+        let start = Instant::now();
+        loop {
+            fs::write(&own, "one\n").unwrap();
+            if number(&own) != first {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            fs::remove_file(&own).unwrap();
+        }
     }
 
     // VERIFIES program:failure-without-a-screen-is-seen
@@ -229,15 +294,23 @@ mod tests {
     fn each_line_of_the_log_is_read_once() {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("service.log");
-        let read = |place| read_log(&log, place, |line| line.starts_with('f')).unwrap();
+        let read = |place| {
+            let found = read_log(&log, place, |line| line.starts_with('f')).unwrap();
+            let lines = found.lines.into_iter();
+            let lines: Vec<String> = lines.map(|(end, line)| format!("{end} {line}")).collect();
+            (lines, found.end)
+        };
         fs::write(&log, "f1\nother\nf2\nf3").unwrap();
         let (lines, place) = read(0);
-        assert_eq!((lines, place), (vec!["f1".to_owned(), "f2".to_owned()], 12));
+        assert_eq!(
+            (lines, place),
+            (vec!["3 f1".to_owned(), "12 f2".to_owned()], 12)
+        );
         // The writer did not end this line yet.
         append(&log, " more\n").unwrap();
-        assert_eq!(read(place), (vec!["f3 more".to_owned()], 20));
+        assert_eq!(read(place), (vec!["20 f3 more".to_owned()], 20));
         assert_eq!(read(20), (Vec::new(), 20));
         fs::write(&log, "f4\n").unwrap();
-        assert_eq!(read(20), (vec!["f4".to_owned()], 3));
+        assert_eq!(read(20), (vec!["3 f4".to_owned()], 3));
     }
 }

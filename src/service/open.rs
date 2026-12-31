@@ -6,6 +6,7 @@ mod home;
 mod place;
 mod plan;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -417,6 +418,8 @@ fn create(
         first,
         is_given_up: false,
         last_missed: None,
+        missed_up_to: BTreeMap::new(),
+        last_heard: None,
     };
     let scratch = service.folders.scratch(soldier.name.as_str());
     let mut command = agents::command_of(service, &new.agent, Some(&soldier), NOT_OPENED)?;

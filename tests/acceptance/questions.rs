@@ -238,7 +238,7 @@ fn each_missing_part_is_named(world: &World) -> Agent {
     let captain = world.open("captain-shop", "captain", &shop.dir);
     let refused = |words: &[&[&str]], missing: &str| {
         let output = captain.run(&[&["ask"], &words.concat()[..]].concat());
-        let output = output.failed();
+        let output = output.ends_with(2);
         let text = output.text().to_lowercase();
         assert!(text.contains(missing), "no `{missing}` in {output}");
         assert!(world.pending().is_empty(), "after {output}");

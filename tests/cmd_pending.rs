@@ -730,9 +730,6 @@ fn a_failure_counts_once(is_damaged: bool, change: impl FnOnce(&Path, &[u8])) {
     // This line tells no time, so the file tells it.
     let own = world.state_dir().join("scratch/two/failures.log");
     fs::write(&own, "of the soldier\n").unwrap();
-    let before = SystemTime::now() - Duration::from_secs(60);
-    let file = File::options().append(true).open(&own).unwrap();
-    file.set_modified(before).unwrap();
     world.start_service();
     assert_eq!(states(), ["unknown", "unknown"]);
     for agent in [&one, &two] {
@@ -845,6 +842,80 @@ fn a_failure_counts_after_one_of_a_later_time() {
     fs::remove_file(world.state_dir().join("failures.json")).unwrap();
     world.start_service();
     assert_eq!(state(), "working");
+}
+
+/// A line of a lost event, as the command writes it.
+fn lost_at(time: &str) -> String {
+    format!("{time}\tfailed-with-no-service\tone\tagents-army event tool\tlost\n")
+}
+
+/// The service that took the event ended before it read of the failure.
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn an_event_after_a_failure_counts_after_a_new_start() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let own = world.state_dir().join("scratch/one/failures.log");
+    one.start_turn("Go on.");
+    world.service.stop();
+    fs::write(&own, lost_at("2020-01-01T00:00:00Z")).unwrap();
+    world.start_service();
+    assert_eq!(world.soldier("one")["state"], "working");
+    assert_eq!(world.pending().len(), 1);
+
+    // A record from before this field.
+    world.service.stop();
+    let mut soldiers = fs::read_dir(world.state_dir().join("soldiers")).unwrap();
+    let record = soldiers.next().unwrap().unwrap().path();
+    let record = record.join("soldier.json");
+    let mut kept: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let removed = kept.as_object_mut().unwrap().remove("last_heard");
+    assert!(removed.unwrap().is_string());
+    fs::write(&record, kept.to_string()).unwrap();
+    fs::write(&own, lost_at("2021-01-01T00:00:00Z")).unwrap();
+    world.start_service();
+    assert_eq!(world.soldier("one")["state"], "unknown");
+}
+
+/// The agent tells its state between a failure and the look of the service.
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn a_clear_answer_after_a_failure_counts() {
+    let world = World::new();
+    let profile = "~/.config/agents-army/agents/claude.toml";
+    let status = "\n[status]\nargs = [\"agents\"]\nconversation = \"id\"\n\
+                  state = \"state\"\nwaiting = [\"waiting\"]\n";
+    world.write(profile, &(world.read(profile) + status));
+    let tool = "if [ \"$1\" = agents ]; then cat ~/states.json; else exec claude \"$@\"; fi";
+    world.install_shell_program("tool", tool);
+    world.enable_agent("claude", &["tool"], "claude");
+    let shop = world.project("shop");
+    let one = world.open("one", "worker", &shop.dir);
+    let state = serde_json::json!([{ "id": one.conversation(), "state": "busy" }]);
+    world.write("~/states.json", &state.to_string());
+    let own = world.state_dir().join("scratch/one/failures.log");
+    one.start_turn("Go on.");
+    one.wait_for_the_user(Wait::Permission);
+    let _ = world.wait_for_item("stuck", Some("one"));
+    // The answer comes at least five seconds after the prompt.
+    let after_the_prompt = Timestamp::now() + Duration::from_secs(1);
+    wait_up_to(Duration::from_secs(20), "end of the wait", || {
+        (world.soldier("one")["state"] == "working").then_some(())
+    });
+    let failures = |has_two: bool| {
+        wait_up_to(Duration::from_secs(20), "failure", || {
+            let items = world.pending();
+            let item = items.first()?;
+            ((item["last"] != item["since"]) == has_two).then_some(())
+        });
+    };
+    fs::write(&own, lost_at(&format!("{after_the_prompt:.0}"))).unwrap();
+    failures(false);
+    assert_eq!(world.soldier("one")["state"], "working");
+    fs::write(&own, lost_at(&format!("{:.0}", Timestamp::now()))).unwrap();
+    failures(true);
+    assert_eq!(world.soldier("one")["state"], "unknown");
 }
 
 /// The time of the login shell does not count for each question.

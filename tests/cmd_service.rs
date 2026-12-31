@@ -629,6 +629,23 @@ fn a_command_that_loses_its_answer_asks_nothing_again() {
     assert_eq!(sent.stdout.matches("a word").count(), 1, "{sent}");
 }
 
+/// Its event was taken, and neither the event nor the report of its failure gets an answer.
+// VERIFIES service:missing-service-is-named
+#[test]
+fn an_agent_that_is_no_soldier_leaves_no_line() {
+    let world = World::new();
+    let own = world.runtime_dir().join("user.sock");
+    let real = world.path("~/real.sock");
+    fs::rename(&own, &real).unwrap();
+    let (place, count) = cuts_each_answer(&world, real, 0);
+    symlink(place, &own).unwrap();
+    let event = world.command(&["event", "tool"]).stdin("{}");
+    let _ = event.run().ok().error_says("cannot know the result");
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    let log = world.read("~/.local/state/agents-army/log/service.log");
+    assert!(!log.contains("failed-with-no-service"), "{log}");
+}
+
 // VERIFIES service:missing-service-is-named
 #[test]
 fn a_failure_of_a_service_that_hangs_is_written_in_time() {
@@ -650,6 +667,54 @@ fn a_failure_of_a_service_that_hangs_is_written_in_time() {
             .map(|item| item["title"].to_string())
     });
     assert!(title.contains("agents-army event tool"), "{title}");
+}
+
+/// The service closes each connection of an event, and takes the report of its failure.
+// VERIFIES soldiers:list-shows-the-real-state
+#[test]
+fn an_event_that_no_service_took_makes_the_state_unknown() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let robin = world.open("robin", "worker", &shop.dir);
+    robin.start_turn("Go on.");
+    let own = world.runtime_dir().join("soldiers/robin/sock");
+    let real = world.path("~/real.sock");
+    fs::rename(&own, &real).unwrap();
+    let listener = UnixListener::bind(&own).unwrap();
+    let hand_over = |command: UnixStream, real: &Path| {
+        let mut command = BufReader::new(command);
+        let mut request = String::new();
+        command.read_line(&mut request).unwrap();
+        if request.is_empty() || request.starts_with("{\"event\"") {
+            return;
+        }
+        let mut service = BufReader::new(UnixStream::connect(real).unwrap());
+        service.get_mut().write_all(request.as_bytes()).unwrap();
+        let mut line = String::new();
+        service.read_line(&mut line).unwrap();
+        command.get_mut().write_all(line.as_bytes()).unwrap();
+        line.clear();
+        command.read_line(&mut line).unwrap();
+        service.get_mut().write_all(line.as_bytes()).unwrap();
+        line.clear();
+        service.read_line(&mut line).unwrap();
+        // The command can be gone.
+        let _ = command.get_mut().write_all(line.as_bytes());
+    };
+    std::thread::spawn(move || {
+        for command in listener.incoming() {
+            // A command can wait for its answer for a long time.
+            let real = real.clone();
+            std::thread::spawn(move || hand_over(command.unwrap(), &real));
+        }
+    });
+    assert_eq!(world.soldier("robin")["state"], "working");
+    let output = robin.run_with_stdin(&["event", "tool"], "{}").ok();
+    let _ = output.error_says("before it took the request");
+    wait_up_to(Duration::from_secs(20), "unknown state", || {
+        (world.soldier("robin")["state"] == "unknown").then_some(())
+    });
+    assert_eq!(world.pending().len(), 1);
 }
 
 /// The last try of the command has no time left, and it hides no earlier cause.

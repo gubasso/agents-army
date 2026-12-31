@@ -37,11 +37,12 @@ impl Output {
         self.ends_with(1)
     }
 
-    /// The command did not do its work, for a rule that gives no exit code.
+    /// The command did not do its work, for a rule that gives no exit code. A wrong use
+    /// does not count, because a command that does not exist is one too.
     #[track_caller]
     #[must_use]
     pub fn failed(self) -> Self {
-        assert_ne!(self.code, 0, "the exit code of {self}");
+        assert!(![0, 2].contains(&self.code), "the exit code of {self}");
         self
     }
 

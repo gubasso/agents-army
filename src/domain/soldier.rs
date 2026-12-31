@@ -1,5 +1,6 @@
 //! One soldier: what the program keeps about it, and what its events change.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,12 @@ pub struct Soldier {
     pub is_given_up: bool,
     /// The time of its last event that reached no service, once the service read of it.
     pub last_missed: Option<String>,
+    /// The last line of each file that counted with this time and is still there.
+    #[serde(default)]
+    pub missed_up_to: BTreeMap<u64, u64>,
+    /// The time of the last event of it that arrived, or of the last clear answer of its
+    /// agent about its state.
+    pub last_heard: Option<String>,
 }
 
 /// What an agent got last. Whoever gives it a new brief or new rules changes them
@@ -199,6 +206,50 @@ pub struct Wanted<'a> {
     pub names_the_superior: bool,
 }
 
+/// The latest failed events of a soldier that one look found.
+#[derive(Clone, Debug, Default)]
+pub struct Missed {
+    at: String,
+    /// The last line with this time in each file.
+    lines: BTreeMap<u64, u64>,
+    /// The last line of each file now.
+    ends: BTreeMap<u64, u64>,
+    /// The files that go away with this look. A new file can get the number of such a one.
+    leaves: BTreeSet<u64>,
+}
+
+/// Where the line of a failure stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    /// The number of the file in its file system.
+    pub file: u64,
+    /// A later line has a higher number.
+    pub line: u64,
+    /// The last line of the file now.
+    pub end: u64,
+    /// Whether the file goes away with this look.
+    pub leaves: bool,
+}
+
+impl Missed {
+    /// Add an event that failed at this time.
+    pub fn add(&mut self, at: &str, place: Place) {
+        if *at < *self.at {
+            return;
+        }
+        if *at > *self.at {
+            at.clone_into(&mut self.at);
+            self.lines.clear();
+        }
+        let last = self.lines.entry(place.file).or_default();
+        *last = place.line.max(*last);
+        self.ends.insert(place.file, place.end);
+        if place.leaves {
+            self.leaves.insert(place.file);
+        }
+    }
+}
+
 impl Soldier {
     /// What the soldier does now.
     pub fn states(&self) -> States {
@@ -211,6 +262,40 @@ impl Soldier {
         }
         let is_at_a_prompt = self.wait.as_ref().is_some_and(Wait::is_at_a_prompt);
         self.run.states(is_at_a_prompt)
+    }
+
+    /// Take the lines of events that reached no service. All times are in UTC and in whole
+    /// seconds, and `now` orders nothing that a clock ahead of it wrote.
+    pub fn miss(&mut self, missed: &Missed, now: &str) {
+        let known = |time: &Option<String>| time.clone().filter(|time| **time <= *now);
+        let counted = known(&self.last_missed);
+        if counted.as_ref().is_some_and(|counted| missed.at < *counted) {
+            return;
+        }
+        let is_later = counted.is_none_or(|counted| missed.at > counted);
+        if is_later {
+            self.missed_up_to.clear();
+        }
+        // The program can read the same line again, and what came after the first look at
+        // it gave the state.
+        let mut has_a_new_one = false;
+        for (file, line) in &missed.lines {
+            // A file that ends before that line began again.
+            let is_there = |last: &&u64| missed.ends.get(file).is_some_and(|end| *last <= end);
+            let last = self.missed_up_to.get(file).filter(is_there);
+            has_a_new_one |= last.is_none_or(|last| line > last);
+            if missed.leaves.contains(file) {
+                self.missed_up_to.remove(file);
+            } else if last.is_none_or(|last| line > last) {
+                self.missed_up_to.insert(*file, *line);
+            }
+        }
+        if !has_a_new_one {
+            return;
+        }
+        // In the same second, nobody knows the order.
+        self.run.is_old |= known(&self.last_heard).is_none_or(|heard| missed.at >= heard);
+        self.last_missed = Some(missed.at.clone());
     }
 
     /// The state by the last event that arrived, for each rule.
@@ -402,6 +487,90 @@ mod tests {
             first: None,
             is_given_up: false,
             last_missed: None,
+            missed_up_to: BTreeMap::new(),
+            last_heard: None,
+        }
+    }
+
+    // VERIFIES soldiers:list-shows-the-real-state
+    #[test]
+    fn a_missed_event_counts_once_and_only_after_the_last_word() {
+        const NOW: &str = "2026-01-01T00:00:50Z";
+        let time = |second: u32| format!("2026-01-01T00:00:{second}Z");
+        // The line at this second is the one that counted before, or a later one.
+        let is_old = |heard: Option<u32>, missed: Option<u32>, at: u32| {
+            let mut one = soldier("1", Rank::Worker, Superior::User, "/shop");
+            one.last_heard = heard.map(time);
+            one.last_missed = missed.map(time);
+            one.missed_up_to = BTreeMap::from([(1, 5)]);
+            one.miss(&line_at(&time(at), 5, false), NOW);
+            one.run.is_old
+        };
+        assert!(is_old(None, None, 20));
+        assert!(is_old(Some(10), None, 20));
+        assert!(!is_old(Some(30), None, 20));
+        // The same line again, and a later one.
+        assert!(!is_old(Some(10), Some(20), 20));
+        assert!(is_old(Some(10), Some(20), 21));
+        // The clock was ahead.
+        assert!(is_old(Some(59), Some(59), 20));
+    }
+
+    // VERIFIES soldiers:list-shows-the-real-state
+    #[test]
+    fn a_word_in_the_second_of_a_missed_event_counts_only_after_the_look() {
+        const SECOND: &str = "2026-01-01T00:00:20Z";
+        let by_an_event = |one: &mut Soldier| one.run.take(Event::Tool);
+        let by_an_answer = |one: &mut Soldier| one.run.end_a_wait();
+        for word in [by_an_event as fn(&mut Soldier), by_an_answer] {
+            let mut one = soldier("1", Rank::Worker, Superior::User, "/shop");
+            let tell = |one: &mut Soldier| {
+                word(one);
+                one.last_heard = Some(SECOND.to_owned());
+            };
+            tell(&mut one);
+            one.miss(&line_at(SECOND, 1, false), SECOND);
+            assert_eq!(one.states().shown, State::Unknown);
+            tell(&mut one);
+            assert_eq!(one.states().shown, State::Working);
+            // A later look and a new start read the same line again.
+            let kept = serde_json::to_string(&one).unwrap();
+            let mut one: Soldier = serde_json::from_str(&kept).unwrap();
+            one.miss(&line_at(SECOND, 1, false), "2026-01-01T00:00:50Z");
+            assert_eq!(one.states().shown, State::Working);
+        }
+    }
+
+    /// A look that finds one line of the file 1.
+    fn line_at(time: &str, line: u64, leaves: bool) -> Missed {
+        let mut missed = Missed::default();
+        let file = 1;
+        let end = line;
+        let place = Place {
+            file,
+            line,
+            end,
+            leaves,
+        };
+        missed.add(time, place);
+        missed
+    }
+
+    /// A failure, its find, an event, and a second failure with its find, all in one second.
+    // VERIFIES soldiers:list-shows-the-real-state
+    #[test]
+    fn a_new_line_of_the_same_second_counts_too() {
+        const SECOND: &str = "2026-01-01T00:00:20Z";
+        // The second line follows in the same file, or it is the first one of a new file
+        // that got the number of the last one, or the file began again and is shorter.
+        for (leaves, first, second) in [(false, 1, 2), (true, 1, 1), (false, 9, 4)] {
+            let mut one = soldier("1", Rank::Worker, Superior::User, "/shop");
+            one.miss(&line_at(SECOND, first, leaves), SECOND);
+            one.run.take(Event::Tool);
+            one.last_heard = Some(SECOND.to_owned());
+            assert_eq!(one.states().shown, State::Working);
+            one.miss(&line_at(SECOND, second, leaves), SECOND);
+            assert_eq!(one.states().shown, State::Unknown, "{first} {second}");
         }
     }
 

@@ -53,6 +53,8 @@ mod tests {
             first: None,
             is_given_up: false,
             last_missed: None,
+            missed_up_to: std::collections::BTreeMap::new(),
+            last_heard: None,
         }
     }
 

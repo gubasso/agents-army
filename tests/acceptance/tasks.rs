@@ -957,8 +957,7 @@ fn domain_changes_are_checked_first(world: &World) {
         assert_eq!(fs::read_to_string(&file).unwrap(), before, "after {output}");
     };
     for words in [
-        &["domain", "add", "roof"][..],
-        &["domain", "add", "search", "--summary", "Again."],
+        &["domain", "add", "search", "--summary", "Again."][..],
         &["domain", "edit", "nowhere", "--summary", "The roof."],
         &["domain", "remove", "nowhere"],
         &["track", "edit", "cart", "--domain", "nowhere"],
@@ -968,9 +967,10 @@ fn domain_changes_are_checked_first(world: &World) {
     }
     let words = ["task", "list", "--domain", "nowhere"];
     unchanged(&captain.run(&words).refused());
-    // No command accepts these values.
+    // A value is missing, or no command accepts it.
     for words in [
-        &["domain", "add", "roof", "--summary", ""][..],
+        &["domain", "add", "roof"][..],
+        &["domain", "add", "roof", "--summary", ""],
         &["domain", "add", "Big Roof", "--summary", "The roof."],
         &["domain", "edit", "search", "--summary", ""],
     ] {
@@ -1825,7 +1825,7 @@ fn the_successor_is_named_first(world: &World) -> Agent {
     let before = tasks(&captain, &[]);
 
     let close = ["task", "close", "store-the-tokens", "--outcome", "reshaped"];
-    let _ = captain.run(&close).failed();
+    let _ = captain.run(&close).ends_with(2);
     assert_eq!(tasks(&captain, &[]), before);
 
     let _ = captain
@@ -1944,22 +1944,26 @@ fn wrong_writes_change_nothing(world: &World) -> (Agent, PathBuf, String) {
 
     // An unknown and a repeated id, and a wrong form.
     let two_lines = ["task", "edit", "north", "--summary", "One.\nTwo."];
-    unchanged(&captain.run(&two_lines).failed());
+    unchanged(&captain.run(&two_lines).ends_with(2));
     for (id, more) in [
         ("west", &["--depends-on", "nowhere"][..]),
         ("west", &["--track", "nowhere"]),
-        ("west", &["--waits-for", "sometime"]),
         ("north", &[]),
-        ("West Side", &[]),
     ] {
         unchanged(&try_add(|words| captain.run(words), id, more).failed());
+    }
+    for (id, more) in [
+        ("west", &["--waits-for", "sometime"][..]),
+        ("West Side", &[]),
+    ] {
+        unchanged(&try_add(|words| captain.run(words), id, more).ends_with(2));
     }
     for missing in ["--summary", "--order", "--done-when"] {
         let all = |words: &[&str]| {
             let place = words.iter().position(|word| *word == missing).unwrap();
             captain.run(&[&words[..place], &words[place + 2..]].concat())
         };
-        unchanged(&try_add(all, "west", &[]).failed());
+        unchanged(&try_add(all, "west", &[]).ends_with(2));
     }
     assert_eq!(world.soldier_names(), ["captain-shop"]);
     (captain, file, before)

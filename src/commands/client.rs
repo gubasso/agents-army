@@ -384,6 +384,11 @@ pub fn is_taken(socket: &Path, request: &Request, limit: Duration) -> bool {
     matches!(tried, Tried::Answered(Ok(_)))
 }
 
+/// Whether a call without a limit for its answer failed before a service took it.
+pub fn took_nothing(failure: &Failure) -> bool {
+    [HANGS, NOT_RUNNING, NOT_TAKEN].contains(&&*failure.code)
+}
+
 /// The failure of an answer that belongs to another request.
 pub fn wrong_answer(what: &str) -> Failure {
     let why = "the service gave the answer to another request";

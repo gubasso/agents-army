@@ -172,14 +172,21 @@ fn each_socket_belongs_to_one_soldier(world: &World) -> (Project, Agent, Agent, 
 fn soldier_is_known_by_its_socket() {
     let world = World::new();
     let (shop, general, captain, worker) = each_socket_belongs_to_one_soldier(&world);
-    // A request that names a closed socket reaches nobody.
+    // A request that names a closed socket reaches nobody, so its error is the one of
+    // a missing service. Each request waits for the service, so all of them run at once.
+    let missing = "agents-army doctor service";
     let user = world.runtime_dir().join("user.sock").display().to_string();
-    for closed in [&socket(&general), &socket(&captain), &user] {
+    let requests = [socket(&general), socket(&captain), user].map(|closed| {
         let variable = format!("AGENTS_ARMY_SOCKET={closed}");
         let retire = ["agents-army", "retire", "captain-shop", "--now"];
-        let words = [&["env", &variable][..], &retire].concat();
-        let _ = worker.run_program(&words).failed();
+        worker.start_program(&[&["env", &variable][..], &retire].concat())
+    });
+    for request in requests {
+        let _ = request.wait().refused().error_says(missing);
     }
+    // Through its own socket, the same request reaches the service, which refuses it.
+    let own = worker.run(&["retire", "captain-shop", "--now"]);
+    let _ = own.refused().never_says(missing);
     only_the_socket_tells_who_calls(&world, &shop.dir, [&general, &captain, &worker]);
 }
 
@@ -668,7 +675,7 @@ fn request_runs_to_its_end() {
 
 /// The service hangs: it takes each connection, and does nothing.
 #[track_caller]
-fn hangs(world: &World) -> i32 {
+pub fn hangs(world: &World) -> i32 {
     let pid = wait_for("process of the service", || world.service.pid());
     signal(pid, Signal::STOP);
     pid
@@ -676,7 +683,7 @@ fn hangs(world: &World) -> i32 {
 
 /// The same service goes on.
 #[track_caller]
-fn goes_on(world: &World, pid: i32) {
+pub fn goes_on(world: &World, pid: i32) {
     assert_eq!(world.service.pid(), Some(pid), "another service runs");
     signal(pid, Signal::CONT);
 }

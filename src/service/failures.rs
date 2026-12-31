@@ -21,15 +21,16 @@ use super::records::write;
 use super::soldiers::{Soldiers, failed};
 use super::waits::{self, Holder, Numbered};
 use super::{Caller, Service};
+use crate::adapters::failure_files::{self, Start};
 use crate::adapters::state::{Change, StateError};
-use crate::adapters::{clock, failure_files, files};
+use crate::adapters::{clock, files};
 use crate::domain::failure::{
     self, EVENT, Failed, Group, Line, New, OneFailure, Taken, in_one_line, is_an_event,
     is_of_the_settings, needs_an_item,
 };
 use crate::domain::item::Item;
 use crate::domain::party::PartyId;
-use crate::domain::soldier::{Soldier, SoldierId};
+use crate::domain::soldier::{Missed, Place, Soldier, SoldierId};
 use crate::protocol::{Answer, Reply};
 
 /// The file of the state with each failure that waits.
@@ -54,8 +55,6 @@ pub struct Kept {
 pub struct Failures {
     waiting: RefCell<Vec<Failed>>,
     log: Cell<u64>,
-    /// When the last event of each soldier arrived, since the start of this service.
-    heard: RefCell<BTreeMap<SoldierId, String>>,
     /// Whether the file keeps them. A damaged one stays as it is, and then no line
     /// leaves its place.
     is_kept: bool,
@@ -75,7 +74,6 @@ impl Failures {
         Self {
             waiting: RefCell::new(kept.waiting),
             log: Cell::new(kept.log),
-            heard: RefCell::default(),
             is_kept,
             problems: RefCell::default(),
         }
@@ -105,11 +103,6 @@ impl Failures {
         self.log.set(log);
         waits::number_each(service);
         Ok(())
-    }
-
-    /// An event of this soldier arrived.
-    pub fn heard(&self, id: &SoldierId) {
-        self.heard.borrow_mut().insert(id.clone(), clock::now());
     }
 
     /// The first item with no number as it is with this one. It counts after
@@ -307,8 +300,8 @@ struct Found {
     /// Whether a file that an earlier service moved goes away, so that the present one of
     /// its soldier has a place.
     makes_room: bool,
-    /// The last failed event of each soldier from the time with no service.
-    missed: BTreeMap<SoldierId, String>,
+    /// The last failed events of each soldier that no service took.
+    missed: BTreeMap<SoldierId, Missed>,
 }
 
 impl Found {
@@ -324,16 +317,30 @@ impl Found {
         }
     }
 
-    /// Take a failure. `by_nobody` says whether no service took its command.
-    fn take(&mut self, new: New, by_nobody: bool) {
-        if by_nobody
+    /// Take a failure. `place` is the one of its line, where no service took its command.
+    fn take(&mut self, new: New, place: Option<Place>) {
+        if let Some(place) = place
             && let Group::OfASoldier(id) = &new.group
             && (new.is_a_gap || is_an_event(&new.failure.command))
         {
-            let last = self.missed.entry(id.clone()).or_default();
-            *last = new.failure.at.clone().max(std::mem::take(last));
+            let missed = self.missed.entry(id.clone()).or_default();
+            missed.add(&new.failure.at, place);
         }
         self.new.push(new);
+    }
+
+    /// Take the failures of the file of a soldier, in their order.
+    fn take_all(&mut self, new: Vec<New>, file: u64, leaves: bool) {
+        let end = u64::try_from(new.len()).unwrap_or(u64::MAX);
+        for (line, new) in (1..).zip(new) {
+            let place = Place {
+                file,
+                line,
+                end,
+                leaves,
+            };
+            self.take(new, Some(place));
+        }
     }
 }
 
@@ -342,26 +349,16 @@ impl Found {
 /// that counted before counts no more.
 fn mark_the_old(
     service: &Service,
-    missed: &BTreeMap<SoldierId, String>,
+    missed: &BTreeMap<SoldierId, Missed>,
 ) -> Result<Vec<Change>, StateError> {
     let mut changes = Vec::new();
-    let heard = service.failures.heard.borrow();
     let now = clock::now();
     for mut soldier in service.soldiers.all()? {
-        // Both times have whole seconds. In the same one, nobody knows the order. With no
-        // event yet, each line comes from the time before this service.
-        let last = heard.get(&soldier.id);
-        let Some(at) = missed.get(&soldier.id) else {
+        let Some(missed) = missed.get(&soldier.id) else {
             continue;
         };
-        // A time after now comes from before a change of the clock, and it orders nothing.
-        let counted = soldier.last_missed.as_ref();
-        if counted.is_some_and(|counted| at <= counted && *counted <= now) {
-            continue;
-        }
         let before = soldier.clone();
-        soldier.run.is_old |= last.is_none_or(|last| at >= last);
-        soldier.last_missed = Some(at.clone());
+        soldier.miss(missed, &now);
         if soldier != before {
             changes.push(Soldiers::change_of(&soldier)?);
         }
@@ -426,10 +423,9 @@ fn problems_in_place(service: &Service) -> BTreeSet<String> {
         });
         for (folder, file, name) in moved.chain(own) {
             match failure_files::read_in_place(&folder, &file) {
-                Ok(Some((start, changed))) => {
-                    for new in lines_of_a_file(&soldiers, &name, &start, &past(changed)) {
-                        found.take(new, true);
-                    }
+                Ok(Some(start)) => {
+                    let new = lines_of_a_file(&soldiers, &name, &start);
+                    found.take_all(new, start.file, false);
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -511,13 +507,11 @@ fn read_a_file(
     let place = Path::new(MOVED).join(name);
     let file = service.folders.state.join(&place);
     let taken = match failure_files::read_moved(&file) {
-        Ok(Some((start, changed))) => {
-            let new = lines_of_a_file(soldiers, name, &start, &past(changed));
+        Ok(Some(start)) => {
+            let new = lines_of_a_file(soldiers, name, &start);
             let written: String = new.iter().map(|new| written_of(&new.failure)).collect();
             add_to_the_log(service, &written);
-            for new in new {
-                found.take(new, true);
-            }
+            found.take_all(new, start.file, true);
             found.places.push(format!("`{}`", place.display()));
             found.changes.push(Change::Remove(place.clone()));
             Ok(())
@@ -541,15 +535,15 @@ fn past(changed: SystemTime) -> String {
     }
 }
 
-/// The failures in the start of the file of a soldier. `other` is the time of a line that
-/// tells none of the past.
-fn lines_of_a_file(soldiers: &[Soldier], name: &str, start: &[u8], other: &str) -> Vec<New> {
+/// The failures in the start of the file of a soldier.
+fn lines_of_a_file(soldiers: &[Soldier], name: &str, start: &Start) -> Vec<New> {
+    let other = &past(start.changed);
     let (id, old_name) = name.split_once('.').unwrap_or((name, name));
     let soldier = soldiers.iter().find(|soldier| soldier.id.0 == id);
     // The name of a soldier can change, and its item goes with it.
     let caller = soldier.map_or(old_name, |one| one.name.as_str());
     let limit = usize::try_from(failure_files::LARGEST).unwrap_or(usize::MAX);
-    let (lines, is_cut) = failure::lines_up_to(start, limit);
+    let (lines, is_cut) = failure::lines_up_to(&start.bytes, limit);
     let lines = lines.iter().map(|one| of_a_soldier(one, caller, other));
     let mut lines: Vec<Line> = lines.collect();
     let known = lines.len();
@@ -599,34 +593,42 @@ fn time_of(at: &str, other: &str) -> String {
 fn read_the_log(service: &Service, found: &mut Found) -> Result<(), String> {
     let file: PathBuf = service.folders.log_file();
     let counts = |line: &str| Line::parse(line).is_some_and(|line| needs_an_item(&line));
-    let (lines, log) =
+    let log =
         failure_files::read_log(&file, found.log, counts).map_err(|error| error.to_string())?;
-    if lines.is_empty() {
-        found.log = log;
+    if log.lines.is_empty() {
+        found.log = log.end;
         return Ok(());
     }
     let people = People::look(service).map_err(|error| error.to_string())?;
-    let new = lines.iter().filter_map(|line| Line::parse(line));
-    let new = new.map(|line| {
+    let new = log.lines.iter();
+    let new = new.filter_map(|(end, line)| Some((*end, Line::parse(line)?)));
+    let new = new.map(|(end, line)| {
         let line = Line {
             at: time_of(&line.at, &clock::now()),
             command: in_one_line(&line.command),
             error: in_one_line(&line.error),
             ..line
         };
-        let by_nobody = line.taken == Taken::ByNobody;
+        // A known limit: somebody can empty the log in place, and it can grow to its earlier
+        // length within the second of a failure. A new line there then changes no state. Its
+        // item still counts, and the next event corrects the state.
+        let place = (line.taken == Taken::ByNobody).then_some(Place {
+            file: log.file,
+            line: end,
+            end: log.end,
+            leaves: false,
+        });
         let group = if is_of_the_settings(&line.command) {
             of_an_agent(people.find(&line.caller).map(|of| of.id).as_ref())
         } else {
             the_same(&line.command, &line.error)
         };
-        (new_of(group, line), by_nobody)
+        (new_of(group, line), place)
     });
-    let new: Vec<(New, bool)> = new.collect();
-    for (new, by_nobody) in new {
-        found.take(new, by_nobody);
+    for (new, place) in new {
+        found.take(new, place);
     }
-    found.log = log;
+    found.log = log.end;
     found.places.push("the log".to_owned());
     Ok(())
 }

@@ -747,7 +747,7 @@ fn has_known_files(code: &str, place: &str) {
 fn skill_commands_exist() {
     let world = World::new();
     // The help tells a command that does not exist.
-    let _ = world.user(&["script", "heron", "--help"]).failed();
+    let _ = world.user(&["script", "heron", "--help"]).ends_with(2);
     let help_of = |command: &[&str]| world.user(&[command, &["--help"]].concat());
     let mut help: BTreeMap<Vec<String>, String> = BTreeMap::new();
     let mut alone: Vec<(String, String)> = Vec::new();

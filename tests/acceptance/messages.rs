@@ -12,7 +12,7 @@ use crate::support::{
     Agent, AgentProfile, BRIEF, Background, Doing, Output, SOON, WIDE, Wait, Way, World,
     look_until, marked, never_within, processes, signal, wait_for, wait_up_to,
 };
-use crate::{soldiers, times};
+use crate::{service, soldiers, times};
 
 /// The time in which a message that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -1201,7 +1201,7 @@ fn messages_need_a_word_of_the_table(world: &World) {
         "finished: the heron works",
         "The heron\ndone: it works",
     ] {
-        let _ = worker.run(&["message", "captain-shop", text]).failed();
+        let _ = worker.run(&["message", "captain-shop", text]).ends_with(2);
     }
 
     // 4000 bytes arrive whole, and one more does not. The marks do not count.
@@ -1743,13 +1743,26 @@ fn idle_is_told_once() {
     worker.end_turn();
     told(idle, 3);
 
+    // The end of this turn gets lost, so no end arrived, and the turn still runs.
+    worker.start_turn("The next one.");
+    world.wait_for_soldier("worker-shop", "state", "working");
+    let _ = ask(&[]).ok();
+    let _ = service::hangs(&world);
+    let _ = service::event(&worker, "turn_ended", &worker.conversation());
+    world.service.crash();
+    world.service.wait_until_ready();
+    world.wait_for_soldier("worker-shop", "state", "unknown");
+    told(idle, 3);
+    worker.end_turn();
+    told(idle, 4);
+
     let _ = ask(&["order: the last one"]).ok();
     let _ = worker.wait_for_message("order: the last one");
     worker.end();
     told(ended, 1);
     let _ = ask(&[]).ok();
     told(ended, 2);
-    assert_eq!(count(&captain, idle), 3);
+    assert_eq!(count(&captain, idle), 4);
 
     world.install_agent(&AgentProfile::new("robin").way(Way::Event));
     let robin = open_with(&world, &captain, "worker-robin", "robin", &shop.dir);
