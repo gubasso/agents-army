@@ -3123,6 +3123,57 @@ fn a_refresh_waits_for_its_terminal(world: &World) {
 
 // VERIFIES sessions:session-comes-back-as-it-was
 #[test]
+fn a_return_finds_the_superior_by_its_name() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let farm = world.project("farm");
+    let retire = |name: &str| {
+        let _ = world.user(&["retire", name, "--now"]).ok();
+    };
+    // The refusal names the superior that is missing.
+    let refused = |name: &str, superior: &str| {
+        let before = chain(&world);
+        let _ = world.user(&["resume", name]).refused().says(superior);
+        assert_eq!(chain(&world), before);
+    };
+    let returns_under = |name: &str, superior: &str| {
+        let _ = world.user(&["resume", name]).ok();
+        assert_eq!(world.session(name)["superior"], superior);
+        assert!(world.agent(name).runs());
+    };
+
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    retire("worker-shop");
+    retire("captain-shop");
+    refused("worker-shop", "captain-shop");
+    let _ = world.open("captain-shop", "captain", &shop.dir);
+    returns_under("worker-shop", "captain-shop");
+
+    let general = world.open("general", "general", &shop.dir);
+    let barn = world.project("barn");
+    for (name, project) in [("captain-farm", &farm), ("captain-barn", &barn)] {
+        let _ = world.open_under(&general, name, "captain", &project.dir);
+        retire(name);
+    }
+    retire("general");
+    refused("captain-farm", "general");
+
+    // The name `general` stands for the general, whatever its name is.
+    let words = ["open", "aide", "--scope", "News", "--superior", "user"];
+    let aide = opened(&world, || world.user(&words));
+    let promote = || world.user(&["promote", &aide, "general"]);
+    wait_for("end of the turn", || (promote().code == 0).then_some(()));
+    assert_ne!(aide, "general");
+    returns_under("captain-farm", &aide);
+    // Also an ended one counts, until it is in the archive.
+    world.agent(&aide).end();
+    world.wait_for_session(&aide, "state", "ended");
+    returns_under("captain-barn", &aide);
+}
+
+// VERIFIES sessions:session-comes-back-as-it-was
+#[test]
 fn a_message_comes_with_the_return() {
     let world = World::new();
     let shop = world.project("shop");
@@ -3169,6 +3220,63 @@ fn a_message_comes_with_the_return() {
     let message = worker.wait_for_message("mind the wet paint");
     let first = message.lines().next().unwrap();
     assert!(first.contains(" from user"), "{message}");
+}
+
+// VERIFIES sessions:adoption-keeps-the-conversation
+#[test]
+fn an_adoption_cuts_no_turn_after_a_start() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let agent = by_hand(&world, &shop.dir);
+    agent.start_turn("One more thing.");
+    world.wait_for_session(&world.unknown_session(&shop.dir), "state", "working");
+    world.service.stop();
+    world.start_service();
+
+    // The state shows as unknown, and the turn still runs.
+    let name = world.unknown_session(&shop.dir);
+    world.wait_for_session(&name, "state", "unknown");
+    let mut adoption = world.command(&["adopt", &name, "captain"]).start();
+    never_within(Duration::from_secs(2), "an adoption during a turn", || {
+        (!adoption.runs() || !agent.runs() || !chain(&world).is_empty()).then_some(())
+    });
+    agent.end_turn();
+    let _ = adoption.wait().ok();
+    assert_eq!(chain(&world), ["captain-shop"]);
+    let captain = world.agent("captain-shop");
+    assert_eq!(captain.conversation(), agent.conversation());
+}
+
+// VERIFIES sessions:adoption-keeps-the-conversation
+#[test]
+fn an_adoption_waits_for_a_turn_that_no_service_saw() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
+    let shop = world.project("shop");
+    let tab = world.in_lark(&shop.dir, &["robin"]);
+    let agent = world.agent_on(tab.main());
+    agent.wait_until_idle();
+    agent.start_turn("The word is heron.");
+    agent.end_turn();
+    let name = world.unknown_session(&shop.dir);
+    world.wait_for_session(&name, "state", "idle");
+
+    world.service.stop();
+    agent.start_turn("One more thing.");
+    let entry = json!({ "id": agent.conversation(), "alive": "yes", "state": "works" });
+    let states = json!({ "sessions": [entry] }).to_string();
+    world.write("~/.robin/states.json", &states);
+    world.start_service();
+    let name = world.unknown_session(&shop.dir);
+    let mut adoption = world.command(&["adopt", &name, "captain"]).start();
+    never_within(Duration::from_secs(2), "an adoption during a turn", || {
+        (!adoption.runs() || !agent.runs() || !chain(&world).is_empty()).then_some(())
+    });
+    agent.end_turn();
+    let _ = adoption.wait().ok();
+    let captain = world.agent("captain-shop");
+    assert_eq!(captain.conversation(), agent.conversation());
+    assert!(knows(&captain, "One more thing."));
 }
 
 // VERIFIES sessions:adoption-keeps-the-conversation

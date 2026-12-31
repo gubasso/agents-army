@@ -504,17 +504,16 @@ fn enter_is_the_safe_answer() {
 #[test]
 fn only_yes_confirms() {
     let (world, worker) = python_world();
-    let yes = ["y", "Y", "yes", "YES", "Yes"];
-    let texts: Vec<String> = yes
-        .iter()
-        .map(|word| format!("confirm: {{ text: \"Is {word} a yes?\" }}"))
+    let yes = ["y", "Y", "yes", "YES", "Yes", " y", "yes  ", "  Y "];
+    let texts: Vec<String> = (0..yes.len())
+        .map(|number| format!("confirm: {{ text: \"Is word {number} a yes?\" }}"))
         .collect();
     let mut steps: Vec<&str> = texts.iter().map(String::as_str).collect();
     steps.push("run: [tell, all]");
     send(&worker, "each-yes", &steps);
     let terminal = run(&world, "each-yes");
-    for word in yes {
-        terminal.asks(&format!("Is {word} a yes?"));
+    for (number, word) in yes.iter().enumerate() {
+        terminal.asks(&format!("Is word {number} a yes?"));
         terminal.keys(&format!("{word}\r"));
     }
     assert_eq!(terminal.wait_for_the_end(), 0);
@@ -536,7 +535,7 @@ fn only_yes_confirms() {
     }
     send(&worker, "stop", &question);
     let terminal = run(&world, "stop");
-    terminal.asks("Publish now?").keys("No\r");
+    terminal.asks("Publish now?").keys(" No \r");
     assert_eq!(terminal.wait_for_the_end(), 1);
     assert_ne!(state(&world, "stop"), "ok");
     assert_eq!(told(&world), ["all"]);
@@ -640,6 +639,23 @@ fn three_wrong_answers_end_a_prompt() {
             }
         }
     }
+}
+
+// VERIFIES prompts:three-wrong-answers-end-a-prompt
+#[test]
+fn the_end_of_the_input_ends_a_pause() {
+    let world = World::new();
+    let worker = worker_in_shop(&world);
+    let pause = "pause: { text: \"Look at the forge.\" }";
+    send(&worker, "deploy", &[pause, "run: [tell, deployed]"]);
+    let terminal = run(&world, "deploy");
+    terminal.asks("Look at the forge.").keys("\x04");
+    assert_eq!(terminal.wait_for_the_end(), 1);
+    assert!(told(&world).is_empty());
+    let script = record(&world, "deploy");
+    assert_ne!(script["state"], "ok");
+    let reason = script["reason"].as_str().unwrap().to_lowercase();
+    assert!(reason.contains("input"), "{script}");
 }
 
 // VERIFIES prompts:choice-shows-every-option

@@ -110,7 +110,7 @@ fn ready(owner: &Agent) -> Value {
 /// The file `tasks.yaml` that holds a task. The contract gives its name and the
 /// folder of the state, and not its whole path.
 #[track_caller]
-fn file_with(world: &World, id: &str) -> PathBuf {
+pub fn file_with(world: &World, id: &str) -> PathBuf {
     let files = world.snapshot("~/.local/state/agents-army");
     files
         .into_iter()
@@ -2170,6 +2170,143 @@ fn a_file_with_too_much_is_a_problem() {
     write(&file_of(&[by_hand("north", "todo", "", "")]));
     has_no_problem(&captain);
     assert_eq!(ids(&tasks(&captain, &[])), ["north"]);
+}
+
+/// Comments at the end of a task file, so that it has this number of bytes.
+#[track_caller]
+fn grow(file: &Path, size: usize) {
+    let line = format!("# {}\n", "A swan. ".repeat(1_000));
+    let mut text = fs::read_to_string(file).unwrap();
+    if let Some(at) = text.find("# A swan.") {
+        text.truncate(at);
+    }
+    let missing = size.checked_sub(text.len() + line.len()).unwrap();
+    text.push_str(&line);
+    text.push_str(&line.repeat(missing / line.len()));
+    // The last line has no end, so that each number of bytes can stand there.
+    text.push_str(&"#".repeat(missing % line.len()));
+    assert_eq!(text.len(), size);
+    fs::write(file, text).unwrap();
+}
+
+/// The commands that make a task file smaller, as an error names them.
+const SMALLER: [&str; 3] = [
+    "agents-army task reopen",
+    "agents-army task remove",
+    "agents-army task edit --depends-on",
+];
+
+/// The command changed nothing in the file.
+#[track_caller]
+fn leaves(file: &Path, run: impl FnOnce() -> Output) -> Output {
+    let before = fs::read(file).unwrap();
+    let output = run().refused();
+    // The text is too long for a message.
+    assert!(fs::read(file).unwrap() == before, "changed by {output}");
+    output
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+fn a_large_file_takes_no_new_entry() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for id in ["north", "east", "south"] {
+        add(&captain, id, &[]);
+    }
+    let file = file_with(&world, "north");
+    let limit = 1 << 20;
+    let orders = |id: &str, count: usize| {
+        let order = "Look at it. ".repeat(count);
+        captain.run(&["task", "edit", id, "--order", order.trim_end()])
+    };
+
+    // Up to the limit, a file can grow.
+    grow(&file, limit - 1_000);
+    let _ = orders("north", 40).ok();
+    grow(&file, limit - 100);
+    let refusals = [
+        leaves(&file, || orders("north", 80)),
+        leaves(&file, || try_add(|words| captain.run(words), "west", &[])),
+        leaves(&file, || {
+            let summary = "The doors. ".repeat(20);
+            captain.run(&["domain", "add", "doors", "--summary", summary.trim_end()])
+        }),
+    ];
+    for output in refusals {
+        let _ = SMALLER
+            .iter()
+            .fold(output, |output, text| output.says(text));
+    }
+
+    // Above it, each change works that adds no text of an entry.
+    grow(&file, limit + limit / 2);
+    let _ = orders("north", 2).ok();
+    let worker = start(&world, &captain, "north", &[]);
+    report(&worker);
+    let _ = captain.run(&["task", "close", "north"]).ok();
+    let words = ["task", "reopen", "north", "--reason", "It is open."];
+    let _ = captain.run(&words).ok();
+    let context = "The house has two doors.";
+    let words = ["ask", "Which door?", "--context", context, "--open"];
+    let _ = captain
+        .run(&[&words[..], &["--task", "south"]].concat())
+        .ok();
+    let waits = waits_for(&ready(&captain), "south").unwrap();
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    let size = fs::metadata(&file).unwrap().len();
+    assert!(size > 1 << 20, "{size} bytes");
+    let _ = captain.run(&["task", "remove", "east"]).ok();
+    assert_eq!(ids(&tasks(&captain, &[])), ["north", "south"]);
+}
+
+// VERIFIES tasks:writes-are-checked-first
+#[test]
+fn no_change_makes_a_file_that_nobody_reads() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for id in ["north", "south"] {
+        add(&captain, id, &[]);
+    }
+    let file = file_with(&world, "north");
+    let path = file.display().to_string();
+    let worker = start(&world, &captain, "north", &[]);
+    let limit = 2 << 20;
+
+    grow(&file, limit - 10);
+    let names = world.session_names();
+    let output = leaves(&file, || captain.run(&["task", "start", "south"]));
+    let output = output.says("2 MiB");
+    let _ = SMALLER
+        .iter()
+        .fold(output, |output, text| output.says(text));
+    assert_eq!(world.session_names(), names);
+    // Only the owner can use these commands.
+    let result = "It works. ".repeat(50);
+    let words = ["task", "report", "--result", result.trim_end()];
+    let output = leaves(&file, || worker.run(&words));
+    let output = output.says("2 MiB").says("captain-shop");
+    let _ = SMALLER
+        .iter()
+        .fold(output, |output, text| output.never_says(text));
+    assert_eq!(field(&captain, "north", "status"), "doing");
+
+    grow(&file, limit);
+    has_no_problem(&captain);
+    assert_eq!(tasks(&captain, &[]).len(), 2);
+    grow(&file, limit + 1);
+    for words in [
+        &["task", "validate"][..],
+        &["task", "list"],
+        &["task", "edit", "south", "--summary", "A."],
+    ] {
+        let _ = leaves(&file, || captain.run(words)).says(&path);
+    }
+    // An edit by hand helps.
+    grow(&file, limit);
+    has_no_problem(&captain);
 }
 
 /// `validate` writes the tasks into the file at `path`, and gives the text and

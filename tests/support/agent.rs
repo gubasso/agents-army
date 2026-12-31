@@ -69,6 +69,18 @@ waiting = ["asks"]
 live = { alive = "yes" }
 "#;
 
+/// The same table, with the state in which no turn runs.
+const STATUS_WITH_IDLE: &str = r#"
+[status]
+args = ["list", "--json"]
+list = "sessions"
+conversation = "id"
+state = "state"
+waiting = ["asks"]
+idle = ["rests"]
+live = { alive = "yes" }
+"#;
+
 /// The profile of a fake agent, which the test writes as a normal file.
 #[derive(Clone, Debug)]
 pub struct AgentProfile {
@@ -319,6 +331,14 @@ impl AgentProfile {
     #[must_use]
     pub const fn lists_its_sessions(mut self) -> Self {
         self.status = STATUS;
+        self
+    }
+
+    /// As [`AgentProfile::lists_its_sessions`], and in the state `rests` no turn
+    /// runs.
+    #[must_use]
+    pub const fn tells_that_it_rests(mut self) -> Self {
+        self.status = STATUS_WITH_IDLE;
         self
     }
 

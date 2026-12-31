@@ -1371,6 +1371,19 @@ impl World {
 
     // --- The host ------------------------------------------------------------
 
+    /// A new world whose unit starts the service through `env` with these words,
+    /// such as `TZ=UTC`.
+    #[track_caller]
+    #[must_use]
+    pub fn with_service_under_env(words: &str) -> Self {
+        let world = Self::without_service();
+        let unit = "~/.config/systemd/user/agents-army.service";
+        let start = format!("ExecStart={}/env {words} ", world.env()["PATH"]);
+        world.write(unit, &world.read(unit).replace("ExecStart=", &start));
+        world.start_service();
+        world
+    }
+
     /// Start the service, and wait until it answers.
     #[track_caller]
     pub fn start_service(&self) {

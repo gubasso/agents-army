@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::agents::QUESTION;
 use crate::support::{
-    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, World,
-    never_within, wait_for,
+    Agent, AgentProfile, BRIEF, Notification, Notifications, Output, Pty, UserCommand, WIDE, Wait,
+    World, never_within, wait_for,
 };
-use crate::{dashboard, sessions, times};
+use crate::{dashboard, service, sessions, times};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -817,7 +817,7 @@ fn help_is_at_every_level() {
     let list = captain.run(&["task", "list", "--json"]).ok().json();
     assert_eq!(list["tasks"].as_array().map(Vec::len), Some(0));
 
-    let all = [&["help"][..], &["--help"]].map(|words| world.user(words).ok());
+    let all = [&["help"][..], &["--help"], &["-h"]].map(|words| world.user(words).ok());
     // The program alone opens the general.
     lists_the_codes(&all[1], &["0", "1", "2", "78"]);
     for command in COMMANDS {
@@ -829,10 +829,9 @@ fn help_is_at_every_level() {
             );
         }
         is_help_of(&world.user(&[&["help"], &words[..]].concat()).ok(), command);
-        is_help_of(
-            &world.user(&[&words[..], &["--help"]].concat()).ok(),
-            command,
-        );
+        for flag in ["--help", "-h"] {
+            is_help_of(&world.user(&[&words[..], &[flag]].concat()).ok(), command);
+        }
         // The level above names it.
         if let [group, own] = words[..] {
             let above = world.user(&["help", group]).ok();
@@ -841,8 +840,10 @@ fn help_is_at_every_level() {
     }
 
     // It does nothing else, also with a complete command before it.
-    let words = ["retire", "captain-shop", "--now", "--help"];
-    let _ = world.user(&words).ok().says("--now").says("--wait");
+    for flag in ["--help", "-h"] {
+        let words = ["retire", "captain-shop", "--now", flag];
+        let _ = world.user(&words).ok().says("--now").says("--wait");
+    }
     assert!(captain.runs());
     assert_eq!((world.sessions(), world.pending()), before);
     let version = world.user(&["--version"]).ok();
@@ -923,6 +924,11 @@ fn manual_is_inside() {
         let topic = worker.run(&["docs", domain]).ok();
         is_markdown(&topic);
         whole += &topic.stdout;
+    }
+    // Each procedure has its steps, with the command that does it.
+    for command in ["open", "adopt", "promote", "move", "retire", "ask"] {
+        let command = format!("agents-army {command}");
+        assert!(whole.contains(&command), "no topic names `{command}`");
     }
     for text in [ON_A_PROFILE, QUESTION, ON_A_SETTING] {
         let found = as_one_line(&whole).contains(text);
@@ -2308,6 +2314,63 @@ fn a_failure_behind_a_sandbox_is_seen() {
     }
 }
 
+/// The terminal names the session that a command waits for, and the reason.
+#[track_caller]
+pub fn names_its_wait(terminal: &Pty, session: &str, reason: &str) {
+    let _ = terminal.wait_until(&format!("`{reason}` of {session}"), |screen| {
+        screen.contains(session) && screen.to_lowercase().contains(reason)
+    });
+}
+
+// VERIFIES program:wait-says-what-it-waits-for
+#[test]
+fn an_adoption_says_what_it_waits_for() {
+    let world = World::new();
+    world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
+    let by_hand = |name: &str| {
+        let project = world.project(name);
+        let tab = world.in_lark(&project.dir, &["robin"]);
+        let agent = world.agent_on(tab.main());
+        agent.wait_until_idle();
+        agent.start_turn("The word is heron.");
+        agent.end_turn();
+        let session = world.unknown_session(&project.dir);
+        world.wait_for_session(&session, "state", "idle");
+        (agent, session)
+    };
+    let adopts = |session: &str, reason: &str| {
+        let terminal = world.in_terminal(&["agents-army", "adopt", session, "captain"]);
+        names_its_wait(&terminal, session, reason);
+        assert_eq!(terminal.end(), None, "{}", terminal.screen());
+        terminal
+    };
+    let [working, asking, silent] = ["shop", "blog", "wiki"].map(by_hand);
+
+    let (agent, session) = working;
+    agent.start_turn("One more thing.");
+    world.wait_for_session(&session, "state", "working");
+    let terminal = adopts(&session, "turn");
+    agent.end_turn();
+    assert_eq!(terminal.wait_for_the_end(), 0);
+
+    let (agent, session) = asking;
+    agent.start_turn("One more thing.");
+    agent.wait_for_the_user(Wait::Permission);
+    world.wait_for_session(&session, "state", "stuck");
+    let terminal = adopts(&session, "prompt");
+    let _ = service::event(&agent, "turn_ended", &agent.conversation());
+    assert_eq!(terminal.wait_for_the_end(), 0);
+
+    // The program asks this agent for its state and gets no answer.
+    let (_, session) = silent;
+    world.write("~/.robin/states.json", "");
+    world.service.stop();
+    world.start_service();
+    world.wait_for_session(&session, "state", "unknown");
+    let terminal = adopts(&session, "state");
+    assert_eq!(terminal.wait_for_the_end(), 0);
+}
+
 // VERIFIES program:wait-says-what-it-waits-for
 #[test]
 fn wait_says_what_it_waits_for() {
@@ -2319,9 +2382,7 @@ fn wait_says_what_it_waits_for() {
         worker.start_turn("Look for the cause.");
         world.wait_for_session("worker-login", "state", "working");
         let terminal = world.in_terminal(words);
-        let _ = terminal.wait_until("word about the turn", |screen| {
-            screen.to_lowercase().contains("turn")
-        });
+        names_its_wait(&terminal, "worker-login", "turn");
         assert_eq!(terminal.end(), None, "{}", terminal.screen());
         assert!(worker.runs());
         terminal
@@ -2338,9 +2399,7 @@ fn wait_says_what_it_waits_for() {
     world.wait_for_session("worker-cart", "state", "working");
     let line = "set -o pipefail; agents-army restart worker-cart 2>&1 | cat";
     let terminal = world.in_terminal(&["bash", "-c", line]);
-    let _ = terminal.wait_until("word about the turn", |screen| {
-        screen.to_lowercase().contains("turn")
-    });
+    names_its_wait(&terminal, "worker-cart", "turn");
     assert_eq!(terminal.end(), None, "{}", terminal.screen());
     assert!(worker.runs());
     worker.end_turn();

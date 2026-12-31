@@ -5,12 +5,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::process::Signal;
 use serde_json::Value;
 
 use crate::dashboard::open_behind_a_summary;
 use crate::support::{
     Agent, CommandRun, Output, Project, Pty, World, ignored_signals, never_within, processes,
-    wait_for, wait_up_to,
+    signal, wait_for, wait_up_to,
 };
 
 const HEAD: &str = "version: 1\nreason: \"The test.\"\nsteps:\n";
@@ -347,6 +348,25 @@ fn part_of<'a>(text: &'a str, slug: &str, others: &[&str]) -> &'a str {
     &rest[..end.unwrap_or(rest.len())]
 }
 
+/// A command that calls `sudo` can ask for a password, so the list says so.
+#[track_caller]
+fn a_script_with_sudo_can_ask(world: &World, worker: &Agent) {
+    let slugs = ["stop-it", "start-it", "look-at-it"];
+    let commands: [&[&str]; 3] = [
+        &["sudo", "systemctl", "restart", "nginx"],
+        &["env", "sudo", "systemctl", "restart", "nginx"],
+        &["send", "a letter"],
+    ];
+    for (slug, command) in slugs.iter().zip(commands) {
+        let _ = send(worker, slug, &[], &steps(&[command])).ok();
+    }
+    for (slug, asks) in slugs.iter().zip([true, true, false]) {
+        let list = world.user(&["run", slug, "--list"]).ok();
+        assert_eq!(list.stdout.contains("sudo?"), asks, "{list}");
+        let _ = worker.run(&["script", "withdraw", slug]).ok();
+    }
+}
+
 // VERIFIES scripts:script-is-shown-before-the-start
 #[test]
 fn script_is_shown_before_the_start() {
@@ -429,6 +449,8 @@ fn script_is_shown_before_the_start() {
         let list = list.to_lowercase();
         assert!(list.contains("one secret") || list.contains("1 secret"));
     }
+
+    a_script_with_sudo_can_ask(&world, &worker);
 
     // The question comes after the same content.
     let size = (200, 140);
@@ -834,6 +856,56 @@ fn each_script_runs_once() {
     assert_eq!(state(&world, "copy-two"), "interrupted");
 }
 
+// VERIFIES scripts:each-script-runs-once
+#[test]
+fn what_a_failed_service_left_behind_ends_first() {
+    let world = World::without_service();
+    let run_it = || {
+        let service = world.command(&["service", "run"]).start();
+        wait_for("answer of the service", || {
+            (world.user(&["list"]).code == 0).then_some(())
+        });
+        service
+    };
+    // No supervisor ends the processes of this service.
+    let service = run_it();
+    let (_shop, worker) = shop(&world);
+    // The script and a command of the session both run on without a terminal. The
+    // path of the file belongs to this test alone.
+    let [left, own] = ["left", "own"].map(|name| {
+        world.write(&format!("~/{name}"), "");
+        world.path(&format!("~/{name}")).display().to_string()
+    });
+    let follow = |path: &str| format!("trap '' HUP\ntail -f {path}\n");
+    world.install_shell_program("keep", &follow(&left));
+    world.install_shell_program("follow", &follow(&own));
+    let _own = worker.start_program(&["follow"]);
+    worker.send_script("copy-it", &["keep"]);
+    let view = world.command(&["run", "copy-it", "--yes"]).start();
+    wait_for("both commands", || {
+        (running_with(&left) == 1 && running_with(&own) == 1).then_some(())
+    });
+    service.kill();
+    assert_eq!(running_with(&left), 1);
+
+    let service = run_it();
+    wait_for("end of the state `running`", || {
+        (state(&world, "copy-it") != "running").then_some(())
+    });
+    let still = running_with(&left);
+    let of_the_session = running_with(&own);
+    for process in processes() {
+        let last = process.argv.last();
+        if last.is_some_and(|last| *last == left || *last == own) {
+            signal(process.pid, Signal::KILL);
+        }
+    }
+    assert_eq!((still, of_the_session), (0, 1));
+    assert_eq!(state(&world, "copy-it"), "interrupted");
+    let _ = worker.wait_for_message("copy-it");
+    drop((view, service));
+}
+
 /// The processes whose command line ends with this word.
 fn running_with(word: &str) -> usize {
     processes()
@@ -908,6 +980,29 @@ fn stop_ends_only_one_script() {
     });
 }
 
+/// At its limit, a script that ignores the request to end is gone by force.
+#[track_caller]
+fn the_limit_ends_a_stubborn_script(world: &World, worker: &Agent) {
+    world.install_shell_program(
+        "stubborn",
+        "trap 'echo asked >> \"$HOME/asked\"' TERM\ntrap '' INT HUP\nsleep 7003 &\n\
+         while :; do sleep 1; done\n",
+    );
+    let text = steps(&[&["stubborn"]]);
+    let _ = send(worker, "stubborn", &["--timeout", "3s"], &text).ok();
+    let view = world.command(&["run", "stubborn", "--yes"]).start();
+    wait_for("request to end", || {
+        world.path("~/asked").exists().then_some(())
+    });
+    let since = Instant::now();
+    let _ = view.wait().refused();
+    assert_eq!(running_with("7003"), 0);
+    let time = since.elapsed();
+    assert!(time >= Duration::from_millis(1500), "{time:?}");
+    assert!(time < Duration::from_secs(5), "{time:?}");
+    assert_eq!(state(world, "stubborn"), "failed");
+}
+
 // VERIFIES scripts:time-limit-ends-a-script
 #[test]
 fn time_limit_ends_a_script() {
@@ -972,6 +1067,8 @@ fn time_limit_ends_a_script() {
     terminal.keys("heron\r");
     assert_eq!(terminal.wait_for_the_end(), 0);
     assert_eq!(world.command_starts("tell").len(), 1);
+
+    the_limit_ends_a_stubborn_script(&world, &worker);
 
     let zero = ["--timeout", "0s"];
     let _ = send(&worker, "zero", &zero, &text).ends_with(2);
@@ -1200,6 +1297,26 @@ fn withdrawn_script_is_skipped() {
     a_new_version_keeps_the_scripts_that_need_it(&world, &worker);
 }
 
+// VERIFIES scripts:withdrawn-script-is-skipped
+#[test]
+fn a_script_of_another_session_stays() {
+    let world = World::new();
+    world.install_command_that_ends("tell", 0);
+    let (shop, worker) = shop(&world);
+    let other = world.open("worker-login", "worker", &shop.dir);
+    let _ = send(&worker, "paint", &[], &steps(&[&["tell"]])).ok();
+    let stays = |verb: &str| {
+        let before = record(&world, "paint");
+        let words = ["script", verb, "worker-shop/paint"];
+        let _ = other.run(&words).refused();
+        assert_eq!(record(&world, "paint"), before);
+    };
+    stays("withdraw");
+    let _ = run(&world, "paint").ok();
+    stays("done");
+    let _ = worker.run(&["script", "done", "paint"]).ok();
+}
+
 #[track_caller]
 fn a_new_version_keeps_the_scripts_that_need_it(world: &World, worker: &Agent) {
     let good = world.command_starts("good").len();
@@ -1227,6 +1344,7 @@ fn a_new_version_keeps_the_scripts_that_need_it(world: &World, worker: &Agent) {
 fn done_keeps_a_needed_script() {
     let world = World::new();
     world.install_command_that_ends("tell", 0);
+    world.install_command_that_ends("fail", 1);
     let (shop, worker) = shop(&world);
     let other = world.open("worker-other", "worker", &shop.dir);
     let _ = send(&worker, "push", &[], &steps(&[&["tell", "push"]])).ok();
@@ -1234,15 +1352,52 @@ fn done_keeps_a_needed_script() {
     let _ = send(&other, "deploy", &needs, &steps(&[&["tell", "deploy"]])).ok();
     let _ = run(&world, "push").ok();
 
-    let _ = worker
-        .run(&["script", "done", "push"])
-        .refused()
-        .says("deploy");
-    assert_eq!(state(&world, "push"), "ok");
+    // Nothing is refused, because the clean-up only waits.
+    let keeps = || {
+        let done = worker.run(&["script", "done", "push"]);
+        let _ = done.ok().says("deploy");
+        assert_eq!(state(&world, "push"), "ok");
+    };
+    keeps();
     assert_eq!(state(&world, "deploy"), "waiting");
 
+    // The one that failed still needs it, also with a new version.
+    let _ = send(&other, "deploy", &needs, &steps(&[&["fail", "deploy"]])).ok();
+    let _ = run(&world, "deploy").refused();
+    assert_eq!(state(&world, "deploy"), "failed");
+    keeps();
+    let _ = send(&other, "deploy", &needs, &steps(&[&["tell", "deploy"]])).ok();
+    keeps();
     let _ = run(&world, "deploy").ok();
     let _ = worker.run(&["script", "done", "push"]).ok();
     let _ = world.user(&["script", "show", "push"]).refused();
     assert_eq!(state(&world, "deploy"), "ok");
+
+    // Each of these ends a need too.
+    let removes = |slug: &str| {
+        let done = ["script", "done", slug];
+        let _ = worker.run(&done).ok().says("after");
+        let _ = world.user(&["script", "show", slug]).ok();
+        match slug {
+            "one" => other.run(&["script", "withdraw", "after-one"]).ok(),
+            "two" => send(&other, "after-two", &[], &steps(&[&["tell"]])).ok(),
+            _ => {
+                let _ = run(&world, "after-three").refused();
+                assert_eq!(state(&world, "after-three"), "failed");
+                let _ = worker.run(&done).ok().says("after");
+                let _ = world.user(&["script", "show", slug]).ok();
+                other.run(&["script", "done", "after-three"]).ok()
+            }
+        };
+        let _ = worker.run(&done).ok();
+        let _ = world.user(&["script", "show", slug]).refused();
+    };
+    for (slug, program) in [("one", "tell"), ("two", "tell"), ("three", "fail")] {
+        let _ = send(&worker, slug, &[], &steps(&[&["tell", slug]])).ok();
+        let need = format!("worker-shop/{slug}");
+        let after = format!("after-{slug}");
+        let _ = send(&other, &after, &["--needs", &need], &steps(&[&[program]])).ok();
+        let _ = run(&world, slug).ok();
+        removes(slug);
+    }
 }

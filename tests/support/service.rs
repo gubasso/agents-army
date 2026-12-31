@@ -307,7 +307,7 @@ impl Service {
             let mut numbers = 0..=u64::try_from(open.len()).unwrap();
             free = free.min(numbers.find(|number| !open.contains(number)).unwrap());
         }
-        set_open_files(pid, Some(free + 1));
+        set_limit(pid, Resource::Nofile, Some(free + 1));
         pid
     }
 
@@ -315,7 +315,24 @@ impl Service {
     #[track_caller]
     pub fn opens_each_file(&self, pid: i32) {
         assert_eq!(self.pid(), Some(pid), "another service runs");
-        set_open_files(pid, None);
+        set_limit(pid, Resource::Nofile, None);
+    }
+
+    /// From now on, each write of the service into a file fails, as on a full disk.
+    /// The unit has to ignore the signal of this limit. Gives the process.
+    #[track_caller]
+    #[must_use]
+    pub fn fills_the_disk(&self) -> i32 {
+        let pid = wait_for("process of the service", || self.pid());
+        set_limit(pid, Resource::Fsize, Some(0));
+        pid
+    }
+
+    /// The service `pid` still runs, and can write into its files again.
+    #[track_caller]
+    pub fn frees_the_disk(&self, pid: i32) {
+        assert_eq!(self.pid(), Some(pid), "another service runs");
+        set_limit(pid, Resource::Fsize, None);
     }
 
     /// Kill the service, as a crash does. The supervisor starts it again.
@@ -533,12 +550,11 @@ fn say(yes: bool, one: &str, other: &str, code: i32) -> Answer {
     }
 }
 
-/// Set how many files a process of the test can have open. With no number, it is
-/// the highest one.
+/// Set a limit of a process of the test. With no number, it is the highest one.
 #[track_caller]
-fn set_open_files(pid: i32, number: Option<u64>) {
+fn set_limit(pid: i32, resource: Resource, number: Option<u64>) {
     let pid = Pid::from_raw(pid).unwrap();
-    let maximum = getrlimit(Resource::Nofile).maximum;
+    let maximum = getrlimit(resource).maximum;
     let current = number.or(maximum);
-    prlimit(Some(pid), Resource::Nofile, Rlimit { current, maximum }).unwrap();
+    prlimit(Some(pid), resource, Rlimit { current, maximum }).unwrap();
 }

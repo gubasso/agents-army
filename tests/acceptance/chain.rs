@@ -459,6 +459,37 @@ fn ended_session_is_a_superior(world: &World) {
 
 // VERIFIES chain:orphan-moves-to-allowed-superior
 #[test]
+fn an_ended_session_moves_when_its_superior_retires() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let colonel = world.open_under(&general, "colonel-move", "colonel", &shop.dir);
+    let captain = world.open_under(&colonel, "captain-shop", "captain", &shop.dir);
+    let lieutenant = world.open_under(&captain, "lieutenant-shop", "lieutenant", &shop.dir);
+    let worker = world.open_under(&lieutenant, "worker-shop", "worker", &shop.dir);
+    for agent in [&worker, &lieutenant, &captain] {
+        let name = agent.session().unwrap().to_owned();
+        agent.kill();
+        world.wait_for_session(&name, "state", "ended");
+    }
+    // The captain ended too, and it still is the nearest one. Then the colonel
+    // comes next, and a worker cannot stand under it.
+    for (retired, place) in [
+        ("lieutenant-shop", "captain-shop"),
+        ("captain-shop", "general"),
+    ] {
+        assert_eq!(superior(&world, "worker-shop"), retired);
+        let _ = world.user(&["retire", retired, "--now"]).ok();
+        assert_eq!(superior(&world, "worker-shop"), place);
+        assert_eq!(world.session("worker-shop")["state"], "ended");
+    }
+    let _ = world.user(&["retire", "colonel-move", "--now"]).ok();
+    let _ = world.user(&["retire", "general", "--now"]).ok();
+    assert_eq!(superior(&world, "worker-shop"), "user");
+}
+
+// VERIFIES chain:orphan-moves-to-allowed-superior
+#[test]
 fn orphan_moves_to_allowed_superior() {
     let world = World::new();
     let shop = world.project("shop");

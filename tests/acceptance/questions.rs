@@ -558,6 +558,46 @@ fn asker_closes_its_question() {
     }
 }
 
+// VERIFIES questions:asker-closes-its-question
+#[test]
+fn a_superior_or_the_user_closes_an_answered_question() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let other = world.open_under(&captain, "worker-late", "worker", &shop.dir);
+    let callers = [
+        ("Which way?", "The user is done.", None),
+        ("Which bird?", "The captain is done.", Some(&captain)),
+        ("Which door?", "The general is done.", Some(&general)),
+    ];
+    for (title, reason, caller) in callers {
+        let run =
+            |words: &[&str]| caller.map_or_else(|| world.user(words), |agent| agent.run(words));
+        let question = worker.ask(title);
+        let close = ["close", &question, "--result", reason];
+        // Only the session that asked can take it back.
+        let open = item(&world, &question).unwrap();
+        let _ = run(&close).refused();
+        assert_eq!(item(&world, &question).unwrap(), open, "{reason}");
+
+        let _ = world.user(&["answer", &question, "1"]).ok();
+        assert_eq!(box_of(&world, &question), "sent");
+        let _ = other.run(&close).refused();
+        assert_eq!(box_of(&world, &question), "sent");
+        let _ = run(&close).ok();
+        assert!(item(&world, &question).is_none(), "{reason}");
+        let done = dashboard::open(&world, &["--tab", "decisions"]);
+        dashboard::go_to_box(&done, "Done");
+        done.keys("/");
+        done.keys(title);
+        done.keys("\r");
+        done.shows(reason);
+        dashboard::leave(&done);
+    }
+}
+
 // VERIFIES questions:helper-takes-a-question
 #[test]
 fn helper_takes_a_question() {

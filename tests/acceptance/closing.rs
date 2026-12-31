@@ -1525,6 +1525,31 @@ fn a_process_that_runs_on_stops_a_retirement() {
 
 // VERIFIES closing:empty-window-is-kept
 #[test]
+fn a_prune_of_the_last_session_asks_about_the_window() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let window = world.terminal.tab_of("captain-shop").window;
+    ends(&world, &captain);
+    // The session can still come back, so nothing asks yet.
+    asks_nothing(&world);
+    let _ = world.user(&["prune"]).ok();
+    assert!(!is_listed(&world, "captain-shop"));
+    let item = wait_for("decision about the window", || {
+        let mut items = world.pending().into_iter();
+        items.find(|item| item["kind"] == "decision")
+    });
+    assert!(item["session"].is_null(), "{item}");
+    assert!(has_window(&world, &window));
+    let id = item["id"].as_str().unwrap();
+    let _ = world.user(&["answer", id, "1"]).ok();
+    wait_up_to(Duration::from_secs(10), "window that closes", || {
+        (!has_window(&world, &window)).then_some(())
+    });
+}
+
+// VERIFIES closing:empty-window-is-kept
+#[test]
 fn a_window_with_no_known_screen_stays() {
     let world = World::new();
     world.script_the_actions();

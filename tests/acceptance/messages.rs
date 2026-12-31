@@ -12,7 +12,7 @@ use crate::support::{
     Agent, AgentProfile, BRIEF, Background, Doing, Output, SOON, WIDE, Wait, Way, World,
     look_until, marked, never_within, processes, signal, wait_for, wait_up_to,
 };
-use crate::times;
+use crate::{sessions, times};
 
 /// The time in which a message that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -245,7 +245,7 @@ fn from_the_program(reader: &Agent) -> Vec<Value> {
 
 /// The entry of `message list --json` with this first line.
 #[track_caller]
-fn entry_with(reader: &Agent, line: &str) -> Value {
+pub fn entry_with(reader: &Agent, line: &str) -> Value {
     let list = reader.run(&["message", "list", "--json"]).ok().json();
     let mut entries = list["messages"].as_array().unwrap().iter();
     let entry = entries.find(|entry| entry["first_line"] == line);
@@ -331,9 +331,9 @@ fn message_never_answers_a_prompt() {
 }
 
 /// The messages that each agent got after `change`: one for each of `told`, with
-/// `word` in it, and none for each of `others`.
+/// each of `words` in it, and none for each of `others`.
 #[track_caller]
-fn one_message_each(told: &[&Agent], word: &str, others: &[&Agent], change: impl FnOnce()) {
+fn one_message_each(told: &[&Agent], words: &[&str], others: &[&Agent], change: impl FnOnce()) {
     let before = |agents: &[&Agent]| -> Vec<usize> {
         agents.iter().map(|agent| agent.messages().len()).collect()
     };
@@ -345,7 +345,9 @@ fn one_message_each(told: &[&Agent], word: &str, others: &[&Agent], change: impl
             (!new.is_empty()).then_some(new)
         });
         assert_eq!(new.len(), 1, "{new:#?}");
-        assert!(new[0].contains(word), "{new:#?}");
+        for word in words {
+            assert!(new[0].contains(word), "no `{word}` in {new:#?}");
+        }
     }
     never_within(A_MOMENT, "one more message", || {
         let more = told
@@ -377,7 +379,7 @@ fn change_of_the_chain_is_told() {
 
     one_message_each(
         &[&captain, &general, &colonel],
-        "colonel-move",
+        &["captain-shop", "general", "colonel-move", &order],
         &[&other, &worker],
         || {
             let words = ["move", "captain-shop", "colonel-move", "--order", &order];
@@ -390,11 +392,11 @@ fn change_of_the_chain_is_told() {
     let tea = world.project("tea");
     let free = world.open("captain-tea", "captain", &tea.dir);
     let items = world.pending();
-    for (superior, word) in [("general", "general"), ("user", "user")] {
+    for superior in ["general", "user"] {
         world.wait_for_session("captain-tea", "state", "idle");
         one_message_each(
             &[&free, &general],
-            word,
+            &["captain-tea", "general", "user"],
             &[&captain, &colonel, &other, &worker],
             || {
                 let _ = world.user(&["move", "captain-tea", superior]).ok();
@@ -412,7 +414,7 @@ fn change_of_the_chain_is_told() {
     let of_the_worker = from_the_program(&worker).len();
     one_message_each(
         &[&captain, &worker],
-        "lieutenant-shop",
+        &["worker-shop", "lieutenant-shop", "captain-shop"],
         &[&general, &colonel, &other],
         || {
             let words = [
@@ -1161,6 +1163,30 @@ fn unknown_receiver_is_refused() {
     });
 }
 
+// VERIFIES messages:unknown-receiver-is-refused
+#[test]
+fn a_receiver_in_the_archive_is_refused() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let earlier = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    earlier.kill();
+    world.wait_for_session("worker-shop", "state", "ended");
+    let _ = world.user(&["prune"]).ok().says("worker-shop");
+
+    let words = ["message", "worker-shop", "info: the heron works"];
+    for output in [captain.run(&words), world.user(&words)] {
+        let output = output.refused().error_says("archive");
+        let _ = output.error_says("agents-army resume worker-shop");
+    }
+
+    // Another session has the name now, so it gets the message.
+    let later = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = captain.run(&words).ok();
+    let _ = later.wait_for_message("info: the heron works");
+    assert_eq!(count(&later, "the heron works"), 1);
+}
+
 // VERIFIES messages:ended-receiver-is-reported
 #[test]
 fn ended_receiver_is_reported() {
@@ -1677,6 +1703,33 @@ fn a_start_with_no_turn_gives_the_answer() {
     let _ = resume.wait().ok();
     hears_of(&captain, "info: worker-shop is idle", 1);
     assert_eq!(count(&captain, "info: worker-shop"), 1);
+}
+
+// VERIFIES messages:idle-is-told-once
+#[test]
+fn an_old_state_answers_by_the_last_event() {
+    let world = World::new();
+    let [shop, blog, pond] = ["shop", "blog", "pond"].map(|name| world.project(name));
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let [_resting, busy] = [&blog, &pond].map(|project| sessions::by_hand(&world, &project.dir));
+    busy.start_turn("Go on.");
+    world.wait_for_session(&world.unknown_session(&pond.dir), "state", "working");
+    world.service.stop();
+    world.start_service();
+
+    let [resting, working] = [&blog, &pond].map(|project| world.unknown_session(&project.dir));
+    for name in [&resting, &working] {
+        world.wait_for_session(name, "state", "unknown");
+        let words = ["message", name, "--tell-when-idle"];
+        let _ = captain.run(&words).ok();
+    }
+    let _ = captain.wait_for_message(&format!("info: {resting} is idle"));
+    never_within(A_MOMENT, "an answer during the turn", || {
+        (count(&captain, &format!("info: {working}")) > 0).then_some(())
+    });
+    busy.end_turn();
+    let _ = captain.wait_for_message(&format!("info: {working} is idle"));
+    assert_eq!(count(&captain, "is idle"), 2);
 }
 
 // VERIFIES messages:idle-is-told-once

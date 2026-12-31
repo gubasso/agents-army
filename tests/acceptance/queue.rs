@@ -163,6 +163,27 @@ fn start_moves_to_the_queue() {
     assert_eq!(state(&world, "six"), "waiting");
 }
 
+// VERIFIES board:summary-names-each-result
+#[test]
+fn a_run_counts_the_scripts_that_arrive() {
+    let world = World::new();
+    let (_shop, worker) = shop(&world);
+    let _ = send(&worker, "push", "wait", &[]).ok();
+    let run = start(&world, &["push"]);
+    let push = wait_for_start(&world, "push");
+    for number in 1..=13 {
+        let _ = send(&worker, &format!("late-{number}"), "tell", &[]).ok();
+    }
+    push.end(0);
+    let output = run.wait().ok();
+    let counts = |line: &str| {
+        let mut words = line.split(|sign: char| !sign.is_alphanumeric());
+        !line.contains("late-") && words.any(|word| word == "13")
+    };
+    assert!(output.stdout.lines().any(counts), "no count in {output}");
+    assert!(world.command_starts("tell").is_empty());
+}
+
 // VERIFIES queue:start-takes-the-needs-along
 #[test]
 fn start_takes_the_needs_along() {
@@ -231,6 +252,14 @@ fn queued_script_can_go_back() {
     let _ = send(&worker, "docs", "wait", &["push"]).ok();
     let run = start(&world, &["push", "deploy", "announce", "docs"]);
     let push = wait_for_start(&world, "push");
+
+    // One that runs does not go back.
+    let inbox = dashboard(&world, "push");
+    inbox.keys("u");
+    never_within(ONE_SECOND, "change of a running script", || {
+        (state(&world, "push") != "running" || !push.runs()).then_some(())
+    });
+    inbox.close();
 
     let inbox = dashboard(&world, "deploy");
     inbox.keys("u");
@@ -318,6 +347,13 @@ fn yes_holds_the_unclear_scripts() {
             .iter()
             .find(|item| item["title"] == format!("{slug}: The test."));
         assert_eq!(item.unwrap()["box"], "inbox", "{slug}");
+    }
+
+    // Each script stays back, so nothing runs, and that is no failure.
+    let output = world.user(&["run", "--yes"]).ok();
+    for (slug, _) in stay {
+        assert_eq!(state(&world, slug), "waiting");
+        assert!(output.stdout.contains(slug), "no `{slug}` in {output}");
     }
 
     // With a terminal, a prompt holds nothing back.
@@ -747,6 +783,40 @@ fn failed_need_blocks_only_its_chain() {
     let _ = world.user(&["run", "held", "--yes"]).ok();
     wait_for_state(&world, "after-held", "ok");
     drop(run);
+}
+
+// VERIFIES queue:free-place-takes-the-next
+#[test]
+fn one_start_keeps_the_order_of_the_sessions() {
+    let world = World::new();
+    world.configure("[run]\njobs = 1\n");
+    let (shop, worker) = shop(&world);
+    let other = world.open("worker-other", "worker", &shop.dir);
+    let sent = ["roof", "door", "wall", "lamp"];
+    for (number, slug) in sent.iter().enumerate() {
+        let agent = if number % 2 == 0 { &worker } else { &other };
+        let _ = send(agent, slug, "wait", &[]).ok();
+    }
+    let list = world.user(&["run", "--list"]).ok().stdout;
+    let places = sent.map(|slug| list.find(slug));
+    assert!(places.iter().all(Option::is_some), "{list}");
+    assert!(places.is_sorted(), "{list}");
+
+    let run = start(&world, &["lamp", "wall", "door", "roof"]);
+    for slug in sent {
+        let _ = wait_for_start(&world, slug);
+        let starts = world.command_starts("wait");
+        let running = starts.iter().filter(|start| start.runs()).count();
+        assert_eq!(running, 1, "while `{slug}` runs");
+        started(&world, slug).unwrap().end(0);
+    }
+    let _ = run.wait().ok();
+    let starts = world.command_starts("wait");
+    let order: Vec<&str> = starts
+        .iter()
+        .map(|start| start.argv()[1].as_str())
+        .collect();
+    assert_eq!(order, sent);
 }
 
 // VERIFIES queue:free-place-takes-the-next

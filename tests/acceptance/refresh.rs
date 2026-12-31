@@ -29,7 +29,7 @@ fn hand_off(agent: &Agent, story: &str) {
 
 /// In one turn, write the handoff and get the refresh accepted. The turn goes on.
 #[track_caller]
-fn accept(agent: &Agent, mark: &str) {
+pub fn accept(agent: &Agent, mark: &str) {
     agent.start_turn("Go on in a fresh context.");
     hand_off(agent, &story(mark));
     let _ = agent.run(&["refresh"]).ok();
@@ -38,7 +38,7 @@ fn accept(agent: &Agent, mark: &str) {
 
 /// The idle agent of the next generation.
 #[track_caller]
-fn next_of(world: &World, session: &str, old: &Agent) -> Agent {
+pub fn next_of(world: &World, session: &str, old: &Agent) -> Agent {
     let agent = wait_for("next generation", || {
         if old.runs() {
             return None;
@@ -138,6 +138,64 @@ fn session_or_user_decides() {
     captain.end_turn();
     let _ = next_of(&world, "captain-shop", &captain);
     assert!(world.pending().is_empty());
+}
+
+// VERIFIES refresh:session-or-user-decides
+#[test]
+fn an_accepted_refresh_takes_no_second_request() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let ask = || world.user(&["refresh", "worker-login"]);
+    // A request alone is no accepted refresh, so another one is no mistake.
+    // A request that arrives late must not count as one after the refresh.
+    for next in ["The door.", "The window."] {
+        let words = ["refresh", "worker-login", "--next", next];
+        let _ = world.user(&words).ok();
+        let _ = worker.wait_for_message(next);
+    }
+    world.wait_for_session("worker-login", "state", "idle");
+    worker.long_turns(true);
+    accept(&worker, "The cause is the cache.");
+    let known = worker.messages().len();
+    for output in [ask(), worker.run(&["refresh"])] {
+        let _ = output.refused().error_says("agents-army restart");
+    }
+    assert_eq!(worker.messages().len(), known);
+    worker.long_turns(false);
+    worker.end_turn();
+    let next = next_of(&world, "worker-login", &worker);
+    world.wait_for_session("worker-login", "state", "idle");
+
+    // Now the refresh is over, so the user can ask again.
+    let _ = ask().ok();
+    world.wait_for_session("worker-login", "state", "idle");
+    next.kill();
+    world.wait_for_session("worker-login", "state", "ended");
+    let _ = ask().refused().error_says("agents-army resume");
+}
+
+// VERIFIES refresh:session-or-user-decides
+#[test]
+fn a_second_request_keeps_the_count_of_the_failures() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let worker = world.open("worker-login", "worker", &shop.dir);
+    let gap = story("The cause is the cache.").replace("## Goal\n\nThe shop works.\n\n", "");
+    hand_off(&worker, &gap);
+    for failures in 1..=3 {
+        let next = format!("The door {failures}.");
+        let words = ["refresh", "worker-login", "--next", &next];
+        let _ = world.user(&words).ok();
+        let _ = worker.wait_for_message(&next);
+        world.wait_for_session("worker-login", "state", "idle");
+        assert!(stuck_items(&world, "worker-login").is_empty());
+        worker.start_turn("Go on in a fresh context.");
+        let _ = worker.run(&["refresh"]).refused().says("## Goal");
+        worker.end_turn();
+        world.wait_for_session("worker-login", "state", "idle");
+    }
+    let _ = world.wait_for_item("stuck", Some("worker-login"));
 }
 
 // VERIFIES refresh:work-is-never-cut
@@ -320,6 +378,10 @@ fn refresh_needs_a_passed_handoff() {
     hand_off(&worker, &no_steps);
     let _ = refused(&["## Next steps"]).never_says("## Goal");
     world.wait_for_session("worker-login", "state", "idle");
+    // These checks count for nothing.
+    for _ in 0..3 {
+        let _ = worker.run(&["handoff", "check"]).refused();
+    }
     write(&two_gaps);
     let _ = refused(&["## Goal", "## Next steps"]);
     world.wait_for_session("worker-login", "state", "idle");

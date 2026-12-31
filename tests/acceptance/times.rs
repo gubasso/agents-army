@@ -12,12 +12,7 @@ pub const ZONE: &str = "AEST-9:30";
 #[track_caller]
 #[must_use]
 pub fn far_from_utc() -> World {
-    let world = World::without_service();
-    let unit = "~/.config/systemd/user/agents-army.service";
-    let start = format!("ExecStart={}/env TZ={ZONE} ", world.env()["PATH"]);
-    world.write(unit, &world.read(unit).replace("ExecStart=", &start));
-    world.start_service();
-    world
+    World::with_service_under_env(&format!("TZ={ZONE}"))
 }
 
 /// Whether a text shows a UTC time of the machine output as the time in `ZONE`,

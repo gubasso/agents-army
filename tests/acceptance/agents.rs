@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::{program, refresh, service};
+
 use crate::support::{
     Agent, AgentProfile, BRIEF, Doing, Output, Wait, Way, World, never_within, wait_for, wait_up_to,
 };
@@ -1281,14 +1283,20 @@ fn stuck_session_is_noticed() {
 
 /// What `robin` prints as the states of its running sessions.
 fn report(world: &World, entries: &[(&str, &str, Value)]) {
+    report_of(world, "robin", entries);
+}
+
+/// What an agent prints as the states of its running sessions.
+fn report_of(world: &World, agent: &str, entries: &[(&str, &str, Value)]) {
     let entries = entries.iter();
     let entries: Vec<Value> = entries
         .map(|(id, alive, state)| json!({ "id": id, "alive": alive, "state": state }))
         .collect();
     let text = json!({ "sessions": entries }).to_string();
     // The program never reads the half of it.
-    world.write("~/.robin/states.new", &text);
-    let [new, own] = ["~/.robin/states.new", "~/.robin/states.json"].map(|one| world.path(one));
+    let [new, own] = ["new", "json"].map(|end| format!("~/.{agent}/states.{end}"));
+    world.write(&new, &text);
+    let [new, own] = [new, own].map(|one| world.path(&one));
     fs::rename(new, own).unwrap();
 }
 
@@ -1445,6 +1453,233 @@ fn an_agent_with_no_answer_keeps_the_item() {
     }
     report(&world, &[(&worker.conversation(), "yes", json!("rests"))]);
     each_item_ends(&world);
+}
+
+/// Sessions with an old state. The last event that arrived says the same for each
+/// one, and the agents of the first four can tell their state since then.
+struct Old {
+    /// A turn runs.
+    works: Agent,
+    /// It waits at a prompt.
+    asks: Agent,
+    /// No turn runs.
+    rests: Agent,
+    /// Its agent has no entry for it.
+    gone: Agent,
+    /// Its agent names no state in which no turn runs, and says that it works.
+    plain: Agent,
+}
+
+const OLD: [&str; 5] = [
+    "worker-works",
+    "worker-asks",
+    "worker-rests",
+    "worker-gone",
+    "worker-plain",
+];
+
+impl Old {
+    /// Each agent reports its state.
+    fn report(&self, world: &World) {
+        let id = |agent: &Agent| agent.conversation();
+        let [works, asks, rests, plain] =
+            [&self.works, &self.asks, &self.rests, &self.plain].map(id);
+        let entries = [
+            (&*works, "yes", json!("works")),
+            (&asks, "yes", json!("asks")),
+            (&rests, "yes", json!("rests")),
+        ];
+        report_of(world, "robin", &entries);
+        report_of(world, "heron", &[(&plain, "yes", json!("works"))]);
+    }
+}
+
+fn agents_that_tell_their_state(world: &World) {
+    world.install_agent(&AgentProfile::new("robin").tells_that_it_rests());
+    world.install_agent(&AgentProfile::new("heron").lists_its_sessions());
+}
+
+/// Open five sessions. After `before`, the event `lost` of each one reaches no
+/// service, so its state is an old one after the next start.
+#[track_caller]
+fn with_old_states(world: &World, lost: &str, before: impl Fn(&Agent)) -> Old {
+    agents_that_tell_their_state(world);
+    let shop = world.project("shop");
+    let agents = OLD.map(|name| {
+        let program = if name == "worker-plain" {
+            "heron"
+        } else {
+            "robin"
+        };
+        let words = [
+            "open", "worker", "--new", "--name", name, "--agent", program,
+        ];
+        let _ = world.user_in(&shop.dir, &words).ok();
+        let agent = world.agent(name);
+        let _ = agent.wait_until_idle();
+        world.wait_for_session(name, "state", "idle");
+        before(&agent);
+        agent
+    });
+    world.service.stop();
+    let events = agents.each_ref().map(|agent| {
+        let event = json!({ "hook": lost, "session_id": agent.conversation() });
+        agent.start(&["event", lost], &event.to_string())
+    });
+    for event in events {
+        let _ = event.wait().ok();
+    }
+    let [works, asks, rests, gone, plain] = agents;
+    let old = Old {
+        works,
+        asks,
+        rests,
+        gone,
+        plain,
+    };
+    old.report(world);
+    world.start_service();
+    for name in ["worker-gone", "worker-plain"] {
+        world.wait_for_session(name, "state", "unknown");
+    }
+    old
+}
+
+/// The words end the agent of a session. They ask an agent with an old state first,
+/// and cut no turn. The last event of each session is the end of a turn.
+#[track_caller]
+fn asks_before_the_end(words: &[&str], more: &[&str]) {
+    let world = World::new();
+    let old = with_old_states(&world, "prompt", |_| {});
+    let words = |name| [words, &[name], more].concat();
+    // No turn runs, or the agent gives no clear answer and the last event counts.
+    let free = [&old.rests, &old.gone, &old.plain];
+    for (agent, name) in free.into_iter().zip(&OLD[2..]) {
+        let _ = world.user(&words(name)).ok();
+        assert!(!agent.runs(), "{name}");
+    }
+    let busy = [(&old.works, OLD[0], "turn"), (&old.asks, OLD[1], "")];
+    let terminals = busy.map(|(_, name, reason)| {
+        let terminal = world.in_terminal(&[&["agents-army"], &*words(name)].concat());
+        // For the wait at a prompt, the reason is the prompt or the turn.
+        program::names_its_wait(&terminal, name, reason);
+        terminal
+    });
+    never_within(Duration::from_secs(3), "the end of a turn", || {
+        let mut both = busy.iter().zip(&terminals);
+        let cut = both.find(|((agent, ..), terminal)| !agent.runs() || terminal.end().is_some());
+        cut.map(|((_, name, _), terminal)| (name, terminal.screen()))
+    });
+    for ((agent, name, _), terminal) in busy.into_iter().zip(terminals) {
+        let _ = service::event(agent, "turn_ended", &agent.conversation());
+        assert_eq!(terminal.wait_for_the_end(), 0, "{}", terminal.screen());
+        assert!(!agent.runs(), "{name}");
+    }
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_restart_asks_an_agent_with_an_old_state() {
+    asks_before_the_end(&["restart"], &[]);
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_retirement_asks_an_agent_with_an_old_state() {
+    asks_before_the_end(&["retire"], &["--now"]);
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_promotion_asks_an_agent_with_an_old_state() {
+    asks_before_the_end(&["promote"], &["lieutenant"]);
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn a_refresh_asks_an_agent_with_an_old_state() {
+    let world = World::new();
+    // The last event that arrived is the begin of the turn with the refresh.
+    let old = with_old_states(&world, "turn_ended", |agent| {
+        refresh::accept(agent, "The cause is the cache.");
+    });
+    wait_up_to(
+        Duration::from_secs(22),
+        "end of the agent that rests",
+        || (!old.rests.runs()).then_some(()),
+    );
+    let _ = refresh::next_of(&world, "worker-rests", &old.rests);
+    let waiting = [
+        (&old.works, OLD[0]),
+        (&old.asks, OLD[1]),
+        (&old.gone, OLD[3]),
+        (&old.plain, OLD[4]),
+    ];
+    never_within(Duration::from_secs(3), "the end of a turn", || {
+        let mut agents = waiting.iter();
+        agents
+            .find(|(agent, _)| !agent.runs())
+            .map(|(_, name)| name)
+    });
+    for (agent, name) in waiting {
+        let _ = service::event(agent, "turn_ended", &agent.conversation());
+        let _ = refresh::next_of(&world, name, agent);
+    }
+}
+
+// VERIFIES agents:stuck-session-is-noticed
+#[test]
+fn an_adoption_asks_an_agent_with_an_old_state() {
+    let world = World::new();
+    agents_that_tell_their_state(&world);
+    let agents = OLD.map(|name| {
+        let project = world.project(&name.replace("worker-", ""));
+        let program = if name == "worker-plain" {
+            "heron"
+        } else {
+            "robin"
+        };
+        let tab = world.in_lark(&project.dir, &[program]);
+        let agent = world.agent_on(tab.main());
+        agent.wait_until_idle();
+        agent.start_turn("The word is heron.");
+        agent.end_turn();
+        let session = world.unknown_session(&project.dir);
+        world.wait_for_session(&session, "state", "idle");
+        (agent, project)
+    });
+    world.service.stop();
+    world.start_service();
+    let [works, asks, rests, gone, plain] = agents.each_ref().map(|(agent, _)| agent.clone());
+    let old = Old {
+        works,
+        asks,
+        rests,
+        gone,
+        plain,
+    };
+    old.report(&world);
+    let names = agents.each_ref().map(|(_, project)| {
+        let name = world.unknown_session(&project.dir);
+        world.wait_for_session(&name, "state", "unknown");
+        name
+    });
+    for number in 2..5 {
+        let _ = world.user(&["adopt", &names[number], "captain"]).ok();
+        assert!(!agents[number].0.runs(), "{}", OLD[number]);
+    }
+    let commands = [0, 1].map(|number| {
+        let adopt = ["adopt", &names[number], "captain"];
+        world.command(&adopt).start()
+    });
+    never_within(Duration::from_secs(3), "the end of a turn", || {
+        (!agents[0].0.runs() || !agents[1].0.runs()).then_some(())
+    });
+    for ((agent, _), command) in agents.iter().zip(commands) {
+        let _ = service::event(agent, "turn_ended", &agent.conversation());
+        let _ = command.wait().ok();
+        assert!(!agent.runs());
+    }
 }
 
 // VERIFIES agents:agents-stay-quiet

@@ -1,7 +1,7 @@
 //! The rules of `docs/specs/SPEC-inbox.md`.
 
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
 
 use serde_json::{Value, json};
@@ -12,11 +12,12 @@ use crate::dashboard::{
     holds_a_time, id_of, last_line, leave, new_part, open, open_item, script, script_item,
     see_the_summary, times_in, wait_for_the_prompt, wait_for_the_script, without_the_keys,
 };
-use crate::handoff::ready;
+use crate::handoff::{self, ready};
 use crate::support::{
-    Agent, AgentProfile, BROWSER, Pty, WIDE, Wait, Way, World, never_within, wait_for, wait_up_to,
+    Agent, AgentProfile, BROWSER, Output, Project, Pty, WIDE, Wait, Way, World, look_until,
+    never_within, wait_for, wait_up_to,
 };
-use crate::times;
+use crate::{messages, times};
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(500);
@@ -314,6 +315,125 @@ fn a_named_item_is_open_at_the_start() {
     }
     // With no id, it is the oldest one.
     shows_only(&[], 0);
+}
+
+/// The dashboard with these words shows each of the first titles, and none of
+/// the others.
+#[track_caller]
+fn shows_only(world: &World, words: &[&str], shown: &[&str], hidden: &[&str]) {
+    let inbox = open(world, words);
+    for title in shown {
+        inbox.shows(title);
+    }
+    for title in hidden {
+        inbox.hides(title);
+    }
+    leave(&inbox);
+}
+
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn a_named_item_opens_its_box_and_its_tab() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let [open_one, sent, closed] = [
+        ("Which open one?", "The door is red."),
+        ("Which sent one?", "The roof is flat."),
+        ("Which closed one?", "The lamp is dark."),
+    ]
+    .map(|(question, context)| ask(&captain, question, context));
+    let _ = world.user(&["answer", &sent, "1"]).ok();
+    let words = ["close", &closed, "--result", "It is over."];
+    let _ = captain.run(&words).ok();
+    worker.send_script("push-it", &["push"]);
+    let all = ["Which open one?", "push-it", "The door is red."];
+    let others = ["Which sent one?", "Which closed one?"];
+    shows_only(&world, &[&open_one], &all, &others);
+    let open_ones = ["Which open one?", "push-it"];
+    let shown = ["Which sent one?", "The roof is flat."];
+    shows_only(&world, &[&sent], &shown, &open_ones);
+    let shown = ["Which closed one?", "The lamp is dark."];
+    shows_only(&world, &[&closed], &shown, &open_ones);
+
+    // The tab of the kind opens, and in place of another one the tab `all`.
+    let own = ["Which open one?", "The door is red."];
+    let decisions = [&open_one, "--tab", "decisions"];
+    shows_only(&world, &decisions, &own, &["push-it"]);
+    let scripts = [&open_one, "--tab", "scripts"];
+    shows_only(&world, &scripts, &all, &others);
+}
+
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn an_id_of_no_item_opens_nothing() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let _ = captain.ask("Which door?");
+    let line = "info: The door is red.";
+    let _ = captain.run(&["message", "worker-shop", line]).ok();
+    let message = messages::entry_with(&captain, line);
+    let message = id_of(&message);
+    let handoff = handoff::new(&captain, "refresh");
+    for (id, command) in [
+        ("d99", None),
+        (message, Some("agents-army message show")),
+        (&handoff, Some("agents-army handoff show")),
+    ] {
+        let output = world.user(&["inbox", id]).refused().error_says(id);
+        assert_eq!(output.stderr.trim().lines().count(), 1, "{output}");
+        if let Some(command) = command {
+            let _ = output.error_says(&format!("{command} {id}"));
+        }
+        let terminal = world.in_terminal(&["agents-army", "inbox", id]);
+        assert_eq!(terminal.wait_for_the_end(), 1, "for {id}");
+        let screen = terminal.screen();
+        assert!(!screen.contains("Which door?"), "{screen}");
+    }
+    for id in ["roof", "7", "d", "z3", "d3x"] {
+        let _ = world.user(&["inbox", id]).ends_with(2);
+    }
+}
+
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn a_named_draft_opens_its_box() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = ask(&captain, "Which open one?", "The door is red.");
+    let draft = ask(&captain, "Which draft?", "The roof is flat.");
+    let inbox = open_item(&world, &draft, "Which draft?");
+    inbox.keys("e");
+    change(&world, |text| {
+        text.replace("the first way", "the third way")
+    });
+    wait_for_the_box(&world, &draft, "drafts");
+    end(&inbox);
+    let shown = ["Which draft?", "the third way"];
+    shows_only(&world, &[&draft], &shown, &["Which open one?"]);
+}
+
+// VERIFIES inbox:one-place-for-everything
+#[test]
+fn a_named_script_opens_its_box() {
+    let world = World::new();
+    world.install_command("build");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = captain.ask("Which open one?");
+    captain.send_script("build-it", &["build"]);
+    let item = script_item(&world, "build-it");
+    start(&world, "build-it");
+    wait_for_the_script(&world, "build-it", "running");
+    let command = world.running_command("build");
+    let inbox = open(&world, &[id_of(&item)]);
+    inbox.shows("build-it").hides("Which open one?");
+    end(&inbox);
+    command.end(0);
 }
 
 // VERIFIES inbox:tabs-split-the-kinds
@@ -787,6 +907,130 @@ fn item_opens_in_the_editor() {
     editor.close();
 }
 
+/// The user edits the selected item: one more text stands in its context.
+#[track_caller]
+fn adds_a_text(world: &World, inbox: &Pty, after: &str, text: &str) {
+    inbox.keys("e");
+    change(world, |item| {
+        item.replace(after, &format!("{after}\n\n{text}"))
+    });
+    dashboard::is_open(inbox);
+    inbox.shows(text);
+}
+
+// VERIFIES inbox:item-opens-in-the-editor
+#[test]
+fn the_next_key_after_an_edit_counts_for_the_item() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let door = ask(&captain, "Which door?", "The house has a red wall.");
+    let roof = ask(&captain, "Which roof?", "Both are dry.");
+    captain.send_script("push-it", &["push"]);
+    let _ = script_item(&world, "push-it");
+    let inbox = open(&world, &[&door, "--tab", "decisions"]);
+    inbox.shows("The house has a red wall.");
+
+    // An edit that changes nothing moves nothing.
+    inbox.keys("e");
+    world.editor().close();
+    dashboard::is_open(&inbox);
+    inbox
+        .shows("The house has a red wall.")
+        .shows("Which roof?");
+    assert_eq!(box_of(&world, &door), "inbox");
+
+    // The item is in `Drafts` now, and the dashboard goes there with it.
+    adds_a_text(&world, &inbox, "a red wall.", "Mend the bell first.");
+    assert_eq!(box_of(&world, &door), "drafts");
+    inbox.hides("Which roof?");
+    let before = inbox.screen();
+    changes_with(&inbox, "s");
+    let question = new_part(&before, &inbox.screen());
+    assert!(question.contains("Mend the bell first."), "{question}");
+    confirm(&inbox);
+    let _ = captain.wait_for_message("Mend the bell first.");
+    wait_for_the_box(&world, &door, "sent");
+    assert_eq!(box_of(&world, &roof), "inbox");
+
+    // The tab is still the one of the decisions.
+    changes_with(&inbox, "[");
+    inbox.shows("Which roof?").hides("push-it");
+    leave(&inbox);
+}
+
+// VERIFIES inbox:item-opens-in-the-editor
+#[test]
+fn an_edited_item_stays_open_under_a_filter() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let _ = ask(&captain, "Which roof?", "Both are dry.");
+    let door = ask(&captain, "Which door?", "The house has a red wall.");
+    let inbox = open(&world, &[]);
+    inbox.shows("Which roof?");
+    filter(&inbox, "door");
+    inbox
+        .hides("Which roof?")
+        .shows("The house has a red wall.");
+
+    // The new title has no `door`.
+    inbox.keys("e");
+    change(&world, |item| item.replace("Which door?", "Which gate?"));
+    dashboard::is_open(&inbox);
+    inbox
+        .shows("Which gate?")
+        .shows("The house has a red wall.");
+    inbox.keys("s");
+    confirm(&inbox);
+    let _ = captain.wait_for_message("Which gate?");
+    wait_for_the_box(&world, &door, "sent");
+    leave(&inbox);
+}
+
+// VERIFIES inbox:item-opens-in-the-editor
+#[test]
+fn the_next_draft_is_open_after_an_answer() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let items = [
+        ("Which door?", "The house has a red wall."),
+        ("Which roof?", "Both are dry."),
+        ("Which lamp?", "The hall is dark."),
+    ];
+    let ids = items.map(|(question, context)| {
+        let id = ask(&captain, question, context);
+        let inbox = open(&world, &[&id]);
+        inbox.shows(context);
+        adds_a_text(&world, &inbox, context, "Mend the bell first.");
+        end(&inbox);
+        id
+    });
+    let inbox = open(&world, &[&ids[1]]);
+    let is_open = |number: usize| {
+        inbox.shows(items[number].1);
+        for (other, (_, context)) in items.iter().enumerate() {
+            if other != number {
+                inbox.hides(context);
+            }
+        }
+    };
+    let submit = |number: usize| {
+        inbox.keys("s");
+        confirm(&inbox);
+        wait_for_the_box(&world, &ids[number], "sent");
+        inbox.hides(items[number].0);
+    };
+    is_open(1);
+    submit(1);
+    is_open(2);
+    // No item follows the last one.
+    submit(2);
+    is_open(0);
+    leave(&inbox);
+}
+
 // VERIFIES inbox:edit-can-be-the-answer
 #[test]
 fn edit_can_be_the_answer() {
@@ -1066,6 +1310,125 @@ fn an_edit_stays_when_the_session_is_gone() {
     stays(&roof, "Which roof?", "Mend it first.");
 }
 
+/// Press `m` on the item of a session in the archive. One line beside the list says
+/// so, and this gives its text. No editor opens, because the item stays on the
+/// screen.
+#[track_caller]
+fn no_message_to_the_archive(inbox: &Pty, text: &str) -> String {
+    inbox.shows(text);
+    let before = inbox.screen();
+    inbox.keys("m");
+    let news = || {
+        let news = new_part(&before, &inbox.screen());
+        news.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    inbox.wait_until("line about the archive", |_| news().contains("archive"));
+    inbox.shows(text);
+    news()
+}
+
+// VERIFIES inbox:message-keeps-the-item-open
+#[test]
+fn a_message_to_the_archive_waits_for_a_resume() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let painter = world.open_under(&captain, "worker-painter", "worker", &shop.dir);
+    let door = ask(&painter, "Which door?", "The house has a red wall.");
+    let roof = ask(&painter, "Which roof?", "Both are dry.");
+    let _ = painter.run(&["message", "user", "info: it works"]).ok();
+    let news = world.wait_for_item("message", Some("worker-painter"));
+    let inbox = open_item(&world, &door, "Which door?");
+    edit(&world, &inbox, "Drafts", |text| {
+        text.replace("## Messages", "Paint it red.\n\n## Messages")
+    });
+    wait_for_the_box(&world, &door, "drafts");
+    inbox.close();
+    goes_away(&world, &painter, "worker-painter");
+
+    // An item with an edit, one with no edit, and the message of the session.
+    let known = world.pending();
+    for (id, text) in [
+        (&*door, "Paint it red."),
+        (&roof, "Both are dry."),
+        (id_of(&news), "it works"),
+    ] {
+        let inbox = open_item(&world, id, text);
+        let line = no_message_to_the_archive(&inbox, text);
+        assert!(line.contains("agents-army resume worker-painter"), "{line}");
+        inbox.close();
+    }
+    assert_eq!(world.pending(), known);
+    assert_eq!(box_of(&world, &door), "drafts");
+
+    // The session is back, and the edit goes with no editor.
+    let _ = world.user(&["resume", "worker-painter"]).ok();
+    let painter = world.agent("worker-painter");
+    let inbox = open_item(&world, &door, "Which door?");
+    inbox.shows("Paint it red.").keys("m");
+    let _ = painter.wait_for_message("Paint it red.");
+    wait_for_the_box(&world, &door, "sent");
+    inbox.close();
+}
+
+// VERIFIES inbox:message-keeps-the-item-open
+#[test]
+fn a_message_reaches_no_other_session_with_the_name() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let earlier = world.open_under(&captain, "worker-painter", "worker", &shop.dir);
+    let door = ask(&earlier, "Which door?", "The house has a red wall.");
+    goes_away(&world, &earlier, "worker-painter");
+    let later = world.open_under(&captain, "worker-painter", "worker", &shop.dir);
+    later.wait_until_idle();
+    let messages = later.messages().len();
+
+    let inbox = open_item(&world, &door, "Which door?");
+    let line = no_message_to_the_archive(&inbox, "The house has a red wall.");
+    // This command brings back the other session.
+    assert!(
+        !line.contains("agents-army resume worker-painter"),
+        "{line}"
+    );
+    never_within(A_MOMENT, "a message to the other session", || {
+        (later.messages().len() != messages).then_some(())
+    });
+    assert_eq!(box_of(&world, &door), "inbox");
+    inbox.close();
+}
+
+// VERIFIES inbox:message-keeps-the-item-open
+#[test]
+fn a_message_waits_for_a_session_that_ended() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let door = ask(&captain, "Which door?", "The house has a red wall.");
+    let inbox = open_item(&world, &door, "Which door?");
+    edit(&world, &inbox, "Drafts", |text| {
+        text.replace("## Messages", "Paint it red.\n\n## Messages")
+    });
+    wait_for_the_box(&world, &door, "drafts");
+    inbox.close();
+    captain.kill();
+    world.wait_for_session("captain-shop", "state", "ended");
+
+    let inbox = open_item(&world, &door, "Which door?");
+    inbox.shows("Paint it red.");
+    let before = inbox.screen();
+    inbox.keys("m");
+    inbox.wait_until("line that the session does not run", |screen| {
+        new_part(&before, screen).contains("not run")
+    });
+    wait_for_the_box(&world, &door, "sent");
+    inbox.close();
+    let _ = world.user(&["resume", "captain-shop"]).ok();
+    let _ = world
+        .agent("captain-shop")
+        .wait_for_message("Paint it red.");
+}
+
 /// The close of the captain is refused for the text `blue harbor 42`. This gives
 /// the id of its item.
 #[track_caller]
@@ -1073,6 +1436,288 @@ fn unsent_harbor(world: &World) -> String {
     closing::type_into(world, "captain-shop", &format!("{HARBOR} 42"));
     let output = world.user(&["restart", "captain-shop"]);
     closing::unsent(world, "captain-shop", output)
+}
+
+/// A commit in the history of the items.
+#[derive(Debug)]
+struct Commit {
+    hash: String,
+    author: String,
+    /// The time of the change, in seconds since 1970.
+    at: u64,
+}
+
+/// The commits that brought this text into the items or took it away.
+fn commits_with(world: &World, shop: &Project, text: &str) -> Vec<Commit> {
+    let items = world.state_dir().join("items");
+    let find = format!("-S{text}");
+    let words = ["log", "--all", "-M", "--format=%H %at %an", &find];
+    let log = shop.git_in(&items, &words);
+    let commit = |line: &str| {
+        let mut parts = line.splitn(3, ' ').map(str::to_owned);
+        let mut next = || parts.next().unwrap();
+        let (hash, at, author) = (next(), next(), next());
+        let at = at.parse().unwrap();
+        Commit { hash, author, at }
+    };
+    log.lines().map(commit).collect()
+}
+
+/// Wait until each of these changes has its one commit, in this order, with its
+/// author and a time from `from` to `to`.
+#[track_caller]
+fn are_in_the_history(
+    world: &World,
+    shop: &Project,
+    changes: &[(&str, &str)],
+    (from, to): (u64, u64),
+) {
+    let items = world.state_dir().join("items");
+    let mut before: Option<String> = None;
+    for (text, author) in changes {
+        let mut commits = wait_for(&format!("commit with `{text}`"), || {
+            let commits = commits_with(world, shop, text);
+            (!commits.is_empty()).then_some(commits)
+        });
+        assert_eq!(commits.len(), 1, "`{text}`: {commits:?}");
+        let commit = commits.remove(0);
+        assert!(commit.author.contains(author), "`{text}`: {commit:?}");
+        assert!(
+            (from..=to).contains(&commit.at),
+            "`{text}` from {from} to {to}: {commit:?}"
+        );
+        if let Some(before) = before {
+            assert_ne!(before, commit.hash, "`{text}` has no commit of its own");
+            let range = format!("{before}..{}", commit.hash);
+            let newer = shop.git_in(&items, &["rev-list", "--count", &range]);
+            let older = format!("{}..{before}", commit.hash);
+            let older = shop.git_in(&items, &["rev-list", "--count", &older]);
+            assert_ne!(newer.trim(), "0", "`{text}` came earlier");
+            assert_eq!(older.trim(), "0", "`{text}` is not after {before}");
+        }
+        before = Some(commit.hash);
+    }
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap().as_secs()
+}
+
+/// The user opens the history of an item and reads it page by page, until it
+/// showed these texts. Gives what they read.
+#[track_caller]
+fn history_shows(world: &World, id: &str, title: &str, texts: &[&str]) -> String {
+    let inbox = open_item(world, id, title);
+    let before = inbox.screen();
+    changes_with(&inbox, "h");
+    let mut history = String::new();
+    wait_for(&format!("history with {texts:?}"), || {
+        let page = inbox.screen();
+        history += &new_part(&before, &page);
+        if texts.iter().all(|text| history.contains(text)) {
+            return Some(());
+        }
+        inbox.keys("\x04");
+        let _ = look_until(A_MOMENT, || (inbox.screen() != page).then_some(()));
+        None
+    });
+    inbox.close();
+    history
+}
+
+/// `git` of the user fails while the file `~/broken` exists.
+fn let_git_fail_on_order(world: &World) -> PathBuf {
+    let broken = world.path("~/broken");
+    let git = Path::new(&world.env()["PATH"]).join("git");
+    let git = fs::canonicalize(git).unwrap();
+    world.install_shell_program(
+        "git",
+        &format!(
+            "if test -e '{}'; then echo 'fatal: the well is dry' >&2; exit 128; fi\n\
+             exec '{}' \"$@\"\n",
+            broken.display(),
+            git.display()
+        ),
+    );
+    broken
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_git_that_fails_loses_no_change() {
+    let world = World::new();
+    let broken = let_git_fail_on_order(&world);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let reply = |id: &str, text: &str| {
+        let _ = captain.run(&["reply", id, text]).ok();
+    };
+
+    // Quick changes, two or more in one second, have a commit each.
+    let start = now();
+    let roof = ask(&captain, "Which roof?", "The heron is dry.");
+    let quick = ["The first nail.", "The second nail.", "The third nail."];
+    for text in quick {
+        reply(&roof, text);
+    }
+    let mut changes = vec![("The heron is dry.", "captain-shop")];
+    changes.extend(quick.map(|text| (text, "captain-shop")));
+    are_in_the_history(&world, &shop, &changes, (start, now()));
+
+    // No command waits for `git`, and one item tells that it fails.
+    fs::write(&broken, "").unwrap();
+    let start = now();
+    let door = ask(&captain, "Which door?", "The robin is wet.");
+    let failure = world.wait_for_item("stuck", None);
+    let title = failure["title"].as_str().unwrap();
+    assert!(title.starts_with("failure: "), "{failure}");
+    never_within(ONE_SECOND, "a second item for one change", || {
+        let items = world.pending();
+        let stuck = items.iter().filter(|item| item["kind"] == "stuck");
+        (stuck.count() > 1).then_some(items)
+    });
+    reply(&door, "The fourth nail.");
+    let _ = world.user(&["answer", &roof, "Only the red tile."]).ok();
+    let _ = captain.wait_for_message("Only the red tile.");
+    reply(&door, "The fifth nail.");
+    let end = now();
+    let inbox = open_item(&world, id_of(&failure), "failure: ");
+    inbox.wait_until("the cause", |screen| {
+        screen.contains("git") || screen.contains("the well is dry")
+    });
+    inbox.close();
+    // The history already shows each change.
+    let texts = ["The robin is wet.", "The fifth nail.", "captain-shop"];
+    let _ = history_shows(&world, &door, "Which door?", &texts);
+
+    // The commits follow, each one with the time of its change.
+    wait_for("the next second", || (now() > end).then_some(()));
+    fs::remove_file(&broken).unwrap();
+    reply(&door, "The sixth nail.");
+    let changes = [
+        ("The robin is wet.", "captain-shop"),
+        ("The fourth nail.", "captain-shop"),
+        ("Only the red tile.", "user"),
+        ("The fifth nail.", "captain-shop"),
+    ];
+    are_in_the_history(&world, &shop, &changes, (start, end));
+    let last = [changes[3], ("The sixth nail.", "captain-shop")];
+    are_in_the_history(&world, &shop, &last, (start, now()));
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_change_brings_the_waiting_commits() {
+    let world = World::new();
+    let broken = let_git_fail_on_order(&world);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let start = now();
+    fs::write(&broken, "").unwrap();
+    let door = ask(&captain, "Which door?", "The robin is wet.");
+    let failure = world.wait_for_item("stuck", None);
+    let inbox = open_item(&world, id_of(&failure), "failure: ");
+    inbox.keys("x");
+    let is_gone = || item(&world, id_of(&failure)).is_none().then_some(());
+    wait_for("end of the item", is_gone);
+    inbox.close();
+
+    fs::remove_file(&broken).unwrap();
+    let _ = captain.run(&["reply", &door, "The first nail."]).ok();
+    let changes = ["The robin is wet.", "The first nail."];
+    let changes = changes.map(|text| (text, "captain-shop"));
+    are_in_the_history(&world, &shop, &changes, (start, now()));
+    let items = world.pending();
+    assert_eq!(items.len(), 1, "{items:?}");
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_killed_service_keeps_the_history() {
+    let world = World::new();
+    let broken = let_git_fail_on_order(&world);
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let id = ask(&captain, "Which roof?", "The heron is dry.");
+    let start = now();
+    let mut changes = Vec::new();
+    let nails = ["first", "second", "third", "fourth"].map(|nail| format!("The {nail} nail."));
+    for text in &nails {
+        let _ = captain.run(&["reply", &id, text]).ok();
+        world.service.crash();
+        changes.push((text.as_str(), "captain-shop"));
+    }
+    are_in_the_history(&world, &shop, &changes, (start, now()));
+
+    // The service ends between a change and its commit.
+    fs::write(&broken, "").unwrap();
+    let start = now();
+    let _ = captain.run(&["reply", &id, "The last nail."]).ok();
+    let end = now();
+    world.service.crash();
+    fs::remove_file(&broken).unwrap();
+    let last = [("The last nail.", "captain-shop")];
+    are_in_the_history(&world, &shop, &last, (start, end));
+    let _ = history_shows(&world, &id, "Which roof?", &["The last nail."]);
+    // One more start makes no second commit.
+    world.service.crash();
+    assert_eq!(item(&world, &id).unwrap()["title"], "Which roof?");
+    changes.extend(last);
+    never_within(A_MOMENT, "a second commit", || {
+        let mut all = changes.iter();
+        all.any(|(text, _)| commits_with(&world, &shop, text).len() != 1)
+            .then_some(())
+    });
+}
+
+// VERIFIES inbox:history-is-kept
+#[test]
+fn a_change_that_reaches_no_disk_fails() {
+    let world = World::with_service_under_env("--ignore-signal=XFSZ");
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let roof = captain.ask("Which roof?");
+    let door = captain.ask("Which door?");
+    let inbox = open_item(&world, &door, "Which door?");
+    inbox.keys("e");
+    change(&world, |text| {
+        text.replace("the first way", "the round way")
+    });
+    wait_for_the_box(&world, &door, "drafts");
+    end(&inbox);
+    let inbox = open_item(&world, &door, "Which door?");
+    let before = item(&world, &roof);
+
+    let service = world.service.fills_the_disk();
+    let names_the_cause = |output: Output| {
+        let text = output.refused().stderr.to_lowercase();
+        assert!(text.contains("file too large"), "no cause in {text}");
+    };
+    names_the_cause(world.user(&["answer", &roof, "1"]));
+    names_the_cause(captain.run(&["reply", &roof, "The red nail."]));
+    changes_with(&inbox, "s");
+    confirm(&inbox);
+    inbox.wait_until("the cause", |screen| {
+        screen.to_lowercase().contains("file too large")
+    });
+    world.service.frees_the_disk(service);
+    inbox.close();
+
+    assert_eq!(item(&world, &roof), before);
+    assert_eq!(box_of(&world, &door), "drafts");
+    let known = captain.context();
+    let mut texts = known.iter().filter(|entry| entry.role == "message");
+    assert!(!texts.any(|entry| entry.text.contains("the first way")));
+    let inbox = open_item(&world, &roof, "Which roof?");
+    inbox.shows("the first way").hides("The red nail.").close();
+    let inbox = open_item(&world, &door, "the round way");
+    inbox.keys("s");
+    confirm(&inbox);
+    let _ = captain.wait_for_message("the round way");
+    let _ = world.user(&["answer", &roof, "2"]).ok();
+    let _ = captain.wait_for_message("the second way");
+    inbox.close();
 }
 
 // VERIFIES inbox:history-is-kept
@@ -1205,18 +1850,16 @@ fn history_is_kept() {
     inbox
         .shows("the way for five coins")
         .hides("the first way")
-        .keys("h");
-    // The history can be longer than the screen.
-    let mut history = String::new();
-    wait_for("history with both versions", || {
-        history += &inbox.screen();
-        inbox.keys("\x04");
-        let both = ["the first way", "the way for five coins", question];
-        let authors = history.contains("captain-shop") && history.contains("user");
-        (both.iter().all(|text| history.contains(text)) && authors).then_some(())
-    });
+        .close();
+    let parts = [
+        "the first way",
+        "the way for five coins",
+        question,
+        "captain-shop",
+        "user",
+    ];
+    let history = history_shows(&world, &id, "Which roof?", &parts);
     assert!(holds_a_time(&history), "{history}");
-    inbox.close();
 
     // This item has no message, so only its history names an author and a time
     // for each of the two changes.
@@ -1229,14 +1872,9 @@ fn history_is_kept() {
     confirm(&inbox);
     let _ = captain.wait_for_message("the round way");
     inbox.close();
-    let inbox = open_item(&world, &id, "Which door?");
-    let before = inbox.screen();
-    inbox.keys("h");
-    inbox.wait_until("two versions, authors, and times", |screen| {
-        let new = new_part(&before, screen);
-        let parts = ["the first way", "the round way", "captain-shop", "user"];
-        parts.iter().all(|part| new.contains(part)) && times_in(&new) > 1
-    });
+    let parts = ["the first way", "the round way", "captain-shop", "user"];
+    let history = history_shows(&world, &id, "Which door?", &parts);
+    assert!(times_in(&history) > 1, "{history}");
 }
 
 // VERIFIES inbox:go-to-a-stuck-session
@@ -1383,6 +2021,119 @@ fn main_keys_stay_visible() {
         .says("inbox.keys.answer");
 }
 
+/// The word after each key in the last line, such as `answer` after `a`.
+fn action_of(line: &str, key: &str) -> Option<String> {
+    let mut words = line
+        .split(|letter: char| letter.is_whitespace() || ":,".contains(letter))
+        .filter(|word| !word.is_empty());
+    words.find(|word| word.eq_ignore_ascii_case(key))?;
+    let action = words.next()?.to_lowercase();
+    action.chars().any(char::is_alphabetic).then_some(action)
+}
+
+/// The dashboard with this item selected names these keys, each with an action,
+/// and does not name the others.
+#[track_caller]
+fn names_its_keys(world: &World, id: &str, keys: &[&str], others: &[&str]) {
+    let inbox = open(world, &[id]);
+    wait_for(&format!("the keys {keys:?} for {id}"), || {
+        let line = last_line(&inbox);
+        let known = keys.iter().all(|key| action_of(&line, key).is_some());
+        known.then_some(())
+    });
+    let line = last_line(&inbox);
+    for key in others {
+        assert_eq!(action_of(&line, key), None, "`{key}` for {id} in {line}");
+    }
+    leave(&inbox);
+}
+
+// VERIFIES inbox:main-keys-stay-visible
+#[test]
+fn each_kind_of_item_has_its_keys() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    // The line helps with no item too.
+    let inbox = open(&world, &[]);
+    wait_for("the key of the help", || action_of(&last_line(&inbox), "?"));
+    leave(&inbox);
+
+    let question = captain.ask("Which roof?");
+    names_its_keys(&world, &question, &["a", "e", "?"], &[]);
+    let inbox = open_item(&world, &question, "Which roof?");
+    inbox.keys("e");
+    change(&world, |text| {
+        text.replace("the first way", "the third way")
+    });
+    wait_for_the_box(&world, &question, "drafts");
+    end(&inbox);
+    names_its_keys(&world, &question, &["a", "e", "s", "?"], &[]);
+
+    captain.send_script("push-it", &["push"]);
+    let script = script_item(&world, "push-it");
+    names_its_keys(&world, id_of(&script), &["r", "?"], &[]);
+
+    let _ = captain.run(&["message", "user", "info: it works"]).ok();
+    let message = world.wait_for_item("message", Some("captain-shop"));
+    let _ = captain.run_with_stdin(&["event", "swim"], "{}").ok();
+    let failure = world.wait_for_item("stuck", Some("captain-shop"));
+    worker.wait_for_the_user(Wait::Dialog);
+    let stuck = world.wait_for_item("stuck", Some("worker-shop"));
+    names_its_keys(&world, id_of(&message), &["m", "x", "?"], &[]);
+    names_its_keys(&world, id_of(&failure), &["x", "?"], &[]);
+    names_its_keys(&world, id_of(&stuck), &["enter", "?"], &[]);
+
+    // The key of the user takes the place of the first one.
+    world.configure("[inbox.keys]\nend = \"z\"\n");
+    names_its_keys(&world, id_of(&message), &["m", "z", "?"], &["x"]);
+    names_its_keys(&world, id_of(&failure), &["z", "?"], &["x"]);
+}
+
+// VERIFIES inbox:main-keys-stay-visible
+#[test]
+fn work_after_a_reboot_has_its_key() {
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let handoff = ready(&captain, "reboot");
+    world.restart_the_host();
+    names_its_keys(&world, &handoff, &["b", "?"], &[]);
+}
+
+// VERIFIES inbox:main-keys-stay-visible
+#[test]
+fn a_narrow_line_leaves_out_whole_keys() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let question = captain.ask("Which roof?");
+    let line_with = |columns: u16| {
+        let words = ["agents-army", "inbox", &question];
+        let inbox = world.in_terminal_with(&words, &shop.dir, (WIDE.0, columns), &[]);
+        wait_for(&format!("help in a line of {columns}"), || {
+            action_of(&last_line(&inbox), "?")
+        });
+        let line = last_line(&inbox);
+        leave(&inbox);
+        line
+    };
+    let wide = line_with(WIDE.1);
+    for columns in [40, 30, 20] {
+        let narrow = line_with(columns);
+        for key in ["a", "e", "?"] {
+            let shown = narrow.split_whitespace().any(|word| word == key);
+            let action = shown.then(|| action_of(&wide, key)).flatten();
+            assert_eq!(action_of(&narrow, key), action, "{narrow} of {wide}");
+        }
+        let mut known = wide.split_whitespace();
+        for word in narrow.split_whitespace() {
+            assert!(known.any(|known| known == word), "{narrow} of {wide}");
+        }
+    }
+}
+
 // VERIFIES inbox:one-notification-for-all
 #[test]
 fn one_notification_for_all() {
@@ -1479,6 +2230,41 @@ fn one_notification_for_all() {
         });
         assert!(found.is_some(), "{report:#}");
     }
+}
+
+// VERIFIES inbox:one-notification-for-all
+#[test]
+fn a_notification_names_each_item_until_the_user_closes_it() {
+    let world = World::without_service();
+    let desktop = world.notifications();
+    world.start_service();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
+    let mut asked = Vec::new();
+    let mut ask = |agent: &Agent, question: &str| {
+        let session = agent.session().unwrap().to_owned();
+        asked.push([agent.ask(question), session, question.to_owned()]);
+        // One line of the body for each item, and no line for anything else.
+        wait_for(&format!("notification with {asked:?}"), || {
+            let shown = desktop.shown().pop()?;
+            let lines: Vec<&str> = shown.text.lines().collect();
+            let names = |item: &[String; 3]| {
+                let mut lines = lines.iter();
+                lines.any(|line| item.iter().all(|part| line.contains(part)))
+            };
+            (lines.len() == asked.len() && asked.iter().all(names)).then_some(shown)
+        })
+    };
+    let _ = ask(&captain, "Which roof?");
+    let shown = ask(&worker, "Which wall?");
+    // It never goes away by itself.
+    assert_eq!((shown.urgency, shown.expire_timeout), (2, 0));
+
+    desktop.close(shown.id);
+    never_within(A_MOMENT * 2, "a notification", || desktop.shown().pop());
+    let _ = ask(&captain, "Which lamp?");
+    assert_eq!(desktop.shown().len(), 1);
 }
 
 // VERIFIES inbox:focus-stays-with-the-user

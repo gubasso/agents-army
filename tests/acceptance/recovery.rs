@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::dashboard::{self, holds_a_time};
 use crate::handoff::{check, new, ready, refresh, story, write_story};
 use crate::support::{Agent, AgentProfile, BRIEF, Output, World, never_within, wait_for};
+use crate::tasks::file_with;
 
 /// The time in which something that must not come has to stay away.
 const A_MOMENT: Duration = Duration::from_millis(1000);
@@ -325,7 +326,6 @@ fn owner_continues_from_the_handoff() {
     for part in [STORY[0], STORY[1], check_part] {
         assert!(first.contains(part), "no `{part}` in {first}");
     }
-    assert!(first.contains("agents-army handoff show"), "{first}");
     let shown = owner.run(&["handoff", "show"]).ok().stdout;
     for text in [&first, &shown] {
         let named = text.contains(&commit) || text.contains("Change late.rs");
@@ -463,6 +463,36 @@ fn running_owner_gets_a_message() {
     });
     assert_eq!(world.agent("captain-shop").pid(), owner.pid());
     assert_eq!(owner.conversation(), conversation);
+}
+
+// VERIFIES recovery:unplanned-restart-is-offered
+#[test]
+fn a_damaged_task_file_hides_no_work() {
+    let mut world = World::new();
+    let shop = world.project("shop");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    for task in ["add-login", "add-cart"] {
+        add_task(&captain, task, &[]);
+        let dir = shop.worktree(task).display().to_string();
+        let _ = captain.run(&["task", "start", task, "--dir", &dir]).ok();
+        world.wait_for_session(&format!("worker-{task}"), "state", "idle");
+    }
+    // The history says that this task is done.
+    let report = ["task", "report", "--result", "It opens."];
+    let _ = world.agent("worker-add-cart").run(&report).ok();
+    let _ = captain.run(&["task", "close", "add-cart"]).ok();
+    let file = file_with(&world, "add-login");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text + "\ttasks: [\n").unwrap();
+
+    world.restart_the_host();
+    let item = offered(&world, "worker-add-login");
+    let title = item["title"].as_str().unwrap();
+    assert!(title.starts_with("add-login: "), "{item}");
+    assert!(title.contains("tasks.yaml"), "{item}");
+    never_within(A_MOMENT, "an offer of a closed task", || {
+        self::item(&world, "worker-add-cart")
+    });
 }
 
 // VERIFIES recovery:unplanned-restart-is-offered

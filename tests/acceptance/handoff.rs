@@ -1,6 +1,7 @@
 //! The rules of `docs/specs/SPEC-handoff.md`.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -102,6 +103,12 @@ fn read(agent: &Agent, id: &str, file: &str) -> Output {
 #[track_caller]
 pub fn refresh(world: &World, name: &str, old: &Agent) -> Agent {
     let _ = old.run(&["refresh"]).ok();
+    after_the_turn(world, name, old)
+}
+
+/// The next generation of a session whose refresh is accepted.
+#[track_caller]
+fn after_the_turn(world: &World, name: &str, old: &Agent) -> Agent {
     old.end_turn();
     let next = wait_for("next generation", || {
         let agent = world.agent(name);
@@ -283,9 +290,20 @@ fn evidence_is_copied() {
     let log = world.path("~/tmp/build.log");
     world.write("~/tmp/build.log", "The heron stops the build.\n");
     let findings = format!("The build stops, see `{}`.", log.display());
-    let with_the_log = story("reboot", &[("## Findings", Some(&findings))]);
-    let _ = write_story(&worker, &id, &with_the_log).ok();
-    let _ = check(&worker, &id).refused().says("build.log");
+    let names_the_log = |part: &str| {
+        let text = story("reboot", &[(part, Some(&findings))]);
+        let _ = write_story(&worker, &id, &text).ok();
+        check(&worker, &id).refused().says("build.log")
+    };
+    for part in [
+        "## Running work",
+        "## Next steps",
+        "## Check",
+        "## If the check fails",
+        "## Findings",
+    ] {
+        let _ = names_the_log(part);
+    }
 
     let file = log.display().to_string();
     let _ = worker.run(&["handoff", "add", &file]).ends_with(2);
@@ -725,6 +743,38 @@ fn another_text_stands_in_its_place(world: &World, dir: &Path, other: &Agent) {
         assert!(message.contains(text), "no `{text}` in {message}");
     }
     assert!(!message.contains("Clean the pond."), "{message}");
+}
+
+// VERIFIES handoff:first-read-is-short
+#[test]
+fn an_unread_worktree_stands_in_the_first_message() {
+    let world = World::new();
+    let shop = world.project("shop");
+    let login = shop.worktree("login");
+    let captain = world.open("captain-shop", "captain", &shop.dir);
+    captain.start_turn("Go on in a fresh context.");
+    let _ = ready(&captain, "refresh");
+    let allow = |mode: u32| {
+        fs::set_permissions(&login, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let _ = captain.run(&["refresh"]).ok();
+    shop.commit_in(&login, "login.rs", "fn login() {}\n");
+    fs::write(login.join("coins.txt"), "five\n").unwrap();
+    shop.commit("cart.rs", "fn main() {}\n");
+    // The service cannot read this worktree when the next generation starts.
+    allow(0o000);
+    let next = after_the_turn(&world, "captain-shop", &captain);
+    let message = next.first_message();
+    allow(0o755);
+    let folder = login.display().to_string();
+    for text in [&folder, "agents-army handoff show", "Change cart.rs"] {
+        assert!(message.contains(text), "no `{text}` in {message}");
+    }
+    assert!(!message.contains("coins.txt"), "{message}");
+
+    // The command reads it for the session.
+    let shown = next.run(&["handoff", "show"]).ok();
+    let _ = shown.says("Change login.rs").says("coins.txt");
 }
 
 // VERIFIES handoff:first-read-is-short
@@ -1370,10 +1420,11 @@ fn handoff_closes_with_a_result() {
     let mut world = World::new();
     let shop = world.project("shop");
     let blog = world.project("blog");
-    let captain = world.open("captain-shop", "captain", &shop.dir);
+    let general = world.open("general", "general", &shop.dir);
+    let captain = world.open_under(&general, "captain-shop", "captain", &shop.dir);
     let worker = world.open_under(&captain, "worker-shop", "worker", &shop.dir);
     let _ = world.open("captain-blog", "captain", &blog.dir);
-    let ids: Vec<String> = (0..3).map(|_| new(&worker, "reboot")).collect();
+    let ids: Vec<String> = (0..4).map(|_| new(&worker, "reboot")).collect();
     for id in &ids {
         let _ = write_story(&worker, id, &story("reboot", &[])).ok();
         let _ = check(&worker, id).ok();
@@ -1415,9 +1466,11 @@ fn handoff_closes_with_a_result() {
         .says("The heron is still there.");
 
     let captain = world.agent("captain-shop");
+    let general = world.agent("general");
     let _ = world.user(&["resume", "captain-blog"]).ok();
     let stranger = world.agent("captain-blog");
-    for (id, who) in ids.iter().zip([Some(&worker), Some(&captain), None]) {
+    let closers = [Some(&worker), Some(&captain), Some(&general), None];
+    for (id, who) in ids.iter().zip(closers) {
         let words = ["handoff", "close", id, "--result", "The shop shows."];
         let _ = worker.run(&words[..3]).ends_with(2);
         let _ = stranger.run(&words).refused();
